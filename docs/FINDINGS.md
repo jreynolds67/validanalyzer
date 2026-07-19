@@ -97,9 +97,118 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
 4. Because the gate is a hard mute, `gate_decay_ms` in the source profile
    is not a meaningful field. Replaced with `gate_type`.
 
-## 3. Not yet verified
+## 3. Video characterization (§3.4, §6.6)
 
-- **All video claims (§3.4–3.6).** No video characterization run yet.
+**Reproduce:** `python -m tools.characterize video media/valid_ref_720p5994.mov`
+
+### 3.1 The decode rule holds
+
+> Tone-gap start ≡ flash vertex ≡ hand at 12 o'clock.
+
+| Measurement | Result |
+|---|---|
+| Flash events | 5, at frames 237 / 477 / 717 / 957 / 1197 |
+| Flash spacing | exactly 240.000 frames, zero residual |
+| Video cycle period | **4.004000 s — identical to the audio period** |
+| Audio left-gap epoch | 3.95442 s (frame 237.028) |
+| Video flash vertex | 3.95395 s (frame 237.000) |
+| **Agreement** | **0.470 ms (0.028 frame)** |
+
+The flash is a textbook symmetric V, 7 frames wide, mirrored about its
+vertex to four decimal places (depths 0.0676 / 0.1112 / 0.1473 → **0.2036**
+→ 0.1473 / 0.1112 / 0.0676). Spec §6.6's vertex interpolation is sound.
+
+Note the vertex lands on an exact integer frame in this file, so parabolic
+interpolation returns exactly 237.000 and is doing no work. That is a
+property of a rendered loop whose cycle is an exact frame multiple; on a
+live asynchronous capture the vertex falls between frames and the
+interpolation earns its keep. **This file therefore cannot validate
+sub-frame vertex interpolation** — only that the vertex is found.
+
+Hand tracking: **1.5000°/frame** (spec 1.499), fit RMS **0.2217°** against
+the spec's <1.0° target, implying 240.00 frames/revolution. At 11.12 ms per
+degree, that RMS is ~2.5 ms of instantaneous video timing error, averaging
+down over a multi-frame fit. The §10 budget of ≤0.5 ms via hand tracking
+looks achievable but is not yet demonstrated.
+
+### 3.2 Disputed — clock geometry (§3.4, §3.5)
+
+**The clock is at the exact center of the coded raster.** Measured center
+(639.52, 359.50) on a 1280×720 raster whose center is (639.5, 359.5); the
+circle fit has 0.94 px RMS and the activity bounding box is exactly
+276×276 centered on (640.0, 360.0).
+
+The spec's (623.0, 354.5) — fraction (0.4867, 0.4924) — is **the center of
+the clean-aperture frame, not the coded raster.** The reference file
+carries a QuickTime `clap` atom; ffmpeg applies it at decode, yielding
+1248×702 cropped 16 px horizontally and 9 px vertically per side. The
+center of that cropped frame is (624, 351), which is what the spec quotes.
+A DeckLink delivers the full coded raster with no such crop.
+
+This propagated into the §3.5 predictions. Corrected values:
+
+| Parameter | Spec (predicted) | Corrected |
+|---|---|---|
+| Center fraction | (0.4867, 0.4924) | **(0.5000, 0.5000)** |
+| 1080 center px | (934.5, 531.8) | **(959.5, 539.5)** |
+| Ring radius fraction | 0.1972 × H | **0.1896 × H** |
+| 1080 ring radius px | 213 px | **≈ 205 px** |
+
+The x error would have been ~25 px at 1080. Not fatal — §6.6 auto-acquires
+the clock, which is exactly why the spec insists on it — but it would have
+made a hard-coded fallback silently wrong.
+
+**Any pixel coordinate measured from a QuickTime reference must state
+whether clean aperture was applied.** The toolkit now restores the coded
+raster before measuring (`mediaio`), so its numbers are directly
+comparable to live capture.
+
+### 3.3 Disputed — polar sampling band (§6.6 step 2)
+
+The spec prescribes sampling radii **0.42–0.92 × ring radius**, excluding
+the outer ring band. Measured, the hand signal lives at **0.91–1.00 ×
+fitted radius**. The prescribed band would very nearly exclude the very
+feature it exists to track.
+
+The toolkit now derives the band from the picture (`measure_polar_band`)
+using the *median* per-frame difference across radii — median rather than
+sum specifically so that the once-per-revolution ring-band rewrites that
+§3.4 warns about on live generators do not capture the band selection.
+
+Related: below r ≈ 0.85 R there is almost no frame-to-frame activity at
+all, so the "radial hand driving a pie fill" of §3.4 does not produce a
+detectable full-radius luma sweep in this render. Whatever the moving
+element is physically, it rotates at exactly 1.5°/frame and tracks with
+high SNR. Worth re-examining on a live generator, where §3.4 notes the
+fill is rendered in red/white and may carry more luma contrast.
+
+### 3.4 Disputed — flash aperture (§3.4, §6.6 step 3)
+
+The spec describes the flash as darkening "the pie region" and suggests a
+p10-luma metric over it. Measured, the flash is confined to the **inner
+disc**: over r < 0.40 R the mean luma swings 133.2 → 108.1 (std 2.28),
+while over the full pie (r < 0.88 R) the same event only moves 140.0 →
+132.6 (std 0.60). At the spec's aperture the p10 metric is essentially
+flat and the flash is undetectable. The toolkit uses r < 0.50 R.
+
+### 3.5 Robustness posture
+
+Per the operator requirement that the analyzer tolerate plant video
+processing, no video metric is computed against an absolute code value:
+
+- **Flash** is the inner-disc mean divided by a surrounding-annulus mean.
+  A gain, lift or gamma change scales both and cancels. The spec's
+  "Y = 6 at the epoch frame" is a description of this reference, not a
+  usable threshold.
+- **Hand tracking** works on frame-to-frame polar differences, so any
+  static level change cancels exactly.
+- **Flash detection threshold** is set from the observed depth and a
+  MAD-derived noise floor, not a fixed fraction of baseline — the first
+  implementation used a baseline fraction and detected nothing, because
+  the real dip (0.20) was smaller than the assumed one (0.27).
+
+## 4. Not yet verified
+
 - **1080p59.94 geometry (§3.5).** The deployment format. The spec's clock
   geometry there is explicitly predicted, not measured, and this reference
   is 720p — so it cannot be validated from available material. Requires a
@@ -120,7 +229,7 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
   near the end of some gaps, far below the −20 dB full-break threshold, so
   the diagnostic is unaffected. Worth confirming on plant signals.
 
-## 4. Method notes
+## 5. Method notes
 
 Two bugs found and fixed during this work, recorded because both produce
 plausible-looking wrong answers:

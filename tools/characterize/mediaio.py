@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -121,6 +122,65 @@ def read_audio(path: Path) -> tuple[np.ndarray, int]:
     return samples, info.sample_rate
 
 
+def iter_video_luma(
+    path: Path,
+    max_frames: int | None = None,
+) -> "Iterator[np.ndarray]":
+    """Stream video as full-range 8-bit luma planes, one frame at a time.
+
+    A 21 s 720p file is ~1.2 GB of luma; holding it resident is neither
+    necessary nor representative. Per-frame feature extraction is how the
+    real-time pipeline works too (spec section 5.3, thread 3), so the
+    characterization path deliberately mirrors it.
+    """
+    info = video_info(path)
+    cmd = ["ffmpeg", "-v", "error", "-i", str(path)]
+    if max_frames is not None:
+        cmd += ["-frames:v", str(max_frames)]
+    cmd += [
+        "-map", "0:v:0",
+        # Two things happen here, both load-bearing:
+        #
+        # 1. Full-range conversion, so luma is comparable to the 8-bit
+        #    full-range figures used throughout the spec.
+        # 2. Restoration of the coded raster. QuickTime files may carry a
+        #    clean-aperture ('clap') atom, which ffmpeg applies at decode:
+        #    the reference file probes as 1280x720 but decodes to 1248x702,
+        #    cropped 16 px horizontally and 9 px vertically per side. A
+        #    DeckLink delivers the full coded raster with no such crop, so
+        #    measuring in the cropped frame would offset every coordinate
+        #    by (16, 9) against the live signal. The pad expression undoes
+        #    a centered crop exactly and is a no-op when none was applied.
+        "-vf",
+        f"scale=in_range=tv:out_range=pc,pad={info.width}:{info.height}"
+        ":(ow-iw)/2:(oh-ih)/2",
+        "-pix_fmt", "gray", "-f", "rawvideo", "-",
+    ]
+
+    frame_bytes = info.width * info.height
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        while True:
+            # A pipe read can return short without being at EOF, so fill
+            # the frame explicitly. Treating a short read as EOF silently
+            # truncates the stream (observed: 1214 of 1278 frames).
+            chunks, remaining = [], frame_bytes
+            while remaining > 0:
+                buf = proc.stdout.read(remaining)
+                if not buf:
+                    break
+                chunks.append(buf)
+                remaining -= len(buf)
+            if remaining > 0:
+                break
+            yield np.frombuffer(b"".join(chunks), dtype=np.uint8).reshape(
+                info.height, info.width
+            )
+    finally:
+        proc.stdout.close()
+        proc.wait()
+
+
 def read_video_luma(
     path: Path,
     max_frames: int | None = None,
@@ -137,7 +197,21 @@ def read_video_luma(
         cmd += ["-frames:v", str(max_frames)]
     cmd += [
         "-map", "0:v:0",
-        "-vf", "scale=in_range=tv:out_range=pc",
+        # Two things happen here, both load-bearing:
+        #
+        # 1. Full-range conversion, so luma is comparable to the 8-bit
+        #    full-range figures used throughout the spec.
+        # 2. Restoration of the coded raster. QuickTime files may carry a
+        #    clean-aperture ('clap') atom, which ffmpeg applies at decode:
+        #    the reference file probes as 1280x720 but decodes to 1248x702,
+        #    cropped 16 px horizontally and 9 px vertically per side. A
+        #    DeckLink delivers the full coded raster with no such crop, so
+        #    measuring in the cropped frame would offset every coordinate
+        #    by (16, 9) against the live signal. The pad expression undoes
+        #    a centered crop exactly and is a no-op when none was applied.
+        "-vf",
+        f"scale=in_range=tv:out_range=pc,pad={info.width}:{info.height}"
+        ":(ow-iw)/2:(oh-ih)/2",
         "-pix_fmt", "gray", "-f", "rawvideo", "-",
     ]
     result = subprocess.run(cmd, capture_output=True)

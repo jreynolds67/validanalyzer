@@ -74,6 +74,59 @@ def build_audio_profile(
     }
 
 
+def build_video_profile(result, band: tuple[float, float] | None = None) -> dict:
+    """Video block of a source profile, from measured geometry.
+
+    Stored as fractions of the raster, not pixels, so the profile carries
+    across rasters; the decoder still auto-acquires per spec 6.6 step 1 and
+    treats these as the starting estimate.
+    """
+    g = result.geometry
+    if g is None:
+        return {}
+    block = {
+        "element": "clock",
+        "hand_revs_per_cycle": 1,
+        "clock_center_fraction": [
+            round(g.center_fraction[0], 4),
+            round(g.center_fraction[1], 4),
+        ],
+        "ring_radius_fraction": round(g.radius_fraction, 4),
+        "raster": [g.width, g.height],
+        "fps": round(result.info.fps, 4),
+    }
+    if result.hand_rate_deg_per_frame:
+        block["hand_rate_deg_per_frame"] = round(result.hand_rate_deg_per_frame, 4)
+        block["hand_fit_rms_deg"] = round(result.hand_fit_rms_deg or 0.0, 4)
+    if result.cycle_period_s:
+        block["video_cycle_period_s"] = round(result.cycle_period_s, 6)
+    if result.flashes:
+        block["flash_width_frames"] = float(
+            np.median([e.width_frames for e in result.flashes])
+        )
+        block["flash_depth_ratio"] = round(
+            float(np.median([e.depth for e in result.flashes])), 4
+        )
+    if band and g.ring_radius > 0:
+        block["polar_band_fraction"] = [
+            round(band[0] / g.ring_radius, 3),
+            round(band[1] / g.ring_radius, 3),
+        ]
+    return block
+
+
 def write_profile(profile: dict, path: Path) -> None:
+    """Write a profile, merging into an existing file if present.
+
+    Audio and video characterization run as separate passes but describe
+    one source, so the second pass must not discard the first.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text())
+            existing.update(profile)
+            profile = existing
+        except json.JSONDecodeError:
+            pass
     path.write_text(json.dumps(profile, indent=2) + "\n")

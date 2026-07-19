@@ -25,7 +25,7 @@ be validated until hardware arrives.
 | Milestone | State |
 |---|---|
 | M2 characterization — audio | Done. Reproduces the spec's frequency table, cycle period, gap geometry and leg assignment from the reference recording. |
-| M2 characterization — video | Not started |
+| M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
 | M3 offline decoders (C++) | Not started |
 | M4+ | Not started |
@@ -51,13 +51,21 @@ expected values as input — spec figures appear in the report only as
 deltas, so the tool can disagree with the spec, which it does.
 
 ```sh
+# Audio: per-channel frequency, cycle period, leg identity, gap geometry,
+# gate shape, tone level.
 ./.venv/bin/python -m tools.characterize audio media/valid_ref_720p5994.mov \
     --json out/audio_char.json \
     --profile docs/profiles/valid8_720p5994.json
+
+# Video: clock geometry, flash vertices, hand rate — and the audio/video
+# cross-check that verifies the decode rule.
+./.venv/bin/python -m tools.characterize video media/valid_ref_720p5994.mov \
+    --profile docs/profiles/valid8_720p5994.json
 ```
 
-Per channel it derives carrier frequency, cycle period, leg identity, gap
-geometry, gate shape and tone level, then emits a source profile.
+Both passes merge into one profile. The video pass cross-checks the §3.4
+decode rule (tone-gap start ≡ flash vertex) and reports the disagreement in
+milliseconds — currently 0.47 ms on the reference.
 
 ## Source profiles
 

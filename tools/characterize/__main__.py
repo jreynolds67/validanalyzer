@@ -169,6 +169,78 @@ def report_audio(
     return 0
 
 
+def report_video(
+    path: Path, cross_check: bool, profile_out: Path | None = None
+) -> int:
+    from tools.characterize import video as video_char
+
+    r = video_char.characterize(path)
+    g = r.geometry
+    info = r.info
+    print(f"Source: {path.name}")
+    print(f"  {info.width}x{info.height} @ {info.fps:.4f} fps, {info.frame_count} frames, "
+          f"{info.field_order}\n")
+
+    print("Clock geometry (auto-acquired, spec 6.6 step 1):")
+    print(f"  center        ({g.center_x:.2f}, {g.center_y:.2f})   "
+          f"raster center ({(g.width - 1) / 2:.1f}, {(g.height - 1) / 2:.1f})")
+    print(f"  fraction      ({g.center_fraction[0]:.4f}, {g.center_fraction[1]:.4f})"
+          f"   spec (0.4867, 0.4924)")
+    print(f"  ring radius   {g.ring_radius:.2f} px  "
+          f"({g.radius_fraction:.4f} x height, spec 0.1972)")
+
+    print(f"\nFlash events: {len(r.flashes)}")
+    for e in r.flashes:
+        print(f"  vertex frame {e.vertex_frame:9.3f}  t = {e.vertex_time_s:9.5f} s  "
+              f"depth {e.depth:.4f}  width {e.width_frames:.0f} fr")
+    if len(r.flashes) > 1:
+        gaps = np.diff([e.vertex_frame for e in r.flashes])
+        print(f"  spacing {[round(x, 3) for x in gaps]} frames")
+        print(f"  period  {r.cycle_period_s:.6f} s  (audio measures 4.004000 s)")
+
+    print("\nHand tracking (spec 6.6 step 4):")
+    print(f"  rate      {r.hand_rate_deg_per_frame:.4f} deg/frame  (spec 1.499)")
+    print(f"  fit RMS   {r.hand_fit_rms_deg:.4f} deg  (spec target < 1.0)")
+    if r.hand_rate_deg_per_frame:
+        rev = 360.0 / r.hand_rate_deg_per_frame
+        print(f"  implies   {rev:.2f} frames/revolution = "
+              f"{rev * info.frame_period_s:.6f} s")
+        print(f"  1 deg     = {info.frame_period_s * 1000 / r.hand_rate_deg_per_frame:.2f} ms")
+
+    if cross_check and r.flashes:
+        print("\nDecode rule (spec 3.4): tone-gap start == flash vertex")
+        samples, fs = mediaio.read_audio(path)
+        results = audio_char.characterize(samples, fs)
+        lefts = [x for x in results if x.leg == "left" and x.gap_starts_s]
+        if not lefts:
+            print("  no left legs found; cannot cross-check")
+            return 0
+        epochs = np.array([x.gap_starts_s[0] for x in lefts])
+        audio_epoch = float(np.median(epochs))
+        video_epoch = min(
+            (e.vertex_time_s for e in r.flashes),
+            key=lambda t: abs(t - audio_epoch),
+        )
+        delta_ms = (audio_epoch - video_epoch) * 1000.0
+        frame_ms = info.frame_period_s * 1000.0
+        print(f"  audio left-gap epoch  {audio_epoch:9.5f} s  "
+              f"(frame {audio_epoch / info.frame_period_s:8.3f})")
+        print(f"  video flash vertex    {video_epoch:9.5f} s  "
+              f"(frame {video_epoch / info.frame_period_s:8.3f})")
+        print(f"  difference            {delta_ms:+.3f} ms  "
+              f"({delta_ms / frame_ms:+.4f} frame)")
+        print(f"  inter-channel spread  {np.ptp(epochs) * 1e6:.1f} us")
+        print("\n  NOTE: this difference is the file's intrinsic A/V relationship,")
+        print("  not an instrument reading. It contains no capture-path skew,")
+        print("  so it is not K_cal and cannot be used as one (spec 8.1).")
+
+    if profile_out:
+        block = profile.build_video_profile(r, r.polar_band)
+        profile.write_profile({"video": block}, profile_out)
+        print(f"\nWrote video block to {profile_out}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="characterize")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -182,7 +254,20 @@ def main() -> int:
     )
     p_audio.add_argument("--profile-name", default=None)
 
+    p_video = sub.add_parser("video", help="characterize the video clock")
+    p_video.add_argument("path", type=Path)
+    p_video.add_argument(
+        "--profile", type=Path, default=None, dest="profile_out",
+        help="merge measured video geometry into a source-profile JSON",
+    )
+    p_video.add_argument(
+        "--no-cross-check", action="store_false", dest="cross_check",
+        help="skip the audio/video decode-rule verification",
+    )
+
     args = parser.parse_args()
+    if args.command == "video":
+        return report_video(args.path, args.cross_check, args.profile_out)
     if args.command == "audio":
         return report_audio(
             args.path, args.json_out, args.profile_out, args.profile_name

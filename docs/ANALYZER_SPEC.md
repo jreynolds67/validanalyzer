@@ -113,11 +113,15 @@ Key properties:
 Reference file layout (720p, 1280×720):
 
 - Grayscale bars background, station idents, format/level text (all static — ignore).
-- **Center clock:** circle centered at approximately (x=623, y=354), outer ring radius ≈ 142 px (at 720p; scale proportionally for other rasters — the circle is centered on picture center by design). Contains:
+- **Center clock:** circle centered on **picture center exactly** — measured (639.52, 359.50) on the 1280×720 coded raster, circle-fit RMS 0.94 px, i.e. fraction (0.5000, 0.5000). Outer ring radius ≈ **137 px** (0.1896 × H).
+
+  > **Amended 2026-07-19.** This previously read "approximately (x=623, y=354), outer ring radius ≈ 142 px", fraction (0.4867, 0.4924). Those are the center of the **clean-aperture frame, not the coded raster**: the reference file carries a QuickTime `clap` atom which ffmpeg applies at decode, yielding 1248×702 cropped 16 px horizontally and 9 px vertically per side; that cropped frame's center is (624, 351). A DeckLink delivers the full coded raster with no such crop, so the original figures would be offset by (16, 9) against live signal — and the error propagated into the §3.5 1080-line predictions. **Any pixel coordinate quoted from a QuickTime reference must state whether clean aperture was applied.** See `FINDINGS.md` §3.2.
+
+  Contains:
   - A **radial hand rotating exactly one revolution per cycle** (measured 1.499°/frame = 360°/240 frames), driving a pie fill.
   - **Interior fill/segment colors encode audio-pattern identity** (operator-researched): the wheel's colors indicate which tone family/pattern the circle is serving — a human-readable legend, not a timing element. Reinforces the luma-only decode rule (§3.6): chroma carries identity metadata, luminance carries all timing. Optional future use: chroma as a redundant cross-check of the §7 family gate — never as a requirement, since color does not survive all processing paths.
   - A **flash: symmetric darkening pulse in the pie region, ~8 frames (~133 ms) wide, centered exactly on the epoch.** Measured p10 luma through the event: 73 → 29 → 20 → **6 at the epoch frame** → 20 → 29 → 45 → 73 (8-bit full-range Y), i.e., a V-shaped dip to near-black whose vertex marks the instant. Cross-confirmed by an independent waveform-scope screen recording showing paired transitions 133–142 ms apart (the pulse's onset/offset edges) each cycle. **The epoch is the pulse vertex, not an edge** — and because the pulse is symmetric and spans ~8 frames, the vertex can be interpolated to sub-frame precision (§6.6), making the flash itself a sub-frame timing method that works even at 50 Hz.
-  - A **segmented outer ring band** (radii ≈ 0.93–1.06 × nominal ring radius at 720p: px 133–150). **This band is an opaque data channel, not a timing element.** Measured: in the looped reference render the segment layout repeats each cycle (≤5% variation); on live generators the layout differs radically per revolution (operator-observed: 2 segments one pass, half-solid + 7 the next, 5 even segments another). Interpretation: arc-length-coded per-revolution data — almost certainly part of Hitomi's proprietary signature (conversion-robust angular encoding; plausibly a rolling counter / source identity). **Decoder rules: (a) treat as opaque — do NOT decode (licensed-feature posture, same as the QR); (b) the hand-tracking polar band (§6.6) MUST exclude the ring band — sample radii 0.42–0.92 × ring radius only; (c) the flash metric MUST exclude the ring band (pie region only), or live per-revolution ring rewrites will false-trigger it; (d) never assume segment count, length, or layout.** One permitted use: a decode-free **liveness diagnostic** — ring content varying cycle-to-cycle = live generator; ring content repeating = canned recording / frozen loop. Expose as a status flag.
+  - A **segmented outer ring band** (radii ≈ 0.93–1.06 × nominal ring radius at 720p: px 133–150). **This band is an opaque data channel, not a timing element.** Measured: in the looped reference render the segment layout repeats each cycle (≤5% variation); on live generators the layout differs radically per revolution (operator-observed: 2 segments one pass, half-solid + 7 the next, 5 even segments another). Interpretation: arc-length-coded per-revolution data — almost certainly part of Hitomi's proprietary signature (conversion-robust angular encoding; plausibly a rolling counter / source identity). **Decoder rules: (a) treat as opaque — do NOT decode (licensed-feature posture, same as the QR); (b) the hand-tracking polar band (§6.6) should avoid the ring band where possible, but **see the caution below — the measured hand signal partly overlaps it**; (c) the flash metric MUST exclude the ring band (pie region only), or live per-revolution ring rewrites will false-trigger it; (d) never assume segment count, length, or layout.** > **Caution added 2026-07-19 — unresolved.** The hand-tracking band derived by measurement on the 720p reference is **124–136 px**, while this ring band is stated as **133–150 px**. They overlap at 133–136 px, so the instruction to exclude the ring band and the requirement to track the hand are in partial conflict: the hand's outer extent appears to reach into the ring band. On this reference the conflict is harmless — the looped render repeats its ring layout every cycle, so the ring contributes almost nothing to frame-to-frame differences, and tracking measures a clean 1.5000°/frame. **On a live generator the ring is rewritten every revolution and could corrupt the tracker.** Mitigations already in place: band selection uses a median across frames (rejecting once-per-revolution changes) and the angle fit rejects outliers against a rate constraint. Resolve with an M2 characterization recording of a live generator before production; if the conflict is real, prefer the inner portion of the measured band and accept lower SNR. See `FINDINGS.md` §3.3. One permitted use: a decode-free **liveness diagnostic** — ring content varying cycle-to-cycle = live generator; ring content repeating = canned recording / frozen loop. Expose as a status flag.
 - **Secondary blinking block** up-right of the clock (~60 frames on / ~180 off, same 240-frame period, transitions offset +24 frames from the epoch). **Not a timing element — ignore for measurement.** May be characterized later.
 
 **The decode rule (verified across all 5 cycles of the reference):**
@@ -138,10 +142,12 @@ The reference measurements were made at 1280×720. The clock is centered on pict
 
 | Parameter | 720p measured | Fraction of raster | 1080 predicted |
 |---|---|---|---|
-| Clock center x | 623.0 px | 0.4867 × W | ≈ 934.5 px |
-| Clock center y | 354.5 px | 0.4924 × H | ≈ 531.8 px |
-| Outer ring radius | ≈ 142 px | 0.1972 × H | ≈ 213 px |
-| Polar sampling band (radii) | 60–130 px | 0.42–0.92 × ring radius | ≈ 89–196 px |
+| Clock center x | 639.52 px | 0.5000 × W | ≈ 959.5 px |
+| Clock center y | 359.50 px | 0.5000 × H | ≈ 539.5 px |
+| Outer ring radius | ≈ 136.5 px | 0.1896 × H | ≈ 205 px |
+| Polar sampling band (radii) | 124–136 px | 0.91–1.00 × ring radius | ≈ 186–205 px |
+
+> **Amended 2026-07-19.** The center and radius rows previously read (623.0, 354.5) / (0.4867, 0.4924) / 142 px / 0.1972, giving 1080 predictions of (934.5, 531.8) and 213 px. Those came from clean-aperture-cropped video (see §3.4) and were off by ~25 px in x at 1080. The polar band previously read 0.42–0.92 × ring radius; measured, the hand signal lives at **0.91–1.00**, so the old band very nearly excluded the feature it exists to track (`FINDINGS.md` §3.3). Derive the band by measurement (§6.6 step 2), never from these fractions alone.
 
 **Raster-position correction (§6.6 step 6), 1080-line rasters:**
 
@@ -335,8 +341,8 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 
 Per frame:
 1. **Locate the clock** (on acquisition): motion-activity map over ~2 s of frame diffs; fit circle center + radius. Cache; re-acquire on format change.
-2. **Polar sampling:** ring band (radii ≈ 0.42–0.92 × ring radius), ≥ 720 angular bins, mean over radii → `polar[θ]` per frame. This is the only per-pixel work; everything downstream operates on polar vectors.
-3. **Flash detection (sub-frame):** compute a per-frame darkness metric over the pie region (e.g., p10 luma or mean, ring band excluded). The flash is a symmetric V-shaped pulse ~133 ms wide dipping to near-black (§3.4). Matched-filter the metric time series against the V template; **epoch = interpolated pulse vertex** (parabolic/centroid fit across the ~8-frame dip profile) — sub-frame by construction, independent of frame-rate commensurability. Validation gates: pulse width within 133 ± 40 ms; onset/offset edge pair present; depth below threshold. Cross-check the vertex against the hand-crossing epoch (must agree within ± 1 frame; disagreement → confidence downgrade).
+2. **Polar sampling:** radial band **derived by measurement, not assumed** — compute the median per-frame luma difference across radii during acquisition and take the contiguous band around its peak. (Median, not sum, so the once-per-revolution ring-band rewrites of §3.4 do not capture the band selection.) On the 720p reference this yields 0.91–1.00 × ring radius; the previously specified 0.42–0.92 nearly excluded the hand. ≥ 720 angular bins, mean over radii → `polar[θ]` per frame. This is the only per-pixel work; everything downstream operates on polar vectors.
+3. **Flash detection (sub-frame):** compute a per-frame darkness metric over the **inner disc** (measured: r < 0.50 × ring radius) as a **ratio against a surrounding reference annulus**, never against an absolute code value. Two corrections from measurement: the flash is confined to the inner disc — over r < 0.40 R mean luma swings 133→108, but across the full pie the same event only moves 140.0→132.6 and a p10 metric goes essentially flat; and a ratio metric is what makes detection survive plant luma processing (§1.1), since gain/lift/gamma scale numerator and denominator alike. Set the detection threshold from the observed depth and a MAD noise floor, not a fixed fraction of baseline. The flash is a symmetric V-shaped pulse ~133 ms wide dipping to near-black (§3.4). Matched-filter the metric time series against the V template; **epoch = interpolated pulse vertex** (parabolic/centroid fit across the ~8-frame dip profile) — sub-frame by construction, independent of frame-rate commensurability. Validation gates: pulse width within 133 ± 40 ms; onset/offset edge pair present; depth below threshold. Cross-check the vertex against the hand-crossing epoch (must agree within ± 1 frame; disagreement → confidence downgrade).
 4. **Hand tracking:** per-frame polar diff (excluding flash frames); peak + circular centroid over ±4 bins → hand angle. Maintain unwrapped angle; robust linear fit angle-vs-time over a sliding window with the rate constrained near 360°/cycle. Reject outliers (the pie-fill edge is the main confuser — mask the fill by tracking both edges and keeping the one advancing at the constrained rate). Target < 1° RMS.
 5. **Epoch synthesis:** epoch = time when fitted hand angle crosses the calibrated event angle (≈ 12 o'clock; exact angle is part of the source profile, refined during calibration). Cross-check against flash frames (must agree within ± 1 frame; disagreement → confidence downgrade).
 6. **Raster-position correction:** add `(L_event / N_lines_total) × T_frame` to frame-based event times, where L_event is the clock's vertical center line. For interlaced sources: operate on fields, respect field dominance, never deinterlace before measurement.
@@ -529,8 +535,10 @@ valid-analyzer/
     "hand_revs_per_cycle": 1,
     "event_hand_angle_deg": -90,
     "flash_frames_before_epoch": 1,
-    "clock_center_fraction": [0.487, 0.492],
-    "ring_radius_fraction": 0.197
+    "clock_center_fraction": [0.500, 0.500],
+    "ring_radius_fraction": 0.1896,
+    "polar_band_fraction": [0.91, 1.00],
+    "flash_aperture_fraction": 0.50
   },
   "k_cal_ms": null
 }
@@ -557,10 +565,12 @@ Identical audio block (frequencies, cycle, gaps are raster-independent at 59.94)
     "hand_revs_per_cycle": 1,
     "event_hand_angle_deg": -90,
     "flash_frames_before_epoch": 1,
-    "clock_center_fraction": [0.487, 0.492],
-    "clock_center_px_predicted": [934.5, 531.8],
-    "ring_radius_fraction": 0.197,
-    "ring_radius_px_predicted": 213,
+    "clock_center_fraction": [0.500, 0.500],
+    "clock_center_px_predicted": [959.5, 539.5],
+    "ring_radius_fraction": 0.1896,
+    "ring_radius_px_predicted": 205,
+    "polar_band_fraction": [0.91, 1.00],
+    "flash_aperture_fraction": 0.50,
     "raster_lines_total": 1125,
     "active_line_offset": 42,
     "raster_correction_ms_predicted": 8.51
@@ -592,7 +602,7 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 - **240-frame sequence** rendered once per format at startup (or cached to disk), looped. 10-bit YUV (v210) frames.
 - Content, matching §3.4: configurable background (bars + ident text), center clock with ring, **rotating hand at exactly 1.5°/frame** (360°/240), pie fill following the hand, and the **flash rendered as the measured symmetric darkening pulse: ~8-frame raised-cosine dip in the pie region to near-black (Y ≈ 6, 8-bit full range), vertex exactly on the epoch frame** (the frame whose presentation start coincides with the audio epoch sample). Reference luma levels (8-bit full-range, from the characterized file): pie light state p90 ≈ 192–203; ring segments dark ≈ 71 / light ≈ 241. Optional secondary blink block for visual parity with the reference (non-timing).
 - **Render quality matters for measurement:** supersample (4×) and downfilter so the hand edge is smoothly anti-aliased — the analyzer's sub-frame accuracy depends on reading hand angle to < 1°, and aliased edges degrade the tracker. Hand at 12 o'clock (−90°) exactly at the epoch frame.
-- Raster-specific geometry from the source profile (§14 JSONs): clock centered on picture center, ring radius ≈ 0.197 × H.
+- Raster-specific geometry from the source profile (§14 JSONs): clock centered on picture center (fraction 0.500, 0.500 — §3.4 amended), ring radius ≈ 0.1896 × H.
 
 ### 15.3 Output engine
 

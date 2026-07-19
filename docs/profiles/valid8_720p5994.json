@@ -95,5 +95,28 @@
     "14": "right",
     "15": "left",
     "16": "right"
+  },
+  "video": {
+    "element": "clock",
+    "hand_revs_per_cycle": 1,
+    "clock_center_fraction": [
+      0.4996,
+      0.4993
+    ],
+    "ring_radius_fraction": 0.1896,
+    "raster": [
+      1280,
+      720
+    ],
+    "fps": 59.9401,
+    "hand_rate_deg_per_frame": 1.5,
+    "hand_fit_rms_deg": 0.2217,
+    "video_cycle_period_s": 4.004,
+    "flash_width_frames": 7.0,
+    "flash_depth_ratio": 0.1305,
+    "polar_band_fraction": [
+      0.908,
+      0.996
+    ]
   }
 }
