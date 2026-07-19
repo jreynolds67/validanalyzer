@@ -1,0 +1,5 @@
+[console_scripts]
+valid-analyze = tools.decode.__main__:main
+valid-characterize = tools.characterize.__main__:main
+valid-gui = tools.gui.app:main
+valid-synth = tools.synth.__main__:main

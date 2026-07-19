@@ -1,0 +1,7 @@
+# Measurement pipeline and CLI.
+numpy>=1.24
+scipy>=1.10
+
+# GUI only. Omit on a headless box — nothing in the measurement path
+# imports Qt.
+PySide6>=6.5

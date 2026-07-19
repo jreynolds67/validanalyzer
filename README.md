@@ -37,15 +37,25 @@ The generator subsystem (spec §15) is deferred until the analyzer works.
 
 ## Setup
 
-Requires `ffmpeg`/`ffprobe` on PATH.
+Full Linux instructions, including distro choice and Qt system libraries:
+**[INSTALL.md](INSTALL.md)**.
+
+Quick version — requires `ffmpeg`/`ffprobe` on PATH and Python 3.10+:
 
 ```sh
-python3 -m venv .venv
-./.venv/bin/pip install numpy scipy
+git clone <repo-url> && cd valid-analyzer
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e '.[gui]'        # or: pip install -e .   (headless, no Qt)
 ```
 
-Reference media lives in `media/` and is **not** tracked in git (the VALID
-reference is ~336 MB).
+Install editable from a clone: the tool reads source profiles from
+`docs/profiles/` and media from `media/`, which live in the working tree.
+
+Reference media is **not** tracked in git (the VALID reference is ~336 MB);
+copy it into `media/` separately, or generate test files with `valid-synth`.
+
+Commands once installed: `valid-gui`, `valid-analyze`, `valid-characterize`,
+`valid-synth`. Each is also runnable as `python -m tools.<name>`.
 
 ## Characterization toolkit
 

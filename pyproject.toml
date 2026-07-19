@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "valid-analyzer"
+version = "0.1.0"
+description = "VALID / Matchbox Glass lip-sync analyzer — file input mode"
+readme = "README.md"
+requires-python = ">=3.10"
+
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+]
+
+[project.optional-dependencies]
+# The measurement pipeline and CLI need no Qt. Keeping the GUI optional
+# means a headless box (CI, a server doing batch analysis) does not pull
+# ~200 MB of Qt it will never open.
+gui = ["PySide6>=6.5"]
+
+[project.scripts]
+valid-gui = "tools.gui.app:main"
+valid-analyze = "tools.decode.__main__:main"
+valid-characterize = "tools.characterize.__main__:main"
+valid-synth = "tools.synth.__main__:main"
+
+[tool.setuptools]
+packages = [
+    "tools",
+    "tools.characterize",
+    "tools.decode",
+    "tools.synth",
+    "tools.gui",
+]
