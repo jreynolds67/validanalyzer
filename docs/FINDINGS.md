@@ -69,6 +69,8 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
 
 ### Consequences
 
+*Status: all four applied to `ANALYZER_SPEC.md` on 2026-07-19. §3.3 rewritten, §6.4 and §10 amended, §15.1 corrected, profile sketches updated.*
+
 1. **§6.4 matched-filter template.** The template should be a step-gated
    sinusoid, not one gated by a 0.6 ms raised cosine. Worth noting the
    mute lands *on a zero crossing*, so the edge carries no wideband click —
@@ -98,11 +100,20 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
 ## 3. Not yet verified
 
 - **All video claims (§3.4–3.6).** No video characterization run yet.
-- **1080p59.94 geometry (§3.5).** The plant format. The spec's clock
+- **1080p59.94 geometry (§3.5).** The deployment format. The spec's clock
   geometry there is explicitly predicted, not measured, and this reference
   is 720p — so it cannot be validated from available material. Requires a
   real 1080-line capture once the DeckLink arrives. Audio findings above
   are raster-independent and do carry over.
+- **Non-59.94 formats.** Per §1.1 the analyzer must tolerate 720p and
+  50 Hz sources. All audio findings here are raster-independent, but the
+  *cycle period is not frame-rate-independent*: this source measures
+  4.00400 s (240 frames at 59.94), while a 50 Hz source would run a
+  commensurate 4.000 s / 200 frames, and §3.7 shows tone length is an
+  operator-settable knob besides. The measured-period tracking of §6.3 is
+  therefore load-bearing and must never be short-circuited with a
+  constant. No 50 Hz reference material is currently available to
+  characterize against.
 - **Glass signal (§4).** Not yet examined.
 - **Gap depth / mono-sum diagnostic (§6.3).** The gap floor is not
   perfectly silent — low-level carrier leakage around −60 dBFS is present

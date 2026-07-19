@@ -1,13 +1,13 @@
 # VALID / Matchbox Glass Lip-Sync Analyzer — Signal Specification & Application Design
 
-**Status:** Ready for implementation
+**Status:** In implementation. Amended 2026-07-19 — see §3.3 (gate shape, corrected after measurement) and §1.1 (format tolerance). Measured corroboration and disputes are tracked in `FINDINGS.md`; where that document and this one disagree, `FINDINGS.md` carries the evidence.
 **Audience:** This document is written to be consumed by a developer or coding agent building the analyzer. It contains (1) reverse-engineered signal specifications derived from empirical analysis of known-good reference recordings, (2) the complete application architecture, and (3) calibration and validation procedures. Accuracy of the A/V measurement is the top priority of the entire project — when in doubt, prefer the design choice that protects measurement accuracy over convenience.
 
 ---
 
 ## Table of Contents
 
-1. [Project Overview](#1-project-overview)
+1. [Project Overview](#1-project-overview) · [1.1 Format tolerance](#11-format-tolerance-operator-requirement)
 2. [Conventions & Definitions](#2-conventions--definitions)
 3. [Signal Specification: VALID (SDI, 16-channel)](#3-signal-specification-valid-sdi-16-channel)
 4. [Signal Specification: Matchbox Glass (camera path)](#4-signal-specification-matchbox-glass-camera-path)
@@ -35,6 +35,16 @@ Build a dedicated-PC application that:
 - **Generates a VALID8-compatible test signal** (video pattern + 16-channel phase-locked tone sequence) out of the DeckLink, genlockable to house reference — readable by this analyzer and by a commercial Hitomi Analyser (§15).
 - Displays the incoming video full-screen with an overlay showing per-channel A/V timing offset in ±milliseconds for up to 16 audio channels.
 - Target measurement precision: **0.1 ms displayed resolution**, matching the commercial Hitomi Analyser convention. Unambiguous measurement range: ± half the sequence period (±2.002 s for the 4.004 s VALID sequence).
+
+### 1.1 Format tolerance (operator requirement)
+
+**Deployment priority is 1080p59.94 SDR, but the analyzer must tolerate other rasters and frame rates — 720p and 50 Hz sources both occur in practice.** This is a hard requirement, not a future enhancement, and it constrains the design in three specific ways:
+
+1. **No frame-rate or raster constant may be hard-coded.** Cycle period, frames per cycle, hand angular rate, clock geometry and the raster-correction terms all derive from the source profile and from measurement at runtime (§3, §6.3, §6.6). The characterization toolkit (§12, M2) is the mechanism for producing a profile for any new format.
+2. **Hand tracking is mandatory, not optional.** At 50 Hz a 4.000 s cycle is exactly 200 frames, so the flash is perfectly commensurate with the frame rate: no amount of averaging lets a binary flash event dither into sub-frame resolution, capping flash-only accuracy at ±half a frame (±10 ms). Only the continuously-varying hand angle (§6.6 step 4) recovers sub-frame video timing at 50 Hz. Flash-vertex interpolation (§6.6 step 3) remains valuable as a cross-check and as the acquisition method, but cannot be the sole video timing path.
+3. **K_cal is per-format and non-transferable.** Every supported format needs its own calibration entry (§8.1). An uncalibrated format must display `UNCAL` rather than a number derived from another format's constant.
+
+Interlaced support (§6.6 step 6) remains deferred while the plant is progressive, but 50 Hz tolerance makes 1080i50 a plausible future input — do not design the video decoder in a way that forecloses field-based analysis.
 
 **Explicitly out of scope:** decoding or generating the Glass QR payload (Hitomi's licensed latency feature — the payload is deliberately scrambled; do not attempt to decrypt or emulate it), and generating Hitomi's proprietary "advanced signature" patterns. The generator emits only the documented legacy VALID/GLITS-compatible structure. Relative camera-to-camera latency (no decode required) is a supported future feature.
 
@@ -88,10 +98,15 @@ Key properties:
 
 ### 3.3 Audio: gate shape (critical for detector design)
 
-- **Gap-start (tone cut-off): fast decay, ~0.6 ms (90%→10%).** Sharp, wideband — this is THE audio timing edge.
-- **Gap-end (tone resume): slow ramp, ~29 ms (10%→90%).** Useless as a timing marker.
-- **Rule: all fine timing keys on gap-START edges only.** Gap-end is used only for gap-duration validation.
-- Measured inter-channel epoch spread in the reference render: ~10 µs (essentially perfectly coherent). Real plant paths will degrade this; the analyzer reports per-channel values independently.
+> **Amended 2026-07-19 after measurement.** This section previously specified an asymmetric gate — ~0.6 ms decay at gap start, ~29 ms ramp at gap end. Re-characterization of the reference file contradicts both figures. Original text preserved in `FINDINGS.md` §2 with the full evidence.
+
+- **Both gate edges are instantaneous: a bit-exact single-sample digital mute.** Verified on all 16 channels across all 5 cycles of the reference. Comparing the signal against its own least-squares-fitted carrier extrapolated through the edge, it tracks the ideal to within 0.5% one sample before the cut and is exactly `0.000000` at the next.
+- **There is no ramp on either edge.** The previously specified 0.6 ms and 29 ms figures were envelope-estimator artifacts: measured with a Hilbert envelope they reproduce as ~0.6 ms on the 1 kHz tones and ~1.3 ms on the 440 Hz tones — a 1/f₀ signature, i.e. the detector's own response time, not the signal. The 29 ms figure is consistent with the ±100 Hz narrowband envelope of §6.2, whose FIR is ~40 ms long.
+- **The mute lands on a carrier zero crossing**, so neither edge produces a wideband click. The timing information is in the *absence of subsequent samples*, not in a transient. Detector design must not assume a broadband impulse to correlate against, and the §10 error budget's appeal to transition bandwidth is correspondingly weaker than stated.
+- **Rule: all fine timing keys on gap-START edges only.** This rule stands, but *not* for the reason previously given — gap-end is equally sharp and is not "useless as a timing marker." Gap-start remains the defining epoch because it is the Hitomi convention and is what K_cal is pinned against (§8).
+- **Opportunity (not yet implemented):** since gap-end edges are equally sharp, they can serve as additional timing markers — doubling the measurement rate on left legs and quadrupling it on right legs. Treat as an optional refinement, validated against the gap-start epoch before use, never as the primary measurement.
+- **Do not assume other sources share this gate.** A different generator may genuinely ramp. `gate_type` is a per-source profile field; the characterization tool determines it, and detectors must read it rather than assume.
+- Measured inter-channel epoch spread in the reference render: 6.2 µs (essentially perfectly coherent; the earlier ~10 µs estimate was close). Real plant paths will degrade this; the analyzer reports per-channel values independently.
 
 ### 3.4 Video: pattern layout and decode rule
 
@@ -304,7 +319,8 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 ### 6.4 Fine edge timing (per gap-start)
 
 - Window: raw samples ±10 ms around the coarse gap-start estimate.
-- Matched template: f₀ sinusoid gated by the characterized cut-off ramp (~0.6 ms decay; re-derive per source profile via the characterization tool).
+- Matched template: f₀ sinusoid gated by the characterized cut-off shape, read from the source profile's `gate_type` — a **step** for hard-gated sources (the measured case for VALID8, §3.3), or the characterized ramp for sources that genuinely ramp. Re-derive per source profile via the characterization tool; never assume.
+- **Note on achievable precision:** because the mute lands on a carrier zero crossing (§3.3), there is no wideband transient to correlate against, and the edge cannot be localized as sharply as a mid-cycle cut would allow. The practical limit is a fraction of a carrier period, which favors the ~1 kHz groups over the ~440 Hz ones. Validate the 10–50 µs expectation below empirically per group before relying on it.
 - Cross-correlate, find peak, refine with 3-point parabolic interpolation → sub-sample edge time.
 - Subtract all known filter delays. Emit `edgeTime` in hardware time.
 - Expected precision: 10–50 µs at plant SNR (Cramér–Rao bound scales as 1/(SNR·bandwidth of the transition)).
@@ -400,7 +416,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 | Term | Budget | Basis / control |
 |---|---|---|
-| Audio edge detection | ≤ 0.05 ms | ~0.6 ms gate decay, matched filter + parabolic interpolation, plant SNR |
+| Audio edge detection | ≤ 0.05 ms (unvalidated) | Hard single-sample gate (§3.3), matched filter + parabolic interpolation, plant SNR. **Caveat:** the mute lands on a carrier zero crossing, so there is no broadband transient; the limit is a fraction of a carrier period and is frequency-dependent. Validate per group before claiming this figure. |
 | Video epoch via hand tracking | ≤ 0.5 ms | < 1° hand-fit RMS ⇒ ≤ 11 ms/° × 0.05° effective after multi-frame fit; validate empirically |
 | Video epoch via flash vertex | ≤ 1–2 ms | symmetric ~133 ms pulse, vertex interpolation over ~8 frames (§6.6); sub-frame even at 50 Hz; validate empirically |
 | Video epoch via flash edges only (legacy fallback) | ± half frame | quantization-limited |
@@ -497,7 +513,7 @@ valid-analyzer/
   "cycle_period_s": 4.004,
   "gap_duration_ms": 375,
   "right_leg_offsets_ms": [750, 1500],
-  "gate_decay_ms": 0.6,
+  "gate_type": "hard",
   "groups": [
     {"channels": [1,2],  "freq_hz": 979.520,  "cycles_per_seq": 3922},
     {"channels": [3,4],  "freq_hz": 432.567,  "cycles_per_seq": 1732},
@@ -534,7 +550,7 @@ Identical audio block (frequencies, cycle, gaps are raster-independent at 59.94)
   "cycle_period_s": 4.004,
   "gap_duration_ms": 375,
   "right_leg_offsets_ms": [750, 1500],
-  "gate_decay_ms": 0.6,
+  "gate_type": "hard",
   "groups": "same as valid8_720p5994.json",
   "video": {
     "element": "clock",
@@ -567,7 +583,8 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 - **Gate envelope, per §3.1/§3.3 geometry:**
   - Left legs: one gap, decay **starting** at cycle sample 0 (the epoch). Right legs: gaps starting at +750 ms (+36 000 samples) and +1500 ms (+72 000 samples).
   - Gap duration 375 ms (18 000 samples) measured decay-start to attack-start.
-  - **Decay: ~0.6 ms raised-cosine** (≈ 29 samples) — the sharp timing edge. **Attack: ~29 ms raised-cosine** (≈ 1 392 samples). Reproducing the measured asymmetric shape keeps the signal maximally compatible with detectors matched to Hitomi-family sources (including our own §6.4 matched filter).
+  - **Both edges are hard mutes — no ramp on either** (§3.3, amended). Gate to and from exactly zero on a single sample, landing on a carrier zero crossing so no click is produced. The previously specified 0.6 ms decay / 29 ms attack raised-cosines were estimator artifacts; synthesizing them would emit a signal measurably unlike real VALID and could read differently on a commercial Hitomi Analyser, jeopardizing the §15.4 interop validation.
+  - Because carrier phase is locked to the sequence epoch (integer cycles per buffer, §3.2), the gate boundaries fall naturally on zero crossings — reproducing the measured behavior requires no special handling beyond muting on the exact sample.
 - **Epoch definition (the generator's contract):** the epoch instant = the first sample of the left-leg decay ramp. This sample is scheduled at the identical DeckLink stream time as the presentation start of the epoch video frame (§15.2).
 
 ### 15.2 Video synthesis

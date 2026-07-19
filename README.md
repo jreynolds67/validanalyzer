@@ -9,8 +9,16 @@ captured via a Blackmagic DeckLink.
   reference material confirms the spec, and where it contradicts it
 
 Target: 0.1 ms display resolution, ±1 ms accuracy on the SDI path.
-Deployment format is 1080p59.94 SDR; the available reference material is
-720p59.94.
+
+**Format tolerance is a hard requirement** (spec §1.1). Deployment priority
+is 1080p59.94 SDR, but 720p and 50 Hz sources occur and must work. No
+frame-rate or raster constant is hard-coded — geometry comes from source
+profiles and runtime measurement. In particular this makes hand tracking
+mandatory rather than optional: at 50 Hz a 4.000 s cycle is exactly 200
+frames, so a flash-only decoder can never resolve better than ±half a frame.
+
+Available reference material is 720p59.94, so the 1080-line geometry cannot
+be validated until hardware arrives.
 
 ## Status
 
