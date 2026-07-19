@@ -1,0 +1,65 @@
+# VALID / Matchbox Glass Lip-Sync Analyzer
+
+Measures audio-to-video timing offset per channel (16 channels) from
+VALID/GLITS-family SDI test signals and Hitomi Matchbox Glass camera feeds,
+captured via a Blackmagic DeckLink.
+
+- **Specification:** [`docs/ANALYZER_SPEC.md`](docs/ANALYZER_SPEC.md)
+- **Measured findings:** [`docs/FINDINGS.md`](docs/FINDINGS.md) — where the
+  reference material confirms the spec, and where it contradicts it
+
+Target: 0.1 ms display resolution, ±1 ms accuracy on the SDI path.
+Deployment format is 1080p59.94 SDR; the available reference material is
+720p59.94.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| M2 characterization — audio | Done. Reproduces the spec's frequency table, cycle period, gap geometry and leg assignment from the reference recording. |
+| M2 characterization — video | Not started |
+| M1 capture + recorder | Blocked on DeckLink hardware |
+| M3 offline decoders (C++) | Not started |
+| M4+ | Not started |
+
+The generator subsystem (spec §15) is deferred until the analyzer works.
+
+## Setup
+
+Requires `ffmpeg`/`ffprobe` on PATH.
+
+```sh
+python3 -m venv .venv
+./.venv/bin/pip install numpy scipy
+```
+
+Reference media lives in `media/` and is **not** tracked in git (the VALID
+reference is ~336 MB).
+
+## Characterization toolkit
+
+Re-derives the signal specification from a recording. Nothing in it reads
+expected values as input — spec figures appear in the report only as
+deltas, so the tool can disagree with the spec, which it does.
+
+```sh
+./.venv/bin/python -m tools.characterize audio media/valid_ref_720p5994.mov \
+    --json out/audio_char.json \
+    --profile docs/profiles/valid8_720p5994.json
+```
+
+Per channel it derives carrier frequency, cycle period, leg identity, gap
+geometry, gate shape and tone level, then emits a source profile.
+
+## Source profiles
+
+`docs/profiles/*.json` hold per-source, per-format signal geometry. Decoders
+load these rather than embedding constants, so a new format or generator
+configuration is a new profile, not a code change (spec §13). A profile
+records whether it was `derived_from` measurement or prediction; predicted
+profiles are marked `verified: false` and must not be trusted in
+production.
+
+`k_cal` stays null until the calibration wizard (spec §8.1) populates it
+against real hardware. Absolute offsets are not displayable before then —
+the app shows `UNCAL` and relative readings only.

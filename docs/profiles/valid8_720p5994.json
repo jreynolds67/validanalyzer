@@ -1,0 +1,99 @@
+{
+  "name": "VALID8 720p59.94 production reference",
+  "mode": "VALID",
+  "verified": true,
+  "derived_from": "measurement",
+  "cycle_period_s": 4.004,
+  "gap_duration_ms": 375.02,
+  "right_leg_offsets_ms": [
+    750.0,
+    1500.0
+  ],
+  "gate_type": "hard",
+  "tone_level_dbfs": -20.0,
+  "sample_rate": 48000,
+  "groups": [
+    {
+      "channels": [
+        1,
+        2
+      ],
+      "freq_hz": 979.52,
+      "cycles_per_seq": 3922
+    },
+    {
+      "channels": [
+        3,
+        4
+      ],
+      "freq_hz": 432.568,
+      "cycles_per_seq": 1732
+    },
+    {
+      "channels": [
+        5,
+        6
+      ],
+      "freq_hz": 989.51,
+      "cycles_per_seq": 3962
+    },
+    {
+      "channels": [
+        7,
+        8
+      ],
+      "freq_hz": 436.564,
+      "cycles_per_seq": 1748
+    },
+    {
+      "channels": [
+        9,
+        10
+      ],
+      "freq_hz": 1005.245,
+      "cycles_per_seq": 4025
+    },
+    {
+      "channels": [
+        11,
+        12
+      ],
+      "freq_hz": 444.306,
+      "cycles_per_seq": 1779
+    },
+    {
+      "channels": [
+        13,
+        14
+      ],
+      "freq_hz": 1013.986,
+      "cycles_per_seq": 4060
+    },
+    {
+      "channels": [
+        15,
+        16
+      ],
+      "freq_hz": 448.552,
+      "cycles_per_seq": 1796
+    }
+  ],
+  "legs": {
+    "1": "left",
+    "2": "right",
+    "3": "left",
+    "4": "right",
+    "5": "left",
+    "6": "right",
+    "7": "left",
+    "8": "right",
+    "9": "left",
+    "10": "right",
+    "11": "left",
+    "12": "right",
+    "13": "left",
+    "14": "right",
+    "15": "left",
+    "16": "right"
+  }
+}

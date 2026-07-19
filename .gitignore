@@ -1,0 +1,21 @@
+# Reference media — large binaries, kept out of history.
+# See docs/MEDIA.md for provenance and expected checksums.
+media/
+*.mov
+*.mxf
+*.wav
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Characterization output
+out/
+
+# Build
+build/
+compile_commands.json
+
+# OS
+.DS_Store
