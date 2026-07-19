@@ -222,3 +222,40 @@ def read_video_luma(
     total = len(result.stdout) // frame_bytes
     frames = np.frombuffer(result.stdout[: total * frame_bytes], dtype=np.uint8)
     return frames.reshape(total, info.height, info.width), info
+
+
+def read_preview(
+    path: Path, max_width: int = 640, stride: int = 4
+) -> tuple[np.ndarray, list[int], VideoInfo]:
+    """Decode a downscaled, decimated copy of the video for display.
+
+    Returns (frames[n][h][w], source_frame_indices, info). Preview only --
+    never used for measurement, which always runs on the full-resolution
+    coded raster. Decimating and downscaling keeps a 21 s 720p file to a
+    few tens of MB instead of 1.2 GB.
+
+    The same clean-aperture restoration is applied as in the measurement
+    path, so overlay coordinates scale linearly to preview pixels.
+    """
+    info = video_info(path)
+    scale = min(1.0, max_width / info.width)
+    pw = int(round(info.width * scale)) // 2 * 2
+    ph = int(round(info.height * scale)) // 2 * 2
+
+    cmd = [
+        "ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0",
+        "-vf",
+        f"scale=in_range=tv:out_range=pc,pad={info.width}:{info.height}"
+        f":(ow-iw)/2:(oh-ih)/2,"
+        f"select=not(mod(n\\,{stride})),scale={pw}:{ph}",
+        "-vsync", "0", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+    ]
+    result = subprocess.run(cmd, capture_output=True)
+    if result.returncode != 0:
+        raise MediaError(f"preview decode failed: {result.stderr.decode().strip()}")
+
+    frame_bytes = pw * ph
+    total = len(result.stdout) // frame_bytes
+    frames = np.frombuffer(result.stdout[: total * frame_bytes], dtype=np.uint8)
+    frames = frames.reshape(total, ph, pw)
+    return frames, [i * stride for i in range(total)], info

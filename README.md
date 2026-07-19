@@ -28,6 +28,7 @@ be validated until hardware arrives.
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
 | M3 decoders — Python reference | Done. Recovers injected offsets to 0.0021 ms; hand-tracking epoch phase-independent to 0.0248 ms. |
+| User interface (file mode) | Done. Qt/PySide6 window: §9 channel overlay, geometry overlay, scrubbing, warnings. |
 | File input mode | Done. Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Not started |
 | M4+ | Not started |
@@ -68,6 +69,25 @@ deltas, so the tool can disagree with the spec, which it does.
 Both passes merge into one profile. The video pass cross-checks the §3.4
 decode rule (tone-gap start ≡ flash vertex) and reports the disagreement in
 milliseconds — currently 0.47 ms on the reference.
+
+## User interface
+
+```sh
+./.venv/bin/python -m tools.gui                       # then open or drag a file
+./.venv/bin/python -m tools.gui media/valid_ref_720p5994.mov
+```
+
+Qt (PySide6), so the layout and display rules port to the C++ Qt app the
+appliance will run. Shows the §9 overlay — 16 channels with the sign
+convention banner, colour thresholds and status glyphs — beside a scrubable
+video preview with the decoder's **acquired geometry drawn over it** (clock
+centre and radius, sampling band, event angle). That overlay is the fastest
+way to diagnose a bad reading: a mislocated clock or a band sitting off the
+hand is obvious there and invisible in a table of numbers.
+
+The window opens on a flash frame, labels the source `UNCAL`, and surfaces
+warnings (missing profile, degraded hand fit, fallback to flash) rather
+than quietly producing a confident-looking number.
 
 ## Validation
 

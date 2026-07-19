@@ -262,7 +262,10 @@ def hand_angles_from_polar(polar: np.ndarray) -> np.ndarray:
 
 
 def calibrate_event_angle(
-    polar: np.ndarray, fps: float, flash_epochs: list[float]
+    polar: np.ndarray,
+    fps: float,
+    flash_epochs: list[float],
+    cycle_period_s: float | None = None,
 ) -> float | None:
     """Hand angle at the flash epoch, for this source.
 
@@ -291,6 +294,19 @@ def calibrate_event_angle(
     keep = np.abs(resid) < 3.0 * max(float(np.std(resid)), 1e-9)
     if keep.sum() > 30:
         slope, intercept = np.polyfit(valid[keep], unwrapped[keep], 1)
+    else:
+        keep = np.ones(len(valid), dtype=bool)
+
+    # Must use the *same* fit the epochs will later be synthesized from.
+    # Calibrating against a free fit and then applying a rate-constrained
+    # one leaves a residual offset -- observed as 0.21 ms on the reference,
+    # which is large enough to matter and subtle enough to look plausible.
+    if cycle_period_s and cycle_period_s > 0:
+        constrained = 360.0 / (cycle_period_s * fps)
+        if slope < 0:
+            constrained = -constrained
+        slope = constrained
+        intercept = float(np.mean(unwrapped[keep] - slope * valid[keep]))
 
     at_flash = [
         (slope * (t * fps) + intercept) % 360.0 for t in flash_epochs
@@ -303,9 +319,25 @@ def calibrate_event_angle(
 
 
 def hand_epochs_from_polar(
-    polar: np.ndarray, fps: float, event_angle_deg: float = -90.0
+    polar: np.ndarray,
+    fps: float,
+    event_angle_deg: float = -90.0,
+    cycle_period_s: float | None = None,
 ) -> tuple[list[float], float, float]:
-    """Epoch times from polar hand samples. See hand_epochs."""
+    """Epoch times from polar hand samples. See hand_epochs.
+
+    If `cycle_period_s` is given the angular rate is *constrained* to
+    360 deg per that period and only the phase is fitted, per spec 6.6
+    step 4 ("the rate constrained near 360/cycle").
+
+    This matters more than it looks. A freely fitted rate absorbs tracker
+    noise into the slope, and the resulting epochs drift against the true
+    cycle: at 1.4999 vs 1.5000 deg/frame the error is ~0.27 ms per cycle
+    and accumulates, so per-cycle offsets on the production reference
+    spread by 2.55 ms even though their median is right. The period is
+    independently and far more precisely known from the flash spacing, so
+    there is nothing to gain by re-estimating it here.
+    """
     angles = hand_angles_from_polar(polar)
     valid = np.flatnonzero(np.isfinite(angles))
     if valid.size < 30:
@@ -317,7 +349,18 @@ def hand_epochs_from_polar(
     keep = np.abs(resid) < 3.0 * max(float(np.std(resid)), 1e-9)
     if keep.sum() > 30:
         slope, intercept = np.polyfit(valid[keep], unwrapped[keep], 1)
-        resid = unwrapped[keep] - (slope * valid[keep] + intercept)
+    else:
+        keep = np.ones(len(valid), dtype=bool)
+
+    if cycle_period_s and cycle_period_s > 0:
+        # Constrain the rate and fit phase only, on the inliers.
+        constrained = 360.0 / (cycle_period_s * fps)
+        if slope < 0:
+            constrained = -constrained
+        slope = constrained
+        intercept = float(np.mean(unwrapped[keep] - slope * valid[keep]))
+
+    resid = unwrapped[keep] - (slope * valid[keep] + intercept)
     rms = float(np.sqrt(np.mean(resid**2)))
 
     if abs(slope) < 1e-9:

@@ -431,7 +431,8 @@ def characterize(path, n_locate_frames: int = 240) -> VideoResult:
         from tools.decode.pipeline import calibrate_event_angle
 
         event_angle = calibrate_event_angle(
-            polar, info.fps, [e.vertex_time_s for e in flashes]
+            polar, info.fps, [e.vertex_time_s for e in flashes],
+            cycle_period_s=period,
         )
     except Exception:
         event_angle = None
