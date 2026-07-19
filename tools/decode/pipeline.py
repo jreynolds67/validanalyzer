@@ -1,0 +1,351 @@
+"""Offset measurement pipeline (spec sections 6 and 7).
+
+Reference implementation. Takes audio samples and video frames with their
+timebases and produces a per-channel A/V offset in milliseconds, following
+the spec's sign convention: positive means audio late.
+
+This is the piece the synthetic tests falsify, and the piece the eventual
+C++ decoder must agree with.
+
+Not included, deliberately: K_cal. Every offset here is raw. Applying a
+calibration constant is the timing engine's job and requires hardware to
+determine (spec 8.1); a pipeline that silently folded in a fabricated
+constant would produce numbers that look authoritative and are not.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from tools.characterize import audio as audio_char
+from tools.characterize import video as video_char
+
+
+@dataclass
+class ChannelOffset:
+    channel: int
+    offset_ms: float | None
+    leg: str | None
+    freq_hz: float | None
+    n_events: int
+    status: str  # LOCKED | NO_TONE | NO_VIDEO_EVENT | ACQUIRING
+
+
+@dataclass
+class OffsetResult:
+    channels: list[ChannelOffset]
+    video_epochs_s: list[float]
+    audio_period_s: float | None
+    video_period_s: float | None
+
+    @property
+    def offsets_ms(self) -> list[float | None]:
+        return [c.offset_ms for c in self.channels]
+
+    def median_offset_ms(self) -> float | None:
+        vals = [c.offset_ms for c in self.channels if c.offset_ms is not None]
+        return float(np.median(vals)) if vals else None
+
+
+def refine_gap_start(
+    x: np.ndarray, fs: int, coarse_s: float, f0: float, search_ms: float = 10.0
+) -> float:
+    """Fine gap-start edge time (spec 6.4), to well under one sample period.
+
+    The coarse estimate comes from the narrowband envelope, whose -6 dB
+    crossing is biased by the filter's own response time. Here the edge is
+    located on the raw samples instead.
+
+    Method: a *centered* moving average of instantaneous power. For a hard
+    gate (FINDINGS.md section 2) the averaged power falls from full to zero
+    as the window straddles the edge, and when the window is exactly
+    half-covered the value is exactly 50% -- so the 50% crossing sits on
+    the edge with no group-delay correction to apply. The window is an
+    integer number of carrier periods, which makes the pre-edge power
+    constant instead of rippling at 2*f0.
+    """
+    period = fs / f0
+    win = max(8, int(round(2.0 * period)))
+    span = int(search_ms / 1000.0 * fs)
+    center = int(round(coarse_s * fs))
+    lo = max(0, center - span)
+    hi = min(len(x), center + span)
+    if hi - lo < 4 * win:
+        return coarse_s
+
+    seg = x[lo:hi].astype(np.float64)
+    power = np.convolve(seg**2, np.ones(win) / win, mode="same")
+
+    # Reference level from the tone side of the edge.
+    edge_rel = center - lo
+    pre = power[max(0, edge_rel - 6 * win) : max(1, edge_rel - win)]
+    if pre.size < win:
+        return coarse_s
+    ref = float(np.median(pre))
+    if ref <= 0:
+        return coarse_s
+
+    norm = power / ref
+    below = norm < 0.5
+    crossings = np.flatnonzero(np.diff(below.astype(np.int8)) == 1)
+    if crossings.size == 0:
+        return coarse_s
+    i = int(crossings[np.argmin(np.abs(crossings - edge_rel))])
+
+    y0, y1 = norm[i], norm[i + 1]
+    frac = 0.0 if y1 == y0 else (0.5 - y0) / (y1 - y0)
+    return (lo + i + float(np.clip(frac, 0.0, 1.0))) / fs
+
+
+def audio_epochs(
+    samples: np.ndarray, fs: int, channel: int
+) -> tuple[list[float], str | None, float | None]:
+    """Cycle-epoch times for one channel, in seconds.
+
+    Right legs are referred back to the cycle epoch by subtracting the
+    known intra-sequence offset (spec section 7 step 1).
+    """
+    x = samples[channel - 1]
+    if np.max(np.abs(x)) < 1e-6:
+        return [], None, None
+
+    f0, _ = audio_char.estimate_frequency(x, fs)
+    if not np.isfinite(f0):
+        return [], None, None
+
+    envelope = audio_char.narrowband_envelope(x, fs, f0)
+    gaps = audio_char.find_gaps(envelope, fs)
+    if not gaps:
+        return [], None, f0
+
+    # Refine every coarse gap start on the raw samples before using it.
+    starts = np.array([refine_gap_start(x, fs, g[0], f0) for g in gaps])
+    diffs = np.diff(starts)
+
+    if len(diffs) >= 2 and np.std(diffs) > 0.05 * np.mean(diffs):
+        leg = "right"
+        # Two gaps per cycle, spaced (offset2 - offset1) apart within the
+        # cycle and (period - that) apart across cycles. Which parity of
+        # diffs holds the short spacing depends on where the recording
+        # starts, so pick it by magnitude rather than assuming index 0 --
+        # getting this wrong subtracts the across-cycle spacing from the
+        # epoch and scatters right legs by hundreds of microseconds.
+        d0 = float(np.median(diffs[0::2])) if diffs[0::2].size else np.inf
+        d1 = float(np.median(diffs[1::2])) if diffs[1::2].size else np.inf
+        if d0 <= d1:
+            first_gaps, intra = starts[0::2], d0
+        else:
+            first_gaps, intra = starts[1::2], d1
+        # The first gap of a cycle sits one intra-cycle offset after the
+        # epoch, and that offset equals the short spacing.
+        epochs = [s - intra for s in first_gaps]
+    else:
+        leg = "left"
+        epochs = list(starts)
+    return epochs, leg, f0
+
+
+def video_epochs(
+    frames: np.ndarray | list, fps: float, geometry=None
+) -> tuple[list[float], object]:
+    """Flash-vertex epoch times for the clock, in seconds."""
+    from tools.characterize.mediaio import VideoInfo
+
+    arr = frames if isinstance(frames, np.ndarray) else np.stack(list(frames))
+    if geometry is None:
+        activity = np.abs(np.diff(arr[: min(len(arr), 240)].astype(np.float32), axis=0)).sum(axis=0)
+        geometry = video_char.locate_clock(activity)
+
+    h, w = arr.shape[1], arr.shape[2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    dist = np.hypot(xx - geometry.center_x, yy - geometry.center_y)
+    inner = dist < 0.50 * geometry.ring_radius
+    surround = (dist > 1.20 * geometry.ring_radius) & (dist < 1.8 * geometry.ring_radius)
+
+    metric = np.array(
+        [float(f[inner].mean()) / max(float(f[surround].mean()), 1e-9) for f in arr.astype(np.float32)]
+    )
+
+    info = VideoInfo(
+        width=w, height=h, fps_num=int(round(fps * 1000)), fps_den=1000,
+        frame_count=len(arr), duration_s=len(arr) / fps,
+        field_order="progressive", pix_fmt="gray",
+    )
+    events = video_char.detect_flashes(metric, info)
+    return [e.vertex_frame / fps for e in events], geometry
+
+
+def hand_epochs(
+    frames,
+    fps: float,
+    cycle_period_s: float,
+    geometry=None,
+    event_angle_deg: float = -90.0,
+) -> tuple[list[float], float, float]:
+    """Epoch times from the rotating hand (spec 6.6 steps 4-5).
+
+    Returns (epochs_s, rate_deg_per_frame, fit_rms_deg).
+
+    The hand is a continuous quantity measured on every frame, so a fit
+    across hundreds of frames averages down per-frame noise -- including
+    the luma quantization that limits the flash vertex, which is derived
+    from only a handful of frames around each pulse. This is also the only
+    sub-frame video method that survives 50 Hz, where a 4 s cycle is
+    exactly 200 frames and the flash is perfectly frame-commensurate
+    (spec 1.1).
+
+    The hand angle is measured against a per-bin temporal *median*
+    background rather than by frame differencing. Differencing peaks at
+    both the hand's old and new positions, and taking the larger of the
+    two biases the angle by up to half a frame of rotation.
+    """
+    arr = frames if isinstance(frames, np.ndarray) else np.stack(list(frames))
+    if geometry is None:
+        activity = np.abs(
+            np.diff(arr[: min(len(arr), 240)].astype(np.float32), axis=0)
+        ).sum(axis=0)
+        geometry = video_char.locate_clock(activity)
+
+    band = video_char.measure_polar_band_from_frames(arr, geometry)
+    xs, ys, _ = video_char._polar_sampler(geometry, band)
+    polar = np.stack([f.astype(np.float32)[ys, xs].mean(axis=0) for f in arr])
+
+    background = np.median(polar, axis=0)
+    residual = polar - background
+
+    n_bins = polar.shape[1]
+    bin_deg = 360.0 / n_bins
+
+    # The centroid window must span the hand's full angular extent. A
+    # window narrower than the hand truncates its profile asymmetrically
+    # about the peak, and the resulting centroid bias swings with
+    # sub-frame phase: measured on synthetic signal, a +/-2.5 deg window
+    # gives 0.49 ms peak-to-peak error where a window covering the whole
+    # hand gives 0.025 ms. Derive the width from the signal rather than
+    # assuming it, since hand rendering varies by generator and raster.
+    mean_residual = np.clip(residual.mean(axis=0), 0.0, None)
+    if mean_residual.max() <= 0:
+        return [], float("nan"), float("nan")
+    peak_bin = int(np.argmax(mean_residual))
+    rolled = np.roll(mean_residual, n_bins // 2 - peak_bin)
+    above = np.flatnonzero(rolled > 0.10 * rolled.max())
+    hand_half_bins = int(np.ceil(max(above.max() - above.min(), 4) / 2.0)) if above.size else 8
+    half = int(np.clip(hand_half_bins + 2, 4, n_bins // 4))
+
+    offsets = np.arange(-half, half + 1)
+    angles = np.full(len(polar), np.nan)
+    for i, row in enumerate(residual):
+        peak = int(np.argmax(row))
+        idx = (peak + offsets) % n_bins
+        w = np.clip(row[idx], 0.0, None)
+        if w.sum() <= 0:
+            continue
+        centroid = peak + float(np.average(offsets, weights=w))
+        # Bin 0 is theta = -180 deg (the polar grid starts at -pi), so
+        # the mapping is (bin*deg) mod 360 - 180. Adding 180 instead puts
+        # every angle half a revolution out, which leaves the fitted rate
+        # correct and only corrupts the epoch -- invisible to
+        # characterization, caught here by synthesis.
+        angles[i] = (centroid * bin_deg) % 360.0 - 180.0
+
+    valid = np.flatnonzero(np.isfinite(angles))
+    if valid.size < 30:
+        return [], float("nan"), float("nan")
+
+    unwrapped = np.degrees(np.unwrap(np.radians(angles[valid])))
+    slope, intercept = np.polyfit(valid, unwrapped, 1)
+    resid = unwrapped - (slope * valid + intercept)
+    keep = np.abs(resid) < 3.0 * max(float(np.std(resid)), 1e-9)
+    if keep.sum() > 30:
+        slope, intercept = np.polyfit(valid[keep], unwrapped[keep], 1)
+        resid = unwrapped[keep] - (slope * valid[keep] + intercept)
+    rms = float(np.sqrt(np.mean(resid**2)))
+
+    if abs(slope) < 1e-9:
+        return [], float(slope), rms
+
+    # Epoch = when the fitted angle crosses the event angle, once per
+    # revolution across the recording.
+    epochs = []
+    n = len(arr)
+    k0 = int(np.floor((slope * 0 + intercept - event_angle_deg) / 360.0))
+    k1 = int(np.ceil((slope * (n - 1) + intercept - event_angle_deg) / 360.0))
+    for k in range(k0 - 1, k1 + 2):
+        frame = (event_angle_deg + 360.0 * k - intercept) / slope
+        if 0 <= frame <= n - 1:
+            epochs.append(frame / fps)
+    return sorted(epochs), float(slope), rms
+
+
+def measure_offsets(
+    samples: np.ndarray,
+    fs: int,
+    frames,
+    fps: float,
+    n_channels: int = 16,
+    method: str = "hand",
+) -> OffsetResult:
+    """Per-channel A/V offset. Positive = audio late.
+
+    `method` selects the video epoch source: "hand" (default, sub-frame at
+    any frame rate) or "flash" (robust, but quantization-limited and
+    unusable for sub-frame work at 50 Hz -- see spec 1.1).
+    """
+    arr = frames if isinstance(frames, np.ndarray) else np.stack(list(frames))
+    flash_epochs, geometry = video_epochs(arr, fps)
+    if method == "hand":
+        period = 4.004
+        if len(flash_epochs) > 1:
+            period = float(np.median(np.diff(flash_epochs)))
+        v_epochs, _rate, _rms = hand_epochs(arr, fps, period, geometry=geometry)
+        if not v_epochs:
+            v_epochs = flash_epochs
+    else:
+        v_epochs = flash_epochs
+
+    v_period = None
+    if len(v_epochs) > 1:
+        idx = np.arange(len(v_epochs))
+        v_period = float(np.polyfit(idx, np.array(v_epochs), 1)[0])
+
+    results: list[ChannelOffset] = []
+    a_periods = []
+    for ch in range(1, n_channels + 1):
+        epochs, leg, f0 = audio_epochs(samples, fs, ch)
+        if not epochs:
+            results.append(ChannelOffset(ch, None, leg, f0, 0, "NO_TONE"))
+            continue
+        if not v_epochs:
+            results.append(ChannelOffset(ch, None, leg, f0, len(epochs), "NO_VIDEO_EVENT"))
+            continue
+
+        if len(epochs) > 1:
+            idx = np.arange(len(epochs))
+            a_periods.append(float(np.polyfit(idx, np.array(epochs), 1)[0]))
+
+        # Pair each audio epoch with the nearest video epoch, within half a
+        # cycle (spec section 7 step 1).
+        half = (v_period or 4.004) / 2.0
+        deltas = []
+        for a in epochs:
+            nearest = min(v_epochs, key=lambda v: abs(a - v))
+            d = a - nearest
+            if abs(d) <= half:
+                deltas.append(d)
+
+        if not deltas:
+            results.append(ChannelOffset(ch, None, leg, f0, len(epochs), "ACQUIRING"))
+            continue
+
+        offset_ms = float(np.median(deltas)) * 1000.0
+        status = "LOCKED" if len(deltas) >= 3 else "ACQUIRING"
+        results.append(ChannelOffset(ch, offset_ms, leg, f0, len(deltas), status))
+
+    return OffsetResult(
+        channels=results,
+        video_epochs_s=v_epochs,
+        audio_period_s=float(np.median(a_periods)) if a_periods else None,
+        video_period_s=v_period,
+    )

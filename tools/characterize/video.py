@@ -196,6 +196,30 @@ def measure_polar_band(
     return float(radii[lo]), float(radii[hi])
 
 
+def measure_polar_band_from_frames(
+    frames: np.ndarray, geom: ClockGeometry, n_frames: int = 120
+) -> tuple[float, float]:
+    """measure_polar_band, for frames already in memory."""
+    theta = np.linspace(-np.pi, np.pi, 180, endpoint=False)
+    radii = np.arange(4, max(6, int(geom.ring_radius * 1.35)))
+    rr, tt = np.meshgrid(radii, theta, indexing="ij")
+    xs = np.clip((geom.center_x + rr * np.cos(tt)).astype(np.int32), 0, geom.width - 1)
+    ys = np.clip((geom.center_y + rr * np.sin(tt)).astype(np.int32), 0, geom.height - 1)
+
+    sub = frames[: min(len(frames), n_frames)].astype(np.float32)
+    samples = np.stack([f[ys, xs] for f in sub])
+    profile = np.median(np.abs(np.diff(samples, axis=0)).mean(axis=2), axis=0)
+
+    peak = int(np.argmax(profile))
+    threshold = 0.25 * profile[peak]
+    lo, hi = peak, peak
+    while lo > 0 and profile[lo - 1] > threshold:
+        lo -= 1
+    while hi < len(profile) - 1 and profile[hi + 1] > threshold:
+        hi += 1
+    return float(radii[lo]), float(radii[hi])
+
+
 def _polar_sampler(geom: ClockGeometry, band: tuple[float, float], n_radii: int = 24):
     """Precompute the polar sampling grid (spec 6.6 step 2)."""
     theta = np.linspace(-np.pi, np.pi, ANGULAR_BINS, endpoint=False)
@@ -335,7 +359,8 @@ def track_hand(polar: np.ndarray, flash_frames: set[int]) -> np.ndarray:
         if w.sum() <= 0:
             continue
         centroid = peak + float(np.average(offsets, weights=w))
-        angles[i] = ((centroid * bin_deg) + 180.0) % 360.0 - 180.0
+        # Bin 0 is theta = -180 deg; see the note in decode/pipeline.py.
+        angles[i] = (centroid * bin_deg) % 360.0 - 180.0
     return angles
 
 

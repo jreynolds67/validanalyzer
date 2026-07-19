@@ -207,7 +207,93 @@ processing, no video metric is computed against an absolute code value:
   implementation used a baseline fraction and detected nothing, because
   the real dip (0.20) was smaller than the assumed one (0.27).
 
-## 4. Not yet verified
+## 4. Decoder validation (M3, synthetic)
+
+**Reproduce:** `./.venv/bin/python tests/test_offset_recovery.py`
+
+The reference recording cannot validate the decoder: its true A/V offset is
+unknown, so every measurement against it is self-consistent by
+construction. Synthesis with a deliberately injected offset is the only
+thing that can falsify the pipeline.
+
+### 4.1 Result — M3 exit criterion met
+
+Offsets from -100 ms to +100 ms, recovered from synthetic 16-channel audio
+plus a synthetic clock:
+
+| Method | Linearity residual (worst) | Verdict |
+|---|---|---|
+| Hand angle | **0.0021 ms** | PASS at 0.1 ms |
+| Flash vertex | 0.0003 ms | PASS — but see §4.2 |
+
+"Linearity residual" is the error *after* removing a constant bias. The
+bias itself (+0.13 ms here) is exactly what K_cal absorbs on real hardware
+(§8.1) and is not an accuracy limit. Reporting raw error instead would
+overstate the problem; reporting only the residual without saying a bias
+was removed would understate it.
+
+### 4.2 The linearity test alone is not sufficient
+
+Flash scores as well as hand above, and that is an artifact of the test's
+structure: it holds the video fixed at one sub-frame phase and varies only
+the audio, so any video-epoch error that depends on phase appears as a
+constant and is absorbed into the bias.
+
+Sweeping the epoch across one frame period tells a different story:
+
+| Method | Video epoch error across sub-frame phase | Verdict |
+|---|---|---|
+| Hand angle | **0.0248 ms** (0.0015 frame) | PASS at 0.1 ms |
+| Flash vertex | **1.6683 ms** (0.1000 frame) | FAIL — 67x worse |
+
+This independently confirms the spec's insistence (§1.1, §6.6) that hand
+tracking is mandatory rather than a refinement. Both tests are kept; either
+alone is misleading.
+
+The flash limit is **luma quantization**, not interpolation. Rendering the
+same signal unquantized drops its error from 1.67 ms to 0.33 ms
+peak-to-peak. The flash vertex is derived from a handful of frames around
+each pulse, so quantization cannot average down; the hand is measured on
+every frame and fitted across hundreds. (The synthetic clock's interior is
+uniform, making quantization perfectly correlated across pixels — real
+10-bit capture of a textured pattern will do better, so 1.67 ms is a
+pessimistic bound, not a prediction.)
+
+### 4.3 Bugs found by synthesis
+
+Both produce plausible, self-consistent wrong answers and neither was
+visible during characterization:
+
+- **180 degree error in the hand angle.** Bin 0 of the polar grid is
+  theta = -180 deg, but the bin-to-angle mapping added 180 instead of
+  subtracting it. A constant angular offset leaves the fitted *rate*
+  untouched — so characterization reported a perfect 1.4999 deg/frame — and
+  corrupts only the epoch, by exactly half a revolution (2002 ms on a
+  4.004 s cycle). Present in both the characterizer and the decoder.
+- **Centroid window narrower than the hand.** Integrating over +/-2.5 deg
+  when the hand spans 4 deg truncates its profile asymmetrically, and the
+  resulting bias swings with sub-frame phase: 0.49 ms peak-to-peak, versus
+  0.025 ms once the window covers the whole hand. The window is now derived
+  from the measured hand width.
+- **Right-leg epoch parity.** Right-leg gap spacings alternate short/long,
+  and which parity holds the short one depends on where the recording
+  starts. Assuming index 0 subtracted the across-cycle spacing on half of
+  all inputs, scattering right legs by ~390 us.
+
+### 4.4 Known limitation — inter-channel spread
+
+All 16 channels agree to **0.139 ms** peak-to-peak at a fixed injected
+offset. This is a static per-channel bias, not drift: left legs read ~53 us
+earlier than right legs (right-leg epochs average the intra-cycle offset
+across gaps and are correspondingly quieter), and the residual scatter does
+not track carrier frequency.
+
+That is within §10's +/-0.05 ms audio-edge budget about the mean and far
+inside the +/-1 ms accuracy claim, but it exceeds the 0.1 ms display
+resolution — so **adjacent channels may differ in the last displayed
+digit** on an otherwise perfect signal. Not yet root-caused.
+
+## 5. Not yet verified
 
 - **1080p59.94 geometry (§3.5).** The deployment format. The spec's clock
   geometry there is explicitly predicted, not measured, and this reference
@@ -229,7 +315,7 @@ processing, no video metric is computed against an absolute code value:
   near the end of some gaps, far below the −20 dB full-break threshold, so
   the diagnostic is unaffected. Worth confirming on plant signals.
 
-## 5. Method notes
+## 6. Method notes
 
 Two bugs found and fixed during this work, recorded because both produce
 plausible-looking wrong answers:

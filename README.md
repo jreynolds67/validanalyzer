@@ -27,7 +27,8 @@ be validated until hardware arrives.
 | M2 characterization — audio | Done. Reproduces the spec's frequency table, cycle period, gap geometry and leg assignment from the reference recording. |
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
-| M3 offline decoders (C++) | Not started |
+| M3 decoders — Python reference | Done. Recovers injected offsets to 0.0021 ms; hand-tracking epoch phase-independent to 0.0248 ms. |
+| M3 decoders — C++ port | Not started |
 | M4+ | Not started |
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
@@ -66,6 +67,23 @@ deltas, so the tool can disagree with the spec, which it does.
 Both passes merge into one profile. The video pass cross-checks the §3.4
 decode rule (tone-gap start ≡ flash vertex) and reports the disagreement in
 milliseconds — currently 0.47 ms on the reference.
+
+## Validation
+
+```sh
+./.venv/bin/python tests/test_offset_recovery.py
+```
+
+Synthesizes VALID audio and video with a known injected A/V offset and
+checks the decoder recovers it. This is the only test that can falsify the
+pipeline — the reference recording's true offset is unknown, so
+measurements against it are self-consistent by construction.
+
+Two sweeps, both needed: **linearity** (video fixed, audio offset varied)
+and **sub-frame phase** (epoch moved across one frame period). The first
+alone rates the flash-vertex method as highly as hand tracking; the second
+shows it is 67× worse, because a phase-dependent video error looks like a
+constant when the video never moves.
 
 ## Source profiles
 
