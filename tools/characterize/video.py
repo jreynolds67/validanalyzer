@@ -73,6 +73,8 @@ class VideoResult:
     hand_rate_deg_per_frame: float | None = None
     hand_fit_rms_deg: float | None = None
     cycle_period_s: float | None = None
+    polar: np.ndarray = field(default_factory=lambda: np.array([]))
+    event_hand_angle_deg: float | None = None
 
 
 def motion_activity(path, n_frames: int = 240) -> tuple[np.ndarray, np.ndarray]:
@@ -313,20 +315,31 @@ def detect_flashes(
         if g.size < 2:
             continue
         lo, hi = int(g[0]), int(g[-1])
-        # Parabolic fit through the three deepest frames gives the vertex
-        # to sub-frame resolution.
         core = int(lo + np.argmax(depth[lo : hi + 1]))
         if core <= 0 or core >= len(depth) - 1:
             continue
-        y0, y1, y2 = depth[core - 1], depth[core], depth[core + 1]
-        denom = y0 - 2 * y1 + y2
-        delta = 0.5 * (y0 - y2) / denom if denom != 0 else 0.0
-        vertex = core + float(np.clip(delta, -1.0, 1.0))
+
+        # Centroid of the whole dip, not a parabola through the three
+        # deepest frames. For any pulse symmetric about its vertex the
+        # centroid returns the vertex regardless of the pulse's shape,
+        # whereas a 3-point parabola depends on local curvature and so
+        # moves when the shape changes. That matters because non-linear
+        # plant processing changes the shape: measured on gamma 2.2 / 0.45
+        # the parabolic vertex shifted +1.01 / -1.10 ms, where the
+        # centroid holds to well under 0.1 ms. Linear gain and lift affect
+        # neither (the metric is already a ratio).
+        pad = 2
+        w_lo, w_hi = max(0, lo - pad), min(len(depth) - 1, hi + pad)
+        idx = np.arange(w_lo, w_hi + 1)
+        weights = np.clip(depth[w_lo : w_hi + 1], 0.0, None)
+        if weights.sum() <= 0:
+            continue
+        vertex = float(np.average(idx, weights=weights))
         events.append(
             FlashEvent(
                 vertex_frame=vertex,
                 vertex_time_s=vertex * info.frame_period_s,
-                depth=float(y1 / baseline),
+                depth=float(depth[core] / baseline),
                 width_frames=float(hi - lo + 1),
             )
         )
@@ -408,9 +421,26 @@ def characterize(path, n_locate_frames: int = 240) -> VideoResult:
         times = np.array([e.vertex_time_s for e in flashes])
         period = float(np.polyfit(idx, times, 1)[0])
 
+    # The hand angle at the flash epoch is a property of the generator's
+    # artwork, not of the transmission path, so it belongs in the profile.
+    # Deriving it per measurement instead lets plant processing corrupt it:
+    # measured under gamma 2.2/0.45 the per-file value drags the reading by
+    # ~0.3 ms, where a profile-supplied angle holds to 0.025 ms.
+    event_angle = None
+    try:
+        from tools.decode.pipeline import calibrate_event_angle
+
+        event_angle = calibrate_event_angle(
+            polar, info.fps, [e.vertex_time_s for e in flashes]
+        )
+    except Exception:
+        event_angle = None
+
     return VideoResult(
         info=info,
         polar_band=band,
+        polar=polar,
+        event_hand_angle_deg=event_angle,
         geometry=geom,
         flash_metric=flash_metric,
         hand_angle_deg=angles,

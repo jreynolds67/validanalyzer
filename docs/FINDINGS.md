@@ -336,7 +336,57 @@ the fit absorbs this — the final numbers agree with characterization to
 synthetic. Worth revisiting when live-generator recordings exist; a
 two-feature-aware tracker would likely recover the missing precision.
 
-## 6. Not yet verified
+## 6. Robustness verification (operator requirements)
+
+Both operator robustness requirements are now tested rather than asserted.
+Baseline is a synthetic file with +12.5 ms baked in; each row is the same
+file after processing.
+
+### 6.1 Audio level — passes unchanged
+
+| Level change | Measured | Error |
+|---|---|---|
+| −26 dB (tone at ~−46 dBFS) | +12.8328 ms | **0.0000 ms** |
+| +14 dB (tone at ~−6 dBFS) | +12.8328 ms | **0.0000 ms** |
+
+Identical to four decimals across a 40 dB range. The level-normalized
+envelope (§6.2) and the power-ratio edge estimator carry no absolute
+threshold, so this behaves as designed.
+
+### 6.2 Video processing — required two fixes
+
+The original claim, that the flash ratio metric makes detection immune to
+"gain, lift or gamma", was **wrong**. It holds for *linear* operations
+only. Gamma is non-linear, and a ratio of spatial means is not preserved
+under it. Measured with the first implementation:
+
+| Processing | Error (initial) | After centroid vertex | After profile event angle |
+|---|---|---|---|
+| Lift +25% (linear) | −0.008 ms | −0.020 ms | **−0.022 ms** |
+| Contrast 0.5× | +0.70 ms | −0.21 ms | **−0.025 ms** |
+| Crushed contrast+lift | +0.23 ms | −0.12 ms | **−0.000 ms** |
+| Gamma 2.2 | **+1.01 ms** | −0.29 ms | **−0.002 ms** |
+| Gamma 0.45 | **−1.10 ms** | +0.14 ms | **+0.004 ms** |
+
+Two independent fixes, in order of importance:
+
+1. **The event hand angle belongs in the source profile, not in a per-file
+   calibration.** It is a property of the generator's artwork, not of the
+   transmission path. Deriving it per measurement makes the reading inherit
+   the flash vertex's sensitivity to non-linear processing; supplying it
+   from the profile leaves timing to the hand, which is robust. This is the
+   dominant effect — worst-case error 0.29 ms → 0.025 ms.
+2. **Flash vertex by centroid, not 3-point parabola.** For any pulse
+   symmetric about its vertex the centroid returns the vertex regardless of
+   the pulse's *shape*, while a parabola through the three deepest samples
+   depends on local curvature, which non-linear processing changes. Worst
+   case 1.10 ms → 0.29 ms, and flash phase sensitivity 1.67 ms → 1.11 ms.
+
+Operational consequence: **run the decoder with `--profile`.** Without it
+the analyzer still works, but it re-derives the event angle from the file
+in front of it and is ~10× more sensitive to plant video processing.
+
+## 7. Not yet verified
 
 - **1080p59.94 geometry (§3.5).** The deployment format. The spec's clock
   geometry there is explicitly predicted, not measured, and this reference
@@ -358,7 +408,7 @@ two-feature-aware tracker would likely recover the missing precision.
   near the end of some gaps, far below the −20 dB full-break threshold, so
   the diagnostic is unaffected. Worth confirming on plant signals.
 
-## 7. Method notes
+## 8. Method notes
 
 Two bugs found and fixed during this work, recorded because both produce
 plausible-looking wrong answers:

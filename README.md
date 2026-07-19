@@ -97,8 +97,9 @@ instrument reads a known offset before trusting it on air.
 # Render a file with a deliberately baked-in A/V offset
 ./.venv/bin/python -m tools.synth --offset-ms 12.5 --cycles 3 out.mov
 
-# Measure a file
-./.venv/bin/python -m tools.decode analyze out.mov
+# Measure a file (pass --profile: see below)
+./.venv/bin/python -m tools.decode analyze out.mov \
+    --profile docs/profiles/valid8_720p5994.json
 
 # Differential validation between two known files (the real verdict)
 ./.venv/bin/python -m tools.decode compare a.mov b.mov --expect-delta-ms 19.8
@@ -114,6 +115,24 @@ Measured round-trip error on rendered ProRes: **0.0002 ms**.
 file source cannot observe DeckLink A/V skew or frame-timestamp semantics,
 which are the terms K_cal exists to absorb. A file reading 0.0 ms proves
 the decoder is correct, not that the instrument is calibrated.
+
+### Always pass `--profile`
+
+The profile supplies the **event hand angle** — where the clock's hand sits
+at the epoch. That is a property of the generator's artwork, not of the
+transmission path. Without a profile the decoder re-derives it from the
+file in front of it, which makes the reading inherit the flash vertex's
+sensitivity to non-linear video processing:
+
+| Plant processing | Angle from file | Angle from profile |
+|---|---|---|
+| Gamma 2.2 | +1.01 ms error | **−0.002 ms** |
+| Gamma 0.45 | −1.10 ms error | **+0.004 ms** |
+| Contrast 0.5× | +0.70 ms error | **−0.025 ms** |
+| Lift +25% (linear) | −0.008 ms | −0.022 ms |
+
+Audio level needs no such care: readings are identical to four decimals
+across a 40 dB range.
 
 ## Source profiles
 

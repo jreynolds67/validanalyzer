@@ -21,11 +21,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+import json  # noqa: E402
+
 from tools.characterize import video as video_char  # noqa: E402
 from tools.decode import pipeline, source  # noqa: E402
 
 
-def analyze(path: Path, expect_ms: float | None, method: str) -> int:
+def analyze(path: Path, expect_ms: float | None, method: str,
+            event_angle_deg: float | None = None) -> int:
     feats = source.from_file(path)
 
     print(f"Source: {feats.name}   [{feats.source_class} input — UNCAL, raw offsets]")
@@ -41,7 +44,14 @@ def analyze(path: Path, expect_ms: float | None, method: str) -> int:
     flashes = video_char.detect_flashes(feats.flash_metric, info)
     flash_epochs = [e.vertex_frame / feats.fps for e in flashes]
 
-    event_angle = pipeline.calibrate_event_angle(feats.polar, feats.fps, flash_epochs)
+    if event_angle_deg is not None:
+        event_angle = event_angle_deg
+        angle_source = "from profile"
+    else:
+        event_angle = pipeline.calibrate_event_angle(
+            feats.polar, feats.fps, flash_epochs
+        )
+        angle_source = "calibrated from flash"
     hand_epochs, rate, rms = pipeline.hand_epochs_from_polar(
         feats.polar, feats.fps,
         event_angle_deg=event_angle if event_angle is not None else -90.0,
@@ -56,8 +66,7 @@ def analyze(path: Path, expect_ms: float | None, method: str) -> int:
     print(f"\nVideo: {len(flashes)} flash events, hand {rate:.4f} deg/frame "
           f"(fit RMS {rms:.4f} deg)")
     if event_angle is not None:
-        print(f"  event hand angle {event_angle:+.3f} deg "
-              f"(calibrated from flash; profile field, not a constant)")
+        print(f"  event hand angle {event_angle:+.3f} deg ({angle_source})")
     if period:
         print(f"  measured cycle period {period:.6f} s")
 
@@ -190,6 +199,13 @@ def main() -> int:
                    help="validate against a known baked-in offset")
     p.add_argument("--method", choices=("hand", "flash"), default="hand",
                    help="video epoch source (default: hand, sub-frame at any rate)")
+    p.add_argument("--profile", type=Path, default=None, dest="profile_path",
+                   help="source profile JSON; supplies the event hand angle, "
+                        "which keeps the reading robust to plant video "
+                        "processing (strongly recommended)")
+    p.add_argument("--event-angle-deg", type=float, default=None,
+                   help="use a profile-supplied event hand angle instead of "
+                        "calibrating it from the flash on this file")
 
     c = sub.add_parser("compare", help="differential validation between two files")
     c.add_argument("file_a", type=Path)
@@ -201,7 +217,11 @@ def main() -> int:
 
     args = parser.parse_args()
     if args.command == "analyze":
-        return analyze(args.path, args.expect_ms, args.method)
+        angle = args.event_angle_deg
+        if angle is None and args.profile_path:
+            data = json.loads(Path(args.profile_path).read_text())
+            angle = data.get("video", {}).get("event_hand_angle_deg")
+        return analyze(args.path, args.expect_ms, args.method, angle)
     if args.command == "compare":
         return compare(args.file_a, args.file_b, args.expect_delta_ms,
                        args.method, args.tolerance_ms)

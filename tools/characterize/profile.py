@@ -107,6 +107,11 @@ def build_video_profile(result, band: tuple[float, float] | None = None) -> dict
         block["flash_depth_ratio"] = round(
             float(np.median([e.depth for e in result.flashes])), 4
         )
+    if result.event_hand_angle_deg is not None:
+        # Consumed by the decoder in place of per-file calibration: see the
+        # note in video.characterize. Without this the measurement inherits
+        # the flash vertex's sensitivity to non-linear plant processing.
+        block["event_hand_angle_deg"] = round(result.event_hand_angle_deg, 3)
     if band and g.ring_radius > 0:
         block["polar_band_fraction"] = [
             round(band[0] / g.ring_radius, 3),
