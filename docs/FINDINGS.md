@@ -293,7 +293,50 @@ inside the +/-1 ms accuracy claim, but it exceeds the 0.1 ms display
 resolution — so **adjacent channels may differ in the last displayed
 digit** on an otherwise perfect signal. Not yet root-caused.
 
-## 5. Not yet verified
+## 5. File input mode (spec §5.2a)
+
+Round trip: render a VALID file with a known baked-in offset, measure it
+back. Differential error between a −7.3 ms and a +12.5 ms file:
+**0.0002 ms** against an expected 19.8 ms delta.
+
+Measuring the production reference through file mode gives **+0.4620 ms**,
+against the **+0.470 ms** obtained independently by the M2 characterization
+cross-check — two different code paths agreeing to 8 µs.
+
+### 5.1 Bug found — the event hand angle is not a constant
+
+First run on the real reference read **−401 ms**. The tracked feature was
+correct (rate +1.5005°/frame), but the decoder hard-coded the event angle
+at −90°, and on the real clock the hand is ~36° from there at the epoch —
+36° of a 4.004 s cycle is 401 ms.
+
+Diagnosis: the reference's polar band contains *two* features 35.5° apart,
+one brighter and one darker than background. The tracker follows the bright
+one, which is not the element the flash is aligned to.
+
+The spec was already right about this and the implementation was wrong:
+§6.6 step 5 calls the event angle *calibrated*, and §14's profile carries
+`event_hand_angle_deg`. It is now derived per source by evaluating the
+fitted hand angle at the flash epochs — the flash fixes *where* the epoch
+is (coarse, unbiased in the mean), and the hand supplies sub-frame
+precision *between* flashes. That is §6.6's prescribed cross-check, used as
+a calibration rather than only a validation.
+
+This is a good argument for keeping flash detection even though hand
+tracking is 67× more precise: the two are complementary, not redundant, and
+the hand method cannot self-start without it.
+
+### 5.2 Note on hand-fit quality, real vs synthetic
+
+Hand-fit RMS is **0.21°** on synthetic signal but **~10°** on the
+reference when tracked by absolute residual, because `argmax` occasionally
+latches onto the wrong one of the two features. The 3σ outlier rejection in
+the fit absorbs this — the final numbers agree with characterization to
+8 µs — but the raw tracker is markedly less clean on real artwork than on
+synthetic. Worth revisiting when live-generator recordings exist; a
+two-feature-aware tracker would likely recover the missing precision.
+
+## 6. Not yet verified
 
 - **1080p59.94 geometry (§3.5).** The deployment format. The spec's clock
   geometry there is explicitly predicted, not measured, and this reference
@@ -315,7 +358,7 @@ digit** on an otherwise perfect signal. Not yet root-caused.
   near the end of some gaps, far below the −20 dB full-break threshold, so
   the diagnostic is unaffected. Worth confirming on plant signals.
 
-## 6. Method notes
+## 7. Method notes
 
 Two bugs found and fixed during this work, recorded because both produce
 plausible-looking wrong answers:

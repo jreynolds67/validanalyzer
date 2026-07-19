@@ -211,7 +211,16 @@ def hand_epochs(
     band = video_char.measure_polar_band_from_frames(arr, geometry)
     xs, ys, _ = video_char._polar_sampler(geometry, band)
     polar = np.stack([f.astype(np.float32)[ys, xs].mean(axis=0) for f in arr])
+    return hand_epochs_from_polar(polar, fps, event_angle_deg=event_angle_deg)
 
+
+def hand_angles_from_polar(polar: np.ndarray) -> np.ndarray:
+    """Per-frame hand angle in degrees from polar samples.
+
+    Split out from hand_epochs so a file source can stream frames and keep
+    only the polar features: a 21 s 720p file is ~1.2 GB of luma but only
+    ~7 MB of polar vectors.
+    """
     background = np.median(polar, axis=0)
     residual = polar - background
 
@@ -227,12 +236,12 @@ def hand_epochs(
     # assuming it, since hand rendering varies by generator and raster.
     mean_residual = np.clip(residual.mean(axis=0), 0.0, None)
     if mean_residual.max() <= 0:
-        return [], float("nan"), float("nan")
+        return np.full(len(polar), np.nan)
     peak_bin = int(np.argmax(mean_residual))
     rolled = np.roll(mean_residual, n_bins // 2 - peak_bin)
     above = np.flatnonzero(rolled > 0.10 * rolled.max())
-    hand_half_bins = int(np.ceil(max(above.max() - above.min(), 4) / 2.0)) if above.size else 8
-    half = int(np.clip(hand_half_bins + 2, 4, n_bins // 4))
+    hand_half = int(np.ceil(max(above.max() - above.min(), 4) / 2.0)) if above.size else 8
+    half = int(np.clip(hand_half + 2, 4, n_bins // 4))
 
     offsets = np.arange(-half, half + 1)
     angles = np.full(len(polar), np.nan)
@@ -243,13 +252,61 @@ def hand_epochs(
         if w.sum() <= 0:
             continue
         centroid = peak + float(np.average(offsets, weights=w))
-        # Bin 0 is theta = -180 deg (the polar grid starts at -pi), so
-        # the mapping is (bin*deg) mod 360 - 180. Adding 180 instead puts
-        # every angle half a revolution out, which leaves the fitted rate
-        # correct and only corrupts the epoch -- invisible to
-        # characterization, caught here by synthesis.
+        # Bin 0 is theta = -180 deg (the polar grid starts at -pi), so the
+        # mapping is (bin*deg) mod 360 - 180. Adding 180 instead puts every
+        # angle half a revolution out, which leaves the fitted rate correct
+        # and only corrupts the epoch -- invisible to characterization,
+        # caught by synthesis.
         angles[i] = (centroid * bin_deg) % 360.0 - 180.0
+    return angles
 
+
+def calibrate_event_angle(
+    polar: np.ndarray, fps: float, flash_epochs: list[float]
+) -> float | None:
+    """Hand angle at the flash epoch, for this source.
+
+    The angle the hand shows at the epoch is a property of the generator's
+    artwork, not a universal constant, which is why spec 6.6 step 5 calls
+    it calibrated and spec 14 carries `event_hand_angle_deg` in the source
+    profile. Hard-coding -90 deg costs 36 deg on the production reference
+    -- 401 ms on a 4.004 s cycle -- because the tracked feature is not the
+    element the flash is aligned to.
+
+    So: the flash fixes *where* the epoch is (coarse, but unbiased in the
+    mean over many cycles), and the hand then provides sub-frame precision
+    *between* flashes. This is exactly the cross-check spec 6.6 prescribes,
+    used as a calibration rather than only as a validation.
+    """
+    if not flash_epochs:
+        return None
+    angles = hand_angles_from_polar(polar)
+    valid = np.flatnonzero(np.isfinite(angles))
+    if valid.size < 30:
+        return None
+
+    unwrapped = np.degrees(np.unwrap(np.radians(angles[valid])))
+    slope, intercept = np.polyfit(valid, unwrapped, 1)
+    resid = unwrapped - (slope * valid + intercept)
+    keep = np.abs(resid) < 3.0 * max(float(np.std(resid)), 1e-9)
+    if keep.sum() > 30:
+        slope, intercept = np.polyfit(valid[keep], unwrapped[keep], 1)
+
+    at_flash = [
+        (slope * (t * fps) + intercept) % 360.0 for t in flash_epochs
+    ]
+    # Circular mean, so values either side of the wrap do not average to
+    # something halfway around the dial.
+    rad = np.radians(at_flash)
+    mean = np.degrees(np.arctan2(np.sin(rad).mean(), np.cos(rad).mean()))
+    return float((mean + 180.0) % 360.0 - 180.0)
+
+
+def hand_epochs_from_polar(
+    polar: np.ndarray, fps: float, event_angle_deg: float = -90.0
+) -> tuple[list[float], float, float]:
+    """Epoch times from polar hand samples. See hand_epochs."""
+    angles = hand_angles_from_polar(polar)
     valid = np.flatnonzero(np.isfinite(angles))
     if valid.size < 30:
         return [], float("nan"), float("nan")
@@ -266,11 +323,9 @@ def hand_epochs(
     if abs(slope) < 1e-9:
         return [], float(slope), rms
 
-    # Epoch = when the fitted angle crosses the event angle, once per
-    # revolution across the recording.
     epochs = []
-    n = len(arr)
-    k0 = int(np.floor((slope * 0 + intercept - event_angle_deg) / 360.0))
+    n = len(polar)
+    k0 = int(np.floor((intercept - event_angle_deg) / 360.0))
     k1 = int(np.ceil((slope * (n - 1) + intercept - event_angle_deg) / 360.0))
     for k in range(k0 - 1, k1 + 2):
         frame = (event_angle_deg + 360.0 * k - intercept) / slope

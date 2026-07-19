@@ -28,6 +28,7 @@ be validated until hardware arrives.
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
 | M3 decoders — Python reference | Done. Recovers injected offsets to 0.0021 ms; hand-tracking epoch phase-independent to 0.0248 ms. |
+| File input mode | Done. Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Not started |
 | M4+ | Not started |
 
@@ -84,6 +85,35 @@ and **sub-frame phase** (epoch moved across one frame period). The first
 alone rates the flash-vertex method as highly as hand tracking; the second
 shows it is 67× worse, because a phase-dependent video error looks like a
 constant when the video never moves.
+
+## File input mode
+
+The analyzer accepts a media file as an input source, not only a DeckLink
+(spec §5.2a). This is the regression path, the development path (no
+hardware needed), and the acceptance path — an operator can prove the
+instrument reads a known offset before trusting it on air.
+
+```sh
+# Render a file with a deliberately baked-in A/V offset
+./.venv/bin/python -m tools.synth --offset-ms 12.5 --cycles 3 out.mov
+
+# Measure a file
+./.venv/bin/python -m tools.decode analyze out.mov
+
+# Differential validation between two known files (the real verdict)
+./.venv/bin/python -m tools.decode compare a.mov b.mov --expect-delta-ms 19.8
+```
+
+**Validate differentially, not absolutely.** A single file's reading carries
+the decoder's constant bias plus the file's own intrinsic A/V relationship
+— exactly what K_cal absorbs on hardware. Differencing two files cancels
+both and isolates whether a *change* in offset is tracked correctly.
+Measured round-trip error on rendered ProRes: **0.0002 ms**.
+
+`K_cal` derived from a file is invalid for live capture and vice versa: a
+file source cannot observe DeckLink A/V skew or frame-timestamp semantics,
+which are the terms K_cal exists to absorb. A file reading 0.0 ms proves
+the decoder is correct, not that the instrument is calibrated.
 
 ## Source profiles
 

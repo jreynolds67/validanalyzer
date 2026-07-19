@@ -279,6 +279,30 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 **UI**
 - Renders live video + overlay per §9. Reads a snapshot of the display model at vsync; never blocks the pipeline.
 
+### 5.2a Input sources: live and file (operator requirement)
+
+**The analyzer must accept a media file as an input source, not only a DeckLink.** Added 2026-07-19 at operator request, for validating the software against pre-rendered files with deliberately baked-in A/V offsets.
+
+This is not a convenience feature. It is:
+
+- the **regression path** — §11 item 8 (the known-good reference must read ≈ 0 ms) is only automatable with a file source;
+- the **development path** — decoder work proceeds without hardware, and every bug found in a file is reproducible forever, unlike a transient live fault;
+- the **acceptance path** — an operator can prove the instrument reads a known offset correctly before trusting it on air, without needing a calibrated delay line.
+
+**Architecture.** `CaptureEngine` becomes one implementation of an `ISource` interface; `FileSource` is another. Both deliver the same `VideoFrame` / `AudioBlock` records on a common timebase, so every stage downstream of the source is source-agnostic and identical in both modes. Nothing below the source layer may branch on which source is active.
+
+`FileSource` additionally:
+
+- **Must restore the coded raster.** QuickTime files may carry a clean-aperture (`clap`) atom; applying it crops the picture and shifts every coordinate relative to what a DeckLink delivers (§3.4 — this silently displaced the original clock measurements by 16 px). Undo it before any measurement.
+- **Runs faster than real time** where possible, so CI is not gated on wall-clock duration.
+- **Must report the file's own format**, and select or derive the source profile from it, exactly as live input does.
+
+**Timestamp rule (extends §5.4).** File timestamps are derived from sample index and frame index — exact, uniform, and free of capture jitter. They are therefore *not comparable to hardware timestamps*, and it follows that:
+
+> **`K_cal` determined from a file is invalid for live capture, and vice versa.** A file source cannot observe DeckLink A/V skew, frame-timestamp semantics, or driver behaviour — precisely the terms K_cal exists to absorb. The calibration store must record which source class produced each constant, and the app must refuse to apply a file-derived K_cal to live input. Measurements from a file are labelled as such wherever they are displayed or logged.
+
+A corollary worth stating plainly: a file reading 0.0 ms proves the *decoder* is correct, not that the *instrument* is calibrated.
+
 ### 5.3 Threading model
 
 - Thread 1: DeckLink callback (real-time; copy + timestamp + enqueue ONLY — no work in callback).
