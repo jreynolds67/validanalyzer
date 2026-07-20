@@ -84,6 +84,7 @@ class AnalysisResult:
     n_flashes: int = 0
     flash_epochs_s: list[float] = field(default_factory=list)
     video_epochs_s: list[float] = field(default_factory=list)
+    hand_angles_deg: list[float] = field(default_factory=list)
     method: str = "hand"
     source_class: str = "file"
     warnings: list[str] = field(default_factory=list)
@@ -166,6 +167,10 @@ def analyze_file(
         event_angle_deg=event_angle_deg if event_angle_deg is not None else -90.0,
         cycle_period_s=period,
     )
+    # Per-frame tracked angle, kept for the GUI's live hand overlay. This is
+    # the raw tracker output, so it also visualizes tracker quality: jitter
+    # here is the ~3 deg RMS the fit's outlier rejection then absorbs.
+    hand_angles = pipeline.hand_angles_from_polar(feats.polar)
     if period is None and len(hand_epochs) > 1:
         period = float(np.median(np.diff(hand_epochs)))
 
@@ -252,6 +257,7 @@ def analyze_file(
         n_flashes=len(flashes),
         flash_epochs_s=flash_epochs,
         video_epochs_s=list(v_epochs),
+        hand_angles_deg=hand_angles.tolist(),
         method=method,
         source_class=feats.source_class,
         warnings=warnings,

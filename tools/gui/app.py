@@ -81,10 +81,17 @@ class VideoView(QtWidgets.QWidget):
         self.setMinimumSize(480, 300)
         self._image: QtGui.QImage | None = None
         self._result: analysis.AnalysisResult | None = None
+        self._hand_angle: float | None = None
+        self._on_flash = False
         self.show_overlay = True
 
-    def set_frame(self, frame: np.ndarray | None, result) -> None:
+    def set_frame(
+        self, frame: np.ndarray | None, result,
+        hand_angle: float | None = None, on_flash: bool = False,
+    ) -> None:
         self._result = result
+        self._hand_angle = hand_angle
+        self._on_flash = on_flash
         if frame is None:
             self._image = None
         else:
@@ -132,9 +139,24 @@ class VideoView(QtWidgets.QWidget):
                 rr = radius * k
                 p.drawEllipse(QtCore.QPointF(cx, cy), rr, rr)
 
+        # Static reference: the calibrated event angle, i.e. where the hand
+        # is *expected* to point at the epoch. It does not move.
         if self._result.event_angle_deg is not None:
-            p.setPen(QtGui.QPen(QtGui.QColor("#ff5252"), 1.6))
+            p.setPen(QtGui.QPen(QtGui.QColor("#ff5252"), 1.4, QtCore.Qt.DashLine))
             a = np.radians(self._result.event_angle_deg)
+            p.drawLine(
+                QtCore.QPointF(cx, cy),
+                QtCore.QPointF(cx + r * np.cos(a), cy + r * np.sin(a)),
+            )
+
+        # Live: the tracked hand angle for the frame on screen. This one
+        # follows the wheel as you scrub. On a flash frame it should land on
+        # the red reference line -- that agreement is the decode rule (spec
+        # section 3.4) made visible.
+        if self._hand_angle is not None and np.isfinite(self._hand_angle):
+            colour = "#69f0ae" if self._on_flash else "#00e676"
+            p.setPen(QtGui.QPen(QtGui.QColor(colour), 2.2))
+            a = np.radians(self._hand_angle)
             p.drawLine(
                 QtCore.QPointF(cx, cy),
                 QtCore.QPointF(cx + r * np.cos(a), cy + r * np.sin(a)),
@@ -146,7 +168,11 @@ class VideoView(QtWidgets.QWidget):
             int(ox + 8), int(oy + 16),
             f"clock ({g.center_x:.1f}, {g.center_y:.1f})  r={g.ring_radius:.1f} px",
         )
-        p.drawText(int(ox + 8), int(oy + 32), "cyan: clock   yellow: sampling band   red: event angle")
+        p.drawText(
+            int(ox + 8), int(oy + 32),
+            "cyan: clock  ·  yellow: sampling band  ·  "
+            "red dash: event ref  ·  green: tracked hand",
+        )
 
 
 class ChannelTable(QtWidgets.QTableWidget):
@@ -502,14 +528,24 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.frames is None or not len(self.frames):
             return
         value = max(0, min(value, len(self.frames) - 1))
-        self.video.set_frame(self.frames[value], self.result)
         src = self.indices[value] if value < len(self.indices) else 0
         t = src / self.result.fps if self.result else 0.0
+
+        # The tracked hand angle is stored per source frame; the preview is
+        # decimated, so map the displayed frame back to its source index.
+        angle = None
+        if self.result and 0 <= src < len(self.result.hand_angles_deg):
+            angle = self.result.hand_angles_deg[src]
+
         near = ""
+        on_flash = False
         if self.result and self.result.flash_epochs_s:
             d = min(abs(t - e) for e in self.result.flash_epochs_s)
             if d < 0.06:
                 near = "   ◀ FLASH"
+                on_flash = True
+
+        self.video.set_frame(self.frames[value], self.result, angle, on_flash)
         self.frame_label.setText(f"{src} / {self.result.n_frames if self.result else 0}"
                                  f"   {t:7.3f} s{near}")
 
