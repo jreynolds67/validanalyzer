@@ -298,6 +298,7 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.scrub, 1)
         row.addWidget(self.frame_label)
         lv.addLayout(row)
+        lv.addLayout(self._transport())
         split.addWidget(left)
 
         right = QtWidgets.QWidget()
@@ -379,6 +380,57 @@ class MainWindow(QtWidgets.QMainWindow):
         bar.addWidget(self.reanalyze)
         return bar
 
+    def _transport(self) -> QtWidgets.QHBoxLayout:
+        """Prev / play-pause / next frame controls under the scrubber.
+
+        Playback steps the preview, which is decimated (every `stride`th
+        source frame), so it advances one preview step per source-frame
+        interval times the stride -- i.e. roughly real time. The label
+        still reports true source frame numbers.
+        """
+        self._play_timer = QtCore.QTimer(self)
+        self._play_timer.timeout.connect(self._advance_playback)
+
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+
+        self.prev_btn = QtWidgets.QPushButton("⏮ Prev")
+        self.prev_btn.setToolTip("Previous frame (←)")
+        self.prev_btn.clicked.connect(lambda: self._step(-1))
+
+        self.play_btn = QtWidgets.QPushButton("▶ Play")
+        self.play_btn.setToolTip("Play / pause (Space)")
+        self.play_btn.clicked.connect(self._toggle_play)
+
+        self.next_btn = QtWidgets.QPushButton("Next ⏭")
+        self.next_btn.setToolTip("Next frame (→)")
+        self.next_btn.clicked.connect(lambda: self._step(+1))
+
+        for b in (self.prev_btn, self.play_btn, self.next_btn):
+            b.setEnabled(False)
+            row.addWidget(b)
+
+        self.speed = QtWidgets.QComboBox()
+        self.speed.addItems(["0.25×", "0.5×", "1×", "2×"])
+        self.speed.setCurrentText("1×")
+        self.speed.setToolTip("Playback speed")
+        self.speed.currentTextChanged.connect(self._apply_speed)
+        row.addWidget(self.speed)
+
+        self.loop_box = QtWidgets.QCheckBox("Loop")
+        self.loop_box.setChecked(True)
+        row.addWidget(self.loop_box)
+        row.addStretch(1)
+
+        # Keyboard shortcuts mirror the buttons.
+        QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key_Space), self,
+                        activated=self._toggle_play)
+        QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key_Left), self,
+                        activated=lambda: self._step(-1))
+        QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key_Right), self,
+                        activated=lambda: self._step(+1))
+        return row
+
     def _header_strip(self) -> QtWidgets.QWidget:
         w = QtWidgets.QFrame()
         w.setStyleSheet(f"background:{PANEL};border-radius:3px;")
@@ -441,6 +493,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def load(self, path: Path) -> None:
         if self.worker and self.worker.isRunning():
             return
+        self._stop_play()
         self.progress.show()
         self.progress.setValue(0)
         self.reanalyze.setEnabled(False)
@@ -514,6 +567,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if frames is not None and len(frames):
             self.scrub.setEnabled(True)
             self.scrub.setRange(0, len(frames) - 1)
+            for b in (self.prev_btn, self.play_btn, self.next_btn):
+                b.setEnabled(True)
+            self._apply_speed()
             # Open on a flash frame: the most informative frame to land on,
             # since it shows the epoch the whole measurement keys off.
             start = 0
@@ -552,6 +608,62 @@ class MainWindow(QtWidgets.QMainWindow):
     def _toggle_overlay(self, on: bool) -> None:
         self.video.show_overlay = on
         self.video.update()
+
+    # ---------------- playback ----------------
+
+    def _step(self, delta: int) -> None:
+        """Advance/retreat by one preview frame, stopping playback."""
+        if not self.frames_available():
+            return
+        self._stop_play()
+        self.scrub.setValue(
+            max(0, min(self.scrub.value() + delta, self.scrub.maximum()))
+        )
+
+    def frames_available(self) -> bool:
+        return self.frames is not None and len(self.frames) > 0
+
+    def _base_interval_ms(self) -> int:
+        """Preview-frame interval for 1x, from the source frame rate."""
+        fps = self.result.fps if self.result else 59.94
+        stride = 1
+        if self.result and len(self.indices) > 1:
+            stride = max(1, self.indices[1] - self.indices[0])
+        return max(15, int(1000.0 * stride / fps))
+
+    def _apply_speed(self, _text: str = "") -> None:
+        factor = {"0.25×": 4.0, "0.5×": 2.0, "1×": 1.0, "2×": 0.5}.get(
+            self.speed.currentText(), 1.0
+        )
+        self._play_timer.setInterval(int(self._base_interval_ms() * factor))
+
+    def _toggle_play(self) -> None:
+        if not self.frames_available():
+            return
+        if self._play_timer.isActive():
+            self._stop_play()
+        else:
+            # Restart from the top if parked at the end.
+            if self.scrub.value() >= self.scrub.maximum():
+                self.scrub.setValue(0)
+            self._apply_speed()
+            self._play_timer.start()
+            self.play_btn.setText("⏸ Pause")
+
+    def _stop_play(self) -> None:
+        if self._play_timer.isActive():
+            self._play_timer.stop()
+        self.play_btn.setText("▶ Play")
+
+    def _advance_playback(self) -> None:
+        nxt = self.scrub.value() + 1
+        if nxt > self.scrub.maximum():
+            if self.loop_box.isChecked():
+                nxt = 0
+            else:
+                self._stop_play()
+                return
+        self.scrub.setValue(nxt)
 
 
 def main() -> int:
