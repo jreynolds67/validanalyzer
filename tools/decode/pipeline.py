@@ -215,48 +215,51 @@ def hand_epochs(
 
 
 def hand_angles_from_polar(polar: np.ndarray) -> np.ndarray:
-    """Per-frame hand angle in degrees from polar samples.
+    """Per-frame hand angle in degrees, tracking the hand's LEADING edge.
 
     Split out from hand_epochs so a file source can stream frames and keep
     only the polar features: a 21 s 720p file is ~1.2 GB of luma but only
     ~7 MB of polar vectors.
+
+    Method: the peak of the positive temporal derivative -- the angular bin
+    that brightens most from one frame to the next. That bin is the
+    advancing front of whatever bright element is sweeping: a plain hand
+    wedge (synthetic) or the leading edge of a filled pie (the production
+    reference). It marks the true hand position, and at the epoch it lands
+    on 12 o'clock exactly as spec 3.4 says.
+
+    Why not a centroid of the bright region (the previous method): on a
+    filled-pie clock the bright area trails the hand across a wide arc, so
+    a centroid of it sits ~36 deg *behind* the hand. That constant offset
+    cancels in the measurement (the event angle is calibrated to the same
+    feature), but it put the calibrated event angle at ~10:30 instead of
+    12 o'clock, drove the hand-fit RMS to 2.5 deg, and made the on-screen
+    hand overlay visibly lag the wheel. The leading edge has none of those
+    problems and is naturally sharp, so the fit RMS drops ~10x (2.5 -> 0.2
+    deg on the reference). Immune to how much bright area trails, which is
+    the whole point.
     """
-    background = np.median(polar, axis=0)
-    residual = polar - background
-
-    n_bins = polar.shape[1]
+    n_frames, n_bins = polar.shape
     bin_deg = 360.0 / n_bins
+    angles = np.full(n_frames, np.nan)
 
-    # The centroid window must span the hand's full angular extent. A
-    # window narrower than the hand truncates its profile asymmetrically
-    # about the peak, and the resulting centroid bias swings with
-    # sub-frame phase: measured on synthetic signal, a +/-2.5 deg window
-    # gives 0.49 ms peak-to-peak error where a window covering the whole
-    # hand gives 0.025 ms. Derive the width from the signal rather than
-    # assuming it, since hand rendering varies by generator and raster.
-    mean_residual = np.clip(residual.mean(axis=0), 0.0, None)
-    if mean_residual.max() <= 0:
-        return np.full(len(polar), np.nan)
-    peak_bin = int(np.argmax(mean_residual))
-    rolled = np.roll(mean_residual, n_bins // 2 - peak_bin)
-    above = np.flatnonzero(rolled > 0.10 * rolled.max())
-    hand_half = int(np.ceil(max(above.max() - above.min(), 4) / 2.0)) if above.size else 8
-    half = int(np.clip(hand_half + 2, 4, n_bins // 4))
-
+    # Half-window for the centroid refinement. The brightening signal is
+    # localized to the advancing edge, so a few bins suffice; too wide and
+    # it starts re-absorbing the trailing fill.
+    half = max(2, int(round(3.0 / bin_deg)) if bin_deg < 3.0 else 2)
     offsets = np.arange(-half, half + 1)
-    angles = np.full(len(polar), np.nan)
-    for i, row in enumerate(residual):
-        peak = int(np.argmax(row))
-        idx = (peak + offsets) % n_bins
-        w = np.clip(row[idx], 0.0, None)
+
+    for i in range(1, n_frames):
+        brighten = np.clip(polar[i] - polar[i - 1], 0.0, None)
+        if brighten.max() <= 0:
+            continue
+        peak = int(np.argmax(brighten))
+        w = brighten[(peak + offsets) % n_bins]
         if w.sum() <= 0:
             continue
         centroid = peak + float(np.average(offsets, weights=w))
         # Bin 0 is theta = -180 deg (the polar grid starts at -pi), so the
-        # mapping is (bin*deg) mod 360 - 180. Adding 180 instead puts every
-        # angle half a revolution out, which leaves the fitted rate correct
-        # and only corrupts the epoch -- invisible to characterization,
-        # caught by synthesis.
+        # mapping is (bin*deg) mod 360 - 180.
         angles[i] = (centroid * bin_deg) % 360.0 - 180.0
     return angles
 

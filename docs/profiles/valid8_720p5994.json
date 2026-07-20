@@ -114,7 +114,7 @@
     "video_cycle_period_s": 4.004,
     "flash_width_frames": 7.0,
     "flash_depth_ratio": 0.1234,
-    "event_hand_angle_deg": -125.84,
+    "event_hand_angle_deg": -90.722,
     "polar_band_fraction": [
       0.908,
       0.996
