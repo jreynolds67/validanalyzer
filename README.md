@@ -37,8 +37,8 @@ The generator subsystem (spec §15) is deferred until the analyzer works.
 
 ## Setup
 
-Full Linux instructions, including distro choice and Qt system libraries:
-**[INSTALL.md](INSTALL.md)**.
+Full instructions — **[INSTALL.md](INSTALL.md)** — covering Linux (the
+appliance target) and macOS (development/testing; runs natively, no port).
 
 Quick version — requires `ffmpeg`/`ffprobe` on PATH and Python 3.10+:
 

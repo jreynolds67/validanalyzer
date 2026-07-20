@@ -173,7 +173,11 @@ class ChannelTable(QtWidgets.QTableWidget):
 
     def populate(self, result: analysis.AnalysisResult) -> None:
         self.setRowCount(len(result.channels))
-        mono = QtGui.QFont("Menlo")
+        # Name candidates for both platforms (Menlo on macOS, DejaVu/
+        # Liberation on Linux); the Monospace style hint substitutes a
+        # sensible default if none is installed.
+        mono = QtGui.QFont()
+        mono.setFamilies(["Menlo", "DejaVu Sans Mono", "Liberation Mono", "Monospace"])
         mono.setStyleHint(QtGui.QFont.Monospace)
         mono.setPointSize(12)
 

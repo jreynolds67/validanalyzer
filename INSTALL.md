@@ -31,6 +31,34 @@ RHEL/Rocky 9 is a reasonable alternative if that is your house standard.
 Avoid rolling releases (Arch, Fedora Rawhide) for an appliance — the
 kernel moves under the driver.
 
+## macOS (development and testing)
+
+The whole project was developed and tested on macOS, so it runs there with
+no porting — useful for testing before hardware and an appliance exist. The
+only thing macOS cannot do is live DeckLink capture (unwritten everywhere,
+not a platform limit).
+
+```sh
+brew install python ffmpeg git
+
+git clone https://github.com/<your-org>/valid-analyzer.git
+cd valid-analyzer
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e '.[gui]'
+```
+
+No system Qt libraries to install — the PySide6 wheel bundles Qt on macOS.
+Verify:
+
+```sh
+valid-synth --offset-ms 0    --cycles 2 /tmp/a.mov
+valid-synth --offset-ms 12.5 --cycles 2 /tmp/b.mov
+valid-analyze compare /tmp/a.mov /tmp/b.mov --expect-delta-ms 12.5   # ~0 ms
+valid-gui                                                             # native window
+```
+
+Everything below is Linux, which is the appliance target.
+
 ## Prerequisites
 
 ```sh
