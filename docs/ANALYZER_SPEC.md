@@ -102,11 +102,11 @@ Key properties:
 
 - **Both gate edges are instantaneous: a bit-exact single-sample digital mute.** Verified on all 16 channels across all 5 cycles of the reference. Comparing the signal against its own least-squares-fitted carrier extrapolated through the edge, it tracks the ideal to within 0.5% one sample before the cut and is exactly `0.000000` at the next.
 - **There is no ramp on either edge.** The previously specified 0.6 ms and 29 ms figures were envelope-estimator artifacts: measured with a Hilbert envelope they reproduce as ~0.6 ms on the 1 kHz tones and ~1.3 ms on the 440 Hz tones — a 1/f₀ signature, i.e. the detector's own response time, not the signal. The 29 ms figure is consistent with the ±100 Hz narrowband envelope of §6.2, whose FIR is ~40 ms long.
-- **The mute lands on a carrier zero crossing**, so neither edge produces a wideband click. The timing information is in the *absence of subsequent samples*, not in a transient. Detector design must not assume a broadband impulse to correlate against, and the §10 error budget's appeal to transition bandwidth is correspondingly weaker than stated.
+- **Where the mute lands (corrected 2026-12-05).** Measured on all 16 channels, from the carrier phase fitted just before each mute: **left legs** start the mute one sample *before* the epoch-locked carrier's zero (every cycle, every left channel); **right legs** start exactly on their nominal sample (+36 000 / +72 000), at whatever phase the carrier has reached there — a different phase per channel and per gap (e.g. CH2: 230.5° / 101.1°; CH4: 153.2° / 306.4°). Two consequences: (1) the edge is *not* generally at a zero crossing, so any edge estimator whose result depends on carrier phase (power or envelope crossings) reads left and right legs differently — the cause of the ~0.12–0.14 ms inter-channel spread seen until then; (2) left-leg epochs sit **one sample (20.83 µs) earlier** than right-leg epochs. That lead is recorded per source as the profile field `left_gate_lead_samples` and removed by the decoder. The earlier statement here that the mute always lands on a zero crossing was wrong: true for left legs only, and even there one sample early.
 - **Rule: all fine timing keys on gap-START edges only.** This rule stands, but *not* for the reason previously given — gap-end is equally sharp and is not "useless as a timing marker." Gap-start remains the defining epoch because it is the Hitomi convention and is what K_cal is pinned against (§8).
 - **Opportunity (not yet implemented):** since gap-end edges are equally sharp, they can serve as additional timing markers — doubling the measurement rate on left legs and quadrupling it on right legs. Treat as an optional refinement, validated against the gap-start epoch before use, never as the primary measurement.
 - **Do not assume other sources share this gate.** A different generator may genuinely ramp. `gate_type` is a per-source profile field; the characterization tool determines it, and detectors must read it rather than assume.
-- Measured inter-channel epoch spread in the reference render: 6.2 µs (essentially perfectly coherent; the earlier ~10 µs estimate was close). Real plant paths will degrade this; the analyzer reports per-channel values independently.
+- Measured inter-channel epoch spread in the reference render, with the §6.4 model-fit estimator and the left-gate lead removed: **0.1 µs** across all 16 channels (it was ~116 µs with the earlier power-crossing estimator). Real plant paths will degrade this; the analyzer reports per-channel values independently.
 
 ### 3.4 Video: pattern layout and decode rule
 
@@ -387,16 +387,21 @@ Requirements specific to the Windows appliance:
 
 ### 6.4 Fine edge timing (per gap-start)
 
-- Window: raw samples ±10 ms around the coarse gap-start estimate.
-- Matched template: f₀ sinusoid gated by the characterized cut-off shape, read from the source profile's `gate_type` — a **step** for hard-gated sources (the measured case for VALID8, §3.3), or the characterized ramp for sources that genuinely ramp. Re-derive per source profile via the characterization tool; never assume.
-- **Note on achievable precision:** because the mute lands on a carrier zero crossing (§3.3), there is no wideband transient to correlate against, and the edge cannot be localized as sharply as a mid-cycle cut would allow. The practical limit is a fraction of a carrier period, which favors the ~1 kHz groups over the ~440 Hz ones. Validate the 10–50 µs expectation below empirically per group before relying on it.
-- Cross-correlate, find peak, refine with 3-point parabolic interpolation → sub-sample edge time.
-- Subtract all known filter delays. Emit `edgeTime` in hardware time.
-- Expected precision: 10–50 µs at plant SNR (Cramér–Rao bound scales as 1/(SNR·bandwidth of the transition)).
+> **Revised 2026-12-05.** The estimator must be independent of carrier phase at the mute (§3.3: left legs mute near a zero crossing, right legs mid-cycle). Reference implementation: `tools/decode/pipeline.py: fit_gap_start`; regression: `tests/test_gap_edge.py`.
+
+- **Stage 1 (coarse, ± a few samples):** narrowband envelope gap detection, then a centred-power 50 % crossing on raw samples. This stage's error depends on carrier phase (up to ~5 samples on the ~440 Hz groups) and must not be used as the final edge.
+- **Stage 2 (model fit):** fit the carrier (sin, cos, DC at f₀) by least squares on ~20 ms of clean tone ending one carrier period before the edge. Model the edge as that carrier muted on the source's sample grid and band-limited (ideal sinc interpolation) — i.e. `x[n] = m(n) − Σ_{i≥0} m(pᵢ)·sinc(n − pᵢ)`, `pᵢ = t₀ + ½ + i`. This depends on `t₀` alone, is exact for integer-sample mutes and for mutes fractionally delayed downstream (resampler, delay line), and is phase-independent.
+- **Solve for `t₀`** by least squares over ±32 samples about the edge. The cost is non-convex (a zero-crossing edge has a shallow secondary minimum ~1 sample away): scan ±8 samples at 0.1-sample steps with a short kernel, refine every local minimum with the full kernel, take the global best; re-centre once if the best lies near the scan edge.
+- **Kernel:** flat to ≥2048 samples, then a long raised-cosine roll-off. A taper that starts at the edge leaves a model-error floor as large as a zero-crossing edge's entire signature.
+- **Fallback:** if the carrier fit is poor (rms residual > 10 % of amplitude — e.g. a codec or heavy processing the model does not describe), keep the stage-1 estimate.
+- **Apply the profile's `left_gate_lead_samples`** to left-leg epochs (§3.3).
+- Measured: exact (< 0.01 µs) on clean synthetic edges at any phase and fractional delay; worst < 1 µs with −80 dBFS noise under a −20 dBFS tone; 0.1 µs inter-channel spread on the production reference.
+- Emit `edgeTime` in hardware time.
 
 ### 6.5 Carrier-phase refinement (optional, phase 2)
 
 - The carrier is phase-locked to the epoch (integer cycles per sequence, §3.2). After the envelope identifies the carrier cycle containing the edge, the measured carrier phase locates the epoch within that cycle to sub-µs.
+- **Never use carrier phase as the lip-sync measurement.** Processing in the plant (EQ, filters, codecs, polarity inversion) changes *phase* delay independently of *group* (envelope) delay; lip sync is the latter. Phase is for the coherence readout only; the offset comes from the §6.4 gate edge.
 - Two-scale rule: envelope resolves *which* cycle (ambiguity = 1/f₀ ≈ 1 ms @ 1 kHz); phase resolves *where within it*.
 - Not needed for 0.1 ms lip-sync display; required only for a future inter-channel coherence readout (0.01-sample class). Carry `carrierPhase` in AudioEvent from day one so this comes cheap later.
 
@@ -504,7 +509,7 @@ Read-only status page first, then controls, served by the running service over t
 
 | Term | Budget | Basis / control |
 |---|---|---|
-| Audio edge detection | ≤ 0.05 ms (unvalidated) | Hard single-sample gate (§3.3), matched filter + parabolic interpolation, plant SNR. **Caveat:** the mute lands on a carrier zero crossing, so there is no broadband transient; the limit is a fraction of a carrier period and is frequency-dependent. Validate per group before claiming this figure. |
+| Audio edge detection | ≤ 0.05 ms (unvalidated) | Hard single-sample gate (§3.3), phase-independent model fit (§6.4). Measured < 1 µs worst case at 60 dB SNR on synthetic edges and 0.1 µs inter-channel spread on the reference; the budget figure is kept as margin for plant processing the model does not describe. |
 | Video epoch via hand tracking | ≤ 0.5 ms | < 1° hand-fit RMS ⇒ ≤ 11 ms/° × 0.05° effective after multi-frame fit; validate empirically |
 | Video epoch via flash vertex | ≤ 1–2 ms | symmetric ~133 ms pulse, vertex interpolation over ~8 frames (§6.6); sub-frame even at 50 Hz; validate empirically |
 | Video epoch via flash edges only (legacy fallback) | ± half frame | quantization-limited |
@@ -677,8 +682,8 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 - **Gate envelope, per §3.1/§3.3 geometry:**
   - Left legs: one gap, decay **starting** at cycle sample 0 (the epoch). Right legs: gaps starting at +750 ms (+36 000 samples) and +1500 ms (+72 000 samples).
   - Gap duration 375 ms (18 000 samples) measured decay-start to attack-start.
-  - **Both edges are hard mutes — no ramp on either** (§3.3, amended). Gate to and from exactly zero on a single sample, landing on a carrier zero crossing so no click is produced. The previously specified 0.6 ms decay / 29 ms attack raised-cosines were estimator artifacts; synthesizing them would emit a signal measurably unlike real VALID and could read differently on a commercial Hitomi Analyser, jeopardizing the §15.4 interop validation.
-  - Because carrier phase is locked to the sequence epoch (integer cycles per buffer, §3.2), the gate boundaries fall naturally on zero crossings — reproducing the measured behavior requires no special handling beyond muting on the exact sample.
+  - **Both edges are hard mutes — no ramp on either** (§3.3, amended). Gate to and from exactly zero on a single sample. Reproduce the reference's placement exactly (§3.3): left-leg mutes start one sample before the epoch-locked carrier's zero, right-leg mutes start on their nominal sample at whatever phase the carrier has there. The previously specified 0.6 ms decay / 29 ms attack raised-cosines were estimator artifacts; synthesizing them would emit a signal measurably unlike real VALID and could read differently on a commercial Hitomi Analyser, jeopardizing the §15.4 interop validation.
+  - Right-leg gates therefore do **not** fall on zero crossings; the mid-cycle mute is a step discontinuity, and it is what the reference does. Do not "fix" it: interop with the commercial Analyser depends on matching the reference, and our own decoder's `left_gate_lead_samples` = 1 assumes it.
 - **Epoch definition (the generator's contract):** the epoch instant = the first sample of the left-leg decay ramp. This sample is scheduled at the identical DeckLink stream time as the presentation start of the epoch video frame (§15.2).
 
 ### 15.2 Video synthesis

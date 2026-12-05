@@ -59,6 +59,8 @@ class SynthConfig:
     ring_radius_fraction: float = 0.19
     # "pathological" (SDI check field, SMPTE RP 178/198) or "bars".
     background: str = "pathological"
+    # Samples by which left-leg gates lead the epoch (1 on the reference).
+    left_gate_lead_samples: int = 1
     cycles_per_seq: list[int] = field(default_factory=lambda: list(CYCLES_PER_SEQ))
 
     @property
@@ -164,10 +166,18 @@ def synth_audio(cfg: SynthConfig, offset_ms: float = 0.0) -> np.ndarray:
         starts_s = (
             [0.0] if is_left_leg(ch) else list(cfg.right_leg_offsets_s)
         )
+        # Left legs start the mute one sample *before* the epoch sample
+        # (where the epoch-locked carrier is exactly zero); right legs start
+        # exactly on their nominal sample. Measured on the reference
+        # (FINDINGS.md section 2): it makes left-leg epochs read one sample
+        # (20.83 us at 48 kHz) earlier than right legs. Muting on the
+        # zero-valued sample itself, as this used to, is indistinguishable
+        # from muting one sample later, so the edge would be ambiguous.
+        lead = cfg.left_gate_lead_samples if is_left_leg(ch) else 0
         for c in range(-1, cfg.n_cycles + 1):
             base = epoch0_samples + c * spc
             for s in starts_s:
-                g0 = base + int(round(s * fs))
+                g0 = base + int(round(s * fs)) - lead
                 g1 = g0 + gap_len
                 lo, hi = max(0, g0), min(n_total, g1)
                 if hi > lo:

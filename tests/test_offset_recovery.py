@@ -54,16 +54,15 @@ SWEEP_CHANNELS = [1, 2, 3, 4]
 # Linearity: the M3 exit criterion from spec section 12.
 TOLERANCE_MS = 0.1
 
-# Inter-channel agreement is held to a looser bound than linearity, on
-# purpose. Measured spread is ~0.14 ms and is a fixed per-channel bias, not
-# drift: left legs read ~53 us earlier than right legs (right-leg epochs
-# average the intra-cycle offset across gaps, so they are quieter), and the
-# residual per-channel scatter does not track carrier frequency. That sits
-# within spec section 10's +/-0.05 ms audio-edge budget about the mean and
-# far inside the +/-1 ms accuracy claim, but it is above the 0.1 ms display
-# resolution -- so adjacent channels can differ in the last displayed
-# digit. Recorded here rather than hidden behind a loose assertion.
-INTER_CHANNEL_TOLERANCE_MS = 0.20
+# Inter-channel agreement. Was 0.20 ms while the gap-edge estimator was
+# power-based: its bias depended on carrier phase at the mute, so left legs
+# (muting at a zero crossing) and right legs (muting mid-cycle) disagreed
+# by ~0.14 ms. With the phase-independent model fit (pipeline.fit_gap_start)
+# and the profile's left-gate lead applied, measured spread is < 0.1 us on
+# synthetic signal and 0.1 us on the production reference. 5 us leaves room
+# for platform float differences while still catching a one-sample (20.8 us)
+# regression.
+INTER_CHANNEL_TOLERANCE_MS = 0.005
 
 
 def _video_epochs_once(cfg: SynthConfig, method: str):
@@ -81,7 +80,9 @@ def _measure(samples, fs, v_epochs, channels, period):
     half = period / 2.0
     per_channel = []
     for ch in channels:
-        epochs, _leg, _f0 = pipeline.audio_epochs(samples, fs, ch)
+        epochs, _leg, _f0 = pipeline.audio_epochs(
+            samples, fs, ch, left_gate_lead_samples=SynthConfig().left_gate_lead_samples
+        )
         deltas = []
         for a in epochs:
             nearest = min(v_epochs, key=lambda v: abs(a - v))

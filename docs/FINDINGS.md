@@ -53,9 +53,27 @@ The signal tracks the ideal carrier to within 0.5% at sample −2 and is
 exactly zero at sample −1. No ramp, on either edge, on any of the 16
 channels across all 5 cycles.
 
-The gap *end* is equally sharp: the tone resumes as a step, landing on a
-carrier zero crossing (consistent with the phase-locked oscillator of
-§3.2). What looks like a ~12-sample rise in the raw data is just the sine
+The gap *end* is equally sharp: the tone resumes as a step (consistent
+with the phase-locked oscillator of §3.2).
+
+**Correction (2026-12-05): the mute does not generally land on a zero
+crossing.** The table above is CH1, a left leg, which happens to mute one
+sample before the carrier's zero. Measuring the fitted carrier phase at
+every mute on all 16 channels:
+
+| Leg | Where the mute starts | Carrier phase at first muted sample |
+|---|---|---|
+| Left (all 8) | one sample before the epoch-locked zero | −1 sample, every cycle (e.g. 352.7° at 979.5 Hz, 356.8° at 432.6 Hz) |
+| Right (all 8) | exactly on the nominal +36 000 / +72 000 sample | whatever the carrier reached there: CH2 230.5°/101.1°, CH4 153.2°/306.4°, CH6 47.8°/95.7°, … (matches N·36000/192192 to < 0.3°) |
+
+Consequences: (a) an edge estimator whose error depends on carrier phase
+— the earlier power-crossing one did, by tens of µs — reads left and right
+legs differently; that was the ~116 µs inter-channel spread. Replaced by a
+phase-independent model fit (spec §6.4); spread on this file is now 0.1 µs.
+(b) Left-leg epochs sit exactly one sample (20.83 µs) before right-leg
+epochs. Recorded in the profile as `left_gate_lead_samples: 1` and removed
+by the decoder. (c) Snapping edges to zero crossings is invalid; it was
+tried and slips right legs by half a carrier period. What looks like a ~12-sample rise in the raw data is just the sine
 travelling from zero crossing to first peak.
 
 **Where the spec's numbers came from.** Measuring this same file with a
@@ -73,9 +91,10 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
 
 1. **§6.4 matched-filter template.** The template should be a step-gated
    sinusoid, not one gated by a 0.6 ms raised cosine. Worth noting the
-   mute lands *on a zero crossing*, so the edge carries no wideband click —
-   the information is in the absence of subsequent samples, not in a
-   transient. This tempers the §10 error-budget reasoning, which assumes a
+   mute lands at an arbitrary carrier phase (near a zero crossing on left
+   legs only — see the 2026-12-05 correction above), so the estimator must
+   be phase-independent; the information is in the absence of subsequent
+   samples, not in a transient. This tempers the §10 error-budget reasoning, which assumes a
    sharp transition's bandwidth drives the Cramér-Rao bound.
 
 2. **§3.3's "key on gap-START edges only" rule.** The rule is still right,

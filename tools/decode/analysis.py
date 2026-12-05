@@ -114,6 +114,17 @@ def load_profile_angle(profile_path: Path | None) -> float | None:
     return data.get("video", {}).get("event_hand_angle_deg")
 
 
+def load_profile_left_lead(profile_path: Path | None) -> int:
+    """Samples by which left-leg gates lead the epoch (0 if unspecified)."""
+    if not profile_path:
+        return 0
+    try:
+        data = json.loads(Path(profile_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    return int(data.get("left_gate_lead_samples", 0))
+
+
 def analyze_features(
     feats: SourceFeatures,
     profile_path: Path | None = None,
@@ -193,6 +204,7 @@ def analyze_features(
     half = period_or_default / 2.0
 
     n_ch = feats.samples.shape[0]
+    left_lead = load_profile_left_lead(profile_path)
     results: list[ChannelResult] = []
     for ch in range(1, n_ch + 1):
         step(f"Measuring channel {ch}/{n_ch}…", 0.6 + 0.35 * ch / n_ch)
@@ -200,7 +212,9 @@ def analyze_features(
         peak = float(np.max(np.abs(x)))
         level = 20.0 * np.log10(peak) if peak > 0 else None
 
-        epochs, leg, f0 = pipeline.audio_epochs(feats.samples, feats.sample_rate, ch)
+        epochs, leg, f0 = pipeline.audio_epochs(
+            feats.samples, feats.sample_rate, ch, left_gate_lead_samples=left_lead
+        )
         if not epochs:
             results.append(ChannelResult(ch, status="NO_TONE", level_dbfs=level))
             continue

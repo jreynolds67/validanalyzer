@@ -99,13 +99,141 @@ def refine_gap_start(
     return (lo + i + float(np.clip(frac, 0.0, 1.0))) / fs
 
 
+# Interpolation-kernel lengths (one-sided, in samples) for fit_gap_start:
+# a flat section then a raised-cosine roll-off. The short kernel is for the
+# coarse scan; the long one makes the model exact to ~1e-15 for the final
+# refinement. Tapering from the edge outward (rather than far away) leaves
+# a residual floor comparable to a zero-crossing edge's whole signature.
+_KERNEL_SCAN = (256, 256)
+_KERNEL_FINE = (2048, 2048)
+
+
+def _taper(flat: int, roll: int) -> np.ndarray:
+    w = np.ones(flat + roll)
+    w[flat:] = 0.5 * (1.0 + np.cos(np.pi * np.arange(roll) / roll))
+    return w
+
+
+def fit_gap_start(
+    x: np.ndarray,
+    fs: int,
+    t_init_s: float,
+    f0: float,
+    half_window: int = 32,
+    fit_ms: float = 20.0,
+    search_samples: float = 8.0,
+) -> float:
+    """Gap-start edge time by fitting an exact model of a muted carrier.
+
+    Why this exists: the VALID gate is a hard mute at an arbitrary carrier
+    phase. Left legs mute within a sample of a zero crossing; right legs
+    mute wherever the carrier happens to be at +750 / +1500 ms (each
+    channel its own phase -- measured on the reference, FINDINGS.md
+    section 2). A power-based edge estimator (refine_gap_start) therefore
+    has a phase-dependent bias of tens of microseconds, which showed up as
+    a systematic left/right inter-channel spread.
+
+    Model. The source mutes on its own sample grid; anything downstream
+    (resampler, fractional delay, frame sync) is, to first order, an ideal
+    band-limited interpolation of that. The observed signal is then
+
+        x[n] = m(n) - sum_{i>=0} m(p_i) * sinc(n - p_i),  p_i = t0 + 0.5 + i
+
+    where m is the carrier, fitted on clean tone just before the edge, and
+    t0 is the edge time (midpoint between last-sounding and first-muted
+    source samples). The model depends on t0 alone, is exact for both
+    integer-sample mutes and fractionally delayed ones, and is independent
+    of carrier phase.
+
+    The least-squares cost in t0 is not convex: a zero-crossing edge has a
+    shallow secondary minimum about one sample away. So the cost is scanned
+    on a grid and every local minimum refined; the global best wins. The
+    scan spans +/-search_samples around t_init_s, which must cover the
+    initial estimate's error: refine_gap_start's phase-dependent bias
+    reaches ~5 samples on the ~440 Hz groups (measured on the reference),
+    hence +/-8, plus one re-centred scan if the best lands near the edge.
+
+    Falls back to t_init_s if the window leaves the array or the carrier
+    fit is poor (a heavily processed signal the model does not describe).
+    """
+    from scipy.optimize import minimize_scalar
+
+    period = fs / f0
+    w = 2.0 * np.pi * f0 / fs
+    t = t_init_s * fs
+    c = int(round(t))
+    k = half_window + int(np.ceil(2 * search_samples))
+    guard = int(np.ceil(period)) + k
+    fit_len = max(int(fit_ms / 1000.0 * fs), int(4 * period))
+    if c - guard - fit_len < 0 or c + k + 1 > len(x):
+        return t_init_s
+
+    n_fit = np.arange(c - guard - fit_len, c - guard)
+    basis = np.column_stack([np.sin(w * n_fit), np.cos(w * n_fit), np.ones(n_fit.size)])
+    y_fit = x[n_fit].astype(np.float64)
+    (a, b, dc), *_ = np.linalg.lstsq(basis, y_fit, rcond=None)
+    amp = float(np.hypot(a, b))
+    fit_rms = float(np.sqrt(np.mean((y_fit - basis @ np.array([a, b, dc])) ** 2)))
+    if amp <= 0 or fit_rms > 0.1 * amp:
+        return t_init_s
+
+    n_win = np.arange(c - k, c + k + 1)
+    x_win = x[n_win].astype(np.float64) - dc
+    full = a * np.sin(w * n_win) + b * np.cos(w * n_win)
+
+    def make_cost(taper: np.ndarray):
+        i = np.arange(taper.size)
+
+        def cost(t0: float) -> float:
+            p = t0 + 0.5 + i
+            muted = (a * np.sin(w * p) + b * np.cos(w * p)) * taper
+            model = full - np.sinc(n_win[:, None] - p[None, :]) @ muted
+            return float(np.sum((x_win - model) ** 2))
+
+        return cost
+
+    scan = make_cost(_taper(*_KERNEL_SCAN))
+    fine = make_cost(_taper(*_KERNEL_FINE))
+
+    def search(center: float) -> float:
+        step = 0.1
+        grid = center + np.arange(-search_samples, search_samples + step / 2, step)
+        costs = np.array([scan(v) for v in grid])
+        minima = [
+            j for j in range(grid.size)
+            if (j == 0 or costs[j] <= costs[j - 1])
+            and (j == grid.size - 1 or costs[j] <= costs[j + 1])
+        ]
+        best_t, best_cost = center, np.inf
+        for j in minima:
+            r = minimize_scalar(
+                fine, bounds=(grid[j] - step, grid[j] + step),
+                method="bounded", options={"xatol": 1e-5},
+            )
+            if r.fun < best_cost:
+                best_t, best_cost = float(r.x), float(r.fun)
+        return best_t
+
+    best = search(t)
+    if abs(best - t) > search_samples - 1.0:
+        best = search(best)
+    return best / fs
+
+
 def audio_epochs(
-    samples: np.ndarray, fs: int, channel: int
+    samples: np.ndarray, fs: int, channel: int, left_gate_lead_samples: int = 0
 ) -> tuple[list[float], str | None, float | None]:
     """Cycle-epoch times for one channel, in seconds.
 
     Right legs are referred back to the cycle epoch by subtracting the
     known intra-sequence offset (spec section 7 step 1).
+
+    `left_gate_lead_samples` is a property of the generator, from the
+    source profile: on the reference, left-leg gates start one sample
+    before the epoch while right-leg gates start exactly on their nominal
+    sample (FINDINGS.md section 2). Left-leg epochs are moved later by that
+    many samples so both legs refer to the same epoch; without it, left
+    legs read 20.83 us early, enough to flip the 0.1 ms display digit.
     """
     x = samples[channel - 1]
     if np.max(np.abs(x)) < 1e-6:
@@ -120,8 +248,11 @@ def audio_epochs(
     if not gaps:
         return [], None, f0
 
-    # Refine every coarse gap start on the raw samples before using it.
-    starts = np.array([refine_gap_start(x, fs, g[0], f0) for g in gaps])
+    # Refine every coarse gap start on the raw samples: power crossing to
+    # get within a few samples, then the phase-independent model fit.
+    starts = np.array([
+        fit_gap_start(x, fs, refine_gap_start(x, fs, g[0], f0), f0) for g in gaps
+    ])
     diffs = np.diff(starts)
 
     if len(diffs) >= 2 and np.std(diffs) > 0.05 * np.mean(diffs):
@@ -143,7 +274,7 @@ def audio_epochs(
         epochs = [s - intra for s in first_gaps]
     else:
         leg = "left"
-        epochs = list(starts)
+        epochs = list(starts + left_gate_lead_samples / fs)
     return epochs, leg, f0
 
 
@@ -211,7 +342,9 @@ def hand_epochs(
     band = video_char.measure_polar_band_from_frames(arr, geometry)
     xs, ys, _ = video_char._polar_sampler(geometry, band)
     polar = np.stack([f.astype(np.float32)[ys, xs].mean(axis=0) for f in arr])
-    return hand_epochs_from_polar(polar, fps, event_angle_deg=event_angle_deg)
+    return hand_epochs_from_polar(
+        polar, fps, event_angle_deg=event_angle_deg, cycle_period_s=cycle_period_s
+    )
 
 
 def hand_angles_from_polar(polar: np.ndarray) -> np.ndarray:

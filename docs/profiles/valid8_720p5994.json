@@ -10,6 +10,8 @@
     1500.0
   ],
   "gate_type": "hard",
+  "left_gate_lead_samples": 1,
+  "left_gate_lead_note": "Left-leg gates start 1 sample before the epoch (the epoch-locked carrier's zero); right-leg gates start on their nominal sample. Measured from carrier phase at each mute, FINDINGS.md section 2. Not yet derived by valid-characterize.",
   "tone_level_dbfs": -20.0,
   "sample_rate": 48000,
   "groups": [
