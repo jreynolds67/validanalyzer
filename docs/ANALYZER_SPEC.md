@@ -15,7 +15,7 @@
 6. [Detection Algorithms](#6-detection-algorithms)
 7. [Timing Engine & Measurement Assembly](#7-timing-engine--measurement-assembly)
 8. [Calibration Procedures](#8-calibration-procedures)
-9. [UI Specification](#9-ui-specification)
+9. [UI Specification (Monitor out + CLI)](#9-ui-specification)
 10. [Error Budget](#10-error-budget)
 11. [Validation Test Matrix](#11-validation-test-matrix)
 12. [Implementation Milestones](#12-implementation-milestones)
@@ -241,7 +241,7 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 - **Capture:** Blackmagic DeckLink SDK — `IDeckLinkInput` with `IDeckLinkInputCallback` for video frames + audio packets. Enable input format detection.
 - **DSP:** hand-rolled Goertzel/FIR + KissFFT (or FFTW) where needed. No heavyweight frameworks in the hot path.
 - **Video analysis:** raw pixel access on captured frames; OpenCV optional for the Glass QR-presence detector only.
-- **UI:** Qt 6 (or Dear ImGui + OpenGL). Frames uploaded as GPU textures. UI latency is cosmetic and does not affect measurement.
+- **UI:** **no desktop GUI** (decided 2026-12). The operator interface is a **video monitor output** rendered by the appliance and played out on a DeckLink output (§9), plus a command-line front end for control, logging and scripting. A web UI is a future option (§9.4). Display latency is cosmetic and does not affect measurement.
 - **OS:** **Windows** for the appliance (changed from Linux: DeckLink IP / SMPTE ST 2110 networking proved troublesome on Linux). Windows 10/11 IoT Enterprise LTSC preferred; Pro acceptable with update deferral and controlled restart windows. The code stays portable — the measurement pipeline and UI are platform-neutral, and all platform-specific code lives in the CaptureEngine's DeckLink binding (§5.2b). macOS remains a development/test platform for file mode.
 - **Config/profiles:** JSON or TOML files for signal profiles (frequency tables, sequence geometry), calibration constants, and app settings.
 
@@ -252,7 +252,7 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 |  CaptureEngine   | --> |  AudioDecoder    | --> |                  |
 |  (DeckLink)      |     |  (16 ch, VALID   |     |   TimingEngine   | --> UI overlay
 |                  | --> |   or Glass click)|     |   (pair, filter, |
-|  video frames    |     +------------------+     |    calibrate)    | --> logs/API
+|  video frames    |     +------------------+     |    calibrate)    | --> MonitorOutput / CLI / logs
 |  + audio packets |     +------------------+     |                  |
 |  + hw timestamps | --> |  VideoDecoder    | --> |                  |
 +------------------+     |  (clock/flash or |     +------------------+
@@ -276,8 +276,25 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 **TimingEngine**
 - Pairs `AudioEvent` × `VideoEvent` (§7), applies K_cal, maintains per-channel rolling statistics, drives the display model. Pure functions where possible; fully unit-testable without hardware.
 
-**UI**
-- Renders live video + overlay per §9. Reads a snapshot of the display model at vsync; never blocks the pipeline.
+**MonitorOutput** (replaces the desktop UI)
+- Composites the latest input frame and the §9 overlay into the monitor raster and schedules it on the monitor DeckLink output (§5.2c). Reads a snapshot of the display model at its own frame rate; never blocks the pipeline.
+
+### 5.2c Appliance I/O topology (operator decision, 2026-12)
+
+The appliance uses exactly three DeckLink streams, all ST 2110 on the DeckLink IP card in the plant (SDI on a Duo 2 is the equivalent bench setup):
+
+| Stream | Direction | Content | Timing |
+|---|---|---|---|
+| **Reader in** | input | Signal under test (VALID, later Glass). | Measurement path — hardware timestamps only (§5.4). |
+| **Generator out** | output | VALID source per §15. | Scheduled playback on the reference clock (PTP / genlock); A/V lockstep is the generator's contract (§15.3). |
+| **Monitor out** | output | The operator display: input picture + §9 overlay. | Free-running on the reference clock; cosmetic. A late or missing frame repeats the previous frame — it must never stall scheduling or back-pressure the measurement path. |
+
+Consequences:
+
+- **Loopback self-test is native.** Routing Generator out → Reader in is the §15.4 closed loop without extra hardware.
+- **Monitor out is fixed-format** (configurable, default 1080p59.94). The input picture is scaled into it, so input format changes (§1.1) never change the monitor's format or interrupt it.
+- **Native I/O process.** DeckLink access for all three streams lives in one native process (C++, the only code that includes SDK or COM headers, §5.2b). It captures, plays out the generator loop and composites the monitor. The Python core receives captured frames/audio and sends back the overlay content at a low rate (≈ 2–10 Hz). Per-pixel work at 60 fps and v210 packing stay in native code.
+- **Monitor audio:** pass input audio through to Monitor out (default) so the output can feed an audio monitor, or mute; configurable.
 
 ### 5.2a Input sources: live and file (operator requirement)
 
@@ -330,7 +347,7 @@ Requirements specific to the Windows appliance:
 - Thread 2: audio DSP worker pool (16 channels; embarrassingly parallel).
 - Thread 3: video feature extraction (per-frame features: flash metric, polar ring samples, hand angle).
 - Thread 4: timing engine (event pairing, statistics) — low rate, trivial load.
-- Thread 5: UI/render.
+- Thread 5: monitor compositor (in the native I/O process, §5.2c) — low priority; drops or repeats frames rather than wait.
 - All cross-thread data via lock-free queues of POD events; no shared mutable state in the measurement path.
 
 ### 5.4 Timestamp discipline (non-negotiable rules)
@@ -447,7 +464,13 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 ## 9. UI Specification
 
-- **Main view:** incoming video full-window (GPU texture, aspect-correct), with an overlay panel (toggle position left/right, opacity slider).
+**The primary operator display is Monitor out (§5.2c): a video output, not a desktop window.** Everything below describes what is burned into that raster. Control is through the command line and config file (§9.3); there is no mouse, so pages are selected by config/CLI, not by clicking.
+
+### 9.1 Monitor raster
+
+- **Main view:** incoming video scaled aspect-correct into the monitor raster, with an overlay panel (position left/right and opacity set by config).
+- **Text rendering:** a built-in bitmap/SDF font in the native compositor — no OS font or GUI toolkit dependency. Overlay text must stay legible after downstream compression (minimum ~24 px cap height at 1080).
+- **No input:** show a full-raster status card ("NO INPUT", last format, time since loss) instead of a frozen picture.
 - **Overlay: 16 rows**, one per channel:
   - `CH nn | GRP A-H | L/R | ±xx.x ms | status glyph`
   - Header text includes **"+ = Audio Late"** (first-party convention, §3.6).
@@ -456,10 +479,23 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
   - Color: green = |offset| ≤ 5 ms & LOCKED; amber = 5–15 ms; red = > 15 ms; gray = not locked; blue = acquiring. (Thresholds configurable.)
   - Status glyphs: lock, no-tone, mono-sum warning, range warning, polarity (future).
 - **Header strip:** input format, mode (VALID / GLASS), measured cycle period, video event method (flash/hand), global signal state.
-- **Detail page (per channel, click row):** instantaneous vs. median value, 60 s strip chart, SNR, gap depth, frequency, **level in dBFS to two decimals (§3.8)**, stats.
+
+### 9.2 Pages
+
+- **Detail page (per channel, selected via CLI/config):** instantaneous vs. median value, 60 s strip chart, SNR, gap depth, frequency, **level in dBFS to two decimals (§3.8)**, stats.
 - **Diagnostics page:** health metrics from §7.5, calibration constants in effect, driver/SDK versions.
-- **Calibration wizard:** guided flows for §8.1–8.3 with pass/fail readouts.
+- **Calibration:** §8.1–8.3 run as CLI commands; Monitor out shows progress and the pass/fail readout while they run.
 - Display latency is irrelevant to measurement; never trade pipeline priority for rendering.
+
+### 9.3 Command line
+
+- One long-running service command (`valid run --config …`) owns the appliance; suitable for a Windows service. Subcommands for one-shot work: device/format listing, calibration (§8), generator offset changes (§15.3), status query.
+- **Logging:** one JSON line per channel per measurement interval (timestamp, format, channel, offset, status, source class) plus discontinuity/PTP events — the machine-readable record and the feed for any future UI.
+- Runtime changes (page selection, generator offsets) go through a local control channel to the running service, not by restarting it.
+
+### 9.4 Web UI (future)
+
+Read-only status page first, then controls, served by the running service over the same display model and control channel as §9.3. Not a measurement dependency; the appliance must be fully operable without it.
 
 ---
 
@@ -501,12 +537,12 @@ Must pass before production use:
 - **M1 — Capture + Recorder:** DeckLink capture with hardware timestamps; recorder mode dumping timestamped frames + 16-ch WAV. *Exit: byte-perfect 10-minute recording with monotonic timestamps.*
 - **M2 — Characterization toolkit (offline, Python acceptable):** re-derive §3 numbers from any recording (frequency table, cycle period, gap geometry, gate shape, clock location, hand rate, flash frames). Outputs a source-profile JSON. *Exit: reproduces this document's numbers from the reference file.*
 - **M3 — Offline decoders (C++):** audio (§6.1–6.4) and video (§6.6) pipelines running against M1 recordings; unit tests against synthetic signals with known offsets. *Exit: synthetic ±10.000 ms offset recovered to ± 0.1 ms.*
-- **M4 — Real-time integration:** decoders on live capture; timing engine; minimal UI (16 numbers). *Exit: live Generator reads stable numbers.*
-- **M5 — Calibration + full UI:** §8 wizard, §9 overlay, logging. *Exit: validation matrix items 1–4.*
+- **M4 — Real-time integration:** decoders on live capture; timing engine; CLI service with JSON-lines log (§9.3). *Exit: live Generator reads stable numbers.*
+- **M5 — Monitor out + calibration:** native compositor and Monitor out (§5.2c, §9.1–9.2), §8 calibration commands, logging. *Exit: validation matrix items 1–4; Monitor out runs 24 h without a scheduling underrun.*
 - **M6 — Glass mode:** §6.7–6.8, Glass calibration. *Exit: item 7.*
 - **M7 — Hardening:** soak, degradation, discontinuity handling. *Exit: full matrix green.*
 - **M8 — Generator subsystem (§15):** audio/video synthesis, scheduled output, genlock, deliberate-offset feature, loopback calibration. *Exit: closed-loop soak (validation item 9) green; §8.2 linearity re-run using the internal offset feature.*
-- **Future:** carrier-phase coherence readout (display in samples per §3.6); BLITS profile; camera-to-camera / multi-input relative latency with content-match metric, per-input format ID, and a 5-point per-measurement confidence tag (first-party precedent, §3.6/§3.8); REST API; SDI-vs-reference transport timing in lines+pixels (§3.8 — feasibility uncertain on DeckLink).
+- **Future:** carrier-phase coherence readout (display in samples per §3.6); BLITS profile; camera-to-camera / multi-input relative latency with content-match metric, per-input format ID, and a 5-point per-measurement confidence tag (first-party precedent, §3.6/§3.8); web UI (§9.4) / REST API; SDI-vs-reference transport timing in lines+pixels (§3.8 — feasibility uncertain on DeckLink).
 
 ---
 
@@ -520,6 +556,7 @@ Must pass before production use:
 | Frequency table / geometry on other formats (1080i, 50 Hz) | Re-derive with M2 tooling; profiles are data, not code. 50 Hz sources make hand tracking mandatory (flash-only can never resolve sub-frame at 50 Hz — cycle is commensurate with frame rate). |
 | BLITS support | Elevated from "future" to planned (§3.7: first-party generators assign BLITS1/BLITS2 per channel as normal practice). Structure per EBU Tech 3304 + an M2 characterization recording of a BLITS-configured generator. Coherence readout applies to BLITS channels (§3.6). |
 | Cross-family epoch alignment | Unverified whether the generator aligns GLITS/BLITS1/BLITS2 sequence epochs to each other and to the family-locked circle (§3.7). Evidence for: §3.6 screenshot shows all families reporting AV timing simultaneously. Resolve with one M2 recording of a mixed-family configuration; until then the §7 family gate withholds cross-family numbers. |
+| DeckLink IP stream count | Unverified that the plant's DeckLink IP card can run 1 capture + 2 playout ST 2110 streams simultaneously, both outputs on the same PTP reference (§5.2c). Verify in Desktop Video Setup when the card is installed. |
 | Interlaced sources | Field-based analysis path required before any 1080i deployment; test heavily. |
 | Glass phone-model emission latency | Per-model K_cal profiles (§8.3). |
 | Glass QR payload | Out of scope; deliberately scrambled licensed feature. Detect presence only. |
@@ -665,11 +702,11 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 
 ### 15.5 Hardware note
 
-Simultaneous generate + analyze requires independent capture and playback sub-devices: DeckLink Duo 2 (connectors configurable as inputs/outputs) or 8K Pro. On a single half-duplex device, Generator and Analyzer are mutually exclusive modes; the UI must expose the constraint.
+Simultaneous generate + analyze requires independent capture and playback sub-devices. The appliance target is one input and two outputs (§5.2c): on DeckLink IP, three ST 2110 streams; on SDI, a Duo 2 (connectors configurable as inputs/outputs) or 8K Pro. On hardware that cannot provide all three, the CLI must refuse the configuration at startup and say which stream is missing.
 
 ### 15.6 UI additions
 
-Generator page: output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. Deliberately absent vs. first-party: QR beacon (licensed feature, not emulated) and voice idents (optional future; if added, they must be gated outside detection windows).
+Generator settings (config file + CLI, shown on a Monitor out page): output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. Deliberately absent vs. first-party: QR beacon (licensed feature, not emulated) and voice idents (optional future; if added, they must be gated outside detection windows).
 
 --- 
 

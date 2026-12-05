@@ -28,7 +28,7 @@ be validated until hardware arrives.
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
 | M3 decoders — Python reference | Done. Recovers injected offsets to 0.0021 ms; hand-tracking epoch phase-independent to 0.0248 ms. |
-| User interface (file mode) | Done; moved to `filemode/` (optional install). Qt/PySide6 window: §9 channel overlay, geometry overlay, scrubbing, warnings. |
+| User interface | Desktop GUI being retired (lives in `filemode/` until Monitor out works). Target: CLI service + video Monitor out (spec §5.2c, §9); web UI future. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Not started |
 | M4+ | Not started |
