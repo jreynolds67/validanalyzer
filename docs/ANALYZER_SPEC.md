@@ -293,7 +293,8 @@ Consequences:
 
 - **Loopback self-test is native.** Routing Generator out → Reader in is the §15.4 closed loop without extra hardware.
 - **Monitor out is fixed-format** (configurable, default 1080p59.94). The input picture is scaled into it, so input format changes (§1.1) never change the monitor's format or interrupt it.
-- **Native I/O process.** DeckLink access for all three streams lives in one native process (C++, the only code that includes SDK or COM headers, §5.2b). It captures, plays out the generator loop and composites the monitor. The Python core receives captured frames/audio and sends back the overlay content at a low rate (≈ 2–10 Hz). Per-pixel work at 60 fps and v210 packing stay in native code.
+- **One C++ application is the appliance.** Capture, analysis, timing engine, generator, Monitor out compositing and the CLI all run in a single C++ process (§5.1); there is no Python on the appliance. Hardware timestamps never cross a process or language boundary, and the measurement results reach the compositor in-process. SDK/COM headers stay confined to the DeckLink binding (§5.2b).
+- **The Python code (`tools/`) is the reference implementation, not the product.** It is where decoder algorithms are developed and verified against the synthetic and file fixtures. The C++ port is accepted only when, fed identical input (recorded or synthetic), every channel reading agrees with the Python reference within 0.001 ms; reference outputs are exported as test vectors for the C++ test suite. An algorithm change lands in the Python reference first, then in C++ with refreshed vectors. Freeze a decoder in Python before porting it.
 - **Monitor audio:** pass input audio through to Monitor out (default) so the output can feed an audio monitor, or mute; configurable.
 
 ### 5.2a Input sources: live and file (operator requirement)
@@ -347,7 +348,7 @@ Requirements specific to the Windows appliance:
 - Thread 2: audio DSP worker pool (16 channels; embarrassingly parallel).
 - Thread 3: video feature extraction (per-frame features: flash metric, polar ring samples, hand angle).
 - Thread 4: timing engine (event pairing, statistics) — low rate, trivial load.
-- Thread 5: monitor compositor (in the native I/O process, §5.2c) — low priority; drops or repeats frames rather than wait.
+- Thread 5: monitor compositor (§5.2c) — low priority; drops or repeats frames rather than wait.
 - All cross-thread data via lock-free queues of POD events; no shared mutable state in the measurement path.
 
 ### 5.4 Timestamp discipline (non-negotiable rules)
@@ -469,7 +470,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 ### 9.1 Monitor raster
 
 - **Main view:** incoming video scaled aspect-correct into the monitor raster, with an overlay panel (position left/right and opacity set by config).
-- **Text rendering:** a built-in bitmap/SDF font in the native compositor — no OS font or GUI toolkit dependency. Overlay text must stay legible after downstream compression (minimum ~24 px cap height at 1080).
+- **Text rendering:** a built-in bitmap/SDF font in the compositor — no OS font or GUI toolkit dependency. Overlay text must stay legible after downstream compression (minimum ~24 px cap height at 1080).
 - **No input:** show a full-raster status card ("NO INPUT", last format, time since loss) instead of a frozen picture.
 - **Overlay: 16 rows**, one per channel:
   - `CH nn | GRP A-H | L/R | ±xx.x ms | status glyph`
@@ -536,9 +537,9 @@ Must pass before production use:
 
 - **M1 — Capture + Recorder:** DeckLink capture with hardware timestamps; recorder mode dumping timestamped frames + 16-ch WAV. *Exit: byte-perfect 10-minute recording with monotonic timestamps.*
 - **M2 — Characterization toolkit (offline, Python acceptable):** re-derive §3 numbers from any recording (frequency table, cycle period, gap geometry, gate shape, clock location, hand rate, flash frames). Outputs a source-profile JSON. *Exit: reproduces this document's numbers from the reference file.*
-- **M3 — Offline decoders (C++):** audio (§6.1–6.4) and video (§6.6) pipelines running against M1 recordings; unit tests against synthetic signals with known offsets. *Exit: synthetic ±10.000 ms offset recovered to ± 0.1 ms.*
+- **M3 — Offline decoders (C++):** port of the frozen Python reference decoders, accepted against exported reference vectors (≤ 0.001 ms agreement, §5.2c); audio (§6.1–6.4) and video (§6.6) pipelines running against M1 recordings; unit tests against synthetic signals with known offsets. *Exit: synthetic ±10.000 ms offset recovered to ± 0.1 ms.*
 - **M4 — Real-time integration:** decoders on live capture; timing engine; CLI service with JSON-lines log (§9.3). *Exit: live Generator reads stable numbers.*
-- **M5 — Monitor out + calibration:** native compositor and Monitor out (§5.2c, §9.1–9.2), §8 calibration commands, logging. *Exit: validation matrix items 1–4; Monitor out runs 24 h without a scheduling underrun.*
+- **M5 — Monitor out + calibration:** compositor and Monitor out (§5.2c, §9.1–9.2), §8 calibration commands, logging. *Exit: validation matrix items 1–4; Monitor out runs 24 h without a scheduling underrun.*
 - **M6 — Glass mode:** §6.7–6.8, Glass calibration. *Exit: item 7.*
 - **M7 — Hardening:** soak, degradation, discontinuity handling. *Exit: full matrix green.*
 - **M8 — Generator subsystem (§15):** audio/video synthesis, scheduled output, genlock, deliberate-offset feature, loopback calibration. *Exit: closed-loop soak (validation item 9) green; §8.2 linearity re-run using the internal offset feature.*
