@@ -23,6 +23,8 @@ endif()
 add_library(valid_core
   src/dsp.cpp
   src/audio.cpp
+  src/video.cpp
+  src/analysis.cpp
 )
 target_include_directories(valid_core PUBLIC include)
 
@@ -38,3 +40,8 @@ set(VALID_VECTORS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/vectors" CACHE PATH
     "Vectors exported by tests/export_vectors.py")
 add_test(NAME reference_vectors COMMAND test_vectors "${VALID_VECTORS_DIR}")
 set_tests_properties(reference_vectors PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_analysis tests/test_analysis.cpp)
+target_link_libraries(test_analysis PRIVATE valid_core)
+add_test(NAME reference_analysis COMMAND test_analysis "${VALID_VECTORS_DIR}")
+set_tests_properties(reference_analysis PROPERTIES SKIP_RETURN_CODE 77)

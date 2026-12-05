@@ -30,7 +30,7 @@ be validated until hardware arrives.
 | M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
 | User interface | Desktop GUI being retired (lives in `filemode/` until Monitor out works). Target: CLI service + video Monitor out (spec §5.2c, §9); web UI future. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
-| M3 decoders — C++ port | Audio decoder done (`cpp/`): matches the Python reference to all printed digits on the reference recording and synthetic cases. Video decoder next. |
+| M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
 | M4+ | Not started |
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
@@ -80,8 +80,8 @@ cmake --build build/cpp -j
 ctest --test-dir build/cpp --output-on-failure
 ```
 
-`reference_vectors` is reported as skipped if the vectors have not been
-exported. Its reference-recording case needs `media/` and the `filemode`
+`reference_vectors` (audio) and `reference_analysis` (video + full
+analysis) are reported as skipped if the vectors have not been exported. Its reference-recording case needs `media/` and the `filemode`
 install; the synthetic cases do not.
 
 ## Characterization toolkit

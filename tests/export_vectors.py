@@ -11,6 +11,17 @@ same inputs. Each case is written to build/vectors/<case>/:
   expected.txt  the same, line-oriented, for the C++ tests (no JSON
               parser there). Floats are written with repr (round-trip).
 
+and, for the video half and the full analysis:
+
+  frames_acq.u8  the first ACQUIRE_FRAMES luma frames, uint8 [n][h][w] --
+              enough to test clock acquisition and per-frame features
+              without storing gigabytes of video
+  polar.f32   Python's polar features for every frame, [frames][720]
+  flash.f64   Python's flash metric for every frame
+  analysis.txt  geometry, band, flash vertices, period, event angle, hand
+              fit, video epochs and every channel's offset/status/deltas,
+              from tools.decode.analysis.analyze_features
+
 Synthetic cases are always written. The production reference is written
 too if media/valid_ref_720p5994.mov exists and the optional filemode
 package (ffmpeg reader) is installed. Vectors are generated, not committed:
@@ -33,7 +44,11 @@ sys.path.insert(0, str(ROOT))
 
 from tools.characterize import audio as audio_char  # noqa: E402
 from tools.decode import pipeline  # noqa: E402
-from tests.support.valid_signal import SynthConfig, synth_audio  # noqa: E402
+from tools.characterize import video as video_char  # noqa: E402
+from tools.characterize.video import VideoInfo  # noqa: E402
+from tools.decode import analysis  # noqa: E402
+from tools.decode.source import build_features  # noqa: E402
+from tests.support.valid_signal import SynthConfig, synth_audio, synth_video_array  # noqa: E402
 
 REFERENCE_MEDIA = ROOT / "media" / "valid_ref_720p5994.mov"
 REFERENCE_PROFILE = ROOT / "docs" / "profiles" / "valid8_720p5994.json"
@@ -96,6 +111,44 @@ def write_case(out: Path, name: str, samples: np.ndarray, fs: int, lead: int,
     print(f"  {name}: {data.shape[0]} ch x {data.shape[1]} samples")
 
 
+def write_analysis(case: Path, open_frames, info: VideoInfo, samples: np.ndarray,
+                   fs: int, profile_path: Path) -> None:
+    """Video vectors plus the full analysis, from the frozen reference."""
+    frames = np.stack(list(open_frames(video_char.ACQUIRE_FRAMES))).astype(np.uint8)
+    np.ascontiguousarray(frames).tofile(case / "frames_acq.u8")
+
+    feats = build_features(open_frames, info, samples, fs, "vectors", case.name)
+    np.ascontiguousarray(feats.polar, dtype="<f4").tofile(case / "polar.f32")
+    np.ascontiguousarray(feats.flash_metric, dtype="<f8").tofile(case / "flash.f64")
+
+    res = analysis.analyze_features(feats, profile_path=profile_path)
+    prof = json.loads(profile_path.read_text(encoding="utf-8"))
+    angle = prof.get("video", {}).get("event_hand_angle_deg")
+    flashes = video_char.detect_flashes(feats.flash_metric, info)
+    g = feats.geometry
+    r = repr
+    L = [
+        f"video {info.width} {info.height} {info.fps_num} {info.fps_den} "
+        f"{feats.n_frames} {frames.shape[0]} {feats.polar.shape[1]}",
+        f"profile {'none' if angle is None else r(float(angle))} "
+        f"{analysis.load_profile_left_lead(profile_path)}",
+        f"geometry {r(float(g.center_x))} {r(float(g.center_y))} {r(float(g.ring_radius))}",
+        f"band {r(float(feats.polar_band[0]))} {r(float(feats.polar_band[1]))}",
+        "flash_vertices " + " ".join(r(float(e.vertex_frame)) for e in flashes),
+        f"period {'none' if res.cycle_period_s is None else r(float(res.cycle_period_s))}",
+        f"event_angle {r(float(res.event_angle_deg))} {res.event_angle_source.replace(' ', '_')}",
+        f"hand {r(float(res.hand_rate_deg_per_frame))} {r(float(res.hand_fit_rms_deg))}",
+        "video_epochs " + " ".join(r(float(v)) for v in res.video_epochs_s),
+    ]
+    for c in res.channels:
+        off = "none" if c.offset_ms is None else r(float(c.offset_ms))
+        deltas = " ".join(r(float(d)) for d in (c.deltas_ms or []))
+        L.append(f"offset {c.channel} {off} {c.status} {c.n_events} {deltas}".rstrip())
+    (case / "analysis.txt").write_text("\n".join(L) + "\n", encoding="utf-8")
+    print(f"    video: {feats.n_frames} frames {info.width}x{info.height}, "
+          f"median offset {res.median_offset_ms:+.4f} ms")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=ROOT / "build" / "vectors")
@@ -112,6 +165,20 @@ def main() -> int:
         write_case(args.out, tag, samples, cfg.sample_rate, cfg.left_gate_lead_samples,
                    {"true_first_epoch_s": true_epoch + offset_ms / 1000.0,
                     "cycle_period_s": cfg.cycle_period_s})
+        # Synthetic profile: the generator's left-gate lead, and no event
+        # angle, so the analysis exercises the calibrate-from-flash path.
+        profile = args.out / tag / "profile.json"
+        profile.write_text(json.dumps({"left_gate_lead_samples": cfg.left_gate_lead_samples}) + "\n",
+                           encoding="utf-8")
+        arr = synth_video_array(cfg)
+        info = VideoInfo(width=cfg.width, height=cfg.height, fps_num=cfg.fps_num,
+                         fps_den=cfg.fps_den, frame_count=len(arr),
+                         duration_s=len(arr) / cfg.fps, field_order="progressive",
+                         pix_fmt="gray")
+        write_analysis(args.out / tag,
+                       lambda m=None, a=arr: iter(a if m is None else a[:m]),
+                       info, samples, cfg.sample_rate, profile)
+        del arr
 
     if REFERENCE_MEDIA.exists():
         try:
@@ -121,8 +188,13 @@ def main() -> int:
         else:
             from tools.decode.analysis import load_profile_left_lead
             samples, fs = mediaio.read_audio(REFERENCE_MEDIA)
-            write_case(args.out, "reference_720p5994", np.asarray(samples, dtype=np.float64),
+            ref_samples = np.asarray(samples, dtype=np.float64)
+            write_case(args.out, "reference_720p5994", ref_samples,
                        int(fs), load_profile_left_lead(REFERENCE_PROFILE))
+            from filemode.video_file import open_frames as file_frames
+            write_analysis(args.out / "reference_720p5994", file_frames(REFERENCE_MEDIA),
+                           mediaio.video_info(REFERENCE_MEDIA), np.asarray(samples), int(fs),
+                           REFERENCE_PROFILE)
     else:
         print("  reference: skipped (media not present)")
     return 0
