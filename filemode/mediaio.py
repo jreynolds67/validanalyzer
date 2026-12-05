@@ -1,4 +1,4 @@
-"""Media decoding helpers for the characterization toolkit.
+"""Media file decoding (filemode package; not part of the core analyzer).
 
 Everything goes through ffmpeg/ffprobe rather than a Python demuxer: the
 reference material is ProRes/HEVC and we need exact sample counts and
@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from tools.characterize.video import VideoInfo  # noqa: F401  (re-exported)
 
 
 class MediaError(RuntimeError):
@@ -37,26 +39,6 @@ class AudioInfo:
     channels: int
     duration_s: float
     bits_per_sample: int | None
-
-
-@dataclass(frozen=True)
-class VideoInfo:
-    width: int
-    height: int
-    fps_num: int
-    fps_den: int
-    frame_count: int
-    duration_s: float
-    field_order: str
-    pix_fmt: str
-
-    @property
-    def fps(self) -> float:
-        return self.fps_num / self.fps_den
-
-    @property
-    def frame_period_s(self) -> float:
-        return self.fps_den / self.fps_num
 
 
 def probe(path: Path) -> dict:

@@ -281,6 +281,8 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 
 ### 5.2a Input sources: live and file (operator requirement)
 
+> **Code location (2026-12):** live DeckLink input is the product. The file source and every file-based tool were moved out of the core into the optional `filemode/` package; the core (`tools/`) is source-agnostic and never imports it. The rules below still govern any file use, and the synthetic regression tests remain in the core as in-memory fixtures (`tests/support/`).
+
 **The analyzer must accept a media file as an input source, not only a DeckLink.** Added 2026-07-19 at operator request, for validating the software against pre-rendered files with deliberately baked-in A/V offsets.
 
 This is not a convenience feature. It is:

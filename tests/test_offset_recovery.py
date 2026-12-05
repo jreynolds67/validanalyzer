@@ -28,7 +28,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.decode import pipeline  # noqa: E402
-from tools.synth.valid import SynthConfig, synth_audio, synth_video_array  # noqa: E402
+from tests.support.valid_signal import SynthConfig, synth_audio, synth_video_array  # noqa: E402
 
 
 # Deliberately not a whole number of frames, so the epoch falls between

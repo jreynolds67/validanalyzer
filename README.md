@@ -28,8 +28,8 @@ be validated until hardware arrives.
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
 | M3 decoders — Python reference | Done. Recovers injected offsets to 0.0021 ms; hand-tracking epoch phase-independent to 0.0248 ms. |
-| User interface (file mode) | Done. Qt/PySide6 window: §9 channel overlay, geometry overlay, scrubbing, warnings. |
-| File input mode | Done. Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
+| User interface (file mode) | Done; moved to `filemode/` (optional install). Qt/PySide6 window: §9 channel overlay, geometry overlay, scrubbing, warnings. |
+| File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Not started |
 | M4+ | Not started |
 
@@ -45,7 +45,8 @@ Quick version — requires `ffmpeg`/`ffprobe` on PATH and Python 3.10+:
 ```sh
 git clone <repo-url> && cd valid-analyzer
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
-pip install -e ".[gui]"        # or: pip install -e .   (headless, no Qt)
+pip install -e .                       # core analyzer (no file tools)
+pip install -e "./filemode[gui]"       # optional: offline file tools + GUI
 ```
 
 Install editable from a clone: the tool reads source profiles from
@@ -54,8 +55,20 @@ Install editable from a clone: the tool reads source profiles from
 Reference media is **not** tracked in git (the VALID reference is ~336 MB);
 copy it into `media/` separately, or generate test files with `valid-synth`.
 
-Commands once installed: `valid-gui`, `valid-analyze`, `valid-characterize`,
-`valid-synth`. Each is also runnable as `python -m tools.<name>`.
+Commands (from the optional `filemode` install): `valid-gui`, `valid-analyze`,
+`valid-characterize`, `valid-synth`. Each is also runnable as
+`python -m filemode.<name>` from the repository root.
+
+## Project layout
+
+| Path | What | Installed by |
+|---|---|---|
+| `tools/` | **Core analyzer**: decoder DSP, timing, profiles. Source-agnostic: takes frames and samples, never reads files. | `pip install -e .` |
+| `filemode/` | Offline file workbench: ffmpeg reader, file analyze/compare, characterization, GUI, synthetic file renderer. Imports the core; the core never imports it. | `pip install -e ./filemode` (optional) |
+| `tests/` | Core regression tests, synthetic and in-memory (`tests/support/valid_signal.py`). No files, no ffmpeg. | — |
+| `filemode/tests/` | File round-trip and reference-profile tests (need ffmpeg; the latter needs `media/`). | — |
+
+Live DeckLink capture (spec M1) will be a source in the core that feeds `tools.decode.source.build_features`.
 
 ## Characterization toolkit
 
@@ -66,13 +79,13 @@ deltas, so the tool can disagree with the spec, which it does.
 ```sh
 # Audio: per-channel frequency, cycle period, leg identity, gap geometry,
 # gate shape, tone level.
-./.venv/bin/python -m tools.characterize audio media/valid_ref_720p5994.mov \
+./.venv/bin/python -m filemode.characterize audio media/valid_ref_720p5994.mov \
     --json out/audio_char.json \
     --profile docs/profiles/valid8_720p5994.json
 
 # Video: clock geometry, flash vertices, hand rate — and the audio/video
 # cross-check that verifies the decode rule.
-./.venv/bin/python -m tools.characterize video media/valid_ref_720p5994.mov \
+./.venv/bin/python -m filemode.characterize video media/valid_ref_720p5994.mov \
     --profile docs/profiles/valid8_720p5994.json
 ```
 
@@ -83,8 +96,8 @@ milliseconds — currently 0.47 ms on the reference.
 ## User interface
 
 ```sh
-./.venv/bin/python -m tools.gui                       # then open or drag a file
-./.venv/bin/python -m tools.gui media/valid_ref_720p5994.mov
+./.venv/bin/python -m filemode.gui                       # then open or drag a file
+./.venv/bin/python -m filemode.gui media/valid_ref_720p5994.mov
 ```
 
 Qt (PySide6), so the layout and display rules port to the C++ Qt app the
@@ -125,14 +138,14 @@ instrument reads a known offset before trusting it on air.
 
 ```sh
 # Render a file with a deliberately baked-in A/V offset
-./.venv/bin/python -m tools.synth --offset-ms 12.5 --cycles 3 out.mov
+./.venv/bin/python -m filemode.synth --offset-ms 12.5 --cycles 3 out.mov
 
 # Measure a file (pass --profile: see below)
-./.venv/bin/python -m tools.decode analyze out.mov \
+./.venv/bin/python -m filemode.decode analyze out.mov \
     --profile docs/profiles/valid8_720p5994.json
 
 # Differential validation between two known files (the real verdict)
-./.venv/bin/python -m tools.decode compare a.mov b.mov --expect-delta-ms 19.8
+./.venv/bin/python -m filemode.decode compare a.mov b.mov --expect-delta-ms 19.8
 ```
 
 **Validate differentially, not absolutely.** A single file's reading carries

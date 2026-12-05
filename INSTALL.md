@@ -4,6 +4,19 @@
 DeckLink IP / ST 2110 networking trouble). macOS is a development and
 test platform. Linux still works and is kept below as a secondary path.
 
+## What gets installed
+
+The project is two installs from one clone:
+
+- **Core** (`pip install -e .`): the analyzer itself — decoder, timing,
+  profiles. It has no front-end yet; the DeckLink live app is next (spec M1).
+- **filemode** (`pip install -e ./filemode`, optional): the offline file
+  tools — `valid-gui`, `valid-analyze`, `valid-characterize`,
+  `valid-synth`. Needs ffmpeg. Install it for work on recordings or
+  synthetic files; a DeckLink-only appliance can leave it out.
+
+The ffmpeg prerequisite below applies only to filemode.
+
 ## Windows (appliance)
 
 ### Which Windows
@@ -59,7 +72,8 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 python -m pip install --upgrade pip
-pip install -e ".[gui]"
+pip install -e .
+pip install -e "./filemode[gui]"     # optional offline file tools + GUI
 ```
 
 If PowerShell refuses to run `Activate.ps1` ("running scripts is disabled
@@ -70,7 +84,7 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
 Or skip activation and call the venv directly:
-`.\.venv\Scripts\valid-gui.exe`, `.\.venv\Scripts\python.exe -m tools.gui`.
+`.\.venv\Scripts\valid-gui.exe`, `.\.venv\Scripts\python.exe -m filemode.gui`.
 
 Note the double quotes in `".[gui]"` — PowerShell and cmd do not treat
 single quotes the way a POSIX shell does.
@@ -88,8 +102,8 @@ Self-tests:
 
 ```powershell
 python tests\test_offset_recovery.py
-python tests\test_file_mode.py
-python tests\test_profile_consistency.py   # needs media\valid_ref_720p5994.mov
+python filemode\tests\test_file_mode.py
+python filemode\tests\test_profile_consistency.py   # needs media\valid_ref_720p5994.mov
 ```
 
 ### Reference media
@@ -111,7 +125,8 @@ brew install python ffmpeg git
 git clone https://github.com/<your-org>/valid-analyzer.git
 cd valid-analyzer
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e '.[gui]'
+pip install -e .
+pip install -e './filemode[gui]'     # optional offline file tools + GUI
 ```
 
 No system Qt libraries to install — the PySide6 wheel bundles Qt on macOS.
@@ -197,7 +212,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 pip install --upgrade pip
-pip install -e '.[gui]'        # or: pip install -e .   (no GUI)
+pip install -e .
+pip install -e './filemode[gui]'     # optional offline file tools + GUI
 ```
 
 Install **editable, from a clone** (`-e`). The tool reads source profiles
@@ -267,7 +283,8 @@ that an install is sound, and it needs nothing but the repository.
 
 ```sh
 python tests/test_offset_recovery.py     # ~2 min, synthetic only
-python tests/test_file_mode.py           # slower, renders video
+python filemode/tests/test_file_mode.py  # slower, renders video
+python filemode/tests/test_profile_consistency.py   # needs media/
 ```
 
 ## Expected results

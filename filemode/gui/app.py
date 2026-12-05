@@ -9,7 +9,7 @@ skew K_cal absorbs (spec section 5.2a), so a confident-looking absolute
 number here would be misleading. Colour thresholds, the sign convention
 banner and the status glyphs follow spec section 9.
 
-    ./.venv/bin/python -m tools.gui [file]
+    ./.venv/bin/python -m filemode.gui [file]
 """
 
 from __future__ import annotations
@@ -23,8 +23,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.characterize import mediaio  # noqa: E402
-from tools.decode import analysis  # noqa: E402
+from filemode import analysis, mediaio  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 

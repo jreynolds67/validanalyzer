@@ -1,4 +1,7 @@
-"""Synthetic VALID signal generation for decoder validation.
+"""Synthetic VALID signal, in memory, for decoder regression tests.
+
+Test support only: arrays in, arrays out, no files and no ffmpeg. The
+file renderer that wraps this lives in `filemode.synth`.
 
 The reference recording establishes what the signal *is*; it cannot
 establish whether the decoder recovers an arbitrary offset correctly,
@@ -218,38 +221,6 @@ def _static_background(cfg: SynthConfig) -> np.ndarray:
         x1 = (i + 1) * cfg.width // n_bars
         frame[:, x0:x1] = 20 + i * (215 / (n_bars - 1))
     return frame
-
-
-def clock_mask(cfg: SynthConfig) -> np.ndarray:
-    """Pixels the clock artwork draws over (everything else is background)."""
-    h, w = cfg.height, cfg.width
-    cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
-    yy, xx = np.mgrid[0:h, 0:w]
-    dist = np.hypot(xx - cx, yy - cy)
-    return dist <= 1.06 * cfg.ring_radius_fraction * h
-
-
-def checkfield_planes(
-    cfg: SynthConfig, luma_full8: np.ndarray, clock: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """One frame as exact 10-bit 4:2:2 planes (Y, Cb, Cr), uint16.
-
-    Background pixels get the check-field codes exactly; clock pixels are
-    converted from the rendered luma, with neutral chroma. Chroma is
-    co-sited with even luma samples, so a chroma sample is background only
-    if both luma samples it covers are.
-    """
-    y = np.rint(full8_to_y10(luma_full8)).astype(np.uint16)
-    half = cfg.height // 2
-    bg = ~clock
-    y[:half][bg[:half]] = CHECKFIELD_EQ["y"]
-    y[half:][bg[half:]] = CHECKFIELD_PLL["y"]
-
-    c = np.full((cfg.height, cfg.width // 2), 0x200, dtype=np.uint16)
-    bg_c = bg[:, 0::2] & bg[:, 1::2]
-    c[:half][bg_c[:half]] = CHECKFIELD_EQ["c"]
-    c[half:][bg_c[half:]] = CHECKFIELD_PLL["c"]
-    return y, c, c.copy()
 
 
 def synth_video(cfg: SynthConfig, quantize: bool = True):

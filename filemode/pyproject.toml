@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "valid-analyzer-filemode"
+version = "0.2.0"
+description = "Offline file tools for the VALID analyzer: file analysis, GUI, characterization, synthetic files"
+requires-python = ">=3.10"
+
+# Requires the core (`pip install -e .` at the repository root) plus
+# ffmpeg/ffprobe on PATH. Install editable from a clone: the synth renderer
+# uses the repository's test-support signal and the tools read
+# docs/profiles/ and media/ from the working tree.
+dependencies = [
+    "valid-analyzer",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.5"]
+
+[project.scripts]
+valid-gui = "filemode.gui.app:main"
+valid-analyze = "filemode.decode.__main__:main"
+valid-characterize = "filemode.characterize.__main__:main"
+valid-synth = "filemode.synth.__main__:main"
+
+[tool.setuptools]
+# This directory *is* the `filemode` package.
+package-dir = {"filemode" = "."}
+packages = [
+    "filemode",
+    "filemode.characterize",
+    "filemode.decode",
+    "filemode.gui",
+    "filemode.synth",
+]

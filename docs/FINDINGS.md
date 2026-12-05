@@ -8,7 +8,7 @@ re-derive its numbers rather than hard-code them.
 progressive, 16 × 24-bit PCM @ 48 kHz, 21.3213 s, 1278 frames. Container
 metadata matches §3 exactly.
 
-**Reproduce:** `python -m tools.characterize audio media/valid_ref_720p5994.mov`
+**Reproduce:** `python -m filemode.characterize audio media/valid_ref_720p5994.mov`
 
 ---
 
@@ -99,7 +99,7 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
 
 ## 3. Video characterization (§3.4, §6.6)
 
-**Reproduce:** `python -m tools.characterize video media/valid_ref_720p5994.mov`
+**Reproduce:** `python -m filemode.characterize video media/valid_ref_720p5994.mov`
 
 ### 3.1 The decode rule holds
 

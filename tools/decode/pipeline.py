@@ -151,7 +151,7 @@ def video_epochs(
     frames: np.ndarray | list, fps: float, geometry=None
 ) -> tuple[list[float], object]:
     """Flash-vertex epoch times for the clock, in seconds."""
-    from tools.characterize.mediaio import VideoInfo
+    from tools.characterize.video import VideoInfo
 
     arr = frames if isinstance(frames, np.ndarray) else np.stack(list(frames))
     if geometry is None:

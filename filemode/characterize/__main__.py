@@ -1,6 +1,6 @@
 """Characterization CLI.
 
-    python -m tools.characterize audio media/valid_ref_720p5994.mov
+    python -m filemode.characterize audio media/valid_ref_720p5994.mov
 
 Re-derives the signal specification from a recording. Where the spec quotes
 a value, the report shows the deviation -- this is how we find out whether
@@ -19,7 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.characterize import audio as audio_char  # noqa: E402
-from tools.characterize import mediaio  # noqa: E402
+from filemode import mediaio  # noqa: E402
 from tools.characterize import profile  # noqa: E402
 
 
@@ -173,9 +173,9 @@ def report_audio(
 def report_video(
     path: Path, cross_check: bool, profile_out: Path | None = None
 ) -> int:
-    from tools.characterize import video as video_char
+    from filemode import video_file
 
-    r = video_char.characterize(path)
+    r = video_file.characterize(path)
     g = r.geometry
     info = r.info
     print(f"Source: {path.name}")

@@ -1,13 +1,13 @@
-"""One analysis entry point, shared by the CLI and the GUI.
+"""One measurement entry point, shared by every front-end and source.
 
-Both front-ends call `analyze_file`. Keeping the measurement in one place
-means a fix reaches both, and the number on screen is provably the number
-the regression tests exercise.
+`analyze_features` turns a source's features into per-channel offsets.
+Live capture and the `filemode` package both call it, so a fix reaches
+both, and the number on screen is provably the number the regression
+tests exercise.
 
-Nothing here applies K_cal. Offsets are raw (spec section 5.2a): a file
-source cannot observe the capture-path skew K_cal exists to absorb, so a
-file reading 0.0 ms proves the decoder correct, not the instrument
-calibrated. Front-ends must present these as UNCAL.
+Nothing here applies K_cal. Offsets are raw; applying a calibration
+constant belongs to the timing engine and must respect the source class
+(spec 5.2a): a file-derived K_cal is never valid for live input.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from typing import Callable
 import numpy as np
 
 from tools.characterize import video as video_char
-from tools.characterize.mediaio import video_info
-from tools.decode import pipeline, source
+from tools.decode import pipeline
+from tools.decode.source import SourceFeatures
 
 ProgressFn = Callable[[str, float], None]
 
@@ -114,22 +114,23 @@ def load_profile_angle(profile_path: Path | None) -> float | None:
     return data.get("video", {}).get("event_hand_angle_deg")
 
 
-def analyze_file(
-    path: Path,
+def analyze_features(
+    feats: SourceFeatures,
     profile_path: Path | None = None,
     method: str = "hand",
     event_angle_deg: float | None = None,
     progress: ProgressFn | None = None,
+    path: str = "",
 ) -> AnalysisResult:
-    path = Path(path)
+    """Per-channel A/V offset from a source's features. + = audio late."""
 
     def step(msg: str, frac: float) -> None:
         if progress:
             progress(msg, frac)
 
-    step("Decoding video and locating clock…", 0.05)
-    feats = source.from_file(path)
-    info = video_info(path)
+    info = feats.info
+    if info is None:
+        raise ValueError("source features carry no VideoInfo")
 
     step("Detecting flash events…", 0.45)
     flashes = video_char.detect_flashes(feats.flash_metric, info)
@@ -238,7 +239,7 @@ def analyze_file(
 
     step("Done", 1.0)
     return AnalysisResult(
-        name=path.name,
+        name=feats.name,
         path=str(path),
         width=feats.width,
         height=feats.height,
