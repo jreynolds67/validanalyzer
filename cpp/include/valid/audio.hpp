@@ -1,0 +1,66 @@
+// VALID audio decoder: carrier frequency, gap detection, gap-start edge
+// timing, cycle epochs (spec 6.1-6.4, 7 step 1).
+//
+// C++ port of the frozen Python reference (tools/characterize/audio.py,
+// tools/decode/pipeline.py at commit 61b5f13). Accepted against vectors
+// exported by tests/export_vectors.py: epochs must agree within 1 us.
+#pragma once
+
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace valid::audio {
+
+// Envelope threshold (fraction of tone level) and minimum gap length.
+inline constexpr double kGapThreshold = 0.5;
+inline constexpr double kMinGapS = 0.050;
+
+struct FrequencyEstimate {
+    double f0_hz;   // NaN if no usable tone segment
+    double stderr_hz;
+};
+
+// Longest run of tone-present samples, trimmed by 40 ms at each end.
+std::pair<std::size_t, std::size_t> longest_tone_segment(std::span<const double> x, int fs);
+
+// Carrier frequency: FFT peak + parabolic interpolation, then the slope of
+// the unwrapped demodulated phase over one contiguous tone segment.
+FrequencyEstimate estimate_frequency(std::span<const double> x, int fs);
+
+// Normalised narrowband envelope (quadrature demodulation, 1921-tap FIR,
+// group delay removed). 1.0 = tone level.
+std::vector<double> narrowband_envelope(std::span<const double> x, int fs, double f0,
+                                        double bw_hz = 100.0);
+
+struct Gap { double start_s, end_s; };
+std::vector<Gap> find_gaps(std::span<const double> envelope, int fs);
+
+// Stage 1: centred-power 50 % crossing. Phase-dependent bias up to ~5
+// samples; only a starting point for fit_gap_start.
+double refine_gap_start(std::span<const double> x, int fs, double coarse_s, double f0,
+                        double search_ms = 10.0);
+
+// Stage 2: phase-independent least-squares fit of a band-limited muted
+// carrier (spec 6.4). Returns t_init_s unchanged if the fit is not usable.
+double fit_gap_start(std::span<const double> x, int fs, double t_init_s, double f0,
+                     int half_window = 32, double fit_ms = 20.0,
+                     double search_samples = 8.0);
+
+enum class Leg { None, Left, Right };
+const char* leg_name(Leg leg);
+
+struct ChannelEpochs {
+    std::vector<double> epochs_s;
+    Leg leg = Leg::None;
+    std::optional<double> f0_hz;
+};
+
+// Cycle-epoch times for one channel. Right-leg epochs are referred back by
+// the measured intra-cycle spacing; left-leg epochs are moved later by the
+// profile's left_gate_lead_samples (spec 3.3).
+ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead_samples = 0);
+
+}  // namespace valid::audio

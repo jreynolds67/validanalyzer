@@ -106,6 +106,25 @@ python filemode\tests\test_file_mode.py
 python filemode\tests\test_profile_consistency.py   # needs media\valid_ref_720p5994.mov
 ```
 
+### C++ core (the appliance)
+
+The appliance is the C++ application in `cpp/` (spec §5.2c); the Python
+install above is the frozen reference and offline toolkit. To build the core
+and its tests, install Visual Studio 2022 Build Tools with the "Desktop
+development with C++" workload (includes CMake), then from a
+"Developer PowerShell for VS 2022":
+
+```powershell
+python tests\export_vectors.py                 # reference vectors -> build\vectors
+cmake -S cpp -B build\cpp
+cmake --build build\cpp --config Release
+ctest --test-dir build\cpp -C Release --output-on-failure
+```
+
+Not yet verified on Windows — the code is standard C++20 with no
+dependencies and builds warning-free with Apple clang; MSVC is the next
+check.
+
 ### Reference media
 
 `media\` is not in git. Copy `valid_ref_720p5994.mov` in from a share or

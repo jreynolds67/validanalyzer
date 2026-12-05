@@ -27,10 +27,10 @@ be validated until hardware arrives.
 | M2 characterization — audio | Done. Reproduces the spec's frequency table, cycle period, gap geometry and leg assignment from the reference recording. |
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
-| M3 decoders — Python reference | Done. Recovers injected offsets to 0.0021 ms; hand-tracking epoch phase-independent to 0.0248 ms. |
+| M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
 | User interface | Desktop GUI being retired (lives in `filemode/` until Monitor out works). Target: CLI service + video Monitor out (spec §5.2c, §9); web UI future. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
-| M3 decoders — C++ port | Not started |
+| M3 decoders — C++ port | Audio decoder done (`cpp/`): matches the Python reference to all printed digits on the reference recording and synthetic cases. Video decoder next. |
 | M4+ | Not started |
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
@@ -63,12 +63,26 @@ Commands (from the optional `filemode` install): `valid-gui`, `valid-analyze`,
 
 | Path | What | Installed by |
 |---|---|---|
-| `tools/` | **Core analyzer**: decoder DSP, timing, profiles. Source-agnostic: takes frames and samples, never reads files. | `pip install -e .` |
+| `cpp/` | **The appliance** (spec §5.2c): C++20 core library and tests. No third-party dependencies. All new algorithm work goes here. | CMake (below) |
+| `tools/` | **Frozen Python reference**: decoder DSP, timing, profiles. Source-agnostic. The C++ port's acceptance oracle. | `pip install -e .` |
 | `filemode/` | Offline file workbench: ffmpeg reader, file analyze/compare, characterization, GUI, synthetic file renderer. Imports the core; the core never imports it. | `pip install -e ./filemode` (optional) |
-| `tests/` | Core regression tests, synthetic and in-memory (`tests/support/valid_signal.py`). No files, no ffmpeg. | — |
+| `tests/` | Python regression tests (synthetic, in-memory) and `export_vectors.py`, which writes the C++ acceptance vectors to `build/vectors/`. | — |
 | `filemode/tests/` | File round-trip and reference-profile tests (need ffmpeg; the latter needs `media/`). | — |
 
-Live DeckLink capture (spec M1) will be a source in the core that feeds `tools.decode.source.build_features`.
+### Building and testing the C++ core
+
+Needs CMake ≥ 3.20 and a C++20 compiler (Apple clang, MSVC 2022, GCC/Clang).
+
+```sh
+.venv/bin/python tests/export_vectors.py        # once: reference vectors -> build/vectors
+cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cpp -j
+ctest --test-dir build/cpp --output-on-failure
+```
+
+`reference_vectors` is reported as skipped if the vectors have not been
+exported. Its reference-recording case needs `media/` and the `filemode`
+install; the synthetic cases do not.
 
 ## Characterization toolkit
 
