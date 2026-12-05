@@ -25,7 +25,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 ROOT = Path(__file__).resolve().parents[1]
-PY = str(ROOT / ".venv" / "bin" / "python")
+# The interpreter running this test, so it works in any venv layout
+# (.venv/bin on Linux/macOS, .venv\\Scripts on Windows).
+PY = sys.executable
 
 OFFSET_A = -7.3
 OFFSET_B = 12.5

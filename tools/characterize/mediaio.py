@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,7 +159,12 @@ def iter_video_luma(
     ]
 
     frame_bytes = info.width * info.height
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # stderr goes to a temp file, not a pipe: nothing drains it while we
+    # stream stdout, and a full stderr pipe blocks ffmpeg forever. Windows
+    # pipes buffer ~4 KB (vs 64 KB on Linux), so a handful of decode
+    # warnings is enough to deadlock there.
+    errlog = tempfile.TemporaryFile()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errlog)
     try:
         while True:
             # A pipe read can return short without being at EOF, so fill
@@ -179,6 +185,7 @@ def iter_video_luma(
     finally:
         proc.stdout.close()
         proc.wait()
+        errlog.close()
 
 
 def read_video_luma(

@@ -55,14 +55,18 @@ def render(path: Path, cfg: SynthConfig, offset_ms: float, prores: bool) -> None
             str(path),
         ]
 
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            for frame in synth_video(cfg):
-                proc.stdin.write(frame.tobytes())
-        finally:
-            proc.stdin.close()
-            err = proc.stderr.read().decode()
-            proc.wait()
+        # stderr to a file, not a pipe: it is not drained while we feed
+        # stdin, and a full stderr pipe (~4 KB on Windows) deadlocks ffmpeg.
+        with open(Path(tmp) / "ffmpeg.log", "w+b") as errlog:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errlog)
+            try:
+                for frame in synth_video(cfg):
+                    proc.stdin.write(frame.tobytes())
+            finally:
+                proc.stdin.close()
+                proc.wait()
+                errlog.seek(0)
+                err = errlog.read().decode(errors="replace")
         if proc.returncode != 0:
             raise RuntimeError(f"ffmpeg failed: {err.strip()}")
 

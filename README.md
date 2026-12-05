@@ -37,15 +37,15 @@ The generator subsystem (spec §15) is deferred until the analyzer works.
 
 ## Setup
 
-Full instructions — **[INSTALL.md](INSTALL.md)** — covering Linux (the
-appliance target) and macOS (development/testing; runs natively, no port).
+Full instructions — **[INSTALL.md](INSTALL.md)** — covering Windows (the
+appliance target), macOS (development/testing) and Linux (secondary).
 
 Quick version — requires `ffmpeg`/`ffprobe` on PATH and Python 3.10+:
 
 ```sh
 git clone <repo-url> && cd valid-analyzer
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e '.[gui]'        # or: pip install -e .   (headless, no Qt)
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
+pip install -e ".[gui]"        # or: pip install -e .   (headless, no Qt)
 ```
 
 Install editable from a clone: the tool reads source profiles from

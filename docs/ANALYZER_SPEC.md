@@ -242,7 +242,7 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 - **DSP:** hand-rolled Goertzel/FIR + KissFFT (or FFTW) where needed. No heavyweight frameworks in the hot path.
 - **Video analysis:** raw pixel access on captured frames; OpenCV optional for the Glass QR-presence detector only.
 - **UI:** Qt 6 (or Dear ImGui + OpenGL). Frames uploaded as GPU textures. UI latency is cosmetic and does not affect measurement.
-- **OS:** Linux preferred for the appliance; keep the DeckLink layer isolated so Windows remains possible.
+- **OS:** **Windows** for the appliance (changed from Linux: DeckLink IP / SMPTE ST 2110 networking proved troublesome on Linux). Windows 10/11 IoT Enterprise LTSC preferred; Pro acceptable with update deferral and controlled restart windows. The code stays portable — the measurement pipeline and UI are platform-neutral, and all platform-specific code lives in the CaptureEngine's DeckLink binding (§5.2b). macOS remains a development/test platform for file mode.
 - **Config/profiles:** JSON or TOML files for signal profiles (frequency tables, sequence geometry), calibration constants, and app settings.
 
 ### 5.2 Module breakdown
@@ -303,6 +303,25 @@ This is not a convenience feature. It is:
 
 A corollary worth stating plainly: a file reading 0.0 ms proves the *decoder* is correct, not that the *instrument* is calibrated.
 
+### 5.2b Platform binding (Windows primary, Linux/macOS portable)
+
+The DeckLink SDK exposes the same interfaces on every platform; only object creation, string types and threading setup differ. These differences are confined to one translation unit behind the CaptureEngine interface — nothing above it may include platform headers.
+
+| Concern | Windows | Linux / macOS |
+|---|---|---|
+| SDK headers | Generated from the SDK's `.idl` files (MIDL) | `DeckLinkAPI.h` + `DeckLinkAPIDispatch.cpp` |
+| Library init | `CoInitializeEx(nullptr, COINIT_MULTITHREADED)` on every thread that touches the SDK | none |
+| Device enumeration | `CoCreateInstance(CLSID_CDeckLinkIterator, …)` | `CreateDeckLinkIteratorInstance()` |
+| Strings | `BSTR` (free with `SysFreeString`) | `const char*` (Linux) / `CFStringRef` (macOS) |
+| Booleans | `BOOL` | `bool` |
+
+Requirements specific to the Windows appliance:
+
+- **Timing does not depend on the OS scheduler.** Windows is not real-time, which is acceptable *only because* §5.4 forbids host clocks in measurement: callback jitter affects required buffer depth, never the measured offset. Any code path that derives a measurement from `QueryPerformanceCounter`, `GetTickCount`, `std::chrono::steady_clock` or callback arrival time is a defect.
+- **Callback discipline (§5.3) is stricter here:** the callback copies, timestamps and enqueues only. Ring depths in §5.2 are sized for multi-hundred-ms scheduling stalls (antivirus scans, update services).
+- **Appliance hardening:** High Performance power plan; Defender real-time-scan exclusions for capture/recording directories; Windows Update deferred with restarts confined to maintenance windows; Desktop Video version pinned (§8.1, §13).
+- **ST 2110 (DeckLink IP):** network, PTP and SDP/NMOS configuration is done in Blackmagic Desktop Video Setup, not by this software. The analyzer requires all 16 audio channels to be delivered on a single capture input, as over SDI; if the ST 2110-30 flows present fewer channels per input, that is a configuration error to surface at startup (channel count < profile's 16 → explicit status, never silent `NO_TONE`). PTP lock state is reported by the card and should be logged alongside measurements; loss of PTP lock is a discontinuity per §5.4 rule 5.
+
 ### 5.3 Threading model
 
 - Thread 1: DeckLink callback (real-time; copy + timestamp + enqueue ONLY — no work in callback).
@@ -315,7 +334,7 @@ A corollary worth stating plainly: a file reading 0.0 ms proves the *decoder* is
 ### 5.4 Timestamp discipline (non-negotiable rules)
 
 1. Measurement math uses DeckLink hardware timestamps exclusively.
-2. Never mix clocks: never compare a hardware timestamp to `CLOCK_MONOTONIC` or wall clock for measurement (logging/UI only).
+2. Never mix clocks: never compare a hardware timestamp to a host clock (`CLOCK_MONOTONIC`, `QueryPerformanceCounter`, `steady_clock`) or wall clock for measurement (logging/UI only).
 3. Audio sample k within a packet: `t = packetTime + k / sampleRate` (use the *measured* effective sample rate if packet times drift vs. sample count — monitor and log this ratio continuously as a health metric).
 4. Frame timestamp semantics (which instant of the frame the timestamp denotes) are treated as unknown-but-constant and absorbed into K_cal, after verification per §8.1.
 5. On any input format change or signal loss: invalidate decoder state, mark channels "acquiring," re-lock. Never blend measurements across a discontinuity.
@@ -494,6 +513,7 @@ Must pass before production use:
 | Item | Status / plan |
 |---|---|
 | Hitomi's exact event-frame convention (which boundary of the 2-frame flash) | Absorbed into K_cal via §8.4 reconciliation. |
+| ST 2110 channel delivery on DeckLink IP | Unverified that all 16 audio channels arrive on one capture input under the plant's 2110-30 flow configuration. Verify in Desktop Video Setup when the card is installed; §5.2b requires an explicit status if not. |
 | DeckLink frame-timestamp semantics per model/driver | Treated as constant-per-config; verified in §8.1; re-cal on driver change. Pin driver version on the appliance. |
 | Frequency table / geometry on other formats (1080i, 50 Hz) | Re-derive with M2 tooling; profiles are data, not code. 50 Hz sources make hand tracking mandatory (flash-only can never resolve sub-frame at 50 Hz — cycle is commensurate with frame rate). |
 | BLITS support | Elevated from "future" to planned (§3.7: first-party generators assign BLITS1/BLITS2 per channel as normal practice). Structure per EBU Tech 3304 + an M2 characterization recording of a BLITS-configured generator. Coherence readout applies to BLITS channels (§3.6). |
