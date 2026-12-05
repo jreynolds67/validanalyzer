@@ -54,6 +54,8 @@ class SynthConfig:
     flash_half_width_frames: float = 4.0
     flash_depth: float = 0.25
     ring_radius_fraction: float = 0.19
+    # "pathological" (SDI check field, SMPTE RP 178/198) or "bars".
+    background: str = "pathological"
     cycles_per_seq: list[int] = field(default_factory=lambda: list(CYCLES_PER_SEQ))
 
     @property
@@ -175,15 +177,79 @@ def synth_audio(cfg: SynthConfig, offset_ms: float = 0.0) -> np.ndarray:
     return out
 
 
+# SDI check field ("pathological signal"), SMPTE RP 178 (SD) / RP 198 (HD),
+# as 10-bit limited-range code values. Top half of the active picture is
+# the cable-equalizer test, bottom half the PLL test. After SDI scrambling
+# these produce worst-case DC content and worst-case low transition
+# density respectively.
+CHECKFIELD_EQ = {"y": 0x198, "c": 0x300}   # purple
+CHECKFIELD_PLL = {"y": 0x110, "c": 0x200}  # grey
+
+
+def y10_to_full8(y10: float) -> float:
+    """10-bit limited-range luma code -> full-range 8-bit luma value."""
+    return (y10 - 64.0) * 255.0 / 876.0
+
+
+def full8_to_y10(v: np.ndarray) -> np.ndarray:
+    """Full-range 8-bit luma -> 10-bit limited-range code (unrounded)."""
+    return 64.0 + np.asarray(v, dtype=np.float64) * 876.0 / 255.0
+
+
 def _static_background(cfg: SynthConfig) -> np.ndarray:
-    """Static grey-bar background, as a stand-in for the real pattern."""
+    """Static background luma, full-range 8-bit scale.
+
+    "pathological": the SDI check field. Only its luma is carried here; the
+    exact 10-bit Y/Cb/Cr codes are written by `checkfield_planes`, because
+    8-bit full-range luma cannot represent 198h/110h exactly.
+    "bars": eight grey bars, the original stand-in pattern.
+    """
     frame = np.zeros((cfg.height, cfg.width), dtype=np.float32)
+    if cfg.background == "pathological":
+        half = cfg.height // 2
+        frame[:half] = y10_to_full8(CHECKFIELD_EQ["y"])
+        frame[half:] = y10_to_full8(CHECKFIELD_PLL["y"])
+        return frame
+    if cfg.background != "bars":
+        raise ValueError(f"unknown background {cfg.background!r}")
     n_bars = 8
     for i in range(n_bars):
         x0 = i * cfg.width // n_bars
         x1 = (i + 1) * cfg.width // n_bars
         frame[:, x0:x1] = 20 + i * (215 / (n_bars - 1))
     return frame
+
+
+def clock_mask(cfg: SynthConfig) -> np.ndarray:
+    """Pixels the clock artwork draws over (everything else is background)."""
+    h, w = cfg.height, cfg.width
+    cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
+    yy, xx = np.mgrid[0:h, 0:w]
+    dist = np.hypot(xx - cx, yy - cy)
+    return dist <= 1.06 * cfg.ring_radius_fraction * h
+
+
+def checkfield_planes(
+    cfg: SynthConfig, luma_full8: np.ndarray, clock: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One frame as exact 10-bit 4:2:2 planes (Y, Cb, Cr), uint16.
+
+    Background pixels get the check-field codes exactly; clock pixels are
+    converted from the rendered luma, with neutral chroma. Chroma is
+    co-sited with even luma samples, so a chroma sample is background only
+    if both luma samples it covers are.
+    """
+    y = np.rint(full8_to_y10(luma_full8)).astype(np.uint16)
+    half = cfg.height // 2
+    bg = ~clock
+    y[:half][bg[:half]] = CHECKFIELD_EQ["y"]
+    y[half:][bg[half:]] = CHECKFIELD_PLL["y"]
+
+    c = np.full((cfg.height, cfg.width // 2), 0x200, dtype=np.uint16)
+    bg_c = bg[:, 0::2] & bg[:, 1::2]
+    c[:half][bg_c[:half]] = CHECKFIELD_EQ["c"]
+    c[half:][bg_c[half:]] = CHECKFIELD_PLL["c"]
+    return y, c, c.copy()
 
 
 def synth_video(cfg: SynthConfig, quantize: bool = True):
@@ -206,6 +272,13 @@ def synth_video(cfg: SynthConfig, quantize: bool = True):
     inner = dist < 0.50 * ring_r
     band = (dist >= 0.90 * ring_r) & (dist <= 1.00 * ring_r)
     ring = (dist > 1.00 * ring_r) & (dist <= 1.06 * ring_r)
+    # Opaque clock face over the check field, so the field's split does not
+    # show through between the centre disc and the hand band. (The bars
+    # background keeps its original see-through face for continuity.)
+    if cfg.background == "pathological":
+        face = (dist >= 0.50 * ring_r) & (dist < 0.90 * ring_r)
+        background = background.copy()
+        background[face] = 45.0
 
     # Static outer ring segments: present so the decoder must cope with
     # them, per the spec's opaque-data-channel rule.

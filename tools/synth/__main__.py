@@ -24,7 +24,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.characterize import mediaio  # noqa: E402
-from tools.synth.valid import SynthConfig, synth_audio, synth_video  # noqa: E402
+from tools.synth.valid import (  # noqa: E402
+    SynthConfig, checkfield_planes, clock_mask, synth_audio, synth_video,
+)
 
 
 def render(path: Path, cfg: SynthConfig, offset_ms: float, prores: bool) -> None:
@@ -35,16 +37,25 @@ def render(path: Path, cfg: SynthConfig, offset_ms: float, prores: bool) -> None
         # Interleave to [n][channel] for raw PCM.
         samples.T.astype("<f4").tofile(audio_path)
 
+        # The check field is defined in exact 10-bit YCbCr code values, so
+        # it is fed to ffmpeg as 10-bit 4:2:2 and kept in that form. Grey
+        # 8-bit input would lose both the chroma and the exact luma codes.
+        pathological = cfg.background == "pathological"
+        in_fmt = "yuv422p10le" if pathological else "gray"
         video_codec = (
             ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"]
             if prores
-            else ["-c:v", "ffv1", "-pix_fmt", "gray"]
+            else ["-c:v", "ffv1", "-pix_fmt", in_fmt]
         )
+        # 10-bit planes are limited range by construction; gray is full.
+        color = (["-color_range", "tv", "-colorspace", "bt709",
+                  "-color_primaries", "bt709", "-color_trc", "bt709"]
+                 if pathological else [])
 
         cmd = [
             "ffmpeg", "-v", "error", "-y",
             # Video on stdin.
-            "-f", "rawvideo", "-pix_fmt", "gray",
+            "-f", "rawvideo", "-pix_fmt", in_fmt, *color,
             "-s", f"{cfg.width}x{cfg.height}",
             "-r", f"{cfg.fps_num}/{cfg.fps_den}",
             "-i", "pipe:0",
@@ -52,6 +63,7 @@ def render(path: Path, cfg: SynthConfig, offset_ms: float, prores: bool) -> None
             "-f", "f32le", "-ar", str(cfg.sample_rate),
             "-ac", str(cfg.channels), "-i", str(audio_path),
             *video_codec,
+            *color,
             "-c:a", "pcm_s24le",
             str(path),
         ]
@@ -62,8 +74,13 @@ def render(path: Path, cfg: SynthConfig, offset_ms: float, prores: bool) -> None
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errlog,
                                     **mediaio.NO_WINDOW)
             try:
+                clock = clock_mask(cfg) if pathological else None
                 for frame in synth_video(cfg):
-                    proc.stdin.write(frame.tobytes())
+                    if pathological:
+                        for plane in checkfield_planes(cfg, frame, clock):
+                            proc.stdin.write(plane.astype("<u2").tobytes())
+                    else:
+                        proc.stdin.write(frame.tobytes())
             finally:
                 proc.stdin.close()
                 proc.wait()
@@ -99,6 +116,9 @@ def main() -> int:
     parser.add_argument("--fps", default="60000/1001",
                         help="frame rate as num/den, e.g. 50/1 or 60000/1001")
     parser.add_argument("--cycle-period", type=float, default=4.004)
+    parser.add_argument("--background", choices=["pathological", "bars"],
+                        default="pathological",
+                        help="SDI check field (RP 178/198, default) or grey bars")
     parser.add_argument("--ffv1", action="store_true",
                         help="use lossless FFV1/MKV instead of ProRes")
     args = parser.parse_args()
@@ -109,6 +129,7 @@ def main() -> int:
         fps_num=num, fps_den=den,
         cycle_period_s=args.cycle_period,
         n_cycles=args.cycles,
+        background=args.background,
     )
     # Place the epoch off the frame grid so the file exercises sub-frame
     # interpolation rather than flattering the decoder.
@@ -120,6 +141,7 @@ def main() -> int:
           f"{cfg.channels} ch @ {cfg.sample_rate} Hz")
     print(f"  cycle period {cfg.cycle_period_s} s, epoch at {cfg.first_epoch_s:.6f} s "
           f"({0.37:.2f} of a frame off-grid)")
+    print(f"  background: {cfg.background}")
     print(f"  baked-in A/V offset: {args.offset_ms:+.4f} ms (positive = audio late)")
     return 0
 
