@@ -108,7 +108,7 @@ def load_profile_angle(profile_path: Path | None) -> float | None:
     if not profile_path:
         return None
     try:
-        data = json.loads(Path(profile_path).read_text())
+        data = json.loads(Path(profile_path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     return data.get("video", {}).get("event_hand_angle_deg")

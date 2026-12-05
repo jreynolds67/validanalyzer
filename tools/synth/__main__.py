@@ -23,6 +23,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tools.characterize import mediaio  # noqa: E402
 from tools.synth.valid import SynthConfig, synth_audio, synth_video  # noqa: E402
 
 
@@ -58,7 +59,8 @@ def render(path: Path, cfg: SynthConfig, offset_ms: float, prores: bool) -> None
         # stderr to a file, not a pipe: it is not drained while we feed
         # stdin, and a full stderr pipe (~4 KB on Windows) deadlocks ffmpeg.
         with open(Path(tmp) / "ffmpeg.log", "w+b") as errlog:
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errlog)
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errlog,
+                                    **mediaio.NO_WINDOW)
             try:
                 for frame in synth_video(cfg):
                     proc.stdin.write(frame.tobytes())
@@ -71,7 +73,22 @@ def render(path: Path, cfg: SynthConfig, offset_ms: float, prores: bool) -> None
             raise RuntimeError(f"ffmpeg failed: {err.strip()}")
 
 
+
+def _utf8_stdout() -> None:
+    """Print UTF-8 even when stdout is redirected on Windows.
+
+    A redirected or piped stdout on Windows uses the ANSI code page
+    (cp1252), which cannot encode characters like the delta in the
+    report headers and raises UnicodeEncodeError mid-report.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 def main() -> int:
+    _utf8_stdout()
     parser = argparse.ArgumentParser(prog="tools.synth")
     parser.add_argument("output", type=Path)
     parser.add_argument("--offset-ms", type=float, default=0.0,

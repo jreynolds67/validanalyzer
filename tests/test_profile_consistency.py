@@ -57,7 +57,7 @@ def test_profile_event_angle_matches_current_code():
         return
     from tools.characterize import video as vc
 
-    stored = json.loads(PROFILE.read_text())["video"].get("event_hand_angle_deg")
+    stored = json.loads(PROFILE.read_text(encoding="utf-8"))["video"].get("event_hand_angle_deg")
     assert stored is not None, "profile has no event_hand_angle_deg"
 
     fresh = vc.characterize(REFERENCE).event_hand_angle_deg

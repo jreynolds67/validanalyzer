@@ -129,9 +129,9 @@ def write_profile(profile: dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         try:
-            existing = json.loads(path.read_text())
+            existing = json.loads(path.read_text(encoding="utf-8"))
             existing.update(profile)
             profile = existing
         except json.JSONDecodeError:
             pass
-    path.write_text(json.dumps(profile, indent=2) + "\n")
+    path.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")

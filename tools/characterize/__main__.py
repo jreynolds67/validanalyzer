@@ -156,7 +156,8 @@ def report_audio(
                     "channels": [r.to_dict() for r in results],
                 },
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
         print(f"\nWrote {json_out}")
 
@@ -241,7 +242,22 @@ def report_video(
     return 0
 
 
+
+def _utf8_stdout() -> None:
+    """Print UTF-8 even when stdout is redirected on Windows.
+
+    A redirected or piped stdout on Windows uses the ANSI code page
+    (cp1252), which cannot encode characters like the delta in the
+    report headers and raises UnicodeEncodeError mid-report.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 def main() -> int:
+    _utf8_stdout()
     parser = argparse.ArgumentParser(prog="characterize")
     sub = parser.add_subparsers(dest="command", required=True)
 

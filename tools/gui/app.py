@@ -389,6 +389,10 @@ class MainWindow(QtWidgets.QMainWindow):
         still reports true source frame numbers.
         """
         self._play_timer = QtCore.QTimer(self)
+        # Default CoarseTimer is only ~5% accurate, and on Windows rides the
+        # 15.6 ms system tick: 1x playback would stutter. Precise mode is
+        # cosmetic only -- playback timing never feeds a measurement.
+        self._play_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._play_timer.timeout.connect(self._advance_playback)
 
         row = QtWidgets.QHBoxLayout()

@@ -189,7 +189,22 @@ def compare(a: Path, b: Path, expect_delta_ms: float | None, method: str,
     return 0 if ok else 2
 
 
+
+def _utf8_stdout() -> None:
+    """Print UTF-8 even when stdout is redirected on Windows.
+
+    A redirected or piped stdout on Windows uses the ANSI code page
+    (cp1252), which cannot encode characters like the delta in the
+    report headers and raises UnicodeEncodeError mid-report.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 def main() -> int:
+    _utf8_stdout()
     parser = argparse.ArgumentParser(prog="tools.decode")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -219,7 +234,7 @@ def main() -> int:
     if args.command == "analyze":
         angle = args.event_angle_deg
         if angle is None and args.profile_path:
-            data = json.loads(Path(args.profile_path).read_text())
+            data = json.loads(Path(args.profile_path).read_text(encoding="utf-8"))
             angle = data.get("video", {}).get("event_hand_angle_deg")
         return analyze(args.path, args.expect_ms, args.method, angle)
     if args.command == "compare":
