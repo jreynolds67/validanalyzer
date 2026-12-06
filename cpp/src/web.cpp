@@ -187,8 +187,9 @@ Server::Server(Options opt) : opt_(std::move(opt)) {
         c.label = "Preview rate";
         c.kind = Control::Kind::Choice;
         c.group = "Preview";
-        c.help = "Frames per second sent to browsers watching the preview. Off stops encoding entirely.";
-        c.choices = {{"0", "Off"}, {"1", "1 fps"}, {"5", "5 fps"}, {"10", "10 fps"}, {"15", "15 fps"}, {"30", "30 fps"}};
+        c.help = "Frames per second sent to browsers watching the preview. Full rate sends every frame (59.94 or 60). "
+                 "Off stops encoding entirely.";
+        c.choices = {{"0", "Off"}, {"1", "1 fps"}, {"5", "5 fps"}, {"10", "10 fps"}, {"15", "15 fps"}, {"30", "30 fps"}, {"60", "Full rate"}};
         c.value = fps_value(preview_fps_.load());
         if (std::none_of(c.choices.begin(), c.choices.end(), [&](const Choice& x) { return x.value == c.value; }))
             c.choices.push_back({c.value, c.value + " fps"});
@@ -582,7 +583,9 @@ void Server::loop() {
             if (!c.out.empty()) FD_SET(c.fd, &wr);
             maxfd = std::max(maxfd, c.fd);
         }
-        timeval tv{0, 20000};  // also the publish / preview latency bound
+        // The wait bounds publish latency, and the preview's: at full rate a
+        // frame arrives every 16.7 ms and must be encoded before the next.
+        timeval tv{0, preview_demand_.load() > 0 ? 4000 : 20000};
         const int n = ::select(static_cast<int>(maxfd + 1), &rd, &wr, nullptr, &tv);
         if (n < 0) continue;
         now = now_s();

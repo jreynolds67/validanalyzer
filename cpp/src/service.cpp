@@ -125,9 +125,9 @@ Config load_config(const std::string& path) {
             c.web.preview_fps = pv->number("fps").value_or(c.web.preview_fps);
             c.web.preview_width = static_cast<int>(pv->number("width").value_or(c.web.preview_width));
             c.web.preview_quality = static_cast<int>(pv->number("quality").value_or(c.web.preview_quality));
-            if (c.web.preview_fps < 0 || c.web.preview_fps > 30 || c.web.preview_width < 64 ||
+            if (c.web.preview_fps < 0 || c.web.preview_fps > 60 || c.web.preview_width < 64 ||
                 c.web.preview_quality < 1 || c.web.preview_quality > 100)
-                throw std::runtime_error(path + ": web.preview needs 0 <= fps <= 30, width >= 64, 1 <= quality <= 100");
+                throw std::runtime_error(path + ": web.preview needs 0 <= fps <= 60, width >= 64, 1 <= quality <= 100");
         }
         if (const auto* ct = w->find("controls")) {
             if (!ct->is_object()) throw std::runtime_error(path + ": web.controls must be an object");

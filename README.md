@@ -122,10 +122,13 @@ the locked channels*, not an absolute offset.
 geometry drawn over it: clock ring, hand band and event angle. A misplaced
 clock or a band off the hand is obvious there. Frames are copied and
 JPEG-encoded only while someone is watching, and only at the preview rate:
-≈ 2 ms per preview frame, about 6 % of one core at 30 fps, and ≈ 15 kB per
-frame (≈ 0.5 MB/s, 4 Mbit/s per viewer). A browser tab in the background
-stops its stream. The rate (1–30 fps) can be changed, or the preview turned
-off, from the Controls panel; `web.preview` sets the defaults.
+≈ 2 ms per preview frame and ≈ 15 kB per frame. Measured on the 1080p file,
+the preview adds about a tenth of one core at 30 fps or at full rate, next
+to ~70 % for the analyzer itself; per viewer it is ≈ 0.5 MB/s (4 Mbit/s) at
+30 fps and ≈ 0.9 MB/s (7.5 Mbit/s) at full rate. A browser tab in the
+background stops its stream. The rate (1 fps up to **Full rate**, every
+frame: 59.94/60) can be changed, or the preview turned off, from the
+Controls panel; `web.preview.fps` sets the default (0–60).
 
 The input is read on its own capture thread (spec §5.3) into a ~1 s queue,
 and the 16 channels are analysed in parallel, so the per-second analysis

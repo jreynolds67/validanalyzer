@@ -273,41 +273,51 @@ int main() {
                sj.find("X-Source-Size: 1920x1080") != std::string::npos,
            "GET /api/preview.jpg answers with the next frame as JPEG (" + std::to_string(sb.size()) + " bytes)");
 
-    sock_t mv = connect_to(pp);
-    send_all(mv, "GET /api/preview.mjpg HTTP/1.1\r\nHost: x\r\n\r\n");
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    expect(ps.preview_clients() == 1, "one preview viewer counted");
-    std::atomic<bool> pumping{true};
-    std::string mj;
-    std::thread rd([&] {
-        char b[65536];
-        while (pumping.load()) {
-            const auto n = ::recv(mv, b, sizeof b, 0);
-            if (n <= 0) break;
-            mj.append(b, static_cast<std::size_t>(n));
+    // One viewer for 1.5 s of a 59.94 Hz input at the given preview rate.
+    struct Watch { long long encoded; std::size_t parts; double worst_ms; bool multipart; };
+    double t_in = 3.0;
+    auto watch = [&](const char* rate) {
+        post(pp, "/api/controls/preview_fps", std::string(R"({"value":")") + rate + "\"}",
+             "Host: 127.0.0.1:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n");
+        sock_t mv = connect_to(pp);
+        send_all(mv, "GET /api/preview.mjpg HTTP/1.1\r\nHost: x\r\n\r\n");
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::atomic<bool> pumping{true};
+        std::string mj;
+        std::thread rd([&] {
+            char b[65536];
+            while (pumping.load()) {
+                const auto n = ::recv(mv, b, sizeof b, 0);
+                if (n <= 0) break;
+                mj.append(b, static_cast<std::size_t>(n));
+            }
+        });
+        const long long e0 = ps.preview_frames_encoded();
+        double worst = 0;
+        const auto t0 = clk::now();
+        for (int i = 0; clk::now() - t0 < std::chrono::milliseconds(1500); ++i) {  // paced like a 59.94 Hz input
+            std::this_thread::sleep_until(t0 + std::chrono::microseconds(16683LL * i));
+            const auto a = clk::now();
+            ps.offer_frame(fr.f, t_in += 1001.0 / 60000.0);
+            worst = std::max(worst, std::chrono::duration<double, std::milli>(clk::now() - a).count());
         }
-    });
-    const long long e0 = ps.preview_frames_encoded();
-    double worst = 0;
-    const auto t0 = clk::now();
-    for (int i = 0; clk::now() - t0 < std::chrono::milliseconds(1500); ++i) {  // paced like a 59.94 Hz input
-        std::this_thread::sleep_until(t0 + std::chrono::microseconds(16683LL * i));
-        const auto a = clk::now();
-        ps.offer_frame(fr.f, 3.0 + i / 60.0);
-        worst = std::max(worst, std::chrono::duration<double, std::milli>(clk::now() - a).count());
-    }
-    const long long encoded = ps.preview_frames_encoded() - e0;
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
-    pumping = false;
-    close_sock(mv);
-    rd.join();
-    const auto parts = count_of(mj, "--validframe\r\nContent-Type: image/jpeg");
+        const long long encoded = ps.preview_frames_encoded() - e0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        pumping = false;
+        close_sock(mv);
+        rd.join();
+        return Watch{encoded, count_of(mj, "--validframe\r\nContent-Type: image/jpeg"), worst,
+                     mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos};
+    };
     char pm[160];
-    std::snprintf(pm, sizeof pm, "MJPEG stream at 30 fps from a 59.94 Hz input: %lld frames encoded in 1.5 s, %zu parts received", encoded, parts);
-    expect(mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos && encoded >= 40 &&
-               encoded <= 46 && parts >= 38, pm);
-    std::snprintf(pm, sizeof pm, "offer_frame with a viewer: worst call %.2f ms (1080p copy, < 5)", worst);
-    expect(worst < 5.0, pm);
+    for (const auto& [rate, lo, hi] : std::vector<std::tuple<const char*, long long, long long>>{{"30", 43, 46}, {"60", 87, 91}}) {
+        const auto w = watch(rate);
+        std::snprintf(pm, sizeof pm, "preview %s fps from a 59.94 Hz input: %lld frames encoded in 1.5 s (%lld-%lld), %zu received",
+                      rate, w.encoded, lo, hi, w.parts);
+        expect(w.multipart && w.encoded >= lo && w.encoded <= hi && w.parts + 2 >= static_cast<std::size_t>(w.encoded), pm);
+        std::snprintf(pm, sizeof pm, "offer_frame with a viewer at %s fps: worst call %.2f ms (1080p copy, < 5)", rate, w.worst_ms);
+        expect(w.worst_ms < 5.0, pm);
+    }
 
     sock_t lazy = connect_to(pp, 4096);
     send_all(lazy, "GET /api/preview.mjpg HTTP/1.1\r\nHost: x\r\n\r\n");  // and never read
@@ -324,6 +334,7 @@ int main() {
 
     // ---- controls ---------------------------------------------------------
     std::printf("controls\n");
+    ps.take_actions();  // the preview-rate changes above
     sock_t ce = connect_to(pp);
     send_all(ce, "GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n");
     std::string cacc;
