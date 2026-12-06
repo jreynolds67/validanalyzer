@@ -565,7 +565,7 @@ Must pass before production use:
 | Frequency table / geometry on other formats (1080i, 50 Hz) | Re-derive with M2 tooling; profiles are data, not code. 50 Hz sources make hand tracking mandatory (flash-only can never resolve sub-frame at 50 Hz — cycle is commensurate with frame rate). |
 | BLITS support | Elevated from "future" to planned (§3.7: first-party generators assign BLITS1/BLITS2 per channel as normal practice). Structure per EBU Tech 3304 + an M2 characterization recording of a BLITS-configured generator. Coherence readout applies to BLITS channels (§3.6). |
 | Cross-family epoch alignment | Unverified whether the generator aligns GLITS/BLITS1/BLITS2 sequence epochs to each other and to the family-locked circle (§3.7). Evidence for: §3.6 screenshot shows all families reporting AV timing simultaneously. Resolve with one M2 recording of a mixed-family configuration; until then the §7 family gate withholds cross-family numbers. |
-| DeckLink IP stream count | Unverified that the plant's DeckLink IP card can run 1 capture + 2 playout ST 2110 streams simultaneously, both outputs on the same PTP reference (§5.2c). Verify in Desktop Video Setup when the card is installed. |
+| DeckLink IP stream count | **Confirmed by the operator (2026-12-06):** the plant's DeckLink IP card can run 1 capture + 2 playout ST 2110 streams simultaneously (§5.2c). The CLI still refuses at startup, naming the missing stream, if a configured stream cannot be opened. |
 | Interlaced sources | Out of scope (decision 2026-12-06: progressive ST 2110 only); refused by the format check. |
 | Glass phone-model emission latency | Per-model K_cal profiles (§8.3). |
 | Glass QR payload | Out of scope; deliberately scrambled licensed feature. Detect presence only. |
