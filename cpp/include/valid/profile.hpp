@@ -9,6 +9,7 @@
 
 #include "valid/analysis.hpp"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -34,6 +35,9 @@ struct SourceProfile {
     std::optional<double> cycle_period_s;
     std::optional<int> sample_rate;
     int channels = 0;                  // channels with an assigned leg
+    // Group letter per channel ('A' = the profile's first group), from
+    // "groups"; empty where the profile does not group channels.
+    std::map<int, char> group_of;
     int left_gate_lead_samples = 0;
     // Declared video format. A profile without these cannot be verified
     // against an input and is refused.

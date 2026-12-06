@@ -261,8 +261,10 @@ void Analyzer::analyze_video() {
     video_epochs_.clear();
     if (hand.ok && !hand.epochs_s.empty()) {
         for (double e : hand.epochs_s) video_epochs_.push_back(frame_time(e * fps_));
+        video_method_ = "hand";
     } else {
         for (double r : flash_rel) video_epochs_.push_back(frame_time(r * fps_));
+        video_method_ = flash_rel.empty() ? "none" : "flash";
     }
 }
 
@@ -287,6 +289,7 @@ void Analyzer::analyze_channel(int ci, bool final) {
         c.ring = ring;
         c.ring_base = base;
         c.searched_until = audio_next_;
+        c.silent = true;
         return;
     }
     c.silent = false;
@@ -387,6 +390,7 @@ Snapshot Analyzer::snapshot() const {
     if (state_ == State::Running) s.cycle_period_s = period();
     s.event_angle_deg = event_angle_;
     s.event_angle_source = event_angle_source_;
+    s.video_method = video_method_;
     s.hand_fit_rms_deg = hand_rms_;
     s.geometry = geom_;
     s.band = band_;
@@ -414,7 +418,7 @@ Snapshot Analyzer::snapshot() const {
             v.std_ms = std::sqrt(var / w.size());
         }
         if (state_ != State::Running) v.status = analysis::Status::Acquiring;
-        else if (c.silent || !c.f0) v.status = analysis::Status::NoTone;
+        else if (c.silent) v.status = analysis::Status::NoTone;
         else if (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) v.status = analysis::Status::NoVideoEvent;
         else if (c.window.size() >= 3) v.status = analysis::Status::Locked;
         else v.status = analysis::Status::Acquiring;

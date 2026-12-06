@@ -17,8 +17,15 @@
 //     "log": { "stdout": true, "file": "logs/valid.jsonl" },
 //     "status_interval_s": 10,
 //     "analyzer": { "filter_window": 5, "analysis_interval_s": 1.0,
-//                   "video_window_cycles": 4.0 }
+//                   "video_window_cycles": 4.0 },
+//     "web": { "enabled": true, "host": "127.0.0.1", "port": 8080,
+//              "static_dir": "" },
+//     "display": { "green_ms": 5, "amber_ms": 15 }
 //   }
+//
+// The web UI (spec 9) is served by the same process when "web" is present
+// (and not disabled): /api/status carries the display model built here,
+// /api/events every log line plus status updates twice a second.
 //
 // Line types: start, event, measurement, status, stop, error. Every line
 // carries "t" (UTC wall time, ISO 8601) and "type". Offsets are in ms,
@@ -30,6 +37,7 @@
 #include "valid/calibration.hpp"
 #include "valid/live.hpp"
 #include "valid/source.hpp"
+#include "valid/web.hpp"
 
 #include <atomic>
 #include <map>
@@ -59,6 +67,11 @@ struct Config {
     int filter_window = 5;
     double analysis_interval_s = 1.0;
     double video_window_cycles = 4.0;
+
+    bool web_enabled = false;
+    web::Options web;
+
+    double green_ms = 5.0, amber_ms = 15.0;  // spec 9.2 colour thresholds
 };
 
 // Throws std::runtime_error (with the file name) on any invalid setting.
@@ -75,13 +88,13 @@ struct Summary {
 };
 
 // Runs until the source ends or `stop` is set. Every line is written to
-// each stream in `out` and flushed.
+// each stream in `out` and flushed, and published to `web` if given.
 Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
-            const std::atomic<bool>& stop);
+            const std::atomic<bool>& stop, web::Server* web = nullptr);
 
 // "2026-12-06T14:22:01.123Z"
 std::string utc_now();
 
-inline constexpr const char* kVersion = "0.4.0";
+inline constexpr const char* kVersion = "0.5.0";
 
 }  // namespace valid::service

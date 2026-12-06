@@ -1,6 +1,7 @@
 // valid: the VALID lip-sync analyzer appliance (spec 9.3).
 //
-//   valid run --config <file.json>     the measurement service (JSON lines)
+//   valid run --config <file.json>     the measurement service (JSON lines,
+//                                      web UI if configured)
 //   valid analyze <media> [options]    one recording through the live loop,
 //                                      human-readable (bench work)
 //   valid profiles [dir]               list source profiles
@@ -14,6 +15,7 @@
 #include "valid/profile.hpp"
 #include "valid/service.hpp"
 #include "valid/source.hpp"
+#include "valid/web.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -78,6 +80,21 @@ int cmd_run(int argc, char** argv) {
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+#ifdef SIGPIPE
+    std::signal(SIGPIPE, SIG_IGN);  // a browser closing its connection is not an error
+#endif
+
+    std::unique_ptr<web::Server> web;
+    if (cfg.web_enabled) {
+        web = std::make_unique<web::Server>(cfg.web);
+        try {
+            web->start();
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "valid run: %s\n", e.what());
+            return service::kError;
+        }
+        std::fprintf(stderr, "valid run: web UI at %s\n", web->url().c_str());
+    }
 
     std::unique_ptr<source::Source> src;
     try {
@@ -90,7 +107,7 @@ int cmd_run(int argc, char** argv) {
         std::fprintf(stderr, "valid run: %s\n", msg.c_str());
         return service::kError;
     }
-    const auto sum = service::run(cfg, *src, out, g_stop);
+    const auto sum = service::run(cfg, *src, out, g_stop, web.get());
     if (sum.exit_code != service::kOk) std::fprintf(stderr, "valid run: %s\n", sum.reason.c_str());
     return sum.exit_code;
 }

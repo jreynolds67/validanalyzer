@@ -8,12 +8,41 @@
   "profile_dir": "../docs/profiles",
   "calibration": "calibration.json",
   "channel_labels": {
-    "1": "Grp1 L", "2": "Grp1 R", "3": "Grp2 L", "4": "Grp2 R",
-    "5": "Grp3 L", "6": "Grp3 R", "7": "Grp4 L", "8": "Grp4 R",
-    "9": "Grp5 L", "10": "Grp5 R", "11": "Grp6 L", "12": "Grp6 R",
-    "13": "Grp7 L", "14": "Grp7 R", "15": "Grp8 L", "16": "Grp8 R"
+    "1": "Grp1 L",
+    "2": "Grp1 R",
+    "3": "Grp2 L",
+    "4": "Grp2 R",
+    "5": "Grp3 L",
+    "6": "Grp3 R",
+    "7": "Grp4 L",
+    "8": "Grp4 R",
+    "9": "Grp5 L",
+    "10": "Grp5 R",
+    "11": "Grp6 L",
+    "12": "Grp6 R",
+    "13": "Grp7 L",
+    "14": "Grp7 R",
+    "15": "Grp8 L",
+    "16": "Grp8 R"
   },
-  "log": { "stdout": true, "file": "../logs/valid.jsonl" },
+  "log": {
+    "stdout": true,
+    "file": "../logs/valid.jsonl"
+  },
   "status_interval_s": 10,
-  "analyzer": { "filter_window": 5, "analysis_interval_s": 1.0, "video_window_cycles": 4.0 }
+  "analyzer": {
+    "filter_window": 5,
+    "analysis_interval_s": 1.0,
+    "video_window_cycles": 4.0
+  },
+  "web": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 8080,
+    "static_dir": ""
+  },
+  "display": {
+    "green_ms": 5,
+    "amber_ms": 15
+  }
 }

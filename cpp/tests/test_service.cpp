@@ -14,6 +14,7 @@
 #include "valid/calibration.hpp"
 #include "valid/json.hpp"
 #include "valid/service.hpp"
+#include "valid/web.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -25,6 +26,11 @@
 #include <fstream>
 #include <sstream>
 #include <thread>
+
+#ifdef _WIN32
+#define popen _popen
+#define pclose _pclose
+#endif
 
 namespace fs = std::filesystem;
 using namespace valid;
@@ -107,18 +113,32 @@ void test_calibration() {
     expect(threw, "entry without a source class refused");
 }
 
+// The status a web::Server holds, via a real request.
+std::string web_status(web::Server& ws) {
+    ws.start();
+    const std::string url = "curl -s http://127.0.0.1:" + std::to_string(ws.port()) + "/api/status";
+    std::string body;
+    if (std::FILE* p = popen(url.c_str(), "r")) {
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, p)) > 0;) body.append(buf, n);
+        pclose(p);
+    }
+    ws.stop();
+    return body;
+}
+
 struct Run {
     service::Summary sum;
     std::vector<json::Value> lines;
     bool all_valid = true;
 };
 
-Run run_service(const fs::path& cfg_path, const std::atomic<bool>& stop) {
+Run run_service(const fs::path& cfg_path, const std::atomic<bool>& stop, web::Server* web = nullptr) {
     Run r;
     const auto cfg = service::load_config(cfg_path.string());
     std::ostringstream out;
     auto src = service::open_source(cfg, &stop);
-    r.sum = service::run(cfg, *src, {&out}, stop);
+    r.sum = service::run(cfg, *src, {&out}, stop, web);
     std::istringstream in(out.str());
     for (std::string l; std::getline(in, l);) {
         try {
@@ -193,13 +213,33 @@ void test_end_to_end(const fs::path& root) {
     std::snprintf(buf, sizeof buf, "final status: 16 LOCKED, raw within 0.05 ms of +0.4546 (worst %.4f)", worst);
     expect(locked && worst < 0.05, buf);
 
-    // Uncalibrated.
-    const auto b = run_service(cfg("uncal.json", "", false), no_stop);
+    // Uncalibrated, with the web UI's display model.
+    web::Options wo;
+    wo.port = 0;
+    web::Server ws(wo);
+    const auto b = run_service(cfg("uncal.json", "", false), no_stop, &ws);
     bool uncal = b.lines.front().find("k_cal_ms")->is_null();
     for (const auto& l : b.lines)
         if (l.string("type") == "measurement")
             uncal = uncal && !l.find("calibrated")->as_bool() && l.find("offset_ms")->is_null() && l.number("raw_ms");
     expect(uncal, "without K_cal: offset_ms null, raw_ms present (UNCAL)");
+    // The display model left for the web UI (not started: set_status only).
+    bool model_ok = false;
+    std::string groups;
+    try {
+        const auto m = json::parse(web_status(ws));
+        model_ok = m.string("state") == "RUNNING" && m.string("video_method") == "hand" &&
+                   !m.find("calibrated")->as_bool() && m.find("events")->as_array().size() >= 3 &&
+                   m.find("thresholds")->number("amber_ms") == 15.0;
+        for (const auto& c : m.find("channels")->as_array()) {
+            groups += c.string("group").value_or("?");
+            model_ok = model_ok && c.string("status") == "LOCKED" && c.number("f0_hz") && c.string("leg") != "none";
+        }
+    } catch (const std::exception&) {
+        model_ok = false;
+    }
+    expect(model_ok && groups == "AABBCCDDEEFFGGHH",
+           "web display model: RUNNING, hand, UNCAL, 16 LOCKED, groups " + groups + ", events, thresholds");
 
     // Wrong profile refused.
     const auto c = run_service(cfg("wrong.json", "", false, root / "docs/profiles/valid8_1080p5994.json"), no_stop);

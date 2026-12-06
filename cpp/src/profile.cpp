@@ -35,6 +35,15 @@ SourceProfile load(const std::string& path) {
     if (auto lead = doc.number("left_gate_lead_samples")) p.left_gate_lead_samples = static_cast<int>(*lead);
     if (const auto* legs = doc.find("legs"); legs && legs->is_object())
         p.channels = static_cast<int>(legs->as_object().size());
+    if (const auto* groups = doc.find("groups"); groups && groups->is_array()) {
+        char letter = 'A';
+        for (const auto& g : groups->as_array()) {
+            if (const auto* chs = g.find("channels"); chs && chs->is_array())
+                for (const auto& c : chs->as_array())
+                    if (c.is_number()) p.group_of[static_cast<int>(c.as_number())] = letter;
+            if (letter < 'Z') ++letter;
+        }
+    }
     if (const auto* video = doc.find("video"); video && video->is_object()) {
         if (const auto* r = video->find("raster"); r && r->is_array() && r->as_array().size() == 2) {
             p.raster_width = static_cast<int>(r->as_array()[0].as_number());

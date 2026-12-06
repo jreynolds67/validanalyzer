@@ -6,14 +6,18 @@
 #include <chrono>
 #include <cmath>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <stdexcept>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
 namespace valid::service {
 
 namespace {
+
+constexpr double kWebStatusIntervalS = 0.5;  // display model refresh to the web UI
 
 std::string resolve(const fs::path& base, const std::string& p) {
     if (p.empty()) return p;
@@ -102,6 +106,20 @@ Config load_config(const std::string& path) {
         if (c.filter_window < 1 || c.analysis_interval_s <= 0 || c.video_window_cycles < 1)
             throw std::runtime_error(path + ": analyzer settings out of range");
     }
+    if (const auto* w = doc.find("web")) {
+        if (!w->is_object()) throw std::runtime_error(path + ": \"web\" must be an object");
+        c.web_enabled = get_bool(*w, "enabled", true, path);
+        c.web.host = w->string("host").value_or(c.web.host);
+        c.web.port = static_cast<int>(w->number("port").value_or(c.web.port));
+        c.web.static_dir = resolve(base, w->string("static_dir").value_or(""));
+        if (c.web.port < 0 || c.web.port > 65535) throw std::runtime_error(path + ": web.port out of range");
+    }
+    if (const auto* d = doc.find("display")) {
+        c.green_ms = d->number("green_ms").value_or(c.green_ms);
+        c.amber_ms = d->number("amber_ms").value_or(c.amber_ms);
+        if (c.green_ms <= 0 || c.amber_ms < c.green_ms)
+            throw std::runtime_error(path + ": display thresholds need 0 < green_ms <= amber_ms");
+    }
     return c;
 }
 
@@ -119,23 +137,39 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
 }
 
 Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
-            const std::atomic<bool>& stop) {
+            const std::atomic<bool>& stop, web::Server* web) {
     Summary sum;
-    auto write = [&](const json::Object& o) {
+    // Recent events, for clients that connect later.
+    std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
+    auto write = [&](const json::Object& o, const char* type) {
         const std::string s = o.str();
         for (auto* os : out) { *os << s << '\n'; os->flush(); }
+        if (web && std::string_view(type) != "status_log") web->publish(type, s);  // UI gets its own status
     };
     auto line = [](const char* type) {
         json::Object o;
         o.add("t", utc_now()).add("type", type);
         return o;
     };
+    auto event = [&](double stream_t, const std::string& text) {
+        auto o = line("event");
+        o.add("stream_t", stream_t).add("text", text);
+        recent.emplace_back(utc_now(), text);
+        while (recent.size() > 50) recent.pop_front();
+        write(o, "event");
+    };
     auto fail = [&](int code, const std::string& msg) {
-        write(line("error").add("message", msg));
+        if (web) {
+            json::Object st;
+            st.add("type", "status").add("state", code == kRefused ? "REFUSED" : "ERROR").add("error", msg)
+                .add("format", src.format().describe()).add("source", src.source_class());
+            web->set_status(st.str());
+        }
+        write(line("error").add("message", msg), "error");
         sum.exit_code = code;
         sum.reason = msg;
         write(line("stop").add("reason", msg).add("exit_code", code).add("frames", sum.frames)
-                  .add("measurements", sum.measurements));
+                  .add("measurements", sum.measurements), "stop");
         return sum;
     };
 
@@ -176,7 +210,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("profile_path", prof.path).add("profile_verified", prof.verified);
         if (kcal) s.add("k_cal_ms", kcal->k_cal_ms, 4).add("calibration", cal.path);
         else s.add_null("k_cal_ms").add("calibration", cal.path.empty() ? "none" : cal.path);
-        write(s);
+        write(s, "start");
     }
     const auto check = profile::check(prof, fmt);
     if (!check.ok && !cfg.allow_profile_mismatch) {
@@ -185,8 +219,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         return fail(kRefused, why);
     }
     if (!kcal)
-        write(line("event").add("stream_t", 0.0).add("text", "no K_cal for VALID " + fmt.video_key() + " from a " +
-                                                                 src_class + " source: readings are UNCAL"));
+        event(0.0, "no K_cal for VALID " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
 
     live::Config lc;
     lc.profile = prof;
@@ -208,9 +241,11 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     const bool overridden = !check.ok;
 
     auto drain = [&] {
-        for (const auto& e : an.take_events()) write(line("event").add("stream_t", e.t_s).add("text", e.text));
+        bool any = false;
+        for (const auto& e : an.take_events()) event(e.t_s, e.text);
         for (const auto& m : an.take_measurements()) {
             ++sum.measurements;
+            any = true;
             auto o = line("measurement");
             o.add("stream_t", m.audio_epoch_s).add("source", src_class).add("format", fmt.video_key())
                 .add("channel", m.channel);
@@ -220,10 +255,14 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 .add("cycle_raw_ms", m.delta_ms, 4).add("audio_epoch_s", m.audio_epoch_s, 6)
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (overridden) o.add("profile_overridden", true);
-            write(o);
+            write(o, "measurement");
         }
+        return any;
     };
-    auto status = [&](double t) {
+    // The display model (spec 9.2): header, every channel, recent events.
+    // The same object is the log's periodic status line (without events)
+    // and the web UI's /api/status.
+    auto status = [&](double t, bool with_events) {
         const auto s = an.snapshot();
         std::string chans = "[";
         for (const auto& c : s.channels) {
@@ -231,22 +270,47 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             json::Object o;
             o.add("channel", c.channel);
             if (const auto l = label(c.channel); !l.empty()) o.add("label", l);
+            if (const auto g = prof.group_of.find(c.channel); g != prof.group_of.end())
+                o.add("group", std::string(1, g->second));
             o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
                 .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms) : std::nullopt, 4)
-                .add("raw_ms", c.headline_ms, 4).add("std_ms", c.std_ms, 4).add("n", c.n_total);
+                .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
+                .add("min_raw_ms", c.min_ms, 4).add("max_raw_ms", c.max_ms, 4).add("std_ms", c.std_ms, 4)
+                .add("n", c.n_total).add("f0_hz", c.f0_hz, 3);
             chans += o.str();
         }
         chans += "]";
         auto o = line("status");
-        o.add("stream_t", t).add("state", live::state_name(s.state)).add("calibrated", kcal.has_value())
-            .add("discontinuities", s.discontinuities).add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3)
-            .add("event_angle_source", s.event_angle_source);
-        if (overridden) o.add("profile_overridden", true);
-        o.add_raw("channels", chans);
-        write(o);
+        o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", "VALID").add("source", src_class)
+            .add("format", fmt.describe()).add("profile", prof.name).add("profile_verified", prof.verified)
+            .add("profile_overridden", overridden).add("calibrated", kcal.has_value())
+            .add("k_cal_ms", kcal ? std::optional<double>(kcal->k_cal_ms) : std::nullopt, 4)
+            .add("cycle_period_s", s.cycle_period_s, 6);
+        if (s.video_method.empty()) o.add_null("video_method");
+        else o.add("video_method", s.video_method);
+        o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
+            .add("discontinuities", s.discontinuities)
+            .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
+            .add_raw("channels", chans);
+        if (with_events) {
+            std::string ev = "[";
+            for (const auto& [et, text] : recent) {
+                if (ev.size() > 1) ev += ',';
+                ev += json::Object().add("t", et).add("text", text).str();
+            }
+            o.add_raw("events", ev + "]");
+        }
+        return o;
+    };
+    auto publish_status = [&](double t) {
+        if (!web) return;
+        const std::string st = status(t, true).str();
+        web->set_status(st);
+        web->publish("status", st);
     };
 
-    double next_status = cfg.status_interval_s, stream_t = 0;
+    double next_status = cfg.status_interval_s, next_web = 0, stream_t = 0;
+    publish_status(0);
     try {
         for (;;) {
             const source::Unit u = src.next();
@@ -261,22 +325,27 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 case source::Unit::Kind::Discontinuity: an.discontinuity(u.text, u.t_s); break;
                 case source::Unit::Kind::End: break;
             }
-            drain();
+            const bool measured = drain();
             if (stream_t >= next_status) {
-                status(stream_t);
+                write(status(stream_t, false), "status_log");
                 next_status = stream_t + cfg.status_interval_s;
+            }
+            if (measured || stream_t >= next_web) {
+                publish_status(stream_t);
+                next_web = stream_t + kWebStatusIntervalS;
             }
         }
         if (!stop.load()) an.flush();
         drain();
-        status(stream_t);
+        write(status(stream_t, false), "status_log");
+        publish_status(stream_t);
     } catch (const std::exception& e) {
         return fail(kError, e.what());
     }
     sum.discontinuities = an.snapshot().discontinuities;
     write(line("stop").add("reason", sum.reason).add("exit_code", sum.exit_code).add("stream_t", stream_t)
               .add("frames", sum.frames).add("measurements", sum.measurements)
-              .add("discontinuities", sum.discontinuities));
+              .add("discontinuities", sum.discontinuities), "stop");
     return sum;
 }
 

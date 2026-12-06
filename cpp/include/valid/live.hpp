@@ -81,6 +81,7 @@ struct Snapshot {
     bool profile_overridden = false;
     std::optional<double> cycle_period_s, event_angle_deg, hand_fit_rms_deg;
     std::string event_angle_source;
+    std::string video_method;  // "hand" | "flash" | "none" | "" (not yet)
     std::optional<video::ClockGeometry> geometry;
     std::optional<video::PolarBand> band;
     std::vector<ChannelView> channels;
@@ -138,7 +139,7 @@ private:
         std::deque<double> window;      // filter window, ms
         std::optional<double> instant;
         long long n_total = 0;
-        bool silent = true;
+        bool silent = false;            // true once the last second measured silent
     };
 
     void reset_measurement(const std::string& why, double t_s);
@@ -171,6 +172,7 @@ private:
     std::deque<double> flash_intervals_;
     std::optional<double> event_angle_, hand_rms_;
     std::string event_angle_source_ = "none";
+    std::string video_method_;
 
     // Audio
     std::vector<Channel> ch_;

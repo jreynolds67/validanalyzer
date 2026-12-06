@@ -28,10 +28,10 @@ be validated until hardware arrives.
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
 | M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
-| User interface | Desktop GUI being retired (lives in `filemode/` until the web UI works). Target: CLI service + web UI served by the appliance (spec §9; replaces the earlier video Monitor out plan). |
+| User interface | Web UI served by `valid run` (spec §9.1–9.2): read-only live channel view, events, UNCAL handling. The Python desktop GUI in `filemode/` is retired. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
-| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop). Next: web UI, DeckLink input. |
+| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), embedded web UI. Next: `valid calibrate`, DeckLink input, Windows build. |
 | M5+ | Not started |
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
@@ -106,6 +106,25 @@ feed and `"loop": true` replays it, each pass logged as a discontinuity.
 Audio may be one multichannel track or several mono tracks, merged in order.
 `config/valid.example.json` shows every setting.
 
+### Web UI
+
+With `"web": {"enabled": true}` (the default in the example config) `valid run`
+serves the operator view and prints its address to stderr; open
+http://127.0.0.1:8080/ in any browser. It shows the input, profile and
+state, the 16 channels (label, group, leg, offset, status, σ, cycles, tone)
+coloured by the `display` thresholds (green ≤ 5 ms, amber ≤ 15 ms), and the
+event list. Until K_cal exists for the input it is marked UNCAL and shows
+each channel *relative to the median of the locked channels*, not an
+absolute offset.
+
+The server is read-only (`GET /`, `/api/status`, `/api/events` as
+Server-Sent Events), never slows the measurement (a browser that stops
+reading is disconnected), and binds to `127.0.0.1` by default. To let
+operators on the plant network open it, set `"host": "0.0.0.0"`; there is
+no authentication, so do that only on a trusted network. `"static_dir":
+"cpp/web"` serves the page from disk instead of the compiled-in copy, so it
+can be edited with a browser reload.
+
 `reference_vectors` (audio), `reference_analysis` (video + full
 analysis, checked in the reference's own line hand model) and
 `live_replay` (streams the vectors through the live loop, about a minute)
@@ -135,7 +154,7 @@ Both passes merge into one profile. The video pass cross-checks the §3.4
 decode rule (tone-gap start ≡ flash vertex) and reports the disagreement in
 milliseconds — currently 0.47 ms on the reference.
 
-## User interface
+## Python desktop GUI (retired)
 
 ```sh
 ./.venv/bin/python -m filemode.gui                       # then open or drag a file

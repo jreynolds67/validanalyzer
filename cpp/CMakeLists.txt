@@ -20,6 +20,15 @@ endif()
 # No -ffast-math / /fp:fast anywhere: the decoder must match the Python
 # reference to 1 us, which needs strict IEEE double arithmetic.
 
+# The web UI page, compiled into the binary (spec 9.1).
+set(VALID_WEB_ASSETS "${CMAKE_CURRENT_BINARY_DIR}/web_assets.cpp")
+add_custom_command(
+  OUTPUT "${VALID_WEB_ASSETS}"
+  COMMAND "${CMAKE_COMMAND}" -DIN="${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
+          -DOUT="${VALID_WEB_ASSETS}" -DNAME=kIndexHtml -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+  COMMENT "Embedding web/index.html")
+
 add_library(valid_core
   src/dsp.cpp
   src/audio.cpp
@@ -31,8 +40,15 @@ add_library(valid_core
   src/source.cpp
   src/calibration.cpp
   src/service.cpp
+  src/web.cpp
+  "${VALID_WEB_ASSETS}"
 )
 target_include_directories(valid_core PUBLIC include)
+find_package(Threads REQUIRED)
+target_link_libraries(valid_core PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(valid_core PUBLIC ws2_32)
+endif()
 
 enable_testing()
 
@@ -87,3 +103,7 @@ target_link_libraries(valid PRIVATE valid_core)
 add_executable(test_service tests/test_service.cpp)
 target_link_libraries(test_service PRIVATE valid_core)
 add_test(NAME service COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+add_executable(test_web tests/test_web.cpp)
+target_link_libraries(test_web PRIVATE valid_core)
+add_test(NAME web COMMAND test_web)
