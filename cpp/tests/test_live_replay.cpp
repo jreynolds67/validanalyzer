@@ -16,10 +16,25 @@
 // phase does not depend on the window and the reference calibrated and
 // measured over the same window.
 //
+// Frames mode drives the loop from raw pixels instead (the product path:
+// clock acquisition, band measurement, per-frame feature extraction):
+//
+//   ffmpeg ... -pix_fmt gray -f rawvideo - |
+//       test_live_replay --frames <case-dir> <W> <H> <profile.json>
+//
+// The picture may be scaled (e.g. the 720p reference upscaled to 1080p);
+// every per-cycle delta measured after acquisition must match the batch
+// reference's for the same cycle.
+//
 // Also checked: a dropped frame resets measurement state (spec 5.4 rule 5)
 // and a mismatching profile produces no readings.
 
 #include "valid/live.hpp"
+#include "valid/profile.hpp"
+
+#include <cstdint>
+#include <cstring>
+#include <iostream>
 
 #include <algorithm>
 #include <cmath>
@@ -268,9 +283,95 @@ bool run_case(const fs::path& dir) {
     return ok;
 }
 
+std::map<int, std::vector<std::pair<double, double>>> batch_pairs(const Vectors& v) {
+    const double half = v.period.value_or(4.004) / 2.0;
+    std::map<int, std::vector<std::pair<double, double>>> batch;
+    for (const auto& [ch, eps] : v.audio_epochs)
+        for (double a : eps) {
+            double best = v.video_epochs.front();
+            for (double e : v.video_epochs) if (std::abs(a - e) < std::abs(a - best)) best = e;
+            if (std::abs(a - best) <= half) batch[ch].push_back({a, (a - best) * 1000.0});
+        }
+    return batch;
+}
+
+int run_frames(const fs::path& dir, int width, int height, const fs::path& profile_path) {
+    Vectors v;
+    if (!load(dir, v)) { std::printf("cannot load vectors from %s\n", dir.string().c_str()); return 77; }
+    live::Config cfg;
+    cfg.profile = profile::load(profile_path.string());
+    cfg.format.width = width;
+    cfg.format.height = height;
+    cfg.format.fps_num = v.fps_num;
+    cfg.format.fps_den = v.fps_den;
+    cfg.format.sample_rate = v.fs;
+    cfg.format.audio_channels = v.channels;
+    std::printf("=== %s as %s, profile %s ===\n", v.name.c_str(), cfg.format.describe().c_str(),
+                profile_path.filename().string().c_str());
+    live::Analyzer an(cfg);
+    for (const auto& w : profile::check(cfg.profile, cfg.format).warnings) std::printf("  warning: %s\n", w.c_str());
+
+    const double fps = static_cast<double>(v.fps_num) / v.fps_den;
+    const std::size_t fsz = static_cast<std::size_t>(width) * height;
+    std::vector<std::uint8_t> frame(fsz);
+    std::vector<double> block;
+    std::vector<live::Measurement> meas;
+    int k = 0;
+    for (; std::cin.read(reinterpret_cast<char*>(frame.data()), static_cast<std::streamsize>(fsz)); ++k) {
+        an.push_frame({frame.data(), width, height, width}, k / fps);
+        const auto s0 = static_cast<std::size_t>(std::floor(k * v.fs / fps));
+        const auto s1 = std::min(v.n, static_cast<std::size_t>(std::floor((k + 1) * v.fs / fps)));
+        if (s1 > s0) {
+            block.assign((s1 - s0) * v.channels, 0.0);
+            for (std::size_t i = s0; i < s1; ++i)
+                for (int c = 0; c < v.channels; ++c) block[(i - s0) * v.channels + c] = v.audio[c * v.n + i];
+            an.push_audio(block, v.channels, static_cast<double>(s0) / v.fs);
+        }
+        auto m = an.take_measurements();
+        meas.insert(meas.end(), m.begin(), m.end());
+    }
+    an.flush();
+    auto m = an.take_measurements();
+    meas.insert(meas.end(), m.begin(), m.end());
+    for (const auto& e : an.take_events()) std::printf("  %7.3f s  %s\n", e.t_s, e.text.c_str());
+    const auto snap = an.snapshot();
+    std::printf("  %d frames; state %s", k, live::state_name(snap.state));
+    if (snap.geometry)
+        std::printf("; clock (%.3f, %.3f) r %.3f px = (%.5f, %.5f) r %.5f of the picture", snap.geometry->center_x,
+                    snap.geometry->center_y, snap.geometry->ring_radius, (snap.geometry->center_x + 0.5) / width,
+                    (snap.geometry->center_y + 0.5) / height, snap.geometry->ring_radius / height);
+    if (snap.band) std::printf("; band %.0f-%.0f px", snap.band->lo, snap.band->hi);
+    std::printf("; hand rms %.3f deg\n", snap.hand_fit_rms_deg.value_or(NAN));
+
+    const auto batch = batch_pairs(v);
+    std::size_t matched = 0, unmatched = 0;
+    double worst = 0, sum = 0;
+    for (const auto& x : meas) {
+        const auto& b = batch.at(x.channel);
+        const auto it = std::find_if(b.begin(), b.end(), [&](const auto& p) { return std::abs(p.first - x.audio_epoch_s) < 1e-3; });
+        if (it == b.end()) { ++unmatched; continue; }
+        ++matched;
+        worst = std::max(worst, std::abs(x.delta_ms - it->second));
+        sum += x.delta_ms - it->second;
+    }
+    std::printf("  %-3s %-6s %13s\n", "ch", "leg", "headline ms");
+    for (const auto& c : snap.channels)
+        std::printf("  %-3d %-6s %+13.4f  %s\n", c.channel, audio::leg_name(c.leg), c.headline_ms.value_or(NAN),
+                    analysis::status_name(c.status));
+    const bool ok = matched > 0 && unmatched == 0 && worst <= kDeltaTolMs && snap.discontinuities == 0;
+    std::printf("  %zu cycles measured (%zu not in the batch reference); per-cycle delta vs batch: mean %+.4f ms, "
+                "max |diff| %.4f ms (limit %.2f)\n  -> %s\n",
+                matched, unmatched, matched ? sum / matched : NAN, worst, kDeltaTolMs, ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--frames") == 0) {
+        if (argc != 6) { std::printf("usage: test_live_replay --frames <case-dir> <W> <H> <profile.json>\n"); return 2; }
+        return run_frames(argv[2], std::atoi(argv[3]), std::atoi(argv[4]), argv[5]);
+    }
     const fs::path root = argc > 1 ? fs::path(argv[1]) : fs::path("build/vectors");
     std::vector<fs::path> cases;
     if (fs::is_directory(root))

@@ -57,3 +57,22 @@ add_executable(test_live_replay tests/test_live_replay.cpp)
 target_link_libraries(test_live_replay PRIVATE valid_core)
 add_test(NAME live_replay COMMAND test_live_replay "${VALID_VECTORS_DIR}")
 set_tests_properties(live_replay PROPERTIES SKIP_RETURN_CODE 77)
+
+# The live loop driven from raw pixels: the 720p reference decoded by
+# ffmpeg (coded raster restored, as filemode does), natively and upscaled
+# to 1080p. Needs ffmpeg, media/ and the exported vectors; skipped otherwise.
+find_program(FFMPEG ffmpeg)
+set(VALID_REF_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/../media/valid_ref_720p5994.mov")
+set(VALID_REF_VF "scale=in_range=tv:out_range=pc,pad=1280:720:(ow-iw)/2:(oh-ih)/2")
+foreach(fmt "720;1280;720;" "1080;1920;1080;,scale=1920:1080:flags=lanczos")
+  list(GET fmt 0 tag)
+  list(GET fmt 1 w)
+  list(GET fmt 2 h)
+  list(GET fmt 3 extra)
+  add_test(NAME live_frames_${tag}p COMMAND sh -c
+    "[ -x '${FFMPEG}' ] && [ -f '${VALID_REF_MEDIA}' ] && [ -d '${VALID_VECTORS_DIR}/reference_720p5994' ] || exit 77; \
+'${FFMPEG}' -v error -i '${VALID_REF_MEDIA}' -map 0:v:0 -vf '${VALID_REF_VF}${extra}' -pix_fmt gray -f rawvideo - | \
+'$<TARGET_FILE:test_live_replay>' --frames '${VALID_VECTORS_DIR}/reference_720p5994' ${w} ${h} \
+'${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles/valid8_${tag}p5994.json'")
+  set_tests_properties(live_frames_${tag}p PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()

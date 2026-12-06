@@ -78,8 +78,14 @@ int main(int argc, char** argv) {
     const auto sel = profile::select(dir.string(), fmt(1280, 720, 60000, 1001), &report);
     expect(sel && sel->name == p.name, "720p59.94 selects the 720p profile");
     report.clear();
-    const auto none = profile::select(dir.string(), fmt(1920, 1080, 60000, 1001), &report);
-    expect(!none, "1080p59.94 selects nothing (no verified 1080 profile yet)");
+    const auto hd = profile::select(dir.string(), fmt(1920, 1080, 60000, 1001), &report);
+    const bool hd_warned = hd && [&] {
+        for (const auto& w : profile::check(*hd, fmt(1920, 1080, 60000, 1001)).warnings)
+            if (w.find("unverified") != std::string::npos) return true;
+        return false;
+    }();
+    expect(hd && hd->raster_width == 1920 && !hd->verified && hd_warned,
+           "1080p59.94 selects the 1080p profile, flagged unverified");
     for (const auto& r : report) std::printf("       %s\n", r.c_str());
 
     std::printf("%s\n", failures ? "FAIL" : "PASS");

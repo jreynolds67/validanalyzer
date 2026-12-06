@@ -149,6 +149,8 @@ The reference measurements were made at 1280×720. The clock is centered on pict
 
 > **Amended 2026-07-19.** The center and radius rows previously read (623.0, 354.5) / (0.4867, 0.4924) / 142 px / 0.1972, giving 1080 predictions of (934.5, 531.8) and 213 px. Those came from clean-aperture-cropped video (see §3.4) and were off by ~25 px in x at 1080. The polar band previously read 0.42–0.92 × ring radius; measured, the hand signal lives at **0.91–1.00**, so the old band very nearly excluded the feature it exists to track (`FINDINGS.md` §3.3). Derive the band by measurement (§6.6 step 2), never from these fractions alone.
 
+> **Checked on an upscaled reference, 2026-12-06.** The clock is drawn at the same fraction of the picture at every raster, so a 1080 picture is the 720 picture at 1.5× and the profile scales (`docs/profiles/valid8_1080p5994.json`, unverified). The 720p reference upscaled to 1920×1080 (ffmpeg Lanczos) and run through the C++ live loop from raw pixels (`ctest -R live_frames`): clock found at (959.52, 539.50) = (0.50001, 0.50000) of the picture, ring 203.9 px (0.1888 × H; 0.5 % under the scaled 204.9, the upscale softens the edge the motion fit finds), band 186–204 px, hand fit RMS 0.030°. Offsets +0.418/+0.423 ms against +0.472/+0.474 ms for the same frames at 720p and +0.4546 ms batch: formats agree within 0.05 ms, every cycle paired. This proves the decoder at 1080 geometry, not the generator's native 1080 render (stroke widths, anti-aliasing) — a real 1080p capture is still needed before the profile is marked verified.
+
 **Raster-position correction (§6.6 step 6), 1080-line rasters:**
 
 - **1080p59.94** (SMPTE 274M: 1125 total lines/frame, active video ≈ lines 42–1121, T_frame = 16.6833 ms):
