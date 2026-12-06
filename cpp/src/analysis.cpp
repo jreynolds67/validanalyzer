@@ -38,7 +38,8 @@ Result analyze(const Features& feats, const Profile& profile, Method method) {
     res.event_angle_source = res.event_angle_deg ? "profile" : "none";
     if (!res.event_angle_deg) {
         res.event_angle_deg = video::calibrate_event_angle(feats.polar, feats.fps,
-                                                           res.flash_epochs_s, res.cycle_period_s);
+                                                           res.flash_epochs_s, res.cycle_period_s,
+                                                           profile.hand_model);
         if (res.event_angle_deg) {
             res.event_angle_source = "calibrated from flash";
             res.warnings.push_back(
@@ -50,8 +51,9 @@ Result analyze(const Features& feats, const Profile& profile, Method method) {
 
     const auto hand = video::hand_epochs_from_polar(feats.polar, feats.fps,
                                                     res.event_angle_deg.value_or(-90.0),
-                                                    res.cycle_period_s);
+                                                    res.cycle_period_s, profile.hand_model);
     res.hand_rate_deg_per_frame = hand.rate_deg_per_frame;
+    res.hand_eccentricity_deg = hand.eccentricity_deg;
     res.hand_fit_rms_deg = hand.rms_deg;
     if (!res.cycle_period_s && hand.epochs_s.size() > 1) {
         std::vector<double> d;

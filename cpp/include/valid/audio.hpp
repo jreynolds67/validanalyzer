@@ -63,4 +63,15 @@ struct ChannelEpochs {
 // profile's left_gate_lead_samples (spec 3.3).
 ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead_samples = 0);
 
+// The two halves of audio_epochs, for callers that process audio
+// incrementally (the live loop fits only newly arrived gaps).
+//
+// Fitted gap-start times (seconds from x[0]) of every complete gap in x.
+std::vector<double> gap_starts(std::span<const double> x, int fs, double f0);
+
+// Leg classification and epochs from a run of consecutive gap starts.
+// Fewer than three starts always classifies as a left leg (as the
+// reference does), so callers must supply enough history.
+ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int left_gate_lead_samples);
+
 }  // namespace valid::audio

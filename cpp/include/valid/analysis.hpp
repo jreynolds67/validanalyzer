@@ -21,6 +21,9 @@ inline constexpr double kAmberMs = 15.0;  // <= 15 ms; above is red
 struct Profile {
     std::optional<double> event_hand_angle_deg;  // nullopt => calibrate from flash
     int left_gate_lead_samples = 0;
+    // The hand model the angle was calibrated with; epochs are fitted with
+    // the same one. Line only for checking against the Python reference.
+    video::HandModel hand_model = video::HandModel::Eccentric;
 };
 
 // What a source delivers after per-frame feature extraction.
@@ -57,6 +60,7 @@ struct Result {
     std::string event_angle_source;  // "profile" | "calibrated from flash" | "none"
     double hand_rate_deg_per_frame = 0;
     double hand_fit_rms_deg = 0;
+    double hand_eccentricity_deg = 0;
     std::vector<std::string> warnings;
 };
 

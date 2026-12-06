@@ -42,6 +42,20 @@ struct PolarBand { double lo = 0, hi = 0; };
 // writes a disc of activity; static content contributes nothing.
 std::vector<float> motion_activity(std::span<const Frame> frames);
 
+// Streaming form of motion_activity: holds one previous frame, not all.
+class MotionAccumulator {
+public:
+    void add(const Frame& f);
+    int frames() const { return count_; }
+    int width() const { return width_; }
+    int height() const { return height_; }
+    const std::vector<float>& activity() const { return activity_; }
+private:
+    std::vector<float> activity_;
+    std::vector<std::uint8_t> prev_;
+    int width_ = 0, height_ = 0, count_ = 0;
+};
+
 // Clock centre and radius from the activity map: Gaussian smoothing,
 // threshold, vertical opening (separates thin text idents), closing,
 // largest 4-connected component, iterated Kasa circle fit to its outer
@@ -51,6 +65,22 @@ ClockGeometry locate_clock(std::span<const float> activity, int width, int heigh
 // Radial band where the hand's motion lives, from the median per-frame
 // difference profile across radii.
 PolarBand measure_polar_band(std::span<const Frame> frames, const ClockGeometry& geom);
+
+// Streaming form of measure_polar_band: keeps only the sampled ring
+// differences per frame, not the frames.
+class PolarBandMeter {
+public:
+    explicit PolarBandMeter(const ClockGeometry& geom);
+    void add(const Frame& f);
+    int frames() const { return count_; }
+    PolarBand result() const;  // throws if fewer than two frames
+private:
+    std::vector<int> radii_, gx_, gy_;
+    std::size_t nt_ = 0;
+    std::vector<std::uint8_t> prev_;
+    std::vector<std::vector<float>> per_radius_;
+    int count_ = 0;
+};
 
 // Per-frame features. Construct once per acquisition; call extract() on
 // every frame (this is the live, per-frame form of the reference's
@@ -90,22 +120,37 @@ struct Polar {
 // edge: the bin that brightens most since the previous frame.
 std::vector<double> hand_angles_from_polar(const Polar& polar);
 
+// How the hand's phase is fitted (rate is constrained either way).
+//   Eccentric -- line plus a once-per-revolution sin/cos term, which absorbs
+//                the angle error of a slightly off-centre clock; the phase
+//                is then independent of where the window falls. Product
+//                default.
+//   Line      -- the frozen Python reference's model, kept to check the
+//                port against it. Its phase is biased by any partial
+//                revolution in the window (0.15 ms on the reference
+//                recording), so event angles calibrated with it are only
+//                valid for the exact window they came from.
+enum class HandModel { Eccentric, Line };
+
 // Hand angle at the flash epochs (circular mean), using the same
 // rate-constrained fit the epochs come from. nullopt if not computable.
 std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
                                             std::span<const double> flash_epochs_s,
-                                            std::optional<double> cycle_period_s);
+                                            std::optional<double> cycle_period_s,
+                                            HandModel model = HandModel::Eccentric);
 
 struct HandFit {
     std::vector<double> epochs_s;
     double rate_deg_per_frame = 0;
-    double rms_deg = 0;
+    double rms_deg = 0;          // residual against the full model
+    double eccentricity_deg = 0; // amplitude of the once-per-rev term
     bool ok = false;
 };
 
 // Epochs where the fitted hand crosses event_angle_deg. With a known cycle
 // period the rate is constrained to 360/period and only phase is fitted.
 HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angle_deg,
-                               std::optional<double> cycle_period_s);
+                               std::optional<double> cycle_period_s,
+                               HandModel model = HandModel::Eccentric);
 
 }  // namespace valid::video

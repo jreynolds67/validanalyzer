@@ -133,18 +133,31 @@ Mask morph_rect(const Mask& m, int width, int height, int half_y, int half_x, bo
 
 }  // namespace
 
+void MotionAccumulator::add(const Frame& f) {
+    if (count_ == 0) {
+        width_ = f.width;
+        height_ = f.height;
+        activity_.assign(static_cast<std::size_t>(width_) * height_, 0.0f);
+        prev_.resize(activity_.size());
+    } else {
+        for (int y = 0; y < height_; ++y) {
+            const std::uint8_t* row = f.data + y * f.stride;
+            const std::uint8_t* prow = prev_.data() + static_cast<std::size_t>(y) * width_;
+            float* arow = activity_.data() + static_cast<std::size_t>(y) * width_;
+            for (int x = 0; x < width_; ++x)
+                arow[x] += static_cast<float>(std::abs(static_cast<int>(row[x]) - static_cast<int>(prow[x])));
+        }
+    }
+    for (int y = 0; y < height_; ++y)
+        std::copy(f.data + y * f.stride, f.data + y * f.stride + width_, prev_.data() + static_cast<std::size_t>(y) * width_);
+    ++count_;
+}
+
 std::vector<float> motion_activity(std::span<const Frame> frames) {
     if (frames.empty()) throw std::runtime_error("no frames decoded");
-    const int w = frames[0].width, h = frames[0].height;
-    std::vector<float> act(static_cast<std::size_t>(w) * h, 0.0f);
-    for (std::size_t f = 1; f < frames.size(); ++f) {
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-                act[static_cast<std::size_t>(y) * w + x] +=
-                    static_cast<float>(std::abs(static_cast<int>(frames[f].at(x, y)) -
-                                                static_cast<int>(frames[f - 1].at(x, y))));
-    }
-    return act;
+    MotionAccumulator acc;
+    for (const auto& f : frames) acc.add(f);
+    return acc.activity();
 }
 
 ClockGeometry locate_clock(std::span<const float> activity, int width, int height) {
@@ -222,37 +235,44 @@ ClockGeometry locate_clock(std::span<const float> activity, int width, int heigh
     return {cx, cy, radius, width, height};
 }
 
-PolarBand measure_polar_band(std::span<const Frame> frames, const ClockGeometry& g) {
+PolarBandMeter::PolarBandMeter(const ClockGeometry& g) {
     const auto theta = linspace_open(-kPi, kPi, 180);
-    std::vector<int> radii;
-    for (int r = 4; r < static_cast<int>(g.ring_radius * 1.35); ++r) radii.push_back(r);
-    if (radii.empty() || frames.size() < 2) throw std::runtime_error("not enough frames to measure the polar band");
-
-    const std::size_t nr = radii.size(), nt = theta.size();
-    std::vector<int> gx(nr * nt), gy(nr * nt);
+    for (int r = 4; r < static_cast<int>(g.ring_radius * 1.35); ++r) radii_.push_back(r);
+    nt_ = theta.size();
+    const std::size_t nr = radii_.size();
+    gx_.resize(nr * nt_);
+    gy_.resize(nr * nt_);
     for (std::size_t i = 0; i < nr; ++i)
-        for (std::size_t j = 0; j < nt; ++j) {
-            gx[i * nt + j] = grid_coord(g.center_x, radii[i], std::cos(theta[j]), g.width);
-            gy[i * nt + j] = grid_coord(g.center_y, radii[i], std::sin(theta[j]), g.height);
+        for (std::size_t j = 0; j < nt_; ++j) {
+            gx_[i * nt_ + j] = grid_coord(g.center_x, radii_[i], std::cos(theta[j]), g.width);
+            gy_[i * nt_ + j] = grid_coord(g.center_y, radii_[i], std::sin(theta[j]), g.height);
         }
+    per_radius_.resize(nr);
+}
 
-    // per_frame[f][r] = mean over theta of |sample - prev| (float32: sum of
-    // integers is exact, one rounding in the division, as numpy).
-    std::vector<std::vector<float>> per_radius(nr);
-    for (std::size_t f = 1; f < frames.size(); ++f) {
-        for (std::size_t i = 0; i < nr; ++i) {
+void PolarBandMeter::add(const Frame& f) {
+    std::vector<std::uint8_t> cur(gx_.size());
+    for (std::size_t k = 0; k < gx_.size(); ++k) cur[k] = f.at(gx_[k], gy_[k]);
+    if (count_ > 0) {
+        // Mean over theta of |sample - prev| (float32: the sum of integers
+        // is exact, one rounding in the division, as numpy).
+        for (std::size_t i = 0; i < radii_.size(); ++i) {
             int sum = 0;
-            for (std::size_t j = 0; j < nt; ++j) {
-                const std::size_t k = i * nt + j;
-                sum += std::abs(static_cast<int>(frames[f].at(gx[k], gy[k])) -
-                                static_cast<int>(frames[f - 1].at(gx[k], gy[k])));
-            }
-            per_radius[i].push_back(static_cast<float>(sum) / static_cast<float>(nt));
+            for (std::size_t j = 0; j < nt_; ++j)
+                sum += std::abs(static_cast<int>(cur[i * nt_ + j]) - static_cast<int>(prev_[i * nt_ + j]));
+            per_radius_[i].push_back(static_cast<float>(sum) / static_cast<float>(nt_));
         }
     }
+    prev_.swap(cur);
+    ++count_;
+}
+
+PolarBand PolarBandMeter::result() const {
+    const std::size_t nr = radii_.size();
+    if (nr == 0 || count_ < 2) throw std::runtime_error("not enough frames to measure the polar band");
     std::vector<float> profile(nr);
     for (std::size_t i = 0; i < nr; ++i) {
-        auto v = per_radius[i];
+        auto v = per_radius_[i];
         const std::size_t mid = v.size() / 2;
         std::nth_element(v.begin(), v.begin() + mid, v.end());
         float m = v[mid];
@@ -267,7 +287,13 @@ PolarBand measure_polar_band(std::span<const Frame> frames, const ClockGeometry&
     std::size_t lo = peak, hi = peak;
     while (lo > 0 && profile[lo - 1] > threshold) --lo;
     while (hi < nr - 1 && profile[hi + 1] > threshold) ++hi;
-    return {static_cast<double>(radii[lo]), static_cast<double>(radii[hi])};
+    return {static_cast<double>(radii_[lo]), static_cast<double>(radii_[hi])};
+}
+
+PolarBand measure_polar_band(std::span<const Frame> frames, const ClockGeometry& g) {
+    PolarBandMeter meter(g);
+    for (const auto& f : frames) meter.add(f);
+    return meter.result();
 }
 
 FeatureExtractor::FeatureExtractor(const ClockGeometry& g, PolarBand band) : width_(g.width) {
@@ -393,11 +419,16 @@ struct LineFit {
     std::vector<double> x, y;   // valid frame indices, unwrapped degrees
     std::vector<char> keep;
     double slope = 0, intercept = 0;
+    double ecc_sin = 0, ecc_cos = 0;  // eccentricity terms (Eccentric model)
+    double model(std::size_t i) const {
+        const double th = y[i] * (kPi / 180.0);
+        return slope * x[i] + intercept + ecc_sin * std::sin(th) + ecc_cos * std::cos(th);
+    }
 };
 
 // Shared by calibrate_event_angle and hand_epochs_from_polar: unwrap the
 // tracked angles, robust line fit, optional rate constraint.
-std::optional<LineFit> fit_hand(const Polar& polar, double fps, std::optional<double> period) {
+std::optional<LineFit> fit_hand(const Polar& polar, double fps, std::optional<double> period, HandModel model) {
     const auto angles = hand_angles_from_polar(polar);
     LineFit f;
     std::vector<double> rad;
@@ -437,6 +468,33 @@ std::optional<LineFit> fit_hand(const Polar& polar, double fps, std::optional<do
         std::size_t n = 0;
         for (std::size_t i = 0; i < f.x.size(); ++i) if (f.keep[i]) { s += f.y[i] - f.slope * f.x[i]; ++n; }
         f.intercept = s / n;
+
+        // Eccentric model: a clock centre (or hand pivot) a fraction of a
+        // pixel off makes the tracked angle err by e/r * sin(angle - psi),
+        // once per revolution. A line fit absorbs that error's mean over
+        // the window, which is zero only over whole revolutions, so the
+        // phase would depend on where the window falls. Fitting
+        // [1, sin, cos] of the tracked angle removes it; the constant term
+        // is the window-independent phase. Needs a full revolution in the
+        // window, or the terms are not separable from the phase.
+        const double span = std::abs(f.slope) * (f.x.back() - f.x.front());
+        if (model == HandModel::Eccentric && span >= 360.0) {
+            std::vector<double> c0, c1, c2, r;
+            for (std::size_t i = 0; i < f.x.size(); ++i) {
+                if (!f.keep[i]) continue;
+                const double th = f.y[i] * (kPi / 180.0);
+                c0.push_back(1.0);
+                c1.push_back(std::sin(th));
+                c2.push_back(std::cos(th));
+                r.push_back(f.y[i] - f.slope * f.x[i]);
+            }
+            double coef[3];
+            if (dsp::solve_least_squares3(c0, c1, c2, r, coef)) {
+                f.intercept = coef[0];
+                f.ecc_sin = coef[1];
+                f.ecc_cos = coef[2];
+            }
+        }
     }
     return f;
 }
@@ -445,9 +503,9 @@ std::optional<LineFit> fit_hand(const Polar& polar, double fps, std::optional<do
 
 std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
                                             std::span<const double> flash_epochs_s,
-                                            std::optional<double> cycle_period_s) {
+                                            std::optional<double> cycle_period_s, HandModel model) {
     if (flash_epochs_s.empty()) return std::nullopt;
-    const auto f = fit_hand(polar, fps, cycle_period_s);
+    const auto f = fit_hand(polar, fps, cycle_period_s, model);
     if (!f) return std::nullopt;
     double ss = 0, sc = 0;
     for (double t : flash_epochs_s) {
@@ -461,19 +519,20 @@ std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
 }
 
 HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angle_deg,
-                               std::optional<double> cycle_period_s) {
+                               std::optional<double> cycle_period_s, HandModel model) {
     HandFit out;
     out.rate_deg_per_frame = kNaN;
     out.rms_deg = kNaN;
-    const auto f = fit_hand(polar, fps, cycle_period_s);
+    const auto f = fit_hand(polar, fps, cycle_period_s, model);
     if (!f) return out;
 
     double ss = 0;
     std::size_t n = 0;
     for (std::size_t i = 0; i < f->x.size(); ++i)
-        if (f->keep[i]) { const double r = f->y[i] - (f->slope * f->x[i] + f->intercept); ss += r * r; ++n; }
+        if (f->keep[i]) { const double r = f->y[i] - f->model(i); ss += r * r; ++n; }
     out.rms_deg = std::sqrt(ss / n);
     out.rate_deg_per_frame = f->slope;
+    out.eccentricity_deg = std::hypot(f->ecc_sin, f->ecc_cos);
     if (std::abs(f->slope) < 1e-9) return out;
 
     const double last = static_cast<double>(polar.frames) - 1;

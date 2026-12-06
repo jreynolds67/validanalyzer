@@ -25,6 +25,9 @@ add_library(valid_core
   src/audio.cpp
   src/video.cpp
   src/analysis.cpp
+  src/json.cpp
+  src/profile.cpp
+  src/live.cpp
 )
 target_include_directories(valid_core PUBLIC include)
 
@@ -45,3 +48,12 @@ add_executable(test_analysis tests/test_analysis.cpp)
 target_link_libraries(test_analysis PRIVATE valid_core)
 add_test(NAME reference_analysis COMMAND test_analysis "${VALID_VECTORS_DIR}")
 set_tests_properties(reference_analysis PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_profile tests/test_profile.cpp)
+target_link_libraries(test_profile PRIVATE valid_core)
+add_test(NAME profile COMMAND test_profile "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
+add_executable(test_live_replay tests/test_live_replay.cpp)
+target_link_libraries(test_live_replay PRIVATE valid_core)
+add_test(NAME live_replay COMMAND test_live_replay "${VALID_VECTORS_DIR}")
+set_tests_properties(live_replay PROPERTIES SKIP_RETURN_CODE 77)

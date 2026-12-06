@@ -31,7 +31,8 @@ be validated until hardware arrives.
 | User interface | Desktop GUI being retired (lives in `filemode/` until Monitor out works). Target: CLI service + video Monitor out (spec §5.2c, §9); web UI future. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
-| M4+ | Not started |
+| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). Next: CLI service, DeckLink input, Monitor out. |
+| M5+ | Not started |
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
 
@@ -80,8 +81,10 @@ cmake --build build/cpp -j
 ctest --test-dir build/cpp --output-on-failure
 ```
 
-`reference_vectors` (audio) and `reference_analysis` (video + full
-analysis) are reported as skipped if the vectors have not been exported. Its reference-recording case needs `media/` and the `filemode`
+`reference_vectors` (audio), `reference_analysis` (video + full
+analysis, checked in the reference's own line hand model) and
+`live_replay` (streams the vectors through the live loop, about a minute)
+are reported as skipped if the vectors have not been exported. Its reference-recording case needs `media/` and the `filemode`
 install; the synthetic cases do not.
 
 ## Characterization toolkit

@@ -167,7 +167,8 @@ bool run_case(const fs::path& dir) {
     feats.polar.bins = e.bins;
     feats.flash_metric = py_flash;
 
-    analysis::Profile prof{e.profile_angle, e.left_lead};
+    // Line model: the port is checked against the reference's own model.
+    analysis::Profile prof{e.profile_angle, e.left_lead, video::HandModel::Line};
     const auto res = analysis::analyze(feats, prof);
 
     double dv = 0;

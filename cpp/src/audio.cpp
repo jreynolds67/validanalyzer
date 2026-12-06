@@ -317,23 +317,17 @@ const char* leg_name(Leg leg) {
     }
 }
 
-ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead_samples) {
-    ChannelEpochs out;
-    double peak = 0;
-    for (double v : x) peak = std::max(peak, std::abs(v));
-    if (peak < 1e-6) return out;
-
-    const double f0 = estimate_frequency(x, fs).f0_hz;
-    if (!std::isfinite(f0)) return out;
-    out.f0_hz = f0;
-
+std::vector<double> gap_starts(std::span<const double> x, int fs, double f0) {
     const auto env = narrowband_envelope(x, fs, f0);
-    const auto gaps = find_gaps(env, fs);
-    if (gaps.empty()) return out;
-
     std::vector<double> starts;
-    for (const auto& g : gaps) starts.push_back(fit_gap_start(x, fs, refine_gap_start(x, fs, g.start_s, f0), f0));
+    for (const auto& g : find_gaps(env, fs))
+        starts.push_back(fit_gap_start(x, fs, refine_gap_start(x, fs, g.start_s, f0), f0));
+    return starts;
+}
 
+ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int left_gate_lead_samples) {
+    ChannelEpochs out;
+    if (starts.empty()) return out;
     std::vector<double> diffs;
     for (std::size_t i = 1; i < starts.size(); ++i) diffs.push_back(starts[i] - starts[i - 1]);
 
@@ -362,6 +356,20 @@ ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead
         for (double s : starts)
             out.epochs_s.push_back(s + static_cast<double>(left_gate_lead_samples) / fs);
     }
+    return out;
+}
+
+ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead_samples) {
+    double peak = 0;
+    for (double v : x) peak = std::max(peak, std::abs(v));
+    if (peak < 1e-6) return {};
+
+    const double f0 = estimate_frequency(x, fs).f0_hz;
+    if (!std::isfinite(f0)) return {};
+
+    const auto starts = gap_starts(x, fs, f0);
+    ChannelEpochs out = epochs_from_starts(starts, fs, left_gate_lead_samples);
+    out.f0_hz = f0;
     return out;
 }
 
