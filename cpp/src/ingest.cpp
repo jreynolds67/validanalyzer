@@ -1,0 +1,105 @@
+#include "valid/ingest.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+namespace valid::ingest {
+
+source::Unit OwnedUnit::view() const {
+    source::Unit u;
+    u.kind = kind;
+    u.t_s = t_s;
+    u.text = text;
+    if (kind == source::Unit::Kind::Frame) {
+        u.frame.data = pixels.data();
+        u.frame.width = width;
+        u.frame.height = height;
+        u.frame.stride = width;
+    } else if (kind == source::Unit::Kind::Audio) {
+        u.audio = audio;
+        u.channels = channels;
+    }
+    return u;
+}
+
+Ingest::Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame) : max_bytes_(max_bytes) {
+    thread_ = std::thread([this, &src, hook = std::move(on_frame)] { run(src, hook); });
+}
+
+Ingest::~Ingest() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        closed_ = true;
+    }
+    not_full_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+bool Ingest::push(OwnedUnit&& u) {
+    std::unique_lock<std::mutex> lk(mu_);
+    const std::size_t b = u.bytes();
+    not_full_.wait(lk, [&] { return closed_ || q_.size() < 2 || bytes_ + b <= max_bytes_; });
+    if (closed_) return false;
+    bytes_ += b;
+    peak_ = std::max(peak_.load(), bytes_);
+    q_.push_back(std::move(u));
+    lk.unlock();
+    not_empty_.notify_one();
+    return true;
+}
+
+OwnedUnit Ingest::pop() {
+    std::unique_lock<std::mutex> lk(mu_);
+    not_empty_.wait(lk, [&] { return !q_.empty(); });
+    OwnedUnit u = std::move(q_.front());
+    q_.pop_front();
+    bytes_ -= u.bytes();
+    lk.unlock();
+    not_full_.notify_one();
+    return u;
+}
+
+void Ingest::recycle(OwnedUnit&& u) {
+    if (u.pixels.capacity() == 0) return;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (free_pixels_.size() < 8) free_pixels_.push_back(std::move(u.pixels));
+}
+
+void Ingest::run(source::Source& src, FrameHook on_frame) {
+    for (;;) {
+        OwnedUnit o;
+        try {
+            const source::Unit u = src.next();
+            o.kind = u.kind;
+            o.t_s = u.t_s;
+            o.text = u.text;
+            if (u.kind == source::Unit::Kind::Frame) {
+                if (on_frame) on_frame(u.frame, u.t_s);
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (!free_pixels_.empty()) {
+                        o.pixels = std::move(free_pixels_.back());
+                        free_pixels_.pop_back();
+                    }
+                }
+                o.width = u.frame.width;
+                o.height = u.frame.height;
+                o.pixels.resize(static_cast<std::size_t>(o.width) * static_cast<std::size_t>(o.height));
+                for (int y = 0; y < o.height; ++y)
+                    std::memcpy(o.pixels.data() + static_cast<std::size_t>(y) * o.width, u.frame.data + y * u.frame.stride,
+                                static_cast<std::size_t>(o.width));
+            } else if (u.kind == source::Unit::Kind::Audio) {
+                o.audio.assign(u.audio.begin(), u.audio.end());
+                o.channels = u.channels;
+            }
+        } catch (const std::exception& e) {
+            o = OwnedUnit{};
+            o.kind = source::Unit::Kind::End;
+            o.error = e.what();
+        }
+        const bool end = o.kind == source::Unit::Kind::End;
+        if (!push(std::move(o)) || end) return;
+    }
+}
+
+}  // namespace valid::ingest

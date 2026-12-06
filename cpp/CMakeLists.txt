@@ -42,6 +42,7 @@ add_library(valid_core
   src/service.cpp
   src/web.cpp
   src/jpeg.cpp
+  src/ingest.cpp
   "${VALID_WEB_ASSETS}"
 )
 target_include_directories(valid_core PUBLIC include)

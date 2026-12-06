@@ -42,7 +42,7 @@
     "static_dir": "",
     "preview": {
       "enabled": true,
-      "fps": 5,
+      "fps": 30,
       "width": 640,
       "quality": 70
     },

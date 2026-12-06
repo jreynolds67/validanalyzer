@@ -61,7 +61,7 @@ struct Options {
     double stall_s = 5.0;
 
     bool preview = true;
-    double preview_fps = 5.0;   // initial rate; operators can change it (control "preview_fps")
+    double preview_fps = 30.0;  // initial rate; operators can change it (control "preview_fps")
     int preview_width = 640;    // downscaled to at most this width
     int preview_quality = 70;   // JPEG quality 1..100
     int max_preview_clients = 8;
@@ -167,7 +167,7 @@ private:
     double pv_t_ = 0;
     long long pv_seq_ = 0;
     std::atomic<double> preview_fps_{0};
-    std::atomic<double> pv_last_wall_{-1e9};
+    std::atomic<double> pv_next_due_{0};  // wall time the next preview frame is due
     long long pv_encoded_seq_ = 0;  // server thread only
     std::atomic<long long> encoded_{0};
 };

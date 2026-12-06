@@ -118,13 +118,18 @@ input it is marked UNCAL and shows each channel *relative to the median of
 the locked channels*, not an absolute offset.
 
 **Live preview.** The picture the analyzer is measuring (luma, 640 px wide,
-5 fps by default), with the acquired geometry drawn over it: clock ring,
-hand band and event angle. A misplaced clock or a band off the hand is
-obvious there. Frames are copied and JPEG-encoded only while someone is
-watching, and only at the preview rate (≈ 2 ms per preview frame, about 1 %
-of a core at 5 fps); a browser tab in the background stops its stream. The
-rate can be changed, or the preview turned off, from the Controls panel;
-`web.preview` sets the defaults.
+30 fps by default — every second frame of a 59.94 input), with the acquired
+geometry drawn over it: clock ring, hand band and event angle. A misplaced
+clock or a band off the hand is obvious there. Frames are copied and
+JPEG-encoded only while someone is watching, and only at the preview rate:
+≈ 2 ms per preview frame, about 6 % of one core at 30 fps, and ≈ 15 kB per
+frame (≈ 0.5 MB/s, 4 Mbit/s per viewer). A browser tab in the background
+stops its stream. The rate (1–30 fps) can be changed, or the preview turned
+off, from the Controls panel; `web.preview` sets the defaults.
+
+The input is read on its own capture thread (spec §5.3) into a ~1 s queue,
+and the 16 channels are analysed in parallel, so the per-second analysis
+bursts never hold up the input or the preview.
 
 **Controls.** The page draws whatever controls the analyzer declares
 (buttons, toggles, choices, in groups), so adding one is a server-side

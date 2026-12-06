@@ -197,6 +197,23 @@ bool run_case(const fs::path& dir) {
         }
 
     const Run r = replay(v, config_for(v));
+
+    // Channels are analysed in parallel; one thread must give the same
+    // measurements and events, bit for bit and in the same order.
+    {
+        auto one = config_for(v);
+        one.analysis_threads = 1;
+        const Run s = replay(v, one);
+        bool same = s.meas.size() == r.meas.size() && s.events.size() == r.events.size();
+        for (std::size_t i = 0; same && i < r.meas.size(); ++i)
+            same = s.meas[i].channel == r.meas[i].channel && s.meas[i].delta_ms == r.meas[i].delta_ms &&
+                   s.meas[i].headline_ms == r.meas[i].headline_ms && s.meas[i].audio_epoch_s == r.meas[i].audio_epoch_s;
+        for (std::size_t i = 0; same && i < r.events.size(); ++i)
+            same = s.events[i].text == r.events[i].text && s.events[i].t_s == r.events[i].t_s;
+        std::printf("  parallel channel analysis == one thread (%zu measurements, %zu events): %s\n", r.meas.size(),
+                    r.events.size(), same ? "identical" : "DIFFERENT");
+        ok = ok && same;
+    }
     std::printf("  %-3s %-6s %7s %9s %13s %13s\n", "ch", "leg", "matched", "unmatched", "max |d delta|", "headline ms");
     double worst = 0;
     std::size_t total_batch = 0, total_matched = 0, total_unmatched = 0;

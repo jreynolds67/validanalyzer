@@ -3,9 +3,12 @@
 #include "valid/dsp.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <stdexcept>
+#include <thread>
 
 namespace valid::live {
 
@@ -43,6 +46,8 @@ const char* state_name(State s) {
 Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)) {
     fps_ = cfg_.format.fps();
     fs_ = cfg_.format.sample_rate;
+    workers_ = cfg_.analysis_threads > 0 ? static_cast<std::size_t>(cfg_.analysis_threads)
+                                         : std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
     ch_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
     check_ = profile::check(cfg_.profile, cfg_.format);
     for (const auto& w : check_.warnings) emit(0, "profile warning: " + w);
@@ -215,7 +220,32 @@ void Analyzer::maybe_analyze(bool final) {
     if (!final && now_ - last_analysis_t_ < cfg_.analysis_interval_s) return;
     last_analysis_t_ = now_;
     analyze_video();
-    for (std::size_t i = 0; i < ch_.size(); ++i) analyze_channel(static_cast<int>(i), final);
+    // Channels are independent (spec 5.3, thread 2: audio worker pool): each
+    // writes only its own state and output, merged afterwards in channel
+    // order, so the result is identical to a sequential pass.
+    std::vector<ChannelOutput> outs(ch_.size());
+    std::vector<std::exception_ptr> errors(ch_.size());
+    std::atomic<std::size_t> next{0};
+    auto work = [&] {
+        for (std::size_t i; (i = next.fetch_add(1)) < ch_.size();) {
+            try {
+                analyze_channel(static_cast<int>(i), final, outs[i]);
+            } catch (...) {
+                errors[i] = std::current_exception();
+            }
+        }
+    };
+    const std::size_t helpers = std::min<std::size_t>(workers_, ch_.size()) - 1;
+    std::vector<std::thread> pool;
+    pool.reserve(helpers);
+    for (std::size_t k = 0; k < helpers; ++k) pool.emplace_back(work);
+    work();
+    for (auto& t : pool) t.join();
+    for (std::size_t i = 0; i < ch_.size(); ++i) {
+        if (errors[i]) std::rethrow_exception(errors[i]);
+        for (auto& e : outs[i].events) events_.push_back(std::move(e));
+        for (const auto& m : outs[i].measurements) measurements_.push_back(m);
+    }
 }
 
 void Analyzer::analyze_video() {
@@ -281,7 +311,7 @@ void Analyzer::analyze_video() {
     }
 }
 
-void Analyzer::analyze_channel(int ci, bool final) {
+void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
     Channel& c = ch_[static_cast<std::size_t>(ci)];
     const std::int64_t avail = static_cast<std::int64_t>(c.ring.size());
     if (avail == 0) return;
@@ -295,7 +325,7 @@ void Analyzer::analyze_channel(int ci, bool final) {
     double peak = 0;
     for (double v : span_of(recent, audio_next_)) peak = std::max(peak, std::abs(v));
     if (peak < kSilenceLevel) {
-        if (!c.silent && c.f0) emit(now_, fmt("ch%.0f: tone lost", ci + 1));
+        if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
         const auto ring = std::move(c.ring);
         const auto base = c.ring_base;
         c = Channel{};
@@ -338,7 +368,7 @@ void Analyzer::analyze_channel(int ci, bool final) {
     const std::vector<double> starts(c.starts.begin(), c.starts.end());
     const auto ep = audio::epochs_from_starts(starts, fs_, cfg_.profile.left_gate_lead_samples);
     if (c.leg && *c.leg != ep.leg) {
-        emit(now_, fmt("ch%.0f: leg changed; re-acquiring", ci + 1));
+        out.events.push_back(Event{now_, fmt("ch%.0f: leg changed; re-acquiring", ci + 1)});
         c.starts.clear();
         c.window.clear();
         c.leg.reset();
@@ -372,7 +402,7 @@ void Analyzer::analyze_channel(int ci, bool final) {
             const double sigma = std::sqrt(var / w.size());
             const double limit = std::max(cfg_.step_sigma_factor * sigma, cfg_.step_sigma_floor_ms);
             if (std::abs(delta - med) > limit) {
-                emit(a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta));
+                out.events.push_back(Event{a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
                 c.window.clear();
             }
         }
@@ -389,7 +419,7 @@ void Analyzer::analyze_channel(int ci, bool final) {
         m.headline_ms = dsp::median(std::vector<double>(c.window.begin(), c.window.end()));
         m.status = c.window.size() >= 3 ? analysis::Status::Locked : analysis::Status::Acquiring;
         if (std::abs(m.headline_ms) > 0.8 * half * 1000.0) m.status = analysis::Status::RangeWarning;
-        measurements_.push_back(m);
+        out.measurements.push_back(m);
     }
 }
 

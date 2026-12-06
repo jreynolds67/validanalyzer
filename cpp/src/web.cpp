@@ -188,7 +188,7 @@ Server::Server(Options opt) : opt_(std::move(opt)) {
         c.kind = Control::Kind::Choice;
         c.group = "Preview";
         c.help = "Frames per second sent to browsers watching the preview. Off stops encoding entirely.";
-        c.choices = {{"0", "Off"}, {"1", "1 fps"}, {"2", "2 fps"}, {"5", "5 fps"}, {"10", "10 fps"}};
+        c.choices = {{"0", "Off"}, {"1", "1 fps"}, {"5", "5 fps"}, {"10", "10 fps"}, {"15", "15 fps"}, {"30", "30 fps"}};
         c.value = fps_value(preview_fps_.load());
         if (std::none_of(c.choices.begin(), c.choices.end(), [&](const Choice& x) { return x.value == c.value; }))
             c.choices.push_back({c.value, c.value + " fps"});
@@ -258,9 +258,13 @@ void Server::offer_frame(const video::Frame& f, double stream_t) {
     const double fps = preview_fps_.load(std::memory_order_relaxed);
     if (fps <= 0 || !f.data || f.width <= 0 || f.height <= 0) return;
     const double now = now_s();
-    // A little slack so a 59.94 Hz input yields the requested rate, not one less.
-    if (now - pv_last_wall_.load(std::memory_order_relaxed) < 1.0 / fps - 0.004) return;
-    pv_last_wall_ = now;
+    // A fixed schedule (not "period since the last one taken"), with a
+    // quarter-period of slack, so arrival jitter costs no frames: 30 fps from
+    // a 59.94 Hz input is every second frame. After a gap the schedule
+    // restarts rather than catching up in a burst.
+    const double period = 1.0 / fps, due = pv_next_due_.load(std::memory_order_relaxed);
+    if (now < due - 0.25 * period) return;
+    pv_next_due_ = due + period < now ? now + period : due + period;
     std::lock_guard<std::mutex> lk(pv_mu_);
     pv_raw_.resize(static_cast<std::size_t>(f.width) * static_cast<std::size_t>(f.height));
     for (int y = 0; y < f.height; ++y)

@@ -254,7 +254,7 @@ int main() {
     web::Options po;
     po.port = 0;
     po.stall_s = 1.0;
-    po.preview_fps = 10;
+    po.preview_fps = 30;
     web::Server ps(po);
     ps.start();
     const int pp = ps.port();
@@ -290,11 +290,11 @@ int main() {
     const long long e0 = ps.preview_frames_encoded();
     double worst = 0;
     const auto t0 = clk::now();
-    for (int i = 0; clk::now() - t0 < std::chrono::milliseconds(1500); ++i) {
+    for (int i = 0; clk::now() - t0 < std::chrono::milliseconds(1500); ++i) {  // paced like a 59.94 Hz input
+        std::this_thread::sleep_until(t0 + std::chrono::microseconds(16683LL * i));
         const auto a = clk::now();
         ps.offer_frame(fr.f, 3.0 + i / 60.0);
         worst = std::max(worst, std::chrono::duration<double, std::milli>(clk::now() - a).count());
-        std::this_thread::sleep_for(std::chrono::microseconds(16683));
     }
     const long long encoded = ps.preview_frames_encoded() - e0;
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
@@ -303,9 +303,9 @@ int main() {
     rd.join();
     const auto parts = count_of(mj, "--validframe\r\nContent-Type: image/jpeg");
     char pm[160];
-    std::snprintf(pm, sizeof pm, "MJPEG stream at 10 fps: %lld frames encoded in 1.5 s, %zu parts received", encoded, parts);
-    expect(mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos && encoded >= 12 &&
-               encoded <= 16 && parts >= 12, pm);
+    std::snprintf(pm, sizeof pm, "MJPEG stream at 30 fps from a 59.94 Hz input: %lld frames encoded in 1.5 s, %zu parts received", encoded, parts);
+    expect(mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos && encoded >= 40 &&
+               encoded <= 46 && parts >= 38, pm);
     std::snprintf(pm, sizeof pm, "offer_frame with a viewer: worst call %.2f ms (1080p copy, < 5)", worst);
     expect(worst < 5.0, pm);
 

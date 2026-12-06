@@ -49,6 +49,7 @@ struct Config {
     double step_sigma_factor = 3.0;    // step > factor*sigma resets the window
     double step_sigma_floor_ms = 0.05; // sigma floor, so a perfectly steady
                                        // channel does not reset on noise
+    int analysis_threads = 0;          // channels analysed in parallel; 0: one per core, up to 8
 };
 
 enum class State { ProfileMismatch, Acquiring, MeasuringBand, Running };
@@ -151,7 +152,11 @@ private:
     void video_feature(double flash, std::span<const float> polar, double t_s);
     void maybe_analyze(bool final);
     void analyze_video();
-    void analyze_channel(int ci, bool final);
+    struct ChannelOutput {
+        std::vector<Event> events;
+        std::vector<Measurement> measurements;
+    };
+    void analyze_channel(int ci, bool final, ChannelOutput& out);
     double audio_time(std::int64_t abs_index) const;
     double period() const;
     void emit(double t, std::string text);
@@ -185,6 +190,7 @@ private:
     std::int64_t audio_next_ = 0;        // absolute index of the next sample
     double last_analysis_t_ = -1e300;
 
+    std::size_t workers_ = 1;
     std::vector<Measurement> measurements_;
     std::vector<Event> events_;
     long long discontinuities_ = 0;

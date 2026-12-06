@@ -1,5 +1,6 @@
 #include "valid/service.hpp"
 
+#include "valid/ingest.hpp"
 #include "valid/json.hpp"
 #include "valid/profile.hpp"
 
@@ -18,6 +19,11 @@ namespace valid::service {
 namespace {
 
 constexpr double kWebStatusIntervalS = 0.5;  // display model refresh to the web UI
+// Capture queue between the source and the analyzer: about 1 s of 1080p
+// luma. The longest analysis burst measured is the tone re-acquisition after
+// a discontinuity, ~0.6 s on 8 cores (16 channels' first f0 estimates);
+// steady-state bursts are ~0.05 s.
+constexpr std::size_t kIngestBufferBytes = 128u << 20;
 
 std::string resolve(const fs::path& base, const std::string& p) {
     if (p.empty()) return p;
@@ -371,9 +377,16 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     double next_status = cfg.status_interval_s, next_web = 0;
     publish_status(0);
     try {
-        for (;;) {
-            const source::Unit u = src.next();
+        // Capture thread (spec 5.3): reads the source and feeds the preview;
+        // this thread only measures.
+        ingest::Ingest capture(src, kIngestBufferBytes, [web](const video::Frame& f, double t) {
+            if (web) web->offer_frame(f, t);
+        });
+        for (ingest::OwnedUnit owned;; capture.recycle(std::move(owned))) {
+            owned = capture.pop();
+            const source::Unit u = owned.view();
             if (u.kind == source::Unit::Kind::End) {
+                if (!owned.error.empty()) throw std::runtime_error(owned.error);
                 sum.reason = stop.load() ? "stopped" : (u.text.empty() ? "end of input" : u.text);
                 break;
             }
@@ -382,7 +395,6 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 case source::Unit::Kind::Frame:
                     ++sum.frames;
                     an.push_frame(u.frame, u.t_s);
-                    if (web) web->offer_frame(u.frame, u.t_s);
                     break;
                 case source::Unit::Kind::Audio: an.push_audio(u.audio, u.channels, u.t_s); break;
                 case source::Unit::Kind::Discontinuity: an.discontinuity(u.text, u.t_s); break;

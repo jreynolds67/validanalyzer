@@ -20,7 +20,7 @@
 //                   "video_window_cycles": 4.0 },
 //     "web": { "enabled": true, "host": "127.0.0.1", "port": 8080,
 //              "static_dir": "",
-//              "preview": { "enabled": true, "fps": 5, "width": 640, "quality": 70 },
+//              "preview": { "enabled": true, "fps": 30, "width": 640, "quality": 70 },
 //              "controls": { "enabled": true, "token": "" } },
 //     "display": { "green_ms": 5, "amber_ms": 15 }
 //   }
