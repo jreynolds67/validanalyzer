@@ -405,13 +405,48 @@ Operational consequence: **run the decoder with `--profile`.** Without it
 the analyzer still works, but it re-derives the event angle from the file
 in front of it and is ~10× more sensitive to plant video processing.
 
+## 6.3 1080p59.94 re-renders of the reference (2026-12-06)
+
+Two 1080p59.94 files supplied by the operator, both **re-renders of the
+720p reference by an editor**, not native 1080p generator output: an
+H.264 version and a ProRes 422 (Standard) version, each with the 16
+channels as 16 mono tracks. Run through the C++ live loop with
+`valid_replay` and the scaled profile `valid8_1080p5994.json`.
+
+| | 720p ProRes (original) | 1080p ProRes | 1080p H.264 |
+|---|---|---|---|
+| Offset, left / right legs | +0.472 / +0.474 ms | +0.482 / +0.484 ms | +0.468 / +0.490 ms |
+| Per-cycle std | 0.010 ms | 0.009–0.012 ms | 0.021–0.027 ms |
+| Video epoch vs 720p, per cycle | — | +8 to +13 µs | +1 to +59 µs |
+| Clock centre / ring (fraction of picture) | 0.50003, 0.50002 / 0.1897 | 0.50008, 0.49994 / 0.1893 | 0.50010, 0.49985 / 0.1896 |
+| Channels LOCKED | 16/16 | 16/16 | 16/16 |
+
+- **Geometry scales.** The clock is the same fraction of the picture at
+  1080 as at 720 (operator's statement, confirmed), so the scaled profile
+  holds.
+- **Audio** in both 1080p files is bit-identical to the reference's,
+  delayed by exactly 1 sample (20.8 µs), so the expected reading is
+  720p + 0.021 ms. Differences between the two 1080p files are video only.
+- **H.264 roughly doubles per-cycle video jitter** (±0.03 ms) and splits
+  the left/right medians by 0.022 ms over four cycles; ProRes behaves like
+  the 720p original. Uncompressed 2110-20 should behave at least as well
+  as ProRes.
+- **Attribution caveat — do not read the small offsets as analyzer
+  behaviour.** The 1-sample audio delay, the ~11 µs steady video shift of
+  the ProRes file, and the residual ~0.01 ms between 1080p ProRes and
+  720p (+0.482 vs an expected +0.493) may all have been introduced by the
+  editor's re-render (timeline conform, scaling, audio export) rather than
+  by the analyzer. These files cannot separate the two. A native 1080p
+  generator capture is needed for that, and before the 1080p profile is
+  marked verified.
+
 ## 7. Not yet verified
 
-- **1080p59.94 geometry (§3.5).** The deployment format. The spec's clock
-  geometry there is explicitly predicted, not measured, and this reference
-  is 720p — so it cannot be validated from available material. Requires a
-  real 1080-line capture once the DeckLink arrives. Audio findings above
-  are raster-independent and do carry over.
+- **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
+  is shown working at 1080 geometry on editor re-renders of the 720p
+  reference (§6.3), but not on the generator's own 1080p output (stroke
+  widths, anti-aliasing). Requires a native 1080p capture once the DeckLink
+  arrives. Audio findings above are raster-independent and do carry over.
 - **Non-59.94 formats.** Per §1.1 the analyzer must tolerate 720p and
   50 Hz sources. All audio findings here are raster-independent, but the
   *cycle period is not frame-rate-independent*: this source measures
