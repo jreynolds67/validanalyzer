@@ -500,7 +500,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 ### 9.3 Command line
 
 - One long-running service command (`valid run --config …`) owns the appliance; suitable for a Windows service. Subcommands for one-shot work: device/format listing, calibration (§8), generator offset changes (§15.3), status query.
-- **Logging:** one JSON line per channel per measurement interval (timestamp, format, channel, offset, status, source class) plus discontinuity/PTP events — the machine-readable record and the feed for any future UI.
+- **Logging:** one JSON line per channel per measurement interval (timestamp, format, channel, offset, status, source class) plus discontinuity/PTP events — the machine-readable record and the feed for any future UI. *Implemented 2026-12-06 (`valid run`, `cpp/include/valid/service.hpp`):* line types `start`, `event`, `measurement` (per channel per cycle), `status` (all channels, periodic), `stop`, `error`; each carries UTC `t` and `type`. Measurement lines carry `stream_t`, `source`, `format`, `channel`, `label`, `status`, `calibrated`, `offset_ms` (null when UNCAL), `raw_ms`, `cycle_raw_ms`, and the paired epochs. K_cal comes from a store keyed by (mode, format, source class); with no matching entry the reading is UNCAL. Exit codes 0 ok, 1 error, 2 usage, 3 refused.
 - Runtime changes (page selection, generator offsets) go through a local control channel to the running service, not by restarting it.
 
 ### 9.4 Web UI (future)

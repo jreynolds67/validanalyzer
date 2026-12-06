@@ -31,7 +31,7 @@ be validated until hardware arrives.
 | User interface | Desktop GUI being retired (lives in `filemode/` until Monitor out works). Target: CLI service + video Monitor out (spec §5.2c, §9); web UI future. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
-| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). Next: CLI service, DeckLink input, Monitor out. |
+| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop). Next: Monitor out, DeckLink input. |
 | M5+ | Not started |
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
@@ -81,12 +81,30 @@ cmake --build build/cpp -j
 ctest --test-dir build/cpp --output-on-failure
 ```
 
-To run any recording through the live loop (bench tool; needs ffmpeg on PATH;
-audio may be one multichannel track or several mono tracks, merged in order):
+### The `valid` command
 
 ```sh
-build/cpp/valid_replay "media/VALID 1080P 16 channels.mov" docs/profiles/valid8_1080p5994.json --log
+build/cpp/valid run --config config/valid.example.json   # the measurement service (Ctrl-C stops)
+build/cpp/valid analyze "media/VALID 1080P 16 channels prores.mov" --log   # one recording, summary
+build/cpp/valid profiles                                  # profiles and the format each declares
 ```
+
+`valid run` is the appliance service (spec §9.3). It reads the input named
+in the config, picks the profile matching the input format (or the one
+named), and writes the JSON-lines log to stdout and/or a file: `start`,
+`event`, one `measurement` per channel per cycle, a periodic `status` with
+every channel, and `stop`. Offsets are ms, + = audio late; `raw_ms` is the
+uncorrected rolling median and `offset_ms` is `raw_ms − K_cal`, or `null`
+(`"calibrated": false`, UNCAL) until the calibration store has an entry for
+this format *and* source class. A K_cal measured from a file is never
+applied to live capture. Exit codes: 0 ok, 1 error, 2 usage/config, 3 input
+refused (no matching profile).
+
+Until the DeckLink input exists the input is a file (`"type": "file"`),
+decoded with ffmpeg (on PATH); `"realtime": true` paces it like a live
+feed and `"loop": true` replays it, each pass logged as a discontinuity.
+Audio may be one multichannel track or several mono tracks, merged in order.
+`config/valid.example.json` shows every setting.
 
 `reference_vectors` (audio), `reference_analysis` (video + full
 analysis, checked in the reference's own line hand model) and

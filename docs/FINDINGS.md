@@ -411,7 +411,7 @@ Two 1080p59.94 files supplied by the operator, both **re-renders of the
 720p reference by an editor**, not native 1080p generator output: an
 H.264 version and a ProRes 422 (Standard) version, each with the 16
 channels as 16 mono tracks. Run through the C++ live loop with
-`valid_replay` and the scaled profile `valid8_1080p5994.json`.
+`valid analyze` (then named `valid_replay`) and the scaled profile `valid8_1080p5994.json`.
 
 | | 720p ProRes (original) | 1080p ProRes | 1080p H.264 |
 |---|---|---|---|

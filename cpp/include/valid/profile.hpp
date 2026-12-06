@@ -24,7 +24,8 @@ struct InputFormat {
     int sample_rate = 48000;
     int audio_channels = 16;
     double fps() const { return static_cast<double>(fps_num) / fps_den; }
-    std::string describe() const;  // e.g. "1280x720p59.94, 16 ch @ 48000 Hz"
+    std::string describe() const;   // e.g. "1280x720p59.94, 16 ch @ 48000 Hz"
+    std::string video_key() const;  // e.g. "1280x720p59.94" (calibration key)
 };
 
 struct SourceProfile {

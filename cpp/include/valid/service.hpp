@@ -1,0 +1,87 @@
+// The measurement service (spec 9.3): `valid run --config <file>`.
+//
+// Reads a source, runs the live analyzer and writes the JSON-lines log:
+// one line per channel per measurement, plus events, periodic status, and
+// start/stop records. The log is the machine-readable record and the feed
+// for Monitor out and any future UI.
+//
+// Configuration (JSON; relative paths are relative to the config file):
+//
+//   {
+//     "input": { "type": "file", "path": "media/x.mov",
+//                "audio_path": "...", "realtime": true, "loop": false },
+//     "profile": "profiles/valid8_1080p5994.json",   // or "profile_dir": "profiles"
+//     "allow_profile_mismatch": false,
+//     "calibration": "calibration.json",
+//     "channel_labels": { "1": "PGM L", "2": "PGM R" },
+//     "log": { "stdout": true, "file": "logs/valid.jsonl" },
+//     "status_interval_s": 10,
+//     "analyzer": { "filter_window": 5, "analysis_interval_s": 1.0,
+//                   "video_window_cycles": 4.0 }
+//   }
+//
+// Line types: start, event, measurement, status, stop, error. Every line
+// carries "t" (UTC wall time, ISO 8601) and "type". Offsets are in ms,
+// + = audio late. "raw_ms" is the uncorrected rolling median; "offset_ms"
+// is raw_ms - K_cal and is null (calibrated: false, i.e. UNCAL) unless the
+// calibration store has an entry for this mode, format and source class.
+#pragma once
+
+#include "valid/calibration.hpp"
+#include "valid/live.hpp"
+#include "valid/source.hpp"
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <ostream>
+#include <string>
+#include <vector>
+
+namespace valid::service {
+
+struct Config {
+    std::string config_path;
+
+    std::string input_type = "file";
+    std::string input_path, input_audio_path;
+    bool realtime = true, loop = false;
+
+    std::string profile_path, profile_dir;  // exactly one
+    bool allow_profile_mismatch = false;
+    std::string calibration_path;
+    std::map<int, std::string> channel_labels;
+
+    bool log_stdout = true;
+    std::string log_file;
+    double status_interval_s = 10.0;
+
+    int filter_window = 5;
+    double analysis_interval_s = 1.0;
+    double video_window_cycles = 4.0;
+};
+
+// Throws std::runtime_error (with the file name) on any invalid setting.
+Config load_config(const std::string& path);
+
+std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic<bool>* stop);
+
+enum ExitCode { kOk = 0, kError = 1, kUsage = 2, kRefused = 3 };
+
+struct Summary {
+    int exit_code = kOk;
+    std::string reason;
+    long long frames = 0, measurements = 0, discontinuities = 0;
+};
+
+// Runs until the source ends or `stop` is set. Every line is written to
+// each stream in `out` and flushed.
+Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
+            const std::atomic<bool>& stop);
+
+// "2026-12-06T14:22:01.123Z"
+std::string utc_now();
+
+inline constexpr const char* kVersion = "0.4.0";
+
+}  // namespace valid::service

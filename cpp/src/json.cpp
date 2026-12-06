@@ -1,6 +1,8 @@
 #include "valid/json.hpp"
 
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -213,5 +215,54 @@ Value parse_file(const std::string& path) {
     ss << in.rdbuf();
     return parse(ss.str());
 }
+
+std::string quote(std::string_view s) {
+    std::string out = "\"";
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof buf, "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+        }
+    }
+    return out + "\"";
+}
+
+void Object::key(std::string_view k) {
+    if (!body_.empty()) body_ += ',';
+    body_ += quote(k);
+    body_ += ':';
+}
+
+Object& Object::add(std::string_view k, std::string_view v) { key(k); body_ += quote(v); return *this; }
+
+Object& Object::add(std::string_view k, double v, int decimals) {
+    key(k);
+    if (!std::isfinite(v)) { body_ += "null"; return *this; }
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
+    body_ += buf;
+    return *this;
+}
+
+Object& Object::add(std::string_view k, std::optional<double> v, int decimals) {
+    if (!v) return add_null(k);
+    return add(k, *v, decimals);
+}
+
+Object& Object::add(std::string_view k, long long v) { key(k); body_ += std::to_string(v); return *this; }
+Object& Object::add(std::string_view k, bool v) { key(k); body_ += v ? "true" : "false"; return *this; }
+Object& Object::add_null(std::string_view k) { key(k); body_ += "null"; return *this; }
+Object& Object::add_raw(std::string_view k, std::string_view j) { key(k); body_ += j; return *this; }
 
 }  // namespace valid::json

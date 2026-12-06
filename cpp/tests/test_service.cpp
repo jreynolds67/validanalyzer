@@ -1,0 +1,232 @@
+// The measurement service: configuration, calibration store, JSON-lines
+// output, and (when ffmpeg and media/ are available) end-to-end runs.
+//
+//   test_service <repo-root>
+//
+// End-to-end, on the 720p reference through FileSource:
+//   - every output line is valid JSON with t and type; start first, stop last
+//   - every channel LOCKED; raw readings at the known reference value
+//   - a K_cal entry for the file source class is applied, one for decklink
+//     is not (spec 5.2a), and without an entry readings are UNCAL
+//   - a profile for another format is refused with exit code 3
+//   - a realtime run stops promptly on the stop flag
+
+#include "valid/calibration.hpp"
+#include "valid/json.hpp"
+#include "valid/service.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <thread>
+
+namespace fs = std::filesystem;
+using namespace valid;
+
+namespace {
+
+int failures = 0;
+void expect(bool ok, const std::string& what) {
+    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) ++failures;
+}
+
+fs::path tmp_dir() {
+    auto d = fs::temp_directory_path() / "valid_test_service";
+    fs::create_directories(d);
+    return d;
+}
+
+void write(const fs::path& p, const std::string& text) { std::ofstream(p) << text; }
+
+bool throws(const fs::path& cfg) {
+    try { service::load_config(cfg.string()); } catch (const std::exception&) { return true; }
+    return false;
+}
+
+void test_json() {
+    std::printf("json writer\n");
+    json::Object o;
+    o.add("s", "a \"q\" \\ \n\t\x01 é").add("n", 1.23456789, 4).add("nan", NAN).add("none", std::optional<double>{})
+        .add("i", 42).add("b", true).add_raw("arr", "[1,2]");
+    const auto v = json::parse(o.str());
+    expect(v.string("s") == std::string("a \"q\" \\ \n\t\x01 é"), "string escapes round-trip");
+    expect(v.number("n") == 1.2346, "fixed decimals");
+    expect(v.find("nan")->is_null() && v.find("none")->is_null(), "NaN and empty optional are null");
+    expect(v.number("i") == 42 && v.find("b")->as_bool() && v.find("arr")->as_array().size() == 2, "int, bool, raw");
+}
+
+void test_config() {
+    std::printf("configuration\n");
+    const auto d = tmp_dir();
+    write(d / "ok.json", R"({"input":{"type":"file","path":"media/x.mov","realtime":false},
+        "profile_dir":"../profiles","calibration":"cal.json","channel_labels":{"1":"PGM L","16":"X"},
+        "log":{"stdout":false,"file":"logs/v.jsonl"},"status_interval_s":5,
+        "analyzer":{"filter_window":7}})");
+    const auto c = service::load_config((d / "ok.json").string());
+    expect(c.input_path == (d / "media/x.mov").lexically_normal().string(), "input path relative to the config");
+    expect(c.profile_dir == (d.parent_path() / "profiles").lexically_normal().string(), "profile_dir resolved");
+    expect(!c.realtime && !c.loop && !c.log_stdout && c.log_file == (d / "logs/v.jsonl").string(), "flags and log file");
+    expect(c.channel_labels.size() == 2 && c.channel_labels.at(16) == "X", "channel labels");
+    expect(c.filter_window == 7 && c.status_interval_s == 5 && c.analysis_interval_s == 1.0, "analyzer settings, defaults");
+
+    write(d / "b1.json", R"({"profile":"p.json"})");
+    expect(throws(d / "b1.json"), "missing input refused");
+    write(d / "b2.json", R"({"input":{"path":"x"},"profile":"p","profile_dir":"d"})");
+    expect(throws(d / "b2.json"), "profile and profile_dir together refused");
+    write(d / "b3.json", R"({"input":{"path":"x"},"profile":"p","channel_labels":{"L":"x"}})");
+    expect(throws(d / "b3.json"), "non-numeric channel label refused");
+    write(d / "b4.json", R"({"input":{"path":"x","realtime":"yes"},"profile":"p"})");
+    expect(throws(d / "b4.json"), "non-boolean flag refused");
+    write(d / "b5.json", R"({"input":{"type":"sdi","path":"x"},"profile":"p"})");
+    expect(throws(d / "b5.json"), "unknown input type refused");
+    write(d / "b6.json", R"({"input":{"path":"x"},"profile":"p",})");
+    expect(throws(d / "b6.json"), "malformed JSON refused");
+}
+
+void test_calibration() {
+    std::printf("calibration store\n");
+    const auto d = tmp_dir();
+    write(d / "cal.json", R"({"entries":[
+        {"format":"1920x1080p59.94","source":"decklink","k_cal_ms":1.5},
+        {"mode":"VALID","format":"1280x720p59.94","source":"file","k_cal_ms":0.25}]})");
+    const auto s = calibration::load((d / "cal.json").string());
+    expect(s.find("VALID", "1920x1080p59.94", "decklink")->k_cal_ms == 1.5, "exact match found");
+    expect(!s.find("VALID", "1920x1080p59.94", "file"), "decklink K_cal not applied to a file source");
+    expect(!s.find("VALID", "1920x1080p50.00", "decklink"), "no transfer between formats");
+    expect(calibration::load((d / "absent.json").string()).entries.empty(), "missing store: everything UNCAL");
+    write(d / "badcal.json", R"({"entries":[{"format":"x","k_cal_ms":1}]})");
+    bool threw = false;
+    try { calibration::load((d / "badcal.json").string()); } catch (const std::exception&) { threw = true; }
+    expect(threw, "entry without a source class refused");
+}
+
+struct Run {
+    service::Summary sum;
+    std::vector<json::Value> lines;
+    bool all_valid = true;
+};
+
+Run run_service(const fs::path& cfg_path, const std::atomic<bool>& stop) {
+    Run r;
+    const auto cfg = service::load_config(cfg_path.string());
+    std::ostringstream out;
+    auto src = service::open_source(cfg, &stop);
+    r.sum = service::run(cfg, *src, {&out}, stop);
+    std::istringstream in(out.str());
+    for (std::string l; std::getline(in, l);) {
+        try {
+            auto v = json::parse(l);
+            if (!v.string("t") || !v.string("type")) r.all_valid = false;
+            r.lines.push_back(std::move(v));
+        } catch (const std::exception&) {
+            r.all_valid = false;
+        }
+    }
+    return r;
+}
+
+void test_end_to_end(const fs::path& root) {
+    const fs::path media = root / "media" / "valid_ref_720p5994.mov";
+#ifdef _WIN32
+    const std::string probe = "ffmpeg -version > NUL 2>&1";
+#else
+    const std::string probe = "ffmpeg -version > /dev/null 2>&1";
+#endif
+    if (!fs::exists(media) || std::system(probe.c_str()) != 0) {
+        std::printf("end to end: skipped (needs ffmpeg and %s)\n", media.string().c_str());
+        return;
+    }
+    std::printf("end to end (720p reference)\n");
+    const auto d = tmp_dir();
+    write(d / "cal_file.json", R"({"entries":[
+        {"format":"1280x720p59.94","source":"decklink","k_cal_ms":9.9},
+        {"format":"1280x720p59.94","source":"file","k_cal_ms":0.45}]})");
+    auto cfg = [&](const std::string& name, const std::string& extra, bool realtime, const fs::path& profile = {}) {
+        json::Object in;
+        in.add("type", "file").add("path", media.string()).add("realtime", realtime).add("loop", realtime);
+        json::Object o;
+        o.add_raw("input", in.str());
+        if (profile.empty()) o.add("profile_dir", (root / "docs" / "profiles").string());
+        else o.add("profile", profile.string());
+        o.add_raw("channel_labels", R"({"1":"PGM L"})");
+        std::string text = o.str();
+        if (!extra.empty()) text.insert(text.size() - 1, "," + extra);
+        write(d / name, text);
+        return d / name;
+    };
+    std::atomic<bool> no_stop{false};
+
+    // Calibrated (file-class K_cal).
+    const auto a = run_service(cfg("cal.json", R"("calibration":")" + (d / "cal_file.json").generic_string() + "\"", false), no_stop);
+    expect(a.all_valid && !a.lines.empty(), "every line is JSON with t and type (" + std::to_string(a.lines.size()) + " lines)");
+    expect(a.lines.front().string("type") == "start" && a.lines.back().string("type") == "stop", "start first, stop last");
+    expect(a.sum.exit_code == 0 && a.lines.back().string("reason") == "end of file", "ends at end of file, exit 0");
+    expect(a.lines.front().number("k_cal_ms") == 0.45, "file-class K_cal selected; decklink entry ignored");
+    int n = 0;
+    bool cal_ok = true, label_ok = false;
+    for (const auto& l : a.lines) {
+        if (l.string("type") != "measurement") continue;
+        ++n;
+        cal_ok = cal_ok && l.find("calibrated")->as_bool() &&
+                 std::abs(*l.number("offset_ms") - (*l.number("raw_ms") - 0.45)) < 1e-4;
+        if (l.number("channel") == 1) label_ok = l.string("label") == "PGM L";
+    }
+    expect(n == 64 && cal_ok, "64 measurements, offset_ms = raw_ms - K_cal on each (" + std::to_string(n) + ")");
+    expect(label_ok, "channel label carried");
+    const json::Value* last_status = nullptr;
+    for (const auto& l : a.lines) if (l.string("type") == "status") last_status = &l;
+    bool locked = last_status != nullptr;
+    double worst = 0;
+    if (last_status)
+        for (const auto& c : last_status->find("channels")->as_array()) {
+            locked = locked && c.string("status") == "LOCKED";
+            worst = std::max(worst, std::abs(*c.number("raw_ms") - 0.4546));
+        }
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "final status: 16 LOCKED, raw within 0.05 ms of +0.4546 (worst %.4f)", worst);
+    expect(locked && worst < 0.05, buf);
+
+    // Uncalibrated.
+    const auto b = run_service(cfg("uncal.json", "", false), no_stop);
+    bool uncal = b.lines.front().find("k_cal_ms")->is_null();
+    for (const auto& l : b.lines)
+        if (l.string("type") == "measurement")
+            uncal = uncal && !l.find("calibrated")->as_bool() && l.find("offset_ms")->is_null() && l.number("raw_ms");
+    expect(uncal, "without K_cal: offset_ms null, raw_ms present (UNCAL)");
+
+    // Wrong profile refused.
+    const auto c = run_service(cfg("wrong.json", "", false, root / "docs/profiles/valid8_1080p5994.json"), no_stop);
+    expect(c.sum.exit_code == service::kRefused && c.lines.back().string("type") == "stop" &&
+               std::any_of(c.lines.begin(), c.lines.end(), [](const json::Value& l) { return l.string("type") == "error"; }),
+           "1080p profile on 720p input refused, exit 3, error line");
+
+    // Realtime + loop, stopped after 1 s.
+    std::atomic<bool> stop{false};
+    std::thread t([&] { std::this_thread::sleep_for(std::chrono::seconds(1)); stop = true; });
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto rt = run_service(cfg("rt.json", "", true), stop);
+    t.join();
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double stream_t = rt.lines.back().number("stream_t").value_or(1e9);
+    std::snprintf(buf, sizeof buf, "realtime run stops on request (%.1f s wall, %.2f s stream)", secs, stream_t);
+    expect(rt.lines.back().string("reason") == "stopped" && rt.sum.exit_code == 0 && stream_t < 3.0, buf);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const fs::path root = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("..")).lexically_normal();
+    test_json();
+    test_config();
+    test_calibration();
+    test_end_to_end(root);
+    std::printf("%s\n", failures ? "FAIL" : "PASS");
+    return failures ? 1 : 0;
+}

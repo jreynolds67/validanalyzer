@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 project(valid_analyzer LANGUAGES CXX)
 
 # The appliance (spec 5.2c): one C++ application. This file currently
-# builds the platform-neutral core library and its tests; the DeckLink
-# binding (Windows) and the service executable are added later.
+# builds the platform-neutral core library, the `valid` executable and the
+# tests; the DeckLink binding (Windows) is added later.
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,9 @@ add_library(valid_core
   src/json.cpp
   src/profile.cpp
   src/live.cpp
+  src/source.cpp
+  src/calibration.cpp
+  src/service.cpp
 )
 target_include_directories(valid_core PUBLIC include)
 
@@ -77,6 +80,10 @@ foreach(fmt "720;1280;720;" "1080;1920;1080;,scale=1920:1080:flags=lanczos")
   set_tests_properties(live_frames_${tag}p PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 
-# Bench tool: a recording through the live loop (needs ffmpeg on PATH).
-add_executable(valid_replay tools/valid_replay.cpp)
-target_link_libraries(valid_replay PRIVATE valid_core)
+# The appliance executable (spec 9.3): valid run / analyze / profiles.
+add_executable(valid app/main.cpp)
+target_link_libraries(valid PRIVATE valid_core)
+
+add_executable(test_service tests/test_service.cpp)
+target_link_libraries(test_service PRIVATE valid_core)
+add_test(NAME service COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/..")

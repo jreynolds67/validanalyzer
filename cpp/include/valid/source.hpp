@@ -1,0 +1,106 @@
+// Capture sources (spec 5.2): where frames and audio come from.
+//
+// A Source delivers a stream of units, each stamped with a time in seconds
+// on one clock (spec 5.4): luma frames, interleaved audio blocks, and
+// discontinuities the source itself knows about (signal lost, file looped).
+// The DeckLink binding implements this interface with hardware timestamps;
+// FileSource implements it for recordings, with timestamps derived from
+// frame and sample counts.
+//
+// Every source declares its class. K_cal measured on one class is never
+// applied to another (spec 5.2a): a file cannot observe the card's A/V skew.
+#pragma once
+
+#include "valid/profile.hpp"
+#include "valid/video.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace valid::source {
+
+struct Unit {
+    enum class Kind { Frame, Audio, Discontinuity, End };
+    Kind kind = Kind::End;
+    double t_s = 0;
+    video::Frame frame;              // Frame: valid until the next call to next()
+    std::span<const double> audio;   // Audio: interleaved, `channels` per sample
+    int channels = 0;
+    std::string text;                // Discontinuity: why; End: why the input ended
+};
+
+class Source {
+public:
+    virtual ~Source() = default;
+    virtual profile::InputFormat format() const = 0;
+    virtual std::string describe() const = 0;
+    virtual const char* source_class() const = 0;  // "file" | "decklink"
+    // Blocks until the next unit. Returns End when the input is exhausted
+    // or the stop flag given at construction is set.
+    virtual Unit next() = 0;
+};
+
+struct SourceError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct FileOptions {
+    std::string path;
+    std::string audio_path;  // empty: the same file
+    bool realtime = false;   // pace delivery to the wall clock, as a capture would
+    bool loop = false;       // replay from the start; each pass is a new stream
+    const std::atomic<bool>* stop = nullptr;
+};
+
+// Decodes through ffmpeg/ffprobe on PATH, as filemode does: full-range
+// 8-bit luma on the coded raster (a QuickTime clean-aperture crop is
+// undone), audio as f64. Audio may be one multichannel track or several
+// (e.g. 16 mono tracks), concatenated in track order into one channel list
+// as a 2110-30 flow delivers them. Frame k is stamped k/fps; each frame's
+// audio follows it, stamped by its first sample's index.
+//
+// Throws SourceError if the file cannot be probed or decoded.
+class FileSource final : public Source {
+public:
+    explicit FileSource(FileOptions opt);
+    ~FileSource() override;
+    FileSource(const FileSource&) = delete;
+    FileSource& operator=(const FileSource&) = delete;
+
+    profile::InputFormat format() const override { return fmt_; }
+    std::string describe() const override;
+    const char* source_class() const override { return "file"; }
+    Unit next() override;
+
+    int audio_tracks() const { return tracks_; }
+
+private:
+    void open_video();
+    void close_video();
+    bool stopped() const { return opt_.stop && opt_.stop->load(); }
+
+    FileOptions opt_;
+    profile::InputFormat fmt_;
+    int tracks_ = 0;
+    std::vector<double> audio_;      // whole file, interleaved
+    std::size_t n_samples_ = 0;      // per channel
+    std::FILE* video_ = nullptr;
+    std::vector<std::uint8_t> frame_;
+    long long k_ = 0;                // frame index within this pass
+    int pass_ = 0;
+    double pass_t0_ = 0;             // stream time of this pass's frame 0
+    bool audio_pending_ = false;
+    bool pending_discontinuity_ = false;
+    double wall_t0_ = -1;            // realtime pacing origin
+};
+
+// Quote one argument for the platform shell used by popen.
+std::string shell_quote(const std::string& s);
+
+}  // namespace valid::source

@@ -10,8 +10,9 @@ media/
 __pycache__/
 *.pyc
 
-# Characterization output
+# Characterization output and service logs
 out/
+logs/
 
 # Build
 build/

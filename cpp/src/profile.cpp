@@ -16,6 +16,12 @@ std::string InputFormat::describe() const {
     return buf;
 }
 
+std::string InputFormat::video_key() const {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%dx%d%c%.2f", width, height, progressive ? 'p' : 'i', fps());
+    return buf;
+}
+
 SourceProfile load(const std::string& path) {
     const auto doc = json::parse_file(path);
     if (!doc.is_object()) throw std::runtime_error("profile is not a JSON object: " + path);

@@ -1,0 +1,222 @@
+// valid: the VALID lip-sync analyzer appliance (spec 9.3).
+//
+//   valid run --config <file.json>     the measurement service (JSON lines)
+//   valid analyze <media> [options]    one recording through the live loop,
+//                                      human-readable (bench work)
+//   valid profiles [dir]               list source profiles
+//   valid version
+//
+// Ctrl-C / SIGTERM stop `run` cleanly: the current state is logged and a
+// stop line is written.
+
+#include "valid/json.hpp"
+#include "valid/live.hpp"
+#include "valid/profile.hpp"
+#include "valid/service.hpp"
+#include "valid/source.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace valid;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::atomic<bool> g_stop{false};
+extern "C" void on_signal(int) { g_stop.store(true); }
+
+void usage(std::FILE* to) {
+    std::fprintf(to,
+                 "valid %s - VALID lip-sync analyzer\n\n"
+                 "  valid run --config <file.json>\n"
+                 "      Run the measurement service; JSON lines to stdout and/or the log file.\n"
+                 "  valid analyze <media> [--profile <json> | --profile-dir <dir>] [--audio <file>]\n"
+                 "                [--allow-mismatch] [--realtime] [--log]\n"
+                 "      Run one recording through the live loop and print a summary.\n"
+                 "      Default profile dir: docs/profiles.\n"
+                 "  valid profiles [dir]\n"
+                 "      List source profiles and the format each declares.\n"
+                 "  valid version\n",
+                 service::kVersion);
+}
+
+int cmd_run(int argc, char** argv) {
+    std::string config;
+    for (int i = 0; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--config") && i + 1 < argc) config = argv[++i];
+        else { std::fprintf(stderr, "valid run: unknown argument '%s'\n", argv[i]); return service::kUsage; }
+    }
+    if (config.empty()) { std::fprintf(stderr, "valid run: --config <file.json> is required\n"); return service::kUsage; }
+
+    service::Config cfg;
+    try {
+        cfg = service::load_config(config);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "valid run: %s\n", e.what());
+        return service::kUsage;
+    }
+
+    std::vector<std::ostream*> out;
+    std::ofstream file;
+    if (!cfg.log_file.empty()) {
+        fs::create_directories(fs::path(cfg.log_file).parent_path());
+        file.open(cfg.log_file, std::ios::app);
+        if (!file) { std::fprintf(stderr, "valid run: cannot open log file '%s'\n", cfg.log_file.c_str()); return service::kError; }
+        out.push_back(&file);
+    }
+    if (cfg.log_stdout) out.push_back(&std::cout);
+
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+
+    std::unique_ptr<source::Source> src;
+    try {
+        src = service::open_source(cfg, &g_stop);
+    } catch (const std::exception& e) {
+        const std::string msg = std::string("input: ") + e.what();
+        json::Object o;
+        o.add("t", service::utc_now()).add("type", "error").add("message", msg);
+        for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
+        std::fprintf(stderr, "valid run: %s\n", msg.c_str());
+        return service::kError;
+    }
+    const auto sum = service::run(cfg, *src, out, g_stop);
+    if (sum.exit_code != service::kOk) std::fprintf(stderr, "valid run: %s\n", sum.reason.c_str());
+    return sum.exit_code;
+}
+
+int cmd_analyze(int argc, char** argv) {
+    std::string media, prof_path, prof_dir = "docs/profiles", audio;
+    bool allow = false, realtime = false, log = false;
+    for (int i = 0; i < argc; ++i) {
+        const char* a = argv[i];
+        if (!std::strcmp(a, "--profile") && i + 1 < argc) prof_path = argv[++i];
+        else if (!std::strcmp(a, "--profile-dir") && i + 1 < argc) prof_dir = argv[++i];
+        else if (!std::strcmp(a, "--audio") && i + 1 < argc) audio = argv[++i];
+        else if (!std::strcmp(a, "--allow-mismatch")) allow = true;
+        else if (!std::strcmp(a, "--realtime")) realtime = true;
+        else if (!std::strcmp(a, "--log")) log = true;
+        else if (a[0] != '-' && media.empty()) media = a;
+        else { std::fprintf(stderr, "valid analyze: unknown argument '%s'\n", a); return service::kUsage; }
+    }
+    if (media.empty()) { std::fprintf(stderr, "valid analyze: no media file given\n"); return service::kUsage; }
+
+    std::signal(SIGINT, on_signal);
+    std::unique_ptr<source::FileSource> src;
+    try {
+        src = std::make_unique<source::FileSource>(source::FileOptions{media, audio, realtime, false, &g_stop});
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "valid analyze: %s\n", e.what());
+        return service::kError;
+    }
+    const auto fmt = src->format();
+
+    live::Config cfg;
+    cfg.format = fmt;
+    cfg.allow_profile_mismatch = allow;
+    try {
+        if (!prof_path.empty()) {
+            cfg.profile = profile::load(prof_path);
+        } else {
+            std::vector<std::string> report;
+            auto sel = profile::select(prof_dir, fmt, &report);
+            if (!sel) {
+                std::printf("input   %s\nno profile in '%s' matches:\n", fmt.describe().c_str(), prof_dir.c_str());
+                for (const auto& r : report) std::printf("  %s\n", r.c_str());
+                return service::kRefused;
+            }
+            cfg.profile = *sel;
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "valid analyze: profile: %s\n", e.what());
+        return service::kError;
+    }
+    std::printf("input   %s\n        %s\nprofile %s (%s)\n", fmt.describe().c_str(), src->describe().c_str(),
+                cfg.profile.name.c_str(), cfg.profile.path.c_str());
+    const auto chk = profile::check(cfg.profile, fmt);
+    for (const auto& p : chk.problems) std::printf("  MISMATCH %s\n", p.c_str());
+    if (!chk.ok && !allow) { std::printf("refused (--allow-mismatch for bench work)\n"); return service::kRefused; }
+
+    live::Analyzer an(cfg);
+    long long frames = 0;
+    auto drain = [&] {
+        for (const auto& e : an.take_events()) std::printf("  %8.3f s  %s\n", e.t_s, e.text.c_str());
+        for (const auto& m : an.take_measurements())
+            if (log)
+                std::printf("  ch%-2d a %.6f v %.6f  cycle %+8.4f ms  median %+8.4f ms  %s\n", m.channel,
+                            m.audio_epoch_s, m.video_epoch_s, m.delta_ms, m.headline_ms, analysis::status_name(m.status));
+    };
+    for (;;) {
+        const auto u = src->next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) { ++frames; an.push_frame(u.frame, u.t_s); }
+        else if (u.kind == source::Unit::Kind::Audio) an.push_audio(u.audio, u.channels, u.t_s);
+        else if (u.kind == source::Unit::Kind::Discontinuity) an.discontinuity(u.text, u.t_s);
+        drain();
+    }
+    if (!g_stop.load()) an.flush();
+    drain();
+
+    const auto s = an.snapshot();
+    std::printf("\n%lld frames; state %s%s; readings are raw (UNCAL: no K_cal applied)\n", frames,
+                live::state_name(s.state), s.profile_overridden ? " (PROFILE OVERRIDDEN)" : "");
+    if (s.geometry)
+        std::printf("clock (%.2f, %.2f) r %.2f px = (%.5f, %.5f) r %.5f H", s.geometry->center_x, s.geometry->center_y,
+                    s.geometry->ring_radius, (s.geometry->center_x + 0.5) / fmt.width,
+                    (s.geometry->center_y + 0.5) / fmt.height, s.geometry->ring_radius / fmt.height);
+    if (s.band) std::printf("; band %.0f-%.0f px", s.band->lo, s.band->hi);
+    std::printf("; event angle %.4f (%s); hand rms %.3f deg; %lld discontinuities\n", s.event_angle_deg.value_or(NAN),
+                s.event_angle_source.c_str(), s.hand_fit_rms_deg.value_or(NAN), s.discontinuities);
+    std::printf("%-4s %-6s %9s %10s %10s %10s %8s %4s  %s\n", "ch", "leg", "f0 Hz", "median ms", "min ms", "max ms",
+                "std ms", "n", "status");
+    for (const auto& c : s.channels)
+        std::printf("%-4d %-6s %9.3f %+10.4f %+10.4f %+10.4f %8.4f %4lld  %s\n", c.channel, audio::leg_name(c.leg),
+                    c.f0_hz.value_or(NAN), c.headline_ms.value_or(NAN), c.min_ms.value_or(NAN), c.max_ms.value_or(NAN),
+                    c.std_ms.value_or(NAN), c.n_total, analysis::status_name(c.status));
+    return service::kOk;
+}
+
+int cmd_profiles(int argc, char** argv) {
+    const std::string dir = argc > 0 ? argv[0] : "docs/profiles";
+    if (!fs::is_directory(dir)) { std::fprintf(stderr, "valid profiles: '%s' is not a directory\n", dir.c_str()); return service::kUsage; }
+    std::vector<fs::path> files;
+    for (const auto& e : fs::directory_iterator(dir))
+        if (e.path().extension() == ".json") files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    for (const auto& f : files) {
+        try {
+            const auto p = profile::load(f.string());
+            std::printf("%-28s %4dx%-4d @ %-8.4f %2d ch  %-10s  %s\n", f.filename().string().c_str(),
+                        p.raster_width.value_or(0), p.raster_height.value_or(0), p.fps.value_or(0), p.channels,
+                        p.verified ? "verified" : "UNVERIFIED", p.name.c_str());
+        } catch (const std::exception& e) {
+            std::printf("%-28s unreadable: %s\n", f.filename().string().c_str(), e.what());
+        }
+    }
+    return service::kOk;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) { usage(stderr); return service::kUsage; }
+    const std::string cmd = argv[1];
+    if (cmd == "run") return cmd_run(argc - 2, argv + 2);
+    if (cmd == "analyze") return cmd_analyze(argc - 2, argv + 2);
+    if (cmd == "profiles") return cmd_profiles(argc - 2, argv + 2);
+    if (cmd == "version" || cmd == "--version") { std::printf("valid %s\n", service::kVersion); return 0; }
+    if (cmd == "help" || cmd == "--help" || cmd == "-h") { usage(stdout); return 0; }
+    std::fprintf(stderr, "valid: unknown command '%s'\n\n", cmd.c_str());
+    usage(stderr);
+    return service::kUsage;
+}

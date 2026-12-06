@@ -1,5 +1,6 @@
-// Minimal JSON reader for profiles and configuration. Read-only, strict
-// RFC 8259 (no comments, no trailing commas), UTF-8 passed through.
+// Minimal JSON for profiles, configuration and the JSON-lines log. The
+// reader is strict RFC 8259 (no comments, no trailing commas), UTF-8
+// passed through; the writer builds one flat or nested object per line.
 // Dependency-free by design (spec 5.1: the appliance build needs only the
 // DeckLink SDK).
 #pragma once
@@ -59,5 +60,29 @@ struct ParseError : std::runtime_error {
 
 Value parse(std::string_view text);
 Value parse_file(const std::string& path);
+
+// A JSON string literal, quotes included.
+std::string quote(std::string_view s);
+
+// Builds one object, in insertion order: Object().add("a", 1).str().
+// Numbers are written with a fixed number of decimals; non-finite numbers
+// and empty optionals become null.
+class Object {
+public:
+    Object& add(std::string_view key, std::string_view v);
+    Object& add(std::string_view key, const char* v) { return add(key, std::string_view(v)); }
+    Object& add(std::string_view key, const std::string& v) { return add(key, std::string_view(v)); }
+    Object& add(std::string_view key, double v, int decimals = 6);
+    Object& add(std::string_view key, std::optional<double> v, int decimals = 6);
+    Object& add(std::string_view key, long long v);
+    Object& add(std::string_view key, int v) { return add(key, static_cast<long long>(v)); }
+    Object& add(std::string_view key, bool v);
+    Object& add_null(std::string_view key);
+    Object& add_raw(std::string_view key, std::string_view json);  // pre-built JSON
+    std::string str() const { return "{" + body_ + "}"; }
+private:
+    void key(std::string_view k);
+    std::string body_;
+};
 
 }  // namespace valid::json

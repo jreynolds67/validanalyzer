@@ -108,6 +108,10 @@ public:
     // Skip acquisition with known clock geometry.
     void set_clock(const video::ClockGeometry& g, video::PolarBand band);
 
+    // A discontinuity the source knows about (input lost, format change,
+    // file looped): resets measurement state exactly as a detected one.
+    void discontinuity(const std::string& why, double t_s) { reset_measurement(why, t_s); }
+
     // End of stream: process everything still pending with whatever video
     // coverage exists.
     void flush();
