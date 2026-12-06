@@ -40,11 +40,11 @@ Build a dedicated-PC application that:
 
 **Deployment priority is 1080p59.94 SDR, but the analyzer must tolerate other rasters and frame rates — 720p and 50 Hz sources both occur in practice.** This is a hard requirement, not a future enhancement, and it constrains the design in three specific ways:
 
-1. **No frame-rate or raster constant may be hard-coded.** Cycle period, frames per cycle, hand angular rate, clock geometry and the raster-correction terms all derive from the source profile and from measurement at runtime (§3, §6.3, §6.6). The characterization toolkit (§12, M2) is the mechanism for producing a profile for any new format.
+1. **No frame-rate or raster constant may be hard-coded.** Cycle period, frames per cycle, hand angular rate and clock geometry all derive from the source profile and from measurement at runtime (§3, §6.3, §6.6). The characterization toolkit (§12, M2) is the mechanism for producing a profile for any new format.
 2. **Hand tracking is mandatory, not optional.** At 50 Hz a 4.000 s cycle is exactly 200 frames, so the flash is perfectly commensurate with the frame rate: no amount of averaging lets a binary flash event dither into sub-frame resolution, capping flash-only accuracy at ±half a frame (±10 ms). Only the continuously-varying hand angle (§6.6 step 4) recovers sub-frame video timing at 50 Hz. Flash-vertex interpolation (§6.6 step 3) remains valuable as a cross-check and as the acquisition method, but cannot be the sole video timing path.
 3. **K_cal is per-format and non-transferable.** Every supported format needs its own calibration entry (§8.1). An uncalibrated format must display `UNCAL` rather than a number derived from another format's constant.
 
-Interlaced support (§6.6 step 6) remains deferred while the plant is progressive, but 50 Hz tolerance makes 1080i50 a plausible future input — do not design the video decoder in a way that forecloses field-based analysis.
+**Scope (decision 2026-12-06): progressive ST 2110 inputs only.** Interlaced and scanned (SDI) sources are out of scope; the format check refuses interlaced input, and no raster-position correction is applied (§3.5, §6.6 step 6). Other progressive rasters and rates (720p, 50 Hz) remain in scope per the rules above.
 
 **Explicitly out of scope:** decoding or generating the Glass QR payload (Hitomi's licensed latency feature — the payload is deliberately scrambled; do not attempt to decrypt or emulate it), and generating Hitomi's proprietary "advanced signature" patterns. The generator emits only the documented legacy VALID/GLITS-compatible structure. Relative camera-to-camera latency (no decode required) is a supported future feature.
 
@@ -151,7 +151,9 @@ The reference measurements were made at 1280×720. The clock is centered on pict
 
 > **Checked on an upscaled reference, 2026-12-06.** The clock is drawn at the same fraction of the picture at every raster, so a 1080 picture is the 720 picture at 1.5× and the profile scales (`docs/profiles/valid8_1080p5994.json`, unverified). The 720p reference upscaled to 1920×1080 (ffmpeg Lanczos) and run through the C++ live loop from raw pixels (`ctest -R live_frames`): clock found at (959.52, 539.50) = (0.50001, 0.50000) of the picture, ring 203.9 px (0.1888 × H; 0.5 % under the scaled 204.9, the upscale softens the edge the motion fit finds), band 186–204 px, hand fit RMS 0.030°. Offsets +0.418/+0.423 ms against +0.472/+0.474 ms for the same frames at 720p and +0.4546 ms batch: formats agree within 0.05 ms, every cycle paired. This proves the decoder at 1080 geometry, not the generator's native 1080 render (stroke widths, anti-aliasing) — a real 1080p capture is still needed before the profile is marked verified.
 
-**Raster-position correction (§6.6 step 6), 1080-line rasters:**
+> **Decision 2026-12-06: no raster-position correction; scope is progressive ST 2110 only.** A 2110-20 frame carries one RTP timestamp for the whole picture, which is a single temporal sample (the generator renders each frame at one instant), so there is no scan time inside a frame to correct for. Adding `(L_event/N_lines_total) × T_frame` would move every reading by ≈ 8.6 ms for nothing. Whatever constant the timestamp convention leaves is absorbed by K_cal(format) (§5.4, §8.1); because the clock sits at the same fraction of picture height at every raster, it is the same at 720p and 1080p anyway. Interlaced inputs are refused by the format check. The text below is kept for reference only — it applies to a scanned (SDI/interlaced) source, which is out of scope.
+
+**Raster-position correction (§6.6 step 6), 1080-line rasters:** *(not applied; see decision above)*
 
 - **1080p59.94** (SMPTE 274M: 1125 total lines/frame, active video ≈ lines 42–1121, T_frame = 16.6833 ms):
   - Clock center at active line ≈ 532 → total raster line ≈ 574.
@@ -415,7 +417,7 @@ Per frame:
 3. **Flash detection (sub-frame):** compute a per-frame darkness metric over the **inner disc** (measured: r < 0.50 × ring radius) as a **ratio against a surrounding reference annulus**, never against an absolute code value. Two corrections from measurement: the flash is confined to the inner disc — over r < 0.40 R mean luma swings 133→108, but across the full pie the same event only moves 140.0→132.6 and a p10 metric goes essentially flat; and a ratio metric is what makes detection survive plant luma processing (§1.1), since gain/lift/gamma scale numerator and denominator alike. Set the detection threshold from the observed depth and a MAD noise floor, not a fixed fraction of baseline. The flash is a symmetric V-shaped pulse ~133 ms wide dipping to near-black (§3.4). Matched-filter the metric time series against the V template; **epoch = interpolated pulse vertex** (parabolic/centroid fit across the ~8-frame dip profile) — sub-frame by construction, independent of frame-rate commensurability. Validation gates: pulse width within 133 ± 40 ms; onset/offset edge pair present; depth below threshold. Cross-check the vertex against the hand-crossing epoch (must agree within ± 1 frame; disagreement → confidence downgrade).
 4. **Hand tracking:** per-frame polar diff (excluding flash frames); peak + circular centroid over ±4 bins → hand angle. Maintain unwrapped angle; robust linear fit angle-vs-time over a sliding window with the rate constrained near 360°/cycle. **Fit the eccentricity term too** (measured, 2026-12-06): with the rate constrained, fit `angle − rate·t = φ + A·sin θ + B·cos θ` (θ the tracked angle) and take φ as the phase. A clock centre (or hand pivot) a fraction of a pixel off makes the tracked angle err once per revolution; on the 720p reference it is 0.30° (≈ 0.7 px at the ring), which is almost the whole residual (RMS 0.216° → 0.033° when modelled). A pure line fit absorbs that error's mean over the window, which is zero only over whole revolutions, so its phase drifts with where the window falls: up to 0.17 ms on 4-cycle windows and ±0.8 ms on 5 s ones. With the term fitted, the phase is window-independent to ±0.04 ms on any window of at least one revolution. The event angle (step 5) must be calibrated with the same model the epochs are fitted with. Reject outliers (the pie-fill edge is the main confuser — mask the fill by tracking both edges and keeping the one advancing at the constrained rate). Target < 1° RMS.
 5. **Epoch synthesis:** epoch = time when fitted hand angle crosses the calibrated event angle (≈ 12 o'clock; exact angle is part of the source profile, refined during calibration). Cross-check against flash frames (must agree within ± 1 frame; disagreement → confidence downgrade).
-6. **Raster-position correction:** add `(L_event / N_lines_total) × T_frame` to frame-based event times, where L_event is the clock's vertical center line. For interlaced sources: operate on fields, respect field dominance, never deinterlace before measurement.
+6. ~~**Raster-position correction**~~ — **not applied** (decision 2026-12-06, §3.5): inputs are progressive ST 2110, whose frame timestamp is one instant for the whole picture; any constant is absorbed by K_cal(format). Interlaced inputs are out of scope and refused by the format check.
 
 ### 6.7 Glass video decoder (`GlassFlashDecoder`)
 
@@ -515,7 +517,6 @@ Read-only status page first, then controls, served by the running service over t
 | Video epoch via hand tracking | ≤ 0.5 ms | < 1° hand-fit RMS ⇒ ≤ 11 ms/° × 0.05° effective after multi-frame fit; validate empirically |
 | Video epoch via flash vertex | ≤ 1–2 ms | symmetric ~133 ms pulse, vertex interpolation over ~8 frames (§6.6); sub-frame even at 50 Hz; validate empirically |
 | Video epoch via flash edges only (legacy fallback) | ± half frame | quantization-limited |
-| Raster-position correction residual | ≤ 0.1 ms | line position known to ± a few lines |
 | DeckLink A/V skew | 0 after cal | absorbed in K_cal; stability verified in 24 h soak |
 | Clock consistency | ~0 | single hardware clock for all measurement timestamps |
 | **Total (VALID, hand method)** | **≈ ± 0.5 ms** | display resolution 0.1 ms; accuracy claim ± 1 ms with margin |
@@ -565,7 +566,7 @@ Must pass before production use:
 | BLITS support | Elevated from "future" to planned (§3.7: first-party generators assign BLITS1/BLITS2 per channel as normal practice). Structure per EBU Tech 3304 + an M2 characterization recording of a BLITS-configured generator. Coherence readout applies to BLITS channels (§3.6). |
 | Cross-family epoch alignment | Unverified whether the generator aligns GLITS/BLITS1/BLITS2 sequence epochs to each other and to the family-locked circle (§3.7). Evidence for: §3.6 screenshot shows all families reporting AV timing simultaneously. Resolve with one M2 recording of a mixed-family configuration; until then the §7 family gate withholds cross-family numbers. |
 | DeckLink IP stream count | Unverified that the plant's DeckLink IP card can run 1 capture + 2 playout ST 2110 streams simultaneously, both outputs on the same PTP reference (§5.2c). Verify in Desktop Video Setup when the card is installed. |
-| Interlaced sources | Field-based analysis path required before any 1080i deployment; test heavily. |
+| Interlaced sources | Out of scope (decision 2026-12-06: progressive ST 2110 only); refused by the format check. |
 | Glass phone-model emission latency | Per-model K_cal profiles (§8.3). |
 | Glass QR payload | Out of scope; deliberately scrambled licensed feature. Detect presence only. |
 | Audio embedded groups 3–4 mangled by upstream gear | Per-channel presence detection + status display handles gracefully. |
@@ -639,6 +640,8 @@ valid-analyzer/
 
 ### Predicted 1080p59.94 profile sketch (`valid8_1080p5994.json`)
 
+> **Superseded 2026-12-06** by `docs/profiles/valid8_1080p5994.json` (the 720p profile scaled 1.5×, unverified; §3.5). The raster-correction fields are dropped: no correction is applied (§3.5 decision).
+
 Identical audio block (frequencies, cycle, gaps are raster-independent at 59.94). Video block per §3.5 — marked unverified until re-characterized from a 1080-line capture:
 
 ```json
@@ -661,10 +664,7 @@ Identical audio block (frequencies, cycle, gaps are raster-independent at 59.94)
     "ring_radius_fraction": 0.1896,
     "ring_radius_px_predicted": 205,
     "polar_band_fraction": [0.91, 1.00],
-    "flash_aperture_fraction": 0.50,
-    "raster_lines_total": 1125,
-    "active_line_offset": 42,
-    "raster_correction_ms_predicted": 8.51
+    "flash_aperture_fraction": 0.50
   },
   "k_cal_ms": null
 }
