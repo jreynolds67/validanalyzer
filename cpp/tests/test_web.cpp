@@ -9,12 +9,21 @@
 //     cap, while publish() keeps returning immediately and other requests
 //     are still served
 //   - stop() returns promptly with clients connected
+//   - preview: nothing is copied without a viewer; a snapshot and the MJPEG
+//     stream deliver JPEGs at the chosen rate; offer_frame stays cheap; a
+//     viewer that stops reading is dropped
+//   - controls: declared controls are listed and streamed; a POST is
+//     validated (kind, choice, enabled) and queued for the application;
+//     access is refused without JSON, cross-origin, with a non-loopback Host
+//     (DNS rebinding), or without the token when one is configured
 
 #include "valid/json.hpp"
 #include "valid/web.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <future>
+#include <vector>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -91,6 +100,39 @@ bool read_until(sock_t s, std::string& acc, const std::string& needle) {
         acc.append(buf, static_cast<std::size_t>(n));
     }
     return acc.find(needle) != std::string::npos;
+}
+
+
+// A request with a body, as a browser's fetch() would send it.
+std::string post(int port, const std::string& path, const std::string& body, const std::string& headers) {
+    sock_t s = connect_to(port);
+    send_all(s, "POST " + path + " HTTP/1.1\r\n" + headers + "Content-Length: " + std::to_string(body.size()) +
+                    "\r\n\r\n" + body);
+    std::string out;
+    char buf[4096];
+    for (int n; (n = static_cast<int>(::recv(s, buf, sizeof buf, 0))) > 0;) out.append(buf, static_cast<std::size_t>(n));
+    close_sock(s);
+    return out;
+}
+
+int status_code(const std::string& r) { return r.size() > 12 ? std::atoi(r.c_str() + 9) : 0; }
+
+struct TestFrame {
+    std::vector<std::uint8_t> px;
+    video::Frame f;
+    TestFrame(int w, int h) : px(static_cast<std::size_t>(w) * h) {
+        for (std::size_t i = 0; i < px.size(); ++i) px[i] = static_cast<std::uint8_t>(i * 7 % 251);
+        f.data = px.data();
+        f.width = w;
+        f.height = h;
+        f.stride = w;
+    }
+};
+
+std::size_t count_of(const std::string& hay, const std::string& needle) {
+    std::size_t n = 0;
+    for (auto p = hay.find(needle); p != std::string::npos; p = hay.find(needle, p + 1)) ++n;
+    return n;
 }
 
 }  // namespace
@@ -206,6 +248,154 @@ int main() {
         bind_err = true;
     }
     expect(bind_err, "invalid listen address refused at start");
+
+    // ---- preview ----------------------------------------------------------
+    std::printf("preview\n");
+    web::Options po;
+    po.port = 0;
+    po.stall_s = 1.0;
+    po.preview_fps = 10;
+    web::Server ps(po);
+    ps.start();
+    const int pp = ps.port();
+    TestFrame fr(1920, 1080);
+    for (int i = 0; i < 30; ++i) ps.offer_frame(fr.f, i / 60.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    expect(ps.preview_frames_encoded() == 0, "no viewer: no frame copied or encoded");
+
+    auto snap = std::async(std::launch::async, [&] { return get(pp, "/api/preview.jpg"); });
+    for (int i = 0; i < 60 && snap.wait_for(std::chrono::milliseconds(16)) != std::future_status::ready; ++i)
+        ps.offer_frame(fr.f, 1.0 + i / 60.0);
+    const auto sj = snap.get();
+    const auto sb = body_of(sj);
+    expect(status_code(sj) == 200 && sj.find("image/jpeg") != std::string::npos && sb.size() > 100 &&
+               static_cast<unsigned char>(sb[0]) == 0xFF && static_cast<unsigned char>(sb[1]) == 0xD8 &&
+               sj.find("X-Source-Size: 1920x1080") != std::string::npos,
+           "GET /api/preview.jpg answers with the next frame as JPEG (" + std::to_string(sb.size()) + " bytes)");
+
+    sock_t mv = connect_to(pp);
+    send_all(mv, "GET /api/preview.mjpg HTTP/1.1\r\nHost: x\r\n\r\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    expect(ps.preview_clients() == 1, "one preview viewer counted");
+    std::atomic<bool> pumping{true};
+    std::string mj;
+    std::thread rd([&] {
+        char b[65536];
+        while (pumping.load()) {
+            const auto n = ::recv(mv, b, sizeof b, 0);
+            if (n <= 0) break;
+            mj.append(b, static_cast<std::size_t>(n));
+        }
+    });
+    const long long e0 = ps.preview_frames_encoded();
+    double worst = 0;
+    const auto t0 = clk::now();
+    for (int i = 0; clk::now() - t0 < std::chrono::milliseconds(1500); ++i) {
+        const auto a = clk::now();
+        ps.offer_frame(fr.f, 3.0 + i / 60.0);
+        worst = std::max(worst, std::chrono::duration<double, std::milli>(clk::now() - a).count());
+        std::this_thread::sleep_for(std::chrono::microseconds(16683));
+    }
+    const long long encoded = ps.preview_frames_encoded() - e0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    pumping = false;
+    close_sock(mv);
+    rd.join();
+    const auto parts = count_of(mj, "--validframe\r\nContent-Type: image/jpeg");
+    char pm[160];
+    std::snprintf(pm, sizeof pm, "MJPEG stream at 10 fps: %lld frames encoded in 1.5 s, %zu parts received", encoded, parts);
+    expect(mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos && encoded >= 12 &&
+               encoded <= 16 && parts >= 12, pm);
+    std::snprintf(pm, sizeof pm, "offer_frame with a viewer: worst call %.2f ms (1080p copy, < 5)", worst);
+    expect(worst < 5.0, pm);
+
+    sock_t lazy = connect_to(pp, 4096);
+    send_all(lazy, "GET /api/preview.mjpg HTTP/1.1\r\nHost: x\r\n\r\n");  // and never read
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto l0 = clk::now();
+    bool dropped = false;
+    for (int i = 0; clk::now() - l0 < std::chrono::seconds(4) && !dropped; ++i) {
+        ps.offer_frame(fr.f, 10.0 + i / 60.0);
+        std::this_thread::sleep_for(std::chrono::microseconds(16683));
+        dropped = ps.preview_clients() == 0;
+    }
+    expect(dropped, "a viewer that stops reading is dropped after stall_s");
+    close_sock(lazy);
+
+    // ---- controls ---------------------------------------------------------
+    std::printf("controls\n");
+    sock_t ce = connect_to(pp);
+    send_all(ce, "GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n");
+    std::string cacc;
+    read_until(ce, cacc, "event: status");
+    {
+        std::vector<web::Control> cs(4);
+        cs[0].id = "restart"; cs[0].label = "Restart"; cs[0].group = "Measurement"; cs[0].confirm = "Sure?";
+        cs[1].id = "freeze"; cs[1].label = "Freeze"; cs[1].kind = web::Control::Kind::Toggle; cs[1].value = "false";
+        cs[2].id = "mode"; cs[2].label = "Mode"; cs[2].kind = web::Control::Kind::Choice;
+        cs[2].choices = {{"a", "A"}, {"b", "B"}}; cs[2].value = "a";
+        cs[3].id = "later"; cs[3].label = "Later"; cs[3].enabled = false;
+        ps.set_controls(cs);
+    }
+    expect(read_until(ce, cacc, "\"id\":\"restart\"") && cacc.find("event: controls") != std::string::npos,
+           "set_controls() streams a controls event");
+    close_sock(ce);
+    const auto list = get(pp, "/api/controls");
+    bool list_ok = false;
+    try {
+        const auto v = json::parse(body_of(list));
+        const auto& arr = v.find("controls")->as_array();
+        list_ok = v.string("access") == "local" && v.find("allowed")->as_bool() && arr.size() == 5 &&
+                  arr[0].string("id") == "preview_fps" && arr[1].string("confirm") == "Sure?" &&
+                  arr[3].string("kind") == "choice";
+    } catch (...) {}
+    expect(list_ok, "GET /api/controls: server's preview rate first, then the application's, access local");
+
+    const std::string local = "Host: 127.0.0.1:" + std::to_string(pp) + "\r\n";
+    const std::string jsonh = local + "Content-Type: application/json\r\n";
+    auto r = post(pp, "/api/controls/restart", "{}", jsonh + "Origin: http://127.0.0.1:" + std::to_string(pp) + "\r\n");
+    auto acts = ps.take_actions();
+    expect(status_code(r) == 202 && acts.size() == 1 && acts[0].id == "restart" && acts[0].peer == "127.0.0.1" &&
+               !acts[0].applied, "button: 202 and queued for the application, with the peer address");
+    expect(status_code(post(pp, "/api/controls/restart", "{}", local)) == 415, "no JSON content type -> 415");
+    expect(status_code(post(pp, "/api/controls/restart", "{}", jsonh + "Origin: http://evil.example\r\n")) == 403,
+           "cross-origin -> 403");
+    expect(status_code(post(pp, "/api/controls/restart", "{}",
+                            "Host: evil.example:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n")) == 403,
+           "non-loopback Host (DNS rebinding) without a token -> 403");
+    expect(status_code(post(pp, "/api/controls/nope", "{}", jsonh)) == 404, "unknown control -> 404");
+    expect(status_code(post(pp, "/api/controls/later", "{}", jsonh)) == 409, "disabled control -> 409");
+    expect(status_code(post(pp, "/api/controls/mode", R"({"value":"z"})", jsonh)) == 400, "value not a choice -> 400");
+    expect(status_code(post(pp, "/api/controls/freeze", R"({"value":3})", jsonh)) == 400, "toggle without a bool -> 400");
+    expect(status_code(post(pp, "/api/controls/freeze", "{nope", jsonh)) == 400, "malformed body -> 400");
+    r = post(pp, "/api/controls/freeze", R"({"value":true})", jsonh);
+    acts = ps.take_actions();
+    expect(status_code(r) == 202 && acts.size() == 1 && acts[0].value == "true" &&
+               get(pp, "/api/controls").find(R"("id":"freeze","label":"Freeze","kind":"toggle")") != std::string::npos &&
+               body_of(get(pp, "/api/controls")).find(R"("value":true)") != std::string::npos,
+           "toggle: queued and its value updated");
+    r = post(pp, "/api/controls/preview_fps", R"({"value":"0"})", jsonh);
+    acts = ps.take_actions();
+    expect(status_code(r) == 202 && acts.size() == 1 && acts[0].applied &&
+               status_code(get(pp, "/api/preview.mjpg")) == 503,
+           "preview rate Off: applied by the server, preview refused");
+    ps.stop();
+
+    web::Options to;
+    to.port = 0;
+    to.control_token = "s3cret";
+    web::Server ts(to);
+    ts.start();
+    const int tp = ts.port();
+    const std::string th = "Host: valid.plant:" + std::to_string(tp) + "\r\nContent-Type: application/json\r\n";
+    const auto ra = post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th);
+    expect(status_code(ra) == 401 && ra.find("WWW-Authenticate: Bearer") != std::string::npos, "token mode: no token -> 401");
+    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Authorization: Bearer nope\r\n")) == 401,
+           "token mode: wrong token -> 401");
+    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Authorization: Bearer s3cret\r\n")) == 202,
+           "token mode: right token from any Host -> 202");
+    expect(get(tp, "/api/controls").find("\"access\":\"token\"") != std::string::npos, "access reported as token");
+    ts.stop();
 
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

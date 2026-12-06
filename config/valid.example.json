@@ -39,7 +39,17 @@
     "enabled": true,
     "host": "127.0.0.1",
     "port": 8080,
-    "static_dir": ""
+    "static_dir": "",
+    "preview": {
+      "enabled": true,
+      "fps": 5,
+      "width": 640,
+      "quality": 70
+    },
+    "controls": {
+      "enabled": true,
+      "token": ""
+    }
   },
   "display": {
     "green_ms": 5,

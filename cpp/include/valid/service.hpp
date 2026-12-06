@@ -3,7 +3,7 @@
 // Reads a source, runs the live analyzer and writes the JSON-lines log:
 // one line per channel per measurement, plus events, periodic status, and
 // start/stop records. The log is the machine-readable record and the feed
-// for Monitor out and any future UI.
+// for the web UI.
 //
 // Configuration (JSON; relative paths are relative to the config file):
 //
@@ -19,15 +19,20 @@
 //     "analyzer": { "filter_window": 5, "analysis_interval_s": 1.0,
 //                   "video_window_cycles": 4.0 },
 //     "web": { "enabled": true, "host": "127.0.0.1", "port": 8080,
-//              "static_dir": "" },
+//              "static_dir": "",
+//              "preview": { "enabled": true, "fps": 5, "width": 640, "quality": 70 },
+//              "controls": { "enabled": true, "token": "" } },
 //     "display": { "green_ms": 5, "amber_ms": 15 }
 //   }
 //
 // The web UI (spec 9) is served by the same process when "web" is present
 // (and not disabled): /api/status carries the display model built here,
-// /api/events every log line plus status updates twice a second.
+// /api/events every log line plus status updates twice a second. Frames
+// are offered to the live preview; the operator controls declared in run()
+// (restart, log marker; the server adds the preview rate) are applied
+// between units and each logged as a "control" line.
 //
-// Line types: start, event, measurement, status, stop, error. Every line
+// Line types: start, event, measurement, status, control, stop, error. Every line
 // carries "t" (UTC wall time, ISO 8601) and "type". Offsets are in ms,
 // + = audio late. "raw_ms" is the uncorrected rolling median; "offset_ms"
 // is raw_ms - K_cal and is null (calibrated: false, i.e. UNCAL) unless the

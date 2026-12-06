@@ -113,6 +113,11 @@ public:
     // file looped): resets measurement state exactly as a detected one.
     void discontinuity(const std::string& why, double t_s) { reset_measurement(why, t_s); }
 
+    // Operator restart: a discontinuity that also discards the acquired
+    // clock geometry and hand band, so both are found again from the
+    // picture (a set_clock() geometry is discarded too).
+    void restart(const std::string& why, double t_s);
+
     // End of stream: process everything still pending with whatever video
     // coverage exists.
     void flush();

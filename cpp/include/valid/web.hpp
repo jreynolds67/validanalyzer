@@ -1,20 +1,45 @@
 // Embedded web server for the operator UI (spec 9.1).
 //
 // Dependency-free HTTP/1.1 over plain sockets (POSIX or Winsock), one
-// background thread. Read-only:
+// background thread.
 //
-//   GET /             the UI page (compiled in, or from static_dir)
-//   GET /api/status   the latest display model (JSON)
-//   GET /api/events   Server-Sent Events: every published line, by type
+//   GET  /                   the UI page (compiled in, or from static_dir)
+//   GET  /api/status         the latest display model (JSON)
+//   GET  /api/events         Server-Sent Events: every published line, by type
+//   GET  /api/preview.mjpg   live preview (multipart JPEG, latest frame only)
+//   GET  /api/preview.jpg    one preview frame (waits for the next frame)
+//   GET  /api/controls       the control descriptors and current values
+//   POST /api/controls/<id>  operate a control: {"value": ...}
 //
-// The measurement thread only calls set_status() and publish(), which copy
-// a string under a mutex and return. A client that stops reading is
-// disconnected (stalled or over its backlog cap); nothing ever waits on a
-// browser.
+// The measurement thread only calls set_status(), publish(), offer_frame()
+// and take_actions(), which copy under a mutex and return. A client that
+// stops reading is disconnected (stalled or over its backlog cap); nothing
+// ever waits on a browser.
+//
+// Preview: offer_frame() is a no-op unless a preview client is connected
+// and the preview interval has passed (wall clock), so the cost is one
+// frame copy at the preview rate, and only while someone is watching. The
+// server thread downscales and JPEG-encodes it once for all viewers; a
+// viewer still sending the previous frame skips this one.
+//
+// Controls: the application declares controls (buttons, toggles, choices)
+// with set_controls(); the page renders whatever is declared. A POST is
+// validated here (kind, choice, access) and queued; the application drains
+// the queue with take_actions() on its own thread and applies it there, so
+// no handler ever runs on the server thread. Access (spec 9.1): with no
+// control_token, only browsers on the appliance itself may operate controls
+// (loopback peer and loopback Host header, which defeats DNS rebinding);
+// with a token, any peer presenting "Authorization: Bearer <token>". Every
+// POST must be Content-Type application/json and, when the browser sends
+// an Origin, same-origin -- so another web site cannot drive the controls
+// through an operator's browser.
 #pragma once
+
+#include "valid/video.hpp"
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -34,11 +59,46 @@ struct Options {
     // moved for stall_s, or exceeds max_backlog_bytes.
     std::size_t max_backlog_bytes = 8u << 20;
     double stall_s = 5.0;
+
+    bool preview = true;
+    double preview_fps = 5.0;   // initial rate; operators can change it (control "preview_fps")
+    int preview_width = 640;    // downscaled to at most this width
+    int preview_quality = 70;   // JPEG quality 1..100
+    int max_preview_clients = 8;
+
+    bool controls = true;
+    std::string control_token;  // empty: controls only from the appliance itself
 };
 
 struct WebError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+
+struct Choice {
+    std::string value, label;
+};
+
+struct Control {
+    enum class Kind { Button, Toggle, Choice };
+    std::string id;
+    std::string label;
+    Kind kind = Kind::Button;
+    std::string group;            // section heading on the page
+    std::string help;             // tooltip / one-line explanation
+    std::string confirm;          // non-empty: the page asks this before sending
+    std::vector<Choice> choices;  // Choice only
+    std::string value;            // Toggle: "true"/"false"; Choice: one of choices; Button: ""
+    bool enabled = true;
+};
+
+// One accepted control operation, for the application to apply.
+struct Action {
+    std::string id, value;
+    std::string peer;      // client address
+    bool applied = false;  // already applied by the server (its own controls); for the log only
+};
+
+const char* kind_name(Control::Kind k);
 
 class Server {
 public:
@@ -60,12 +120,29 @@ public:
     // `json` the data (one line).
     void publish(const std::string& type, const std::string& json);
 
+    // Live preview: call with every frame; cheap unless due.
+    void offer_frame(const video::Frame& f, double stream_t);
+    long long preview_frames_encoded() const { return encoded_.load(); }
+
+    // Replaces the application's controls (the server's own -- the preview
+    // rate -- are kept). Publishes a "controls" event.
+    void set_controls(std::vector<Control> controls);
+    void set_control_value(const std::string& id, const std::string& value);
+    // Accepted operations since the last call, oldest first.
+    std::vector<Action> take_actions();
+
     int clients() const { return n_clients_.load(); }
+    int preview_clients() const { return n_preview_.load(); }
 
 private:
     struct Client;
     void loop();
     void handle_request(Client& c);
+    void handle_control(Client& c, const std::string& id, const std::string& body,
+                        const std::string& content_type, const std::string& origin, const std::string& host,
+                        const std::string& auth);
+    std::string controls_json(const Client* c);
+    void encode_preview(std::vector<Client>& clients, double now);
     void close_client(Client& c);
 
     Options opt_;
@@ -74,10 +151,25 @@ private:
     std::thread thread_;
     std::atomic<bool> running_{false};
     std::atomic<int> n_clients_{0};
+    std::atomic<int> n_preview_{0};
+    std::atomic<int> preview_demand_{0};  // preview streams + waiting snapshot requests
 
     std::mutex mu_;
     std::string status_ = "{}";
     std::deque<std::string> pending_;  // framed SSE messages not yet distributed
+    std::vector<Control> controls_;    // server's own first, then the application's
+    std::vector<Action> actions_;
+
+    // Preview handoff (measurement thread -> server thread).
+    std::mutex pv_mu_;
+    std::vector<std::uint8_t> pv_raw_;
+    int pv_w_ = 0, pv_h_ = 0;
+    double pv_t_ = 0;
+    long long pv_seq_ = 0;
+    std::atomic<double> preview_fps_{0};
+    std::atomic<double> pv_last_wall_{-1e9};
+    long long pv_encoded_seq_ = 0;  // server thread only
+    std::atomic<long long> encoded_{0};
 };
 
 // The page compiled into the binary.

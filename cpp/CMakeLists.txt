@@ -41,6 +41,7 @@ add_library(valid_core
   src/calibration.cpp
   src/service.cpp
   src/web.cpp
+  src/jpeg.cpp
   "${VALID_WEB_ASSETS}"
 )
 target_include_directories(valid_core PUBLIC include)
@@ -107,3 +108,7 @@ add_test(NAME service COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/..")
 add_executable(test_web tests/test_web.cpp)
 target_link_libraries(test_web PRIVATE valid_core)
 add_test(NAME web COMMAND test_web)
+
+add_executable(test_jpeg tests/test_jpeg.cpp)
+target_link_libraries(test_jpeg PRIVATE valid_core)
+add_test(NAME jpeg COMMAND test_jpeg)

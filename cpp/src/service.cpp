@@ -113,6 +113,21 @@ Config load_config(const std::string& path) {
         c.web.port = static_cast<int>(w->number("port").value_or(c.web.port));
         c.web.static_dir = resolve(base, w->string("static_dir").value_or(""));
         if (c.web.port < 0 || c.web.port > 65535) throw std::runtime_error(path + ": web.port out of range");
+        if (const auto* pv = w->find("preview")) {
+            if (!pv->is_object()) throw std::runtime_error(path + ": web.preview must be an object");
+            c.web.preview = get_bool(*pv, "enabled", true, path);
+            c.web.preview_fps = pv->number("fps").value_or(c.web.preview_fps);
+            c.web.preview_width = static_cast<int>(pv->number("width").value_or(c.web.preview_width));
+            c.web.preview_quality = static_cast<int>(pv->number("quality").value_or(c.web.preview_quality));
+            if (c.web.preview_fps < 0 || c.web.preview_fps > 30 || c.web.preview_width < 64 ||
+                c.web.preview_quality < 1 || c.web.preview_quality > 100)
+                throw std::runtime_error(path + ": web.preview needs 0 <= fps <= 30, width >= 64, 1 <= quality <= 100");
+        }
+        if (const auto* ct = w->find("controls")) {
+            if (!ct->is_object()) throw std::runtime_error(path + ": web.controls must be an object");
+            c.web.controls = get_bool(*ct, "enabled", true, path);
+            c.web.control_token = ct->string("token").value_or("");
+        }
     }
     if (const auto* d = doc.find("display")) {
         c.green_ms = d->number("green_ms").value_or(c.green_ms);
@@ -288,6 +303,18 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("cycle_period_s", s.cycle_period_s, 6);
         if (s.video_method.empty()) o.add_null("video_method");
         else o.add("video_method", s.video_method);
+        // Acquired geometry in source pixels, for the preview overlay.
+        if (s.geometry) {
+            json::Object g;
+            g.add("width", s.geometry->width).add("height", s.geometry->height)
+                .add("center_x", s.geometry->center_x, 2).add("center_y", s.geometry->center_y, 2)
+                .add("ring_radius", s.geometry->ring_radius, 2);
+            if (s.band) g.add("band_lo", s.band->lo, 2).add("band_hi", s.band->hi, 2);
+            o.add_raw("geometry", g.str());
+        } else {
+            o.add_null("geometry");
+        }
+        o.add("event_angle_deg", s.event_angle_deg, 3);
         o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
@@ -309,7 +336,39 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         web->publish("status", st);
     };
 
-    double next_status = cfg.status_interval_s, next_web = 0, stream_t = 0;
+    // Operator controls (spec 9.1): declared here, operated from the web UI,
+    // applied on this thread between units. Each one is logged.
+    if (web) {
+        std::vector<web::Control> cs(2);
+        cs[0].id = "restart";
+        cs[0].label = "Restart measurement";
+        cs[0].group = "Measurement";
+        cs[0].help = "Discard the current readings and re-acquire the clock, hand band and tones on every channel.";
+        cs[0].confirm = "Restart measurement on all channels? Readings are unavailable until re-acquired.";
+        cs[1].id = "marker";
+        cs[1].label = "Insert log marker";
+        cs[1].group = "Log";
+        cs[1].help = "Write an operator marker into the event list and the JSON log, to find this moment later.";
+        web->set_controls(std::move(cs));
+    }
+    double stream_t = 0;
+    auto apply_controls = [&] {
+        if (!web) return;
+        for (const auto& a : web->take_actions()) {
+            auto o = line("control");
+            o.add("stream_t", stream_t).add("id", a.id);
+            if (!a.value.empty()) o.add("value", a.value);
+            o.add("peer", a.peer);
+            write(o, "control");
+            if (a.id == "restart") an.restart("operator restart (" + a.peer + ")", stream_t);
+            else if (a.id == "marker") event(stream_t, "operator marker (" + a.peer + ")");
+            else if (a.id == "preview_fps")
+                event(stream_t, "preview rate set to " + (a.value == "0" ? std::string("off") : a.value + " fps") +
+                                    " (" + a.peer + ")");
+        }
+    };
+
+    double next_status = cfg.status_interval_s, next_web = 0;
     publish_status(0);
     try {
         for (;;) {
@@ -320,11 +379,16 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             }
             stream_t = std::max(stream_t, u.t_s);
             switch (u.kind) {
-                case source::Unit::Kind::Frame: ++sum.frames; an.push_frame(u.frame, u.t_s); break;
+                case source::Unit::Kind::Frame:
+                    ++sum.frames;
+                    an.push_frame(u.frame, u.t_s);
+                    if (web) web->offer_frame(u.frame, u.t_s);
+                    break;
                 case source::Unit::Kind::Audio: an.push_audio(u.audio, u.channels, u.t_s); break;
                 case source::Unit::Kind::Discontinuity: an.discontinuity(u.text, u.t_s); break;
                 case source::Unit::Kind::End: break;
             }
+            apply_controls();
             const bool measured = drain();
             if (stream_t >= next_status) {
                 write(status(stream_t, false), "status_log");
@@ -335,11 +399,13 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 next_web = stream_t + kWebStatusIntervalS;
             }
         }
+        if (web) web->set_controls({});  // nothing left to operate
         if (!stop.load()) an.flush();
         drain();
         write(status(stream_t, false), "status_log");
         publish_status(stream_t);
     } catch (const std::exception& e) {
+        if (web) web->set_controls({});
         return fail(kError, e.what());
     }
     sum.discontinuities = an.snapshot().discontinuities;

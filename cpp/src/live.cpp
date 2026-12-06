@@ -88,6 +88,19 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     }
 }
 
+void Analyzer::restart(const std::string& why, double t_s) {
+    reset_measurement(why, t_s);
+    if (state_ == State::ProfileMismatch) return;
+    motion_ = video::MotionAccumulator{};
+    band_meter_.reset();
+    geom_.reset();
+    band_.reset();
+    extractor_.reset();
+    hand_rms_.reset();
+    video_method_.clear();
+    state_ = State::Acquiring;
+}
+
 void Analyzer::set_clock(const video::ClockGeometry& g, video::PolarBand band) {
     if (state_ == State::ProfileMismatch) return;
     geom_ = g;

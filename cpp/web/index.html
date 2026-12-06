@@ -28,8 +28,8 @@
   .banner.show { display: block; }
   .banner.uncal { background: #3d2e00; color: #f0c64a; }
   .banner.bad { background: #4a1715; color: #ffb3ad; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; padding: 18px 20px; }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 18px; padding: 18px 20px; }
+  @media (max-width: 1200px) { main { grid-template-columns: 1fr; } }
   table { width: 100%; border-collapse: collapse; background: var(--panel);
           border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   th { text-align: left; font-size: 12px; font-weight: 600; color: var(--dim);
@@ -51,10 +51,45 @@
   .dot.ring { background: none; border: 2px solid currentColor; }
   tr.pulse td.offset { animation: pulse 0.9s ease-out; }
   @keyframes pulse { from { background: rgba(56,139,253,.25); } to { background: transparent; } }
-  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
-          align-self: start; }
-  aside h2 { margin: 0 0 8px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
-  #events { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 70vh; overflow-y: auto; }
+  aside { display: flex; flex-direction: column; gap: 18px; align-self: start; min-width: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card h2 { margin: 0 0 8px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
+             display: flex; align-items: center; gap: 10px; }
+  .card h2 .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  #events { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 40vh; overflow-y: auto; }
+  .preview { position: relative; background: #000; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; }
+  .preview img, .preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .preview img { object-fit: contain; }
+  .preview .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+                  color: var(--dim); font-size: 13px; text-align: center; padding: 0 20px; }
+  .preview svg .ring { fill: none; stroke: #39c5cf; stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .preview svg .band { fill: none; stroke: #d29922; stroke-width: 1; }
+  .preview svg .tick { stroke: #ff7b72; stroke-width: 2.5; }
+  .preview svg .cross { stroke: #39c5cf; stroke-width: 1.5; }
+  .preview svg text { fill: #ff7b72; font: 600 13px system-ui, sans-serif; paint-order: stroke;
+                      stroke: #000; stroke-width: 3px; }
+  .preview svg * { vector-effect: non-scaling-stroke; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px;
+             font-size: 12px; color: var(--dim); }
+  .toolbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; margin: 0 4px 3px 0; vertical-align: middle; }
+  .ctl-group h3 { margin: 10px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim);
+                  text-transform: uppercase; letter-spacing: .06em; }
+  .ctl-group:first-child h3 { margin-top: 0; }
+  .ctl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button.ctl { background: #21262d; color: var(--text); border: 1px solid #363b42; border-radius: 6px;
+               padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  button.ctl:hover:not(:disabled) { border-color: var(--blue); }
+  button.ctl:disabled { opacity: .45; cursor: not-allowed; }
+  button.ctl[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .seg { display: inline-flex; }
+  .seg button.ctl { border-radius: 0; margin-left: -1px; }
+  .seg button.ctl:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .seg button.ctl:last-child { border-radius: 0 6px 6px 0; }
+  .ctl-label { font-size: 13px; min-width: 96px; }
+  .ctl-note { font-size: 12px; color: var(--dim); margin-top: 8px; }
+  #ctl-msg { font-size: 12px; min-height: 16px; margin-top: 8px; }
+  #ctl-msg.err { color: var(--red); } #ctl-msg.ok { color: var(--green); }
   #events li { padding: 5px 0; border-bottom: 1px solid var(--line); }
   #events .when { font-family: var(--mono); color: var(--dim); margin-right: 8px; }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
@@ -86,8 +121,30 @@
     <tbody id="rows"></tbody>
   </table>
   <aside>
-    <h2>Events</h2>
-    <ul id="events"></ul>
+    <section class="card">
+      <h2>Preview <span class="meta" id="pv-meta"></span></h2>
+      <div class="preview">
+        <img id="pv-img" alt="">
+        <svg id="pv-ovl" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="msg" id="pv-msg">Preview off</div>
+      </div>
+      <div class="toolbar">
+        <label><input type="checkbox" id="pv-show"> Show preview</label>
+        <label><input type="checkbox" id="pv-overlay"> Overlay</label>
+        <span class="legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band
+          <i style="color:#ff7b72"></i>event angle</span>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Controls</h2>
+      <div id="controls"></div>
+      <div id="ctl-note" class="ctl-note"></div>
+      <div id="ctl-msg"></div>
+    </section>
+    <section class="card">
+      <h2>Events</h2>
+      <ul id="events"></ul>
+    </section>
   </aside>
 </main>
 <footer><span id="updated">No data yet.</span> · <span id="health"></span></footer>
@@ -177,6 +234,7 @@ function render(s) {
     body.appendChild(tr);
   }
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
+  drawOverlay(s);
   $("health").textContent = s.discontinuities != null ? `${s.discontinuities} discontinuities · stream ${(s.stream_t || 0).toFixed(1)} s` : "";
 }
 
@@ -204,10 +262,161 @@ function tick() {
   if (stale) $("b-stale").textContent = `NO UPDATES for ${age.toFixed(0)} s — readings below are stale.`;
 }
 
+
+// ---- live preview -------------------------------------------------------
+// The MJPEG stream is luma at a reduced size; the overlay is drawn here in
+// source pixels from the status geometry, so it matches at any preview size.
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+const SVGNS = "http://www.w3.org/2000/svg";
+let previewFps = null, previewWanted = false, previewRetry = null;
+const pvShow = $("pv-show"), pvOverlay = $("pv-overlay"), pvImg = $("pv-img");
+pvShow.checked = localStorage.getItem("valid.preview") !== "0";
+pvOverlay.checked = localStorage.getItem("valid.overlay") !== "0";
+
+function previewMessage(text) { $("pv-msg").textContent = text; $("pv-msg").style.display = text ? "flex" : "none"; }
+
+function startPreview() {
+  clearTimeout(previewRetry);
+  const why = !pvShow.checked ? "Preview hidden" : previewFps === "0" ? "Preview turned off (Controls › Preview rate)"
+            : !connected ? "No connection to the analyzer" : document.hidden ? "Paused while this tab is hidden" : "";
+  previewWanted = !why;
+  if (last) drawOverlay(last);
+  if (!previewWanted) { pvImg.src = BLANK; previewMessage(why); return; }
+  previewMessage("Waiting for video…");
+  pvImg.src = "api/preview.mjpg?t=" + Date.now();
+}
+pvImg.addEventListener("load", () => { if (previewWanted && !pvImg.src.startsWith("data:")) previewMessage(""); });
+pvImg.addEventListener("error", () => {
+  if (!previewWanted) return;
+  previewMessage("Preview unavailable — retrying…");
+  previewRetry = setTimeout(startPreview, 3000);
+});
+pvShow.addEventListener("change", () => { localStorage.setItem("valid.preview", pvShow.checked ? "1" : "0"); startPreview(); });
+pvOverlay.addEventListener("change", () => { localStorage.setItem("valid.overlay", pvOverlay.checked ? "1" : "0"); if (last) drawOverlay(last); });
+document.addEventListener("visibilitychange", startPreview);
+
+function svg(tag, attrs) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+
+function drawOverlay(s) {
+  const ov = $("pv-ovl"), g = s.geometry;
+  ov.textContent = "";
+  $("pv-meta").textContent = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + "luma"
+      + (g ? ` · ${g.width}×${g.height}` : "");
+  if (!g || !pvOverlay.checked || !previewWanted) return;
+  ov.setAttribute("viewBox", `0 0 ${g.width} ${g.height}`);
+  const { center_x: cx, center_y: cy, ring_radius: r } = g;
+  ov.append(svg("circle", { class: "ring", cx, cy, r }));
+  if (g.band_lo != null) {
+    ov.append(svg("circle", { class: "band", cx, cy, r: g.band_lo }));
+    ov.append(svg("circle", { class: "band", cx, cy, r: g.band_hi }));
+  }
+  const k = r * 0.06;
+  ov.append(svg("line", { class: "cross", x1: cx - k, y1: cy, x2: cx + k, y2: cy }));
+  ov.append(svg("line", { class: "cross", x1: cx, y1: cy - k, x2: cx, y2: cy + k }));
+  if (s.event_angle_deg != null) {
+    // Polar convention of the analyzer: x = cx + r cos θ, y = cy + r sin θ (y down).
+    const a = s.event_angle_deg * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
+    const r0 = g.band_lo != null ? g.band_lo : r * 0.5, r1 = r * 1.12;
+    ov.append(svg("line", { class: "tick", x1: cx + r0 * c, y1: cy + r0 * n, x2: cx + r1 * c, y2: cy + r1 * n }));
+    const t = svg("text", { x: cx + r * 1.2 * c, y: cy + r * 1.2 * n, "text-anchor": c < -0.3 ? "end" : c > 0.3 ? "start" : "middle",
+                            "dominant-baseline": "middle" });
+    t.textContent = "event";
+    ov.append(t);
+  }
+}
+
+// ---- controls -----------------------------------------------------------
+// Rendered from what the server declares (GET /api/controls, then
+// "controls" events), so new controls need no page change. Operating one
+// POSTs {"value": …}; the analyzer applies it and logs it.
+let controls = [], ctlAllowed = false;
+
+async function loadControls() {
+  try {
+    const d = await (await fetch("api/controls", { cache: "no-store" })).json();
+    ctlAllowed = !!d.allowed;
+    $("ctl-note").textContent = d.allowed ? (d.access === "token" ? "Controls need this analyzer's control token." : "")
+                                          : (d.reason || "Controls are not available.");
+    renderControls(d.controls || []);
+  } catch (e) { /* the event stream retries */ }
+}
+
+function ctlButton(text, onclick, enabled, pressed) {
+  const b = document.createElement("button");
+  b.className = "ctl"; b.type = "button"; b.textContent = text; b.disabled = !enabled; b.onclick = onclick;
+  if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
+  return b;
+}
+
+function renderControls(list) {
+  controls = list;
+  const box = $("controls");
+  box.textContent = "";
+  const groups = new Map();
+  for (const c of list) {
+    if (c.id === "preview_fps" && c.value !== previewFps) {
+      // The open stream follows a rate change by itself; only Off <-> on needs a new one.
+      const restart = previewFps === null || previewFps === "0" || c.value === "0";
+      previewFps = c.value;
+      if (restart) startPreview();
+      if (last) drawOverlay(last);
+    }
+    const name = c.group || "General";
+    if (!groups.has(name)) {
+      const g = document.createElement("div"); g.className = "ctl-group";
+      const h = document.createElement("h3"); h.textContent = name;
+      const row = document.createElement("div"); row.className = "ctl-row";
+      g.append(h, row); box.append(g); groups.set(name, row);
+    }
+    const row = groups.get(name), on = ctlAllowed && c.enabled;
+    if (c.kind === "button") {
+      const b = ctlButton(c.label, () => { if (!c.confirm || confirm(c.confirm)) send(c, null); }, on);
+      b.title = c.help || ""; row.append(b);
+    } else if (c.kind === "toggle") {
+      const b = ctlButton(c.label, () => send(c, !c.value), on, c.value);
+      b.title = c.help || ""; row.append(b);
+    } else if (c.kind === "choice") {
+      const lab = document.createElement("span"); lab.className = "ctl-label"; lab.textContent = c.label; lab.title = c.help || "";
+      const seg = document.createElement("span"); seg.className = "seg";
+      for (const ch of c.choices) seg.append(ctlButton(ch.label, () => { if (ch.value !== c.value) send(c, ch.value); }, on, ch.value === c.value));
+      row.append(lab, seg);
+    }
+  }
+  if (!list.length) box.textContent = "None available.";
+}
+
+function ctlMessage(text, ok) { const m = $("ctl-msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
+
+async function send(c, value, retried) {
+  const headers = { "Content-Type": "application/json" };
+  const token = sessionStorage.getItem("valid.token");
+  if (token) headers.Authorization = "Bearer " + token;
+  let r;
+  try {
+    r = await fetch("api/controls/" + encodeURIComponent(c.id),
+                    { method: "POST", headers, body: JSON.stringify(value === null ? {} : { value }) });
+  } catch (e) { ctlMessage("Not sent: no connection to the analyzer.", false); return; }
+  if (r.status === 401 && !retried) {
+    const t = prompt("Control token for this analyzer:");
+    if (!t) { ctlMessage("Not sent: a control token is required.", false); return; }
+    sessionStorage.setItem("valid.token", t);
+    return send(c, value, true);
+  }
+  if (r.status === 401) sessionStorage.removeItem("valid.token");
+  const d = await r.json().catch(() => ({}));
+  ctlMessage(r.ok ? `Sent: ${c.label}${value !== null ? " → " + (c.choices.find(x => x.value === value)?.label ?? value) : ""}`
+                  : `Refused: ${d.error || r.status}`, r.ok);
+}
+
 function connect() {
   const es = new EventSource("api/events");
-  es.onopen = () => { connected = true; stopped = null; tick(); };
-  es.onerror = () => { connected = false; tick(); };
+  es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); };
+  es.onerror = () => { const was = connected; connected = false; tick(); if (was) startPreview(); };
+  es.addEventListener("controls", (m) => renderControls(JSON.parse(m.data).controls || []));
   es.addEventListener("status", (m) => render(JSON.parse(m.data)));
   es.addEventListener("event", (m) => {
     events.push(JSON.parse(m.data));

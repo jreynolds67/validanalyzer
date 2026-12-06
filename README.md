@@ -28,7 +28,7 @@ be validated until hardware arrives.
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
 | M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
-| User interface | Web UI served by `valid run` (spec §9.1–9.2): read-only live channel view, events, UNCAL handling. The Python desktop GUI in `filemode/` is retired. |
+| User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate). The Python desktop GUI in `filemode/` is retired. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
 | M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), embedded web UI. Next: `valid calibrate`, DeckLink input, Windows build. |
@@ -112,24 +112,42 @@ With `"web": {"enabled": true}` (the default in the example config) `valid run`
 serves the operator view and prints its address to stderr; open
 http://127.0.0.1:8080/ in any browser. It shows the input, profile and
 state, the 16 channels (label, group, leg, offset, status, σ, cycles, tone)
-coloured by the `display` thresholds (green ≤ 5 ms, amber ≤ 15 ms), and the
-event list. Until K_cal exists for the input it is marked UNCAL and shows
-each channel *relative to the median of the locked channels*, not an
-absolute offset.
+coloured by the `display` thresholds (green ≤ 5 ms, amber ≤ 15 ms), the
+live preview, the controls and the event list. Until K_cal exists for the
+input it is marked UNCAL and shows each channel *relative to the median of
+the locked channels*, not an absolute offset.
 
-The server is read-only (`GET /`, `/api/status`, `/api/events` as
-Server-Sent Events), never slows the measurement (a browser that stops
-reading is disconnected), and binds to `127.0.0.1` by default. To let
-operators on the plant network open it, set `"host": "0.0.0.0"`; there is
-no authentication, so do that only on a trusted network. `"static_dir":
-"cpp/web"` serves the page from disk instead of the compiled-in copy, so it
-can be edited with a browser reload.
+**Live preview.** The picture the analyzer is measuring (luma, 640 px wide,
+5 fps by default), with the acquired geometry drawn over it: clock ring,
+hand band and event angle. A misplaced clock or a band off the hand is
+obvious there. Frames are copied and JPEG-encoded only while someone is
+watching, and only at the preview rate (≈ 2 ms per preview frame, about 1 %
+of a core at 5 fps); a browser tab in the background stops its stream. The
+rate can be changed, or the preview turned off, from the Controls panel;
+`web.preview` sets the defaults.
 
-`reference_vectors` (audio), `reference_analysis` (video + full
-analysis, checked in the reference's own line hand model) and
-`live_replay` (streams the vectors through the live loop, about a minute)
-are reported as skipped if the vectors have not been exported. Its reference-recording case needs `media/` and the `filemode`
-install; the synthetic cases do not.
+**Controls.** The page draws whatever controls the analyzer declares
+(buttons, toggles, choices, in groups), so adding one is a server-side
+change only. Today: *Restart measurement* (re-acquires clock, band and
+tones; asks first), *Insert log marker*, and *Preview rate*. Each operation
+is applied on the measurement thread between frames and written to the log
+as a `control` line with the requesting address.
+
+Who may operate them: with no `web.controls.token`, only a browser on the
+appliance itself (loopback address); others see the controls disabled with
+the reason. With a token, any browser that enters it (asked once per tab
+session). Every request must be JSON and same-origin, so another web site
+open in an operator's browser cannot press the buttons. `"enabled": false`
+turns controls off entirely.
+
+The server binds to `127.0.0.1` by default. To let operators on the plant
+network open it, set `"host": "0.0.0.0"` (and a control token if they
+should operate the controls); there is no TLS, so do that only on a
+trusted management network. `"static_dir": "cpp/web"` serves the page from
+disk instead of the compiled-in copy, so it can be edited with a browser
+reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
+`/api/preview.mjpg`, `/api/preview.jpg`, `/api/controls`,
+`POST /api/controls/<id>` with `{"value": …}`.
 
 ## Characterization toolkit
 

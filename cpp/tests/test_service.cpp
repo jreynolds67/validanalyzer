@@ -113,6 +113,17 @@ void test_calibration() {
     expect(threw, "entry without a source class refused");
 }
 
+// curl output (status code with -w), or "" if curl is missing.
+std::string sh(const std::string& cmd) {
+    std::string body;
+    if (std::FILE* p = popen(cmd.c_str(), "r")) {
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, p)) > 0;) body.append(buf, n);
+        pclose(p);
+    }
+    return body;
+}
+
 // The status a web::Server holds, via a real request.
 std::string web_status(web::Server& ws) {
     ws.start();
@@ -228,7 +239,12 @@ void test_end_to_end(const fs::path& root) {
     std::string groups;
     try {
         const auto m = json::parse(web_status(ws));
-        model_ok = m.string("state") == "RUNNING" && m.string("video_method") == "hand" &&
+        const auto* g = m.find("geometry");
+        model_ok = g && g->is_object() && g->number("width") == 1280.0 && g->number("height") == 720.0 &&
+                   std::abs(*g->number("center_x") - 640) < 5 && std::abs(*g->number("center_y") - 360) < 5 &&
+                   *g->number("ring_radius") > 50 && *g->number("band_lo") < *g->number("band_hi") &&
+                   m.number("event_angle_deg").has_value();
+        model_ok = model_ok && m.string("state") == "RUNNING" && m.string("video_method") == "hand" &&
                    !m.find("calibrated")->as_bool() && m.find("events")->as_array().size() >= 3 &&
                    m.find("thresholds")->number("amber_ms") == 15.0;
         for (const auto& c : m.find("channels")->as_array()) {
@@ -239,7 +255,8 @@ void test_end_to_end(const fs::path& root) {
         model_ok = false;
     }
     expect(model_ok && groups == "AABBCCDDEEFFGGHH",
-           "web display model: RUNNING, hand, UNCAL, 16 LOCKED, groups " + groups + ", events, thresholds");
+           "web display model: RUNNING, hand, UNCAL, 16 LOCKED, groups " + groups +
+               ", events, thresholds, clock geometry for the overlay");
 
     // Wrong profile refused.
     const auto c = run_service(cfg("wrong.json", "", false, root / "docs/profiles/valid8_1080p5994.json"), no_stop);
@@ -247,12 +264,46 @@ void test_end_to_end(const fs::path& root) {
                std::any_of(c.lines.begin(), c.lines.end(), [](const json::Value& l) { return l.string("type") == "error"; }),
            "1080p profile on 720p input refused, exit 3, error line");
 
-    // Realtime + loop, stopped after 1 s.
+    // Realtime + loop, stopped after 1 s; meanwhile the web UI operates
+    // the controls and pulls a preview frame, as a browser would.
     std::atomic<bool> stop{false};
-    std::thread t([&] { std::this_thread::sleep_for(std::chrono::seconds(1)); stop = true; });
+    web::Options ro;
+    ro.port = 0;
+    web::Server rs(ro);
+    rs.start();
+    const std::string base = "http://127.0.0.1:" + std::to_string(rs.port());
+    std::string marker_code, restart_code, snap;
+    std::thread t([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const std::string post = "curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' ";
+        marker_code = sh(post + base + "/api/controls/marker");
+        restart_code = sh(post + base + "/api/controls/restart");
+        snap = sh("curl -s -o /dev/null -w '%{http_code} %{content_type}' " + base + "/api/preview.jpg");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        stop = true;
+    });
     const auto t0 = std::chrono::steady_clock::now();
-    const auto rt = run_service(cfg("rt.json", "", true), stop);
+    const auto rt = run_service(cfg("rt.json", "", true), stop, &rs);
     t.join();
+    if (marker_code.empty()) {
+        std::printf("  skip curl not available: controls not exercised\n");
+    } else {
+        int controls = 0;
+        bool marked = false, restarted = false;
+        for (const auto& l : rt.lines) {
+            if (l.string("type") == "control") controls += l.string("peer") == "127.0.0.1";
+            const auto text = l.string("text").value_or("");
+            marked = marked || text == "operator marker (127.0.0.1)";
+            restarted = restarted || text == "discontinuity: operator restart (127.0.0.1); measurement state reset";
+        }
+        expect(marker_code == "202" && restart_code == "202" && controls == 2 && marked && restarted,
+               "controls from the web UI: marker and restart applied, each logged as a control line (" +
+                   marker_code + "/" + restart_code + ")");
+        expect(snap == "200 image/jpeg", "preview frame served during the run (" + snap + ")");
+        expect(sh("curl -s " + base + "/api/controls").find("\"restart\"") == std::string::npos,
+               "controls withdrawn when the run ends");
+    }
+    rs.stop();
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const double stream_t = rt.lines.back().number("stream_t").value_or(1e9);
     std::snprintf(buf, sizeof buf, "realtime run stops on request (%.1f s wall, %.2f s stream)", secs, stream_t);
