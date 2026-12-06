@@ -76,3 +76,7 @@ foreach(fmt "720;1280;720;" "1080;1920;1080;,scale=1920:1080:flags=lanczos")
 '${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles/valid8_${tag}p5994.json'")
   set_tests_properties(live_frames_${tag}p PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+
+# Bench tool: a recording through the live loop (needs ffmpeg on PATH).
+add_executable(valid_replay tools/valid_replay.cpp)
+target_link_libraries(valid_replay PRIVATE valid_core)

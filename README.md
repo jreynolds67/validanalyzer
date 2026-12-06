@@ -81,6 +81,13 @@ cmake --build build/cpp -j
 ctest --test-dir build/cpp --output-on-failure
 ```
 
+To run any recording through the live loop (bench tool; needs ffmpeg on PATH;
+audio may be one multichannel track or several mono tracks, merged in order):
+
+```sh
+build/cpp/valid_replay "media/VALID 1080P 16 channels.mov" docs/profiles/valid8_1080p5994.json --log
+```
+
 `reference_vectors` (audio), `reference_analysis` (video + full
 analysis, checked in the reference's own line hand model) and
 `live_replay` (streams the vectors through the live loop, about a minute)
