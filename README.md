@@ -32,8 +32,7 @@ be validated until hardware arrives.
 | File input mode | Done. Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Not started |
 | M4+ | Not started |
-
-The generator subsystem (spec §15) is deferred until the analyzer works.
+| M8 generator — C++ (file output) | Started. `src/generator`: 16-ch tone sequence, clock/flash, RP 198 pathological background, ident text from a font file, deliberate offsets. Verified against the Python decoder (differential error 0.0002 ms at 59.94 and 0.0004 ms at 50). DeckLink output, genlock and loopback calibration wait on hardware. |
 
 ## Setup
 
@@ -163,6 +162,55 @@ sensitivity to non-linear video processing:
 
 Audio level needs no such care: readings are identical to four decimals
 across a 40 dB range.
+
+## C++ generator
+
+The first piece of the C++20 tree (spec §5.1, §14): the VALID generator of
+spec §15, writing files until DeckLink hardware arrives. It is separate
+from `tools/synth`, which stays the decoder's test fixture.
+
+```sh
+cmake -S . -B build -G Ninja      # FreeType is optional; needed for text
+cmake --build build
+ctest --test-dir build            # C++ unit tests
+
+./build/src/app/valid-gen --offset-ms 12.5 out.mov
+./build/src/app/valid-gen --format 1080p50 --background bars out.mov
+./build/src/app/valid-gen --font MyFont.ttf \
+    --text "0.05,0.05,0.06,#FFFFFF,STUDIO 3 VALID" out.mov
+```
+
+- **Background** defaults to the SMPTE RP 198 SDI checkfield
+  ("pathological"): equalizer field Y 198h / C 300h over the top half, PLL
+  field Y 110h / C 200h over the bottom. The clock and idents are
+  composited on top; every other pixel keeps the exact RP 198 words. That
+  only holds through a lossless path, so the default codec is FFV1
+  (`--codec v210` for uncompressed); ProRes does not keep the codes.
+  `--background bars|grey|black` are alternatives (black defeats the
+  decoder's flash normalization).
+- **Text** comes from any TTF/OTF font via FreeType. `--font` alone draws
+  default idents (title, format and level, `UNCAL SOURCE`, and an
+  `OFFSETS ACTIVE` banner when offsets are set); `--text
+  "x,y,size,#RRGGBB,TEXT"` (repeatable) places lines explicitly, with x, y
+  and size as fractions of the picture. Lines that reach into the clock's
+  flash reference annulus produce a warning.
+- **Audio:** one 192 192-sample cycle per channel (192 000 on integer
+  rates), integer carrier cycles, hard-mute gates; `--offset-ms` and
+  `--channel-offset CH=MS` apply exact fractional delays.
+- **Video:** 10-bit 4:2:2; clock at picture centre, R = 0.1896 H, 4×
+  supersampled with analytic edge anti-aliasing; pie sweep at
+  360°/cycle with the leading edge at 12 o'clock on the epoch frame;
+  raised-cosine inner-disc flash to Y ≈ 6 with its vertex on that frame.
+- **Formats:** 720p59.94/50, 1080p59.94/50/29.97/25/23.98/24 progressive.
+  50 Hz carrier counts are rescaled from the 59.94 integers and are
+  unverified against a real 50 Hz source.
+
+Verify a render with the Python decoder:
+
+```sh
+python -m tools.decode compare a.mov b.mov --expect-delta-ms 19.8
+pytest tests/test_cpp_generator.py      # builds, renders, decodes (~1 min)
+```
 
 ## Source profiles
 

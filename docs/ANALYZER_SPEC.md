@@ -624,9 +624,11 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 ### 15.2 Video synthesis
 
 - **240-frame sequence** rendered once per format at startup (or cached to disk), looped. 10-bit YUV (v210) frames.
-- Content, matching §3.4: configurable background (bars + ident text), center clock with ring, **rotating hand at exactly 1.5°/frame** (360°/240), pie fill following the hand, and the **flash rendered as the measured symmetric darkening pulse: ~8-frame raised-cosine dip in the pie region to near-black (Y ≈ 6, 8-bit full range), vertex exactly on the epoch frame** (the frame whose presentation start coincides with the audio epoch sample). Reference luma levels (8-bit full-range, from the characterized file): pie light state p90 ≈ 192–203; ring segments dark ≈ 71 / light ≈ 241. Optional secondary blink block for visual parity with the reference (non-timing).
+- Content, matching §3.4: configurable background (default **SMPTE RP 198 pathological checkfield**; bars optional) + ident text from an operator-supplied font, center clock with ring, **rotating hand at exactly 1.5°/frame** (360°/240), pie fill following the hand, and the **flash rendered as the measured symmetric darkening pulse: ~8-frame raised-cosine dip in the pie region to near-black (Y ≈ 6, 8-bit full range), vertex exactly on the epoch frame** (the frame whose presentation start coincides with the audio epoch sample). Reference luma levels (8-bit full-range, from the characterized file): pie light state p90 ≈ 192–203; ring segments dark ≈ 71 / light ≈ 241. Optional secondary blink block for visual parity with the reference (non-timing).
 - **Render quality matters for measurement:** supersample (4×) and downfilter so the hand edge is smoothly anti-aliased — the analyzer's sub-frame accuracy depends on reading hand angle to < 1°, and aliased edges degrade the tracker. Hand at 12 o'clock (−90°) exactly at the epoch frame.
 - Raster-specific geometry from the source profile (§14 JSONs): clock centered on picture center (fraction 0.500, 0.500 — §3.4 amended), ring radius ≈ 0.1896 × H.
+
+> **Amended 2026-12-11.** Default pattern base is the RP 198 SDI checkfield, not bars (operator requirement): top half Y 198h / Cb=Cr 300h, bottom half Y 110h / Cb=Cr 200h, bit-exact everywhere outside the clock and idents. Ident text is rendered with FreeType from a TTF/OTF font file. Implemented in `src/generator` (C++20), file output first; see README "C++ generator".
 
 ### 15.3 Output engine
 
