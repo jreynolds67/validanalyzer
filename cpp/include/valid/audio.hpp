@@ -30,6 +30,12 @@ std::pair<std::size_t, std::size_t> longest_tone_segment(std::span<const double>
 // the unwrapped demodulated phase over one contiguous tone segment.
 FrequencyEstimate estimate_frequency(std::span<const double> x, int fs);
 
+// Mean power of the f0 component of x (a single-bin DFT at the exact
+// frequency) and the mean power of x. A gated tone at f0 gives
+// at_f0 / total = its on-time share; another tone gives ~0.
+struct ToneEnergy { double at_f0 = 0, total = 0; };
+ToneEnergy tone_energy(std::span<const double> x, int fs, double f0);
+
 // Normalised narrowband envelope (quadrature demodulation, 1921-tap FIR,
 // group delay removed). 1.0 = tone level.
 std::vector<double> narrowband_envelope(std::span<const double> x, int fs, double f0,

@@ -23,7 +23,20 @@ constexpr double kSearchOverlapS = 1.0;   // > gap length (375 ms) + fit context
 constexpr double kMinSearchS = 1.0;
 constexpr double kDedupS = 0.05;          // two gap starts closer are one gap
 constexpr std::size_t kKeepStarts = 8;    // ~3-4 cycles of starts per channel
-constexpr double kSilenceLevel = 1e-6;
+// Below this peak a channel is silent (-60 dBFS, spec 6.1). A dead
+// channel's noise floor must read NO_TONE, not "tone of another family".
+constexpr double kSilenceLevel = 1e-3;
+// A channel whose tone has changed (router take without a silence) no
+// longer has its energy at f0. Checked over the last kF0CheckS each pass:
+// the share of the window's power at f0 below kF0Share AND the power at f0
+// below kF0Drop of its level when the channel was classified, on two
+// passes in a row, re-acquires the channel. A VALID tone keeps a share of
+// >= 0.62 over 2 s (at most 0.75 s of gaps in any 2 s); added noise lowers
+// the share but not the power at f0, and a fader lowers the power but not
+// the share, so neither alone re-acquires.
+constexpr double kF0CheckS = 2.0;
+constexpr double kF0Share = 0.25;
+constexpr double kF0Drop = 0.1;  // -10 dB
 // Family gate timers. A VALID channel classifies within ~3 cycles of tone
 // appearing; tone for longer with no VALID leg is another signal. Silences
 // shorter than kToneMemoryS (> one 13.4 s BLITS loop) keep that verdict.
@@ -111,6 +124,7 @@ void Analyzer::restart(const std::string& why, double t_s) {
     extractor_.reset();
     hand_rms_.reset();
     video_method_.clear();
+    flash_intervals_.clear();  // the period is re-measured with the clock
     state_ = State::Acquiring;
 }
 
@@ -202,8 +216,7 @@ void Analyzer::push_audio(std::span<const double> interleaved, int channels, dou
     }
     const std::size_t nch = std::min<std::size_t>(ch_.size(), static_cast<std::size_t>(channels));
     for (std::size_t c = 0; c < nch; ++c) {
-        auto& r = ch_[c].ring;
-        r.reserve(r.size() + n);
+        auto& r = ch_[c].ring;  // geometric growth: no exact-size reserve per packet
         for (std::size_t i = 0; i < n; ++i) r.push_back(interleaved[i * channels + c]);
     }
     audio_next_ += static_cast<std::int64_t>(n);
@@ -212,7 +225,10 @@ void Analyzer::push_audio(std::span<const double> interleaved, int channels, dou
     // Trim history, keeping what the next gap search needs.
     const auto keep_from = audio_next_ - static_cast<std::int64_t>(cfg_.audio_history_s * fs_);
     for (auto& c : ch_) {
-        const std::int64_t need = std::min<std::int64_t>(keep_from, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_));
+        // A channel with no f0 yet has searched nothing: keep only the
+        // history (the f0 estimate needs the last kF0EstimateS of it).
+        const std::int64_t need = c.f0 ? std::min<std::int64_t>(keep_from, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_))
+                                       : keep_from;
         if (need > c.ring_base + static_cast<std::int64_t>(fs_)) {  // trim in >= 1 s steps
             c.ring.erase(c.ring.begin(), c.ring.begin() + (need - c.ring_base));
             c.ring_base = need;
@@ -241,17 +257,28 @@ void Analyzer::maybe_analyze(bool final) {
     // worker count, so the result does not depend on the machine. The rest
     // follow on the next passes and still search everything buffered, so no
     // cycle is lost.
+    // Candidates are channels with signal in the last second: a silent
+    // channel cannot be estimated, and letting it take a slot starved every
+    // channel after it (channels 1-4 silent left 5-16 with no f0 at all).
+    // Channels whose estimates keep failing go to the back of the queue.
     std::vector<char> allow_f0(ch_.size(), 0);
     {
         std::size_t budget = final ? ch_.size() : kFirstEstimatesPerPass;
         const auto need = static_cast<std::size_t>(kF0EstimateS * fs_);
+        std::vector<std::size_t> cand;
         for (std::size_t i = 0; i < ch_.size(); ++i) {
-            if (ch_[i].f0) continue;
-            if (ch_[i].ring.size() < need && !final) continue;
-            if (budget == 0) break;
-            allow_f0[i] = 1;
-            --budget;
+            const Channel& c = ch_[i];
+            if (c.f0) continue;
+            if (c.ring.size() < need && !final) continue;
+            const std::size_t n = std::min<std::size_t>(c.ring.size(), static_cast<std::size_t>(fs_));
+            double peak = 0;
+            for (std::size_t k = c.ring.size() - n; k < c.ring.size(); ++k) peak = std::max(peak, std::abs(c.ring[k]));
+            if (peak < kSilenceLevel) continue;
+            cand.push_back(i);
         }
+        std::stable_sort(cand.begin(), cand.end(),
+                         [&](std::size_t a, std::size_t b) { return ch_[a].f0_failures < ch_[b].f0_failures; });
+        for (std::size_t k = 0; k < cand.size() && k < budget; ++k) allow_f0[cand[k]] = 1;
     }
     std::atomic<std::size_t> next{0};
     auto work = [&] {
@@ -365,7 +392,9 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.presence_checked = audio_next_;
     }
 
-    // Signal presence over the last second.
+    // Signal presence over the last second; not decided on less (right
+    // after a reset the first packet can fall inside a gap).
+    if (audio_next_ < fs_ && !final) return;
     const std::int64_t recent = std::max(c.ring_base, audio_next_ - fs_);
     double peak = 0;
     for (double v : span_of(recent, audio_next_)) peak = std::max(peak, std::abs(v));
@@ -396,9 +425,38 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         if (!allow_f0) return;  // budgeted per pass; see maybe_analyze
         const std::int64_t from = std::max(c.ring_base, audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_));
         const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
-        if (!std::isfinite(f0)) return;
+        if (!std::isfinite(f0)) {
+            ++c.f0_failures;  // no tone segment (impulsive audio): try others first next time
+            return;
+        }
         c.f0 = f0;
+        c.f0_incoherent = 0;
         c.searched_until = c.ring_base;  // search everything already buffered
+    }
+
+    // Has the tone changed under us? Only for a channel already classified
+    // VALID: its energy must still be at f0 (see kF0Coherent).
+    if (c.leg && audio_next_ - c.ring_base >= static_cast<std::int64_t>(kF0CheckS * fs_)) {
+        const auto w = span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_);
+        const auto e = audio::tone_energy(w, fs_, *c.f0);
+        if (!(c.f0_power > 0)) c.f0_power = e.at_f0;  // first check after classification
+        const bool gone = e.at_f0 < kF0Share * e.total && e.at_f0 < kF0Drop * c.f0_power;
+        c.f0_incoherent = gone ? c.f0_incoherent + 1 : 0;
+        if (c.f0_incoherent >= 2) {
+            out.events.push_back(Event{now_, fmt("ch%.0f: tone changed (%.0f Hz no longer present); re-acquiring", ci + 1, *c.f0)});
+            // Drop the buffered audio too: it holds the old tone, and an f0
+            // estimate across the change reads neither (1011.7 Hz for a
+            // 1014 -> 1005 Hz take, then locked 0.085 ms off).
+            const auto since = c.tone_since;
+            const double last = c.last_tone;
+            c = Channel{};
+            c.ring_base = audio_next_;
+            c.presence_checked = audio_next_;
+            c.searched_until = audio_next_;
+            c.tone_since = since;
+            c.last_tone = last;
+            return;
+        }
     }
 
     // Fit the gaps that have completed since the last search. The window
