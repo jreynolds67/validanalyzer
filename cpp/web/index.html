@@ -209,9 +209,15 @@
   .idt-box { display: flex; align-items: center; gap: 8px; }
   .r51 { display: grid; grid-template-columns: repeat(3, 22px); gap: 2px; }
   .r51 span { height: 9px; border-radius: 2px; border: 1px solid #30363d; }
-  .r51 span.on { background: var(--blue); border-color: var(--blue); }
-  th .r51 span { height: auto; border: none; font-size: 9px; line-height: 10px; text-align: center; letter-spacing: 0; }
-  .dmx { width: 14px; font: 700 10px var(--mono); color: var(--blue); margin: 0 -4px; }
+  /* 5.1 role colours = the VALID clock ring blocks for each BLITS ident
+     (sampled from the reference card): red L, green R, yellow C, purple LFE,
+     lavender Ls, blue Rs. A lit slot gets a light outline so the dark ones
+     (L, LFE, Rs) still stand out from the page. */
+  .r51 .L { --rc: #890000; } .r51 .R { --rc: #018701; } .r51 .C { --rc: #868700; }
+  .r51 .LFE { --rc: #5c2463; } .r51 .Ls { --rc: #5a5ca0; } .r51 .Rs { --rc: #000089; }
+  .r51 span.on { background: var(--rc); border-color: #e6edf3; }
+  th .r51 span { height: auto; border: none; text-transform: none; background: var(--rc); color: #fff; font-size: 9px; line-height: 11px; text-align: center; letter-spacing: 0; }
+  th .r51 span.C { color: #000; }
   .gl-leg { display: inline-block; width: 18px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 3px;
             border: 1px solid #30363d; color: var(--gray); line-height: 16px; }
   .gl-leg.L { background: #b62324; border-color: #b62324; color: #fff; }
@@ -311,8 +317,8 @@
   <div class="tbl-wrap"><table id="readout">
     <thead><tr>
       <th>Ch</th><th>Label</th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs; 436 Hz shows Lo/Ro). Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
-        <div class="idt-box"><div class="r51"><span>L</span><span>C</span><span>Ls</span><span>R</span><span>LFE</span><span>Rs</span></div><span>Leg Grp</span></div></th>
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
+        <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
       <th id="av-head" title="AV timing bar. Green to the green threshold, amber to the amber threshold, red beyond. Full scale is a guess (see AVBAR in the page source). + = audio late.">
         AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></th>
       <th class="num" id="offset-head">Offset</th>
@@ -556,8 +562,11 @@ function render(s) {
     // box and the group letter.
     const it = cell(tr, "", "idt"), box = document.createElement("div"); box.className = "idt-box";
     const r51 = document.createElement("div"); r51.className = "r51";
-    for (const role of ["L", "C", "Ls", "R", "LFE", "Rs"]) {
-      const sp = document.createElement("span"); if (c.role === role) sp.className = "on"; sp.title = role; r51.append(sp);
+    // Only 5.1 roles are shown; the reader's VALID8 downmix pair (436 Hz
+    // Lo/Ro) is ignored here.
+    const R51 = ["L", "C", "Ls", "R", "LFE", "Rs"], role51 = R51.includes(c.role) ? c.role : null;
+    for (const role of R51) {
+      const sp = document.createElement("span"); sp.className = role + (role51 === role ? " on" : ""); sp.title = role; r51.append(sp);
     }
     const leg = document.createElement("span"), lg = c.leg === "left" ? "L" : c.leg === "right" ? "R" : "";
     leg.className = "gl-leg " + lg; leg.textContent = lg || "–";
@@ -570,14 +579,10 @@ function render(s) {
       grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
       grp.title = c.group ? `Group ${c.group} (from the profile)` : "No group";
     }
-    r51.title = !c.role ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
-      : c.role_source === "blits" ? `BLITS role ${c.role} (from the ident tones heard on this channel)`
-      : `VALID8 role ${c.role} (from the measured tone and the leg)`;
+    r51.title = !role51 ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
+      : c.role_source === "blits" ? `BLITS role ${role51} (from the ident tones heard on this channel)`
+      : `VALID8 role ${role51} (from the measured tone and the leg)`;
     box.append(r51);
-    // VALID8 downmix pair (Lo/Ro) has no 5.1 slot: a small label instead.
-    const dm = document.createElement("span"); dm.className = "dmx";
-    if (c.role === "Lo" || c.role === "Ro") { dm.textContent = c.role; dm.title = r51.title; }
-    box.append(dm);
     box.append(leg, grp); it.append(box);
     avBar(cell(tr, "", "av"), value, c.status, th);
     const col = colour(c, value, th);
@@ -1440,7 +1445,7 @@ genDlg.addEventListener("click", (e) => { if (e.target === genDlg) genDlg.close(
 const COLS = [
   { key: "ch", label: "Ch", fixed: true },
   { key: "label", label: "Label" },
-  { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51, .dmx" },
+  { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51" },
   { key: "leg", label: "Leg", part: "idents", sel: ".gl-leg, .h-leg" },
   { key: "grp", label: "Group", part: "idents", sel: ".grp, .h-grp" },
   { key: "av", label: "AV timing bar" },
