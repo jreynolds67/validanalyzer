@@ -44,6 +44,19 @@ constexpr double kNoValidS = 16.0;
 constexpr double kToneMemoryS = 15.0;
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
 constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the epoch
+// A video epoch is frozen for pairing once this far inside the fit window,
+// and a cycle is paired once the window reaches this far past its pairing
+// range, so every epoch it could pair with is already frozen.
+constexpr double kVideoSettleS = 0.5;
+constexpr std::size_t kKeepPairedVideo = 32;
+// Mono-sum check (spec 6.3): over the last kMonoWindowS, every
+// kMonoIntervalS, on a channel with tone but no VALID leg.
+constexpr double kMonoWindowS = 8.0;
+constexpr double kMonoIntervalS = 2.0;
+
+bool locked(const std::deque<double>& window, bool stepped) {
+    return window.size() >= 3 || (stepped && window.size() >= 2);
+}
 
 std::string fmt(const char* f, double a, double b = 0, double c = 0) {
     char buf[256];
@@ -100,6 +113,7 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     emit(t_s, "discontinuity: " + why + "; measurement state reset");
     video_.clear();
     video_epochs_.clear();
+    paired_video_.clear();
     flash_times_.clear();
     ring_.reset();
     for (auto& c : ch_) c = Channel{};
@@ -243,7 +257,7 @@ void Analyzer::maybe_analyze(bool final) {
     if (state_ != State::Running) return;
     if (!final && now_ - last_analysis_t_ < cfg_.analysis_interval_s) return;
     last_analysis_t_ = now_;
-    analyze_video();
+    analyze_video(final);
     // Channels are independent (spec 5.3, thread 2: audio worker pool): each
     // writes only its own state and output, merged afterwards in channel
     // order, so the result is identical to a sequential pass.
@@ -303,7 +317,7 @@ void Analyzer::maybe_analyze(bool final) {
     }
 }
 
-void Analyzer::analyze_video() {
+void Analyzer::analyze_video(bool final) {
     if (video_.size() < 60) { video_epochs_.clear(); return; }
     const std::size_t n = video_.size();
     video::Polar polar;
@@ -368,6 +382,17 @@ void Analyzer::analyze_video() {
         for (double r : flash_rel) video_epochs_.push_back(frame_time(r * fps_));
         video_method_ = flash_rel.empty() ? "none" : "flash";
     }
+
+    // Freeze each epoch the first time it is settled in the window.
+    const double settled = video_.back().t - kVideoSettleS;
+    const double half = per / 2.0;
+    for (double e : video_epochs_) {
+        if (e > settled && !final) continue;
+        const bool have = std::any_of(paired_video_.begin(), paired_video_.end(),
+                                      [&](double p) { return std::abs(p - e) < half; });
+        if (!have) paired_video_.insert(std::upper_bound(paired_video_.begin(), paired_video_.end(), e), e);
+    }
+    while (paired_video_.size() > kKeepPairedVideo) paired_video_.pop_front();
 }
 
 void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput& out) {
@@ -459,6 +484,19 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         }
     }
 
+    // Mono-sum diagnostic (spec 6.3): tone at f0 but no VALID leg yet, and
+    // its drops are dips, not breaks.
+    if (c.leg) c.mono_sum = false;
+    else if (now_ - c.mono_checked >= kMonoIntervalS &&
+             audio_next_ - c.ring_base >= static_cast<std::int64_t>(kMonoWindowS * fs_)) {
+        c.mono_checked = now_;
+        const auto d = audio::gap_depths(span_of(audio_next_ - static_cast<std::int64_t>(kMonoWindowS * fs_), audio_next_), fs_, *c.f0);
+        const bool mono = d.dips >= 2 && d.breaks == 0;
+        if (mono && !c.mono_sum)
+            out.events.push_back(Event{now_, fmt("ch%.0f: tone dips (%.1f dB) instead of breaking; legs look mono-summed", ci + 1, d.dip_db)});
+        c.mono_sum = mono;
+    }
+
     // Fit the gaps that have completed since the last search. The window
     // reaches back kSearchOverlapS so a gap straddling the previous search's
     // end is found whole now.
@@ -521,17 +559,19 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     const double video_latest = video_.empty() ? -1e300 : video_.back().t;
     for (double a : ep.epochs_s) {
         if (a <= c.last_reported + half) continue;
-        // Wait until the video window covers the whole pairing range.
-        if (!final && video_latest < a + half) break;
+        // Wait until every video epoch in the pairing range is frozen.
+        if (!final && video_latest < a + half + kVideoSettleS) break;
         c.last_reported = a;
-        if (video_epochs_.empty()) continue;
-        double v = video_epochs_.front();
-        for (double e : video_epochs_) if (std::abs(a - e) < std::abs(a - v)) v = e;
+        if (paired_video_.empty()) continue;
+        double v = paired_video_.front();
+        for (double e : paired_video_) if (std::abs(a - e) < std::abs(a - v)) v = e;
         if (std::abs(a - v) > half) continue;
         const double delta = (a - v) * 1000.0;
 
-        // Rolling median with step reset (spec 7.3): a real retiming shows
-        // at once instead of being median-smeared over the window.
+        // Rolling median with confirmed step reset (spec 7.3): a real
+        // retiming shows within two cycles instead of being median-smeared
+        // over the window, and one outlier cycle is dropped, not believed.
+        bool held_out = false;
         if (c.window.size() >= 3) {
             const std::vector<double> w(c.window.begin(), c.window.end());
             const double med = dsp::median(w);
@@ -542,13 +582,25 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
             const double sigma = std::sqrt(var / w.size());
             const double limit = std::max(cfg_.step_sigma_factor * sigma, cfg_.step_sigma_floor_ms);
             if (std::abs(delta - med) > limit) {
-                out.events.push_back(Event{a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
-                c.window.clear();
+                if (c.step_pending && std::abs(delta - *c.step_pending) <= limit) {
+                    out.events.push_back(Event{a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
+                    c.window.assign(1, *c.step_pending);
+                    c.stepped = true;
+                    c.step_pending.reset();
+                } else {
+                    c.step_pending = delta;
+                    held_out = true;
+                }
+            } else {
+                c.step_pending.reset();
             }
         }
-        c.window.push_back(delta);
+        if (!held_out) {
+            c.window.push_back(delta);
+            while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
+            if (c.window.size() >= 3) c.stepped = false;
+        }
         c.tone_since = now_;  // a VALID measurement: restart the no-VALID timer
-        while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
         c.instant = delta;
         ++c.n_total;
 
@@ -558,7 +610,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         m.video_epoch_s = v;
         m.delta_ms = delta;
         m.headline_ms = dsp::median(std::vector<double>(c.window.begin(), c.window.end()));
-        m.status = c.window.size() >= 3 ? analysis::Status::Locked : analysis::Status::Acquiring;
+        m.status = locked(c.window, c.stepped) ? analysis::Status::Locked : analysis::Status::Acquiring;
         if (std::abs(m.headline_ms) > 0.8 * half * 1000.0) m.status = analysis::Status::RangeWarning;
         out.measurements.push_back(m);
     }
@@ -607,12 +659,13 @@ Snapshot Analyzer::snapshot() const {
             v.std_ms = std::sqrt(var / w.size());
         }
         if (state_ != State::Running) v.status = analysis::Status::Acquiring;
+        else if (c.mono_sum && !c.silent) v.status = analysis::Status::MonoSumSuspect;
         else if (c.family_mismatch ||
                  (c.tone_since && now_ - *c.tone_since > kNoValidS))
             v.status = analysis::Status::FamilyMismatch;
         else if (c.silent) v.status = analysis::Status::NoTone;
         else if (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) v.status = analysis::Status::NoVideoEvent;
-        else if (c.window.size() >= 3) v.status = analysis::Status::Locked;
+        else if (locked(c.window, c.stepped)) v.status = analysis::Status::Locked;
         else v.status = analysis::Status::Acquiring;
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
         s.channels.push_back(v);

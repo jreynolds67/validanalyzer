@@ -349,6 +349,32 @@ const char* valid8_role(double f0_hz, Leg leg) {
     return nullptr;
 }
 
+GapDepths gap_depths(std::span<const double> x, int fs, double f0) {
+    GapDepths out;
+    if (x.size() < static_cast<std::size_t>(fs)) return out;
+    const auto env = narrowband_envelope(x, fs, f0);
+    constexpr double kDrop = 0.79;    // -2 dB: a drop starts
+    constexpr double kBreak = 0.1;    // -20 dB
+    constexpr double kDip = 0.6;      // -4.4 dB
+    std::vector<double> floors;
+    std::size_t i = 0;
+    const std::size_t n = env.size();
+    while (i < n && env[i] < kDrop) ++i;  // skip a drop in progress at the start
+    while (i < n) {
+        while (i < n && env[i] >= kDrop) ++i;
+        const std::size_t a = i;
+        double lo = 1e300;
+        while (i < n && env[i] < kDrop) lo = std::min(lo, env[i++]);
+        if (i >= n) break;  // cut by the window end
+        const double len = static_cast<double>(i - a) / fs;
+        if (len < 0.25 || len > 0.5) continue;
+        if (lo < kBreak) ++out.breaks;
+        else if (lo <= kDip) { ++out.dips; floors.push_back(lo); }
+    }
+    if (!floors.empty()) out.dip_db = 20.0 * std::log10(dsp::median(floors));
+    return out;
+}
+
 std::vector<double> gap_starts(std::span<const double> x, int fs, double f0) {
     const auto env = narrowband_envelope(x, fs, f0);
     std::vector<double> starts;

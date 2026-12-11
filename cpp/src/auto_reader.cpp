@@ -11,7 +11,8 @@ constexpr double kDecideIntervalS = 0.25;
 bool valid_present(const Snapshot& s) {
     for (const auto& c : s.channels)
         if (c.status == analysis::Status::Locked || c.status == analysis::Status::Acquiring ||
-            c.status == analysis::Status::RangeWarning || c.status == analysis::Status::NoVideoEvent)
+            c.status == analysis::Status::RangeWarning || c.status == analysis::Status::NoVideoEvent ||
+            c.status == analysis::Status::MonoSumSuspect)
             return true;
     return false;
 }

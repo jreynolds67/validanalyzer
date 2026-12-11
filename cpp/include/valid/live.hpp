@@ -47,9 +47,12 @@ struct Config {
     double video_window_cycles = 4.0;  // hand fit window
     double audio_history_s = 12.0;     // per-channel audio kept (spec 5.2: >= 10 s)
     int filter_window = 5;             // rolling median length (spec 7.3)
-    double step_sigma_factor = 3.0;    // step > factor*sigma resets the window
-    double step_sigma_floor_ms = 0.05; // sigma floor, so a perfectly steady
-                                       // channel does not reset on noise
+    // Step reset (spec 7.3): a cycle further than max(factor*sigma, floor)
+    // from the window median is held out; a second such cycle in a row that
+    // agrees with it is a real retiming and restarts the window there. One
+    // outlier alone changes nothing.
+    double step_sigma_factor = 3.0;
+    double step_sigma_floor_ms = 0.5;
     int analysis_threads = 0;          // channels analysed in parallel; 0: one per core, up to 8
 };
 
@@ -208,12 +211,16 @@ private:
         int f0_failures = 0;            // first-f0 estimates that found no tone
         int f0_incoherent = 0;          // passes in a row with little energy at f0
         double f0_power = 0;            // power at f0 when first checked (after classification)
+        std::optional<double> step_pending;  // held-out outlier, ms (see Config)
+        bool stepped = false;           // window restarted by a confirmed step
+        bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)
+        double mono_checked = -1e300;   // stream time of the last mono-sum check
     };
 
     void reset_measurement(const std::string& why, double t_s);
     void video_feature(double flash, std::span<const float> polar, double t_s);
     void maybe_analyze(bool final);
-    void analyze_video();
+    void analyze_video(bool final);
     struct ChannelOutput {
         std::vector<Event> events;
         std::vector<Measurement> measurements;
@@ -241,6 +248,10 @@ private:
     std::deque<VideoSample> video_;
     std::optional<double> last_frame_t_;
     std::vector<double> video_epochs_;   // absolute seconds, current fit
+    // Video epochs as first fitted, frozen once kVideoSettleS inside the
+    // window: every channel pairs a cycle with the same video epoch (else
+    // the two legs of a pair could see different window fits).
+    std::deque<double> paired_video_;
     std::deque<double> flash_times_;     // absolute, deduplicated
     std::deque<double> flash_intervals_;
     std::optional<double> event_angle_, hand_rms_;

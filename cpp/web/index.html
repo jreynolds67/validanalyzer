@@ -423,7 +423,7 @@
 const $ = (id) => document.getElementById(id);
 const STATUS_TEXT = { LOCKED: "LOCKED", ACQUIRING: "ACQUIRING", NO_TONE: "NO TONE",
                       NO_VIDEO_EVENT: "NO VIDEO EVENT", RANGE_WARNING: "RANGE WARNING",
-                      FAMILY_MISMATCH: "NOT VALID" };
+                      FAMILY_MISMATCH: "NOT VALID", MONO_SUM_SUSPECT: "MONO SUMMED?" };
 let last = null, lastUpdate = 0, connected = false, stopped = null;
 const events = [];
 
@@ -448,6 +448,7 @@ function statusColour(ch) {
     case "LOCKED": return "c-green";
     case "ACQUIRING": return "c-blue";
     case "RANGE_WARNING": return "c-amber";
+    case "MONO_SUM_SUSPECT": return "c-amber";
     default: return "c-gray";
   }
 }
