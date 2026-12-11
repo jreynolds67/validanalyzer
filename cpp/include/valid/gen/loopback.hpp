@@ -15,6 +15,7 @@
 #pragma once
 
 #include "valid/gen/generator.hpp"
+#include "valid/gen/live.hpp"
 #include "valid/source.hpp"
 
 #include <array>
@@ -34,7 +35,7 @@ struct LoopbackOptions {
     const std::atomic<bool>* stop = nullptr;
 };
 
-class LoopbackSource final : public source::Source {
+class LoopbackSource final : public source::Source, public LiveGenerator {
 public:
     // Builds the first sequence before returning (a few seconds at 1080p).
     // Throws std::invalid_argument / std::runtime_error on a bad config.
@@ -49,21 +50,22 @@ public:
     source::Unit next() override;
 
     // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.
-    void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms);
+    void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms) override;
     // Thread-safe. Same, plus per-channel polarity inversion.
     void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
-                     const std::array<bool, kChannels>& invert);
+                     const std::array<bool, kChannels>& invert) override;
     // Thread-safe. Per-channel tone family (VALID or a BLITS role).
-    void set_tones(const std::array<ToneRole, kChannels>& tones);
+    void set_tones(const std::array<ToneRole, kChannels>& tones) override;
     // Thread-safe. Empty font_path = no text.
-    void set_text(const std::string& font_path, const std::vector<TextLine>& lines, bool default_idents);
+    void set_text(const std::string& font_path, const std::vector<TextLine>& lines, bool default_idents) override;
     // The configuration currently on air, and whether a change is waiting
     // to be applied. Throws nothing; errors from a rejected change are in
     // last_error() and the previous settings stay on air.
-    GeneratorConfig settings() const;
-    bool change_pending() const;
-    std::string last_error() const;
-    std::vector<std::string> warnings() const;
+    GeneratorConfig settings() const override;
+    bool change_pending() const override;
+    std::string last_error() const override;
+    std::vector<std::string> warnings() const override;
+    std::string live_name() const override { return "loopback input"; }
 
 private:
     struct Engine;  // a built sequence: generator + pre-rendered luma

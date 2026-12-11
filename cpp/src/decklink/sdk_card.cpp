@@ -1,0 +1,495 @@
+// The Blackmagic DeckLink SDK binding (spec 5.2b): the only translation
+// unit that includes SDK or COM headers. Implements decklink::Card for real
+// hardware on Windows (MIDL-generated headers, COM), macOS (CFStringRef) and
+// Linux (const char*). Built when VALID_DECKLINK is on.
+//
+// Written against SDK 16.6 (third_party/decklink). Not yet run on hardware:
+// everything above this file is exercised through MockCard instead.
+#include "valid/decklink/card.hpp"
+
+#include <atomic>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#include <objbase.h>
+#include "DeckLinkAPI_h.h"
+using DLString = BSTR;
+using DLBool = BOOL;
+using DLInt = LONGLONG;
+#elif defined(__APPLE__)
+#include "DeckLinkAPI.h"
+using DLString = CFStringRef;
+using DLBool = bool;
+using DLInt = int64_t;
+#else
+#include "DeckLinkAPI.h"
+#include <cstdlib>
+using DLString = const char*;
+using DLBool = bool;
+using DLInt = int64_t;
+#endif
+
+namespace valid::decklink {
+
+namespace {
+
+std::string take(DLString s) {
+    if (!s) return {};
+#if defined(_WIN32)
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, nullptr, 0, nullptr, nullptr);
+    std::string out(n > 0 ? std::size_t(n - 1) : 0, '\0');
+    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, s, -1, out.data(), n, nullptr, nullptr);
+    SysFreeString(s);
+    return out;
+#elif defined(__APPLE__)
+    char buf[512];
+    std::string out;
+    if (CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) out = buf;
+    CFRelease(s);
+    return out;
+#else
+    std::string out(s);
+    std::free(const_cast<char*>(s));
+    return out;
+#endif
+}
+
+bool is_iunknown(REFIID iid) {
+#if defined(_WIN32)
+    return IsEqualIID(iid, IID_IUnknown) != 0;
+#elif defined(__APPLE__)
+    const CFUUIDBytes u = CFUUIDGetUUIDBytes(IUnknownUUID);
+    return std::memcmp(&iid, &u, sizeof u) == 0;
+#else
+    const REFIID u = IID_IUnknown;
+    return std::memcmp(&iid, &u, sizeof u) == 0;
+#endif
+}
+
+std::string hr_text(HRESULT hr) {
+    char b[32];
+    std::snprintf(b, sizeof b, "0x%08lX", static_cast<unsigned long>(hr));
+    return b;
+}
+
+void check(HRESULT hr, const std::string& what) {
+    if (hr != S_OK) throw CardError(what + " failed (" + hr_text(hr) + ")");
+}
+
+// COM init on every thread that touches the SDK (Windows only, spec 5.2b):
+// once per thread, released when the thread exits.
+struct ComThread {
+#if defined(_WIN32)
+    ComThread() { ok = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)); }
+    ~ComThread() { if (ok) CoUninitialize(); }
+    bool ok = false;
+#endif
+};
+void ensure_com() {
+#if defined(_WIN32)
+    thread_local ComThread t;
+    (void)t;
+#endif
+}
+
+// Minimal owning pointer for SDK interfaces.
+template <class T>
+struct Ref {
+    T* p = nullptr;
+    Ref() = default;
+    explicit Ref(T* x) : p(x) {}
+    Ref(const Ref&) = delete;
+    Ref& operator=(const Ref&) = delete;
+    Ref(Ref&& o) noexcept : p(o.p) { o.p = nullptr; }
+    Ref& operator=(Ref&& o) noexcept { reset(); p = o.p; o.p = nullptr; return *this; }
+    ~Ref() { reset(); }
+    void reset() { if (p) p->Release(); p = nullptr; }
+    T* operator->() const { return p; }
+    T** out() { reset(); return &p; }
+    explicit operator bool() const { return p != nullptr; }
+};
+
+template <class T>
+Ref<T> query(IUnknown* from, REFIID iid) {
+    Ref<T> r;
+    if (from) from->QueryInterface(iid, reinterpret_cast<void**>(r.out()));
+    return r;
+}
+
+Ref<IDeckLinkIterator> make_iterator() {
+    Ref<IDeckLinkIterator> it;
+#if defined(_WIN32)
+    CoCreateInstance(CLSID_CDeckLinkIterator, nullptr, CLSCTX_ALL, IID_IDeckLinkIterator,
+                     reinterpret_cast<void**>(it.out()));
+#else
+    it.p = CreateDeckLinkIteratorInstance();
+#endif
+    return it;
+}
+
+BMDDisplayMode bmd_mode(const Mode& m) {
+    struct E { const char* name; BMDDisplayMode mode; };
+    static const E table[] = {
+        {"1080p59.94", bmdModeHD1080p5994}, {"1080p50", bmdModeHD1080p50},   {"1080p29.97", bmdModeHD1080p2997},
+        {"1080p25", bmdModeHD1080p25},      {"1080p23.98", bmdModeHD1080p2398}, {"1080p24", bmdModeHD1080p24},
+        {"720p59.94", bmdModeHD720p5994},   {"720p50", bmdModeHD720p50},
+    };
+    for (const auto& e : table)
+        if (m.name == e.name) return e.mode;
+    throw CardError("no DeckLink display mode for " + m.name);
+}
+
+DeviceInfo info_of(IDeckLink* dl, int index) {
+    DeviceInfo d;
+    d.id = std::to_string(index);
+    DLString s = nullptr;
+    if (dl->GetModelName(&s) == S_OK) d.model = take(s);
+    s = nullptr;
+    if (dl->GetDisplayName(&s) == S_OK) d.name = take(s);
+    auto attrs = query<IDeckLinkProfileAttributes>(dl, IID_IDeckLinkProfileAttributes);
+    if (attrs) {
+        DLInt v = 0;
+        if (attrs->GetInt(BMDDeckLinkVideoIOSupport, &v) == S_OK) {
+            d.can_capture = (v & bmdDeviceSupportsCapture) != 0;
+            d.can_playout = (v & bmdDeviceSupportsPlayback) != 0;
+        }
+        if (attrs->GetInt(BMDDeckLinkMaximumAudioChannels, &v) == S_OK) d.max_audio_channels = int(v);
+        if (attrs->GetInt(BMDDeckLinkPersistentID, &v) == S_OK) d.persistent_id = std::to_string(v);
+    }
+    return d;
+}
+
+// ---------------------------------------------------------------- capture
+
+class SdkInput final : public Input, public IDeckLinkInputCallback {
+public:
+    SdkInput(Ref<IDeckLinkInput> in, Ref<IDeckLinkStatistics> stats)
+        : in_(std::move(in)), stats_(std::move(stats)) {}
+    ~SdkInput() override { stop(); }
+
+    void start(const Mode& mode, int channels, CaptureHandler& handler) override {
+        ensure_com();
+        mode_ = mode;
+        channels_ = channels;
+        handler_ = &handler;
+        const BMDDisplayMode dm = bmd_mode(mode);
+        BMDDisplayMode actual = dm;  // an enum under MIDL: no int initializer
+        DLBool supported = false;
+        check(in_->DoesSupportVideoMode(bmdVideoConnectionUnspecified, dm, bmdFormat10BitYUV, bmdNoVideoInputConversion,
+                                        bmdSupportedVideoModeDefault, &actual, &supported),
+              "DoesSupportVideoMode");
+        if (!supported) throw CardError("card cannot capture " + mode.name + " as 10-bit YUV");
+        check(in_->SetCallback(this), "SetCallback");
+        // Format detection only to report a change (the source keeps the
+        // configured mode; the profile was chosen for it).
+        check(in_->EnableVideoInput(dm, bmdFormat10BitYUV, bmdVideoInputEnableFormatDetection), "EnableVideoInput");
+        check(in_->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, uint32_t(channels)),
+              "EnableAudioInput (" + std::to_string(channels) + " ch)");
+        if (stats_) {
+            DLInt v = 0;
+            ptp_ok_ = stats_->GetInt(bmdDeckLinkStatisticPTPLossOfLock, &v) == S_OK;
+            ptp_losses_ = v;
+        }
+        check(in_->StartStreams(), "StartStreams");
+        running_ = true;
+    }
+
+    void stop() override {
+        if (!running_) return;
+        ensure_com();
+        running_ = false;
+        in_->StopStreams();
+        in_->DisableAudioInput();
+        in_->DisableVideoInput();
+        in_->SetCallback(nullptr);
+    }
+
+    // IUnknown: owned by this object, not reference counted by the SDK's calls.
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, LPVOID* ppv) override {
+        if (!ppv) return E_POINTER;
+        if (is_iunknown(iid)) { *ppv = static_cast<IUnknown*>(this); AddRef(); return S_OK; }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs_; }
+
+    HRESULT STDMETHODCALLTYPE VideoInputFormatChanged(BMDVideoInputFormatChangedEvents, IDeckLinkDisplayMode* dm,
+                                                      BMDDetectedVideoInputFormatFlags flags) override {
+        if (!dm || !handler_) return S_OK;
+        const long w = dm->GetWidth(), h = dm->GetHeight();
+        BMDTimeValue dur = 0;
+        BMDTimeScale scale = 0;
+        dm->GetFrameRate(&dur, &scale);
+        const bool prog = dm->GetFieldDominance() == bmdProgressiveFrame;
+        const Mode* known = match_mode(int(w), int(h), int(scale), int(dur), prog);
+        DLString s = nullptr;
+        std::string name = dm->GetName(&s) == S_OK ? take(s) : "unknown";
+        if (flags & bmdDetectedVideoInputRGB444) name += " RGB";
+        handler_->on_format_change(known, name);
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE VideoInputFrameArrived(IDeckLinkVideoInputFrame* vf, IDeckLinkAudioInputPacket* ap) override {
+        if (!handler_ || !vf) return S_OK;
+        CapturedFrame f;
+        f.width = int(vf->GetWidth());
+        f.height = int(vf->GetHeight());
+        f.row_bytes = vf->GetRowBytes();
+        f.no_signal = (vf->GetFlags() & bmdFrameHasNoInputSource) != 0;
+        f.timescale = mode_.fps_num;
+        BMDTimeValue t = 0, d = 0;
+        vf->GetStreamTime(&t, &d, f.timescale);
+        f.time = t;
+        f.duration = d;
+        f.sample_rate = 48000;
+        f.audio_channels = channels_;
+        void* abytes = nullptr;
+        if (ap && ap->GetBytes(&abytes) == S_OK) {
+            f.audio = static_cast<const std::int32_t*>(abytes);
+            f.audio_frames = ap->GetSampleFrameCount();
+            BMDTimeValue pt = 0;
+            ap->GetPacketTime(&pt, 48000);
+            f.audio_time = pt;
+        }
+        auto buf = query<IDeckLinkVideoBuffer>(vf, IID_IDeckLinkVideoBuffer);
+        void* bytes = nullptr;
+        const bool access = buf && buf->StartAccess(bmdBufferAccessRead) == S_OK;
+        if (access) buf->GetBytes(&bytes);
+        if (!bytes) {
+            f.no_signal = true;
+            static const std::uint8_t none[1] = {0};
+            f.v210 = none;
+            f.row_bytes = 0;
+        } else {
+            f.v210 = static_cast<const std::uint8_t*>(bytes);
+        }
+        handler_->on_frame(f);
+        if (access) buf->EndAccess(bmdBufferAccessRead);
+
+        // PTP lock (ST 2110): poll the loss-of-lock counter about once a second.
+        if (ptp_ok_ && ++frames_since_poll_ >= 60) {
+            frames_since_poll_ = 0;
+            DLInt v = 0;
+            if (stats_->GetInt(bmdDeckLinkStatisticPTPLossOfLock, &v) == S_OK && v > ptp_losses_) {
+                ptp_losses_ = v;
+                handler_->on_status("PTP lock lost (card loss-of-lock count " + std::to_string(v) + ")");
+            }
+        }
+        return S_OK;
+    }
+
+private:
+    Ref<IDeckLinkInput> in_;
+    Ref<IDeckLinkStatistics> stats_;
+    Mode mode_;
+    int channels_ = 0;
+    CaptureHandler* handler_ = nullptr;
+    bool running_ = false;
+    std::atomic<ULONG> refs_{1};
+    bool ptp_ok_ = false;
+    DLInt ptp_losses_ = 0;
+    int frames_since_poll_ = 0;
+};
+
+// ---------------------------------------------------------------- playout
+
+class SdkOutput final : public Output, public IDeckLinkVideoOutputCallback {
+public:
+    explicit SdkOutput(Ref<IDeckLinkOutput> out) : out_(std::move(out)) {}
+    ~SdkOutput() override {
+        stop();
+        ensure_com();
+        if (enabled_) {
+            out_->SetScheduledFrameCompletionCallback(nullptr);
+            out_->DisableAudioOutput();
+            out_->DisableVideoOutput();
+        }
+    }
+
+    void enable(const Mode& mode, int channels) override {
+        ensure_com();
+        mode_ = mode;
+        channels_ = channels;
+        const BMDDisplayMode dm = bmd_mode(mode);
+        BMDDisplayMode actual = dm;  // an enum under MIDL: no int initializer
+        DLBool supported = false;
+        check(out_->DoesSupportVideoMode(bmdVideoConnectionUnspecified, dm, bmdFormat10BitYUV, bmdNoVideoOutputConversion,
+                                         bmdSupportedVideoModeDefault, &actual, &supported),
+              "DoesSupportVideoMode");
+        if (!supported) throw CardError("card cannot play " + mode.name + " as 10-bit YUV");
+        check(out_->SetScheduledFrameCompletionCallback(this), "SetScheduledFrameCompletionCallback");
+        check(out_->EnableVideoOutput(dm, bmdVideoOutputFlagDefault), "EnableVideoOutput");
+        check(out_->EnableAudioOutput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, uint32_t(channels),
+                                      bmdAudioOutputStreamTimestamped),
+              "EnableAudioOutput (" + std::to_string(channels) + " ch)");
+        check(out_->BeginAudioPreroll(), "BeginAudioPreroll");
+        enabled_ = true;
+    }
+
+    void schedule_frame(const std::uint8_t* v210, long row_bytes, std::int64_t k) override {
+        ensure_com();
+        Ref<IDeckLinkMutableVideoFrame> f;
+        check(out_->CreateVideoFrame(int32_t(mode_.width), int32_t(mode_.height), int32_t(row_bytes), bmdFormat10BitYUV,
+                                     bmdFrameFlagDefault, f.out()),
+              "CreateVideoFrame");
+        auto buf = query<IDeckLinkVideoBuffer>(f.p, IID_IDeckLinkVideoBuffer);
+        if (!buf) throw CardError("frame has no IDeckLinkVideoBuffer");
+        check(buf->StartAccess(bmdBufferAccessWrite), "StartAccess");
+        void* bytes = nullptr;
+        buf->GetBytes(&bytes);
+        if (bytes) std::memcpy(bytes, v210, std::size_t(row_bytes) * mode_.height);
+        buf->EndAccess(bmdBufferAccessWrite);
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            index_.push_back({f.p, k});
+        }
+        const HRESULT hr = out_->ScheduleVideoFrame(f.p, BMDTimeValue(k) * mode_.fps_den, mode_.fps_den, mode_.fps_num);
+        if (hr != S_OK) {
+            std::lock_guard<std::mutex> lk(m_);
+            if (!index_.empty() && index_.back().frame == f.p) index_.pop_back();
+            throw CardError("ScheduleVideoFrame(" + std::to_string(k) + ") failed (" + hr_text(hr) + ")");
+        }
+    }
+
+    void schedule_audio(const std::int32_t* samples, long frames, std::int64_t first) override {
+        ensure_com();
+        uint32_t written = 0;
+        check(out_->ScheduleAudioSamples(const_cast<std::int32_t*>(samples), uint32_t(frames), BMDTimeValue(first),
+                                         48000, &written),
+              "ScheduleAudioSamples");
+        if (written != uint32_t(frames))
+            throw CardError("audio buffer full: " + std::to_string(written) + " of " + std::to_string(frames) +
+                            " samples scheduled");
+    }
+
+    void start(std::int64_t first_frame) override {
+        ensure_com();
+        check(out_->EndAudioPreroll(), "EndAudioPreroll");
+        check(out_->StartScheduledPlayback(BMDTimeValue(first_frame) * mode_.fps_den, mode_.fps_num, 1.0),
+              "StartScheduledPlayback");
+        playing_ = true;
+    }
+
+    void stop() override {
+        if (!playing_) return;
+        ensure_com();
+        playing_ = false;
+        BMDTimeValue actual = 0;
+        out_->StopScheduledPlayback(0, &actual, mode_.fps_num);
+    }
+
+    std::uint32_t buffered_frames() override {
+        uint32_t n = 0;
+        out_->GetBufferedVideoFrameCount(&n);
+        return n;
+    }
+
+    void on_completion(std::function<void(std::int64_t, Completion)> cb) override {
+        std::lock_guard<std::mutex> lk(m_);
+        cb_ = std::move(cb);
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, LPVOID* ppv) override {
+        if (!ppv) return E_POINTER;
+        if (is_iunknown(iid)) { *ppv = static_cast<IUnknown*>(this); AddRef(); return S_OK; }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs_; }
+
+    HRESULT STDMETHODCALLTYPE ScheduledFrameCompleted(IDeckLinkVideoFrame* frame, BMDOutputFrameCompletionResult r) override {
+        std::function<void(std::int64_t, Completion)> cb;
+        std::int64_t k = -1;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            for (auto it = index_.begin(); it != index_.end(); ++it)
+                if (it->frame == frame) { k = it->k; index_.erase(it); break; }
+            cb = cb_;
+        }
+        Completion c = Completion::Displayed;
+        if (r == bmdOutputFrameDisplayedLate) c = Completion::Late;
+        else if (r == bmdOutputFrameDropped) c = Completion::Dropped;
+        else if (r == bmdOutputFrameFlushed) c = Completion::Flushed;
+        if (cb) cb(k, c);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE ScheduledPlaybackHasStopped() override { return S_OK; }
+
+private:
+    struct Pending { IDeckLinkVideoFrame* frame; std::int64_t k; };
+    Ref<IDeckLinkOutput> out_;
+    Mode mode_;
+    int channels_ = 0;
+    bool enabled_ = false, playing_ = false;
+    std::mutex m_;
+    std::vector<Pending> index_;  // scheduled frames, by pointer (the SDK holds the reference)
+    std::function<void(std::int64_t, Completion)> cb_;
+    std::atomic<ULONG> refs_{1};
+};
+
+// ---------------------------------------------------------------- card
+
+class SdkCard final : public Card {
+public:
+    SdkCard(Ref<IDeckLink> dl, DeviceInfo info) : dl_(std::move(dl)), info_(std::move(info)) {}
+    DeviceInfo info() const override { return info_; }
+
+    std::unique_ptr<Input> open_input() override {
+        ensure_com();
+        auto in = query<IDeckLinkInput>(dl_.p, IID_IDeckLinkInput);
+        if (!in) throw CardError(info_.describe() + " has no capture interface");
+        auto stats = query<IDeckLinkStatistics>(dl_.p, IID_IDeckLinkStatistics);
+        return std::make_unique<SdkInput>(std::move(in), std::move(stats));
+    }
+
+    std::unique_ptr<Output> open_output() override {
+        ensure_com();
+        auto out = query<IDeckLinkOutput>(dl_.p, IID_IDeckLinkOutput);
+        if (!out) throw CardError(info_.describe() + " has no playout interface");
+        return std::make_unique<SdkOutput>(std::move(out));
+    }
+
+private:
+    Ref<IDeckLink> dl_;
+    DeviceInfo info_;
+};
+
+}  // namespace
+
+bool sdk_compiled() { return true; }
+
+std::vector<DeviceInfo> sdk_list_devices(std::string* why) {
+    ensure_com();
+    std::vector<DeviceInfo> out;
+    auto it = make_iterator();
+    if (!it) {
+        if (why) *why = "no DeckLink driver found (install Blackmagic Desktop Video)";
+        return out;
+    }
+    Ref<IDeckLink> dl;
+    for (int i = 0; it->Next(dl.out()) == S_OK; ++i) out.push_back(info_of(dl.p, i));
+    if (out.empty() && why) *why = "Desktop Video is installed but reports no DeckLink devices";
+    return out;
+}
+
+std::shared_ptr<Card> sdk_open_card(int index) {
+    ensure_com();
+    auto it = make_iterator();
+    if (!it) throw CardError("no DeckLink driver found (install Blackmagic Desktop Video)");
+    Ref<IDeckLink> dl;
+    for (int i = 0; it->Next(dl.out()) == S_OK; ++i)
+        if (i == index) {
+            DeviceInfo info = info_of(dl.p, i);
+            return std::make_shared<SdkCard>(std::move(dl), std::move(info));
+        }
+    throw CardError("DeckLink device " + std::to_string(index) + " not found");
+}
+
+}  // namespace valid::decklink

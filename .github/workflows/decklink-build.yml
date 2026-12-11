@@ -1,0 +1,36 @@
+# Compile check for the DeckLink SDK binding on the platforms we cannot
+# build locally (spec 5.2b): Windows (MSVC + MIDL, the appliance target)
+# and macOS (CFString strings). No card is present on the runners, so this
+# proves the binding compiles and links, and runs the mock-card tests.
+name: decklink-build
+
+on:
+  push:
+    paths: ["cpp/**", ".github/workflows/decklink-build.yml"]
+  pull_request:
+    paths: ["cpp/**", ".github/workflows/decklink-build.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S cpp -B build -DVALID_DECKLINK=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release -j 4 --target valid test_decklink
+      - name: List devices (no card on the runner)
+        shell: bash
+        run: |
+          exe=build/valid; [ -f build/Release/valid.exe ] && exe=build/Release/valid.exe
+          "$exe" devices
+      - name: Mock-card tests
+        shell: bash
+        run: |
+          exe=build/test_decklink; [ -f build/Release/test_decklink.exe ] && exe=build/Release/test_decklink.exe
+          "$exe" docs/profiles

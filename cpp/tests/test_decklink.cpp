@@ -1,0 +1,284 @@
+// DeckLink binding tests, without hardware (spec 5.2, 15.3, 15.4).
+//
+// The generator plays out of MockCard through GeneratorOutput; the mock
+// wires its playout to its capture; DeckLinkSource hands the reader frames
+// and audio stamped with the card's stream clock. That is the whole
+// DeckLink path except the SDK calls themselves (sdk_card.cpp).
+//
+//  1. v210 packing round-trips and its luma matches the loopback's.
+//  2. The pre-rendered playout program is byte-identical to packing every
+//     generator frame in full.
+//  3. Generator -> mock card -> reader reads the same offsets as the in-app
+//     loopback, to 0.001 ms: the card path adds nothing.
+//  4. A card A/V skew (what K_in absorbs) reads back exactly.
+//  5. Cable pull and reader overflow arrive as discontinuities.
+//
+//   test_decklink <docs/profiles dir>
+#include "valid/decklink/capture.hpp"
+#include "valid/decklink/mock.hpp"
+#include "valid/decklink/playout.hpp"
+#include "valid/decklink/v210.hpp"
+#include "valid/gen/loopback.hpp"
+#include "valid/live.hpp"
+#include "valid/profile.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace valid;
+
+static int failures = 0;
+#define CHECK(cond)                                                                  \
+    do {                                                                             \
+        if (!(cond)) {                                                               \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);              \
+            ++failures;                                                              \
+        }                                                                            \
+    } while (0)
+
+static gen::GeneratorConfig config(double global_ms, int ch = 0, double ch_ms = 0) {
+    gen::GeneratorConfig c;
+    c.format = gen::find_format("720p59.94");
+    c.audio.global_offset_ms = global_ms;
+    if (ch) c.audio.channel_offset_ms[size_t(ch - 1)] = ch_ms;
+    return c;
+}
+
+struct Run {
+    std::vector<double> headline;
+    std::vector<std::string> status;
+    long long discontinuities = 0, frames = 0;
+    std::vector<std::string> notes;
+    bool monotonic = true;
+};
+
+// Feed `frames` frames from `src` into a fresh analyzer.
+static Run run(source::Source& src, const std::string& profile_path, long long frames) {
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(profile_path);
+    live::Analyzer an(cfg);
+    Run r;
+    double last_v = -1e300, last_a = -1e300;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) { r.notes.push_back("end: " + u.text); break; }
+        if (u.kind == source::Unit::Kind::Frame) {
+            if (u.t_s <= last_v) r.monotonic = false;
+            last_v = u.t_s;
+            an.push_frame(u.frame, u.t_s);
+            if (++r.frames >= frames) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            if (u.t_s <= last_a) r.monotonic = false;
+            last_a = u.t_s;
+            an.push_audio(u.audio, u.channels, u.t_s);
+        } else if (u.kind == source::Unit::Kind::Discontinuity) {
+            r.notes.push_back(u.text);
+            an.discontinuity(u.text, u.t_s);
+        }
+        an.take_events();
+        an.take_measurements();
+    }
+    an.flush();
+    const auto s = an.snapshot();
+    r.discontinuities = s.discontinuities;
+    for (const auto& c : s.channels) {
+        r.headline.push_back(c.headline_ms.value_or(NAN));
+        r.status.push_back(analysis::status_name(c.status));
+    }
+    return r;
+}
+
+static void test_v210() {
+    std::mt19937 rng(7);
+    for (int w : {1280, 1920, 718}) {
+        const int h = 4;
+        gen::Frame f(w, h);
+        for (auto& v : f.y) v = uint16_t(4 + rng() % 1016);
+        for (auto& v : f.cb) v = uint16_t(4 + rng() % 1016);
+        for (auto& v : f.cr) v = uint16_t(4 + rng() % 1016);
+        const long rb = decklink::v210_row_bytes(w);
+        std::vector<uint8_t> buf(size_t(rb) * h);
+        decklink::pack_rows(f, 0, h, buf.data(), rb);
+        const gen::Frame g = decklink::unpack(buf.data(), rb, w, h);
+        CHECK(g.y == f.y && g.cb == f.cb && g.cr == f.cr);
+        std::vector<uint8_t> luma(size_t(w) * h);
+        decklink::unpack_luma8(buf.data(), rb, w, h, luma.data());
+        bool ok = true;
+        for (size_t i = 0; i < luma.size(); ++i) {
+            const long want = std::clamp<long>(std::lround((double(f.y[i]) - 64.0) * 255.0 / 876.0), 0, 255);
+            ok = ok && luma[i] == want;
+        }
+        CHECK(ok);
+    }
+    CHECK(decklink::v210_row_bytes(1920) == 5120 && decklink::v210_row_bytes(1280) == 3456);
+}
+
+static void test_program(const std::string& fmt, int step) {
+    gen::GeneratorConfig cfg = config(0);
+    cfg.format = gen::find_format(fmt);
+    auto p = decklink::GeneratorOutput::build(cfg);
+    gen::Generator g(cfg);
+    const int W = cfg.format.width, H = cfg.format.height;
+    const long rb = decklink::v210_row_bytes(W);
+    std::vector<uint8_t> want(size_t(rb) * H), got;
+    int bad = 0;
+    for (int k = 0; k < cfg.format.frames_per_cycle + cfg.lead_in_frames; k += step) {
+        decklink::pack_rows(g.video_frame(k), 0, H, want.data(), rb);
+        decklink::GeneratorOutput::frame_bytes(*p, k, got);
+        if (got != want) ++bad;
+    }
+    if (bad) std::printf("  %s: %d frame(s) differ from a full pack\n", fmt.c_str(), bad);
+    CHECK(bad == 0);
+}
+
+// Generator config -> mock card (lockstep) -> DeckLinkSource -> reader.
+static Run card_run(const gen::GeneratorConfig& cfg, const std::string& prof, long long frames, long skew = 0) {
+    decklink::MockOptions mo;
+    mo.realtime = false;
+    mo.audio_skew_samples = skew;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+
+    decklink::CaptureOptions co;
+    co.card = card;
+    co.mode = cfg.format.name;
+    co.block_when_full = true;
+    decklink::DeckLinkSource src(co);
+    CHECK(std::string(src.source_class()) == "mock");
+
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    decklink::GeneratorOutput out(cfg, po);
+    Run r = run(src, prof, frames);
+    const auto st = out.stats();
+    CHECK(st.late == 0 && st.dropped == 0 && st.error.empty());
+    const auto cs = src.stats();
+    CHECK(cs.dropped_overflow == 0 && cs.dropped_card == 0 && cs.audio_gaps == 0);
+    return r;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
+    const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
+    const long long frames = 60 + 7 * 240;
+
+    test_v210();
+    test_program("720p59.94", 1);
+    test_program("1080p59.94", 7);
+
+    CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);
+    CHECK(decklink::list_devices().back().id == "mock");
+
+    // 3. Same readings as the in-app loopback.
+    gen::LoopbackOptions lo;
+    lo.realtime = false;
+    gen::LoopbackSource la(config(-7.3), lo);
+    const Run ref_a = run(la, prof, frames);
+    const Run ca = card_run(config(-7.3), prof, frames);
+    const Run cb = card_run(config(12.5, 5, 20.0), prof, frames);
+    CHECK(ca.monotonic && cb.monotonic);
+    for (size_t i = 0; i < 16 && i < ca.headline.size() && i < cb.headline.size() && i < ref_a.headline.size(); ++i) {
+        const double want = (i == 4) ? 39.8 : 19.8;
+        const double d = cb.headline[i] - ca.headline[i];
+        std::printf("  ch %2zu  loopback %+8.4f  card A %+8.4f  card B %+8.4f  delta %+8.4f (want %+5.1f)  %s/%s\n",
+                    i + 1, ref_a.headline[i], ca.headline[i], cb.headline[i], d, want, ca.status[i].c_str(),
+                    cb.status[i].c_str());
+        CHECK(std::abs(ca.headline[i] - ref_a.headline[i]) < 0.001);
+        CHECK(std::abs(d - want) < 0.1);
+        CHECK(ca.status[i] == "LOCKED" && cb.status[i] == "LOCKED");
+    }
+
+    // 4. Card A/V skew: 48 samples late = +1.000 ms on every channel.
+    const Run sk = card_run(config(-7.3), prof, frames, 48);
+    for (size_t i = 0; i < sk.headline.size() && i < ca.headline.size(); ++i) {
+        const double d = sk.headline[i] - ca.headline[i];
+        if (std::abs(d - 1.0) >= 0.01) std::printf("  skew ch %2zu: delta %+8.4f (want +1.0000)\n", i + 1, d);
+        CHECK(std::abs(d - 1.0) < 0.01);
+    }
+
+    // 5a. Cable pull: no signal, then restored, each a discontinuity.
+    {
+        decklink::MockOptions mo;
+        mo.realtime = false;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        co.block_when_full = true;
+        decklink::DeckLinkSource src(co);
+        decklink::PlayoutOptions po;
+        po.card = card;
+        po.preroll_frames = 8;
+        decklink::GeneratorOutput out(config(0), po);
+        std::vector<std::string> notes;
+        long long n = 0;
+        while (n < 200) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::Frame && ++n == 50) card->pull_cable(true);
+            if (u.kind == source::Unit::Kind::Discontinuity) {
+                notes.push_back(u.text);
+                if (u.text == "no input signal" && n >= 50) card->pull_cable(false);
+            }
+            if (u.kind == source::Unit::Kind::End) break;
+        }
+        int lost = 0, restored = 0;
+        for (const auto& s : notes) {
+            lost += s == "no input signal";
+            restored += s == "input signal restored";
+        }
+        CHECK(lost >= 1 && restored >= 1 && n == 200);
+    }
+
+    // 5b. Reader behind a realtime card: frames dropped, never blocking the
+    // card, and announced as a discontinuity.
+    {
+        decklink::MockOptions mo;
+        mo.realtime = true;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        co.queue_frames = 2;
+        decklink::DeckLinkSource src(co);
+        decklink::PlayoutOptions po;
+        po.card = card;
+        po.preroll_frames = 8;
+        decklink::GeneratorOutput out(config(0), po);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));  // ~24 frames, queue holds 2
+        bool overflow = false;
+        for (int i = 0; i < 200 && !overflow; ++i) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::Discontinuity && u.text.find("overflow") != std::string::npos) overflow = true;
+        }
+        CHECK(overflow);
+        CHECK(src.stats().dropped_overflow > 0);
+        CHECK(out.stats().late == 0);
+    }
+
+    // Refusals are explicit (spec 5.2b, 15.5).
+    {
+        decklink::MockOptions mo;
+        mo.max_audio_channels = 8;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        bool refused = false;
+        try {
+            decklink::DeckLinkSource src(co);
+        } catch (const source::SourceError& e) {
+            refused = std::string(e.what()).find("16 are required") != std::string::npos;
+        }
+        CHECK(refused);
+    }
+
+    if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
+    std::printf("all decklink tests passed\n");
+    return 0;
+}
