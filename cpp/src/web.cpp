@@ -689,13 +689,6 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
             c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
             return;
         }
-        const double now = now_s();
-        if (auto it = layout_last_.find(c.peer); it != layout_last_.end() && now - it->second < kLayoutIntervalS) {
-            c.out = response(429, "Too Many Requests", "text/plain", "layout requests too fast\n", "Retry-After: 1\r\n");
-            return;
-        }
-        if (layout_last_.size() > 256) layout_last_.clear();
-        layout_last_[c.peer] = now;
         LayoutFn fn;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -704,6 +697,15 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         if (!fn) { c.out = json_response(503, "Service Unavailable", error_json("no generator to lay out text")); return; }
         try {
             const idents::Text t = idents::parse(json::parse(body), idents::font_list(opt_.fonts_dir));
+            // The rasterizing is the cost; a request that fails validation
+            // above is cheap and is not counted.
+            const double now = now_s();
+            if (auto it = layout_last_.find(c.peer); it != layout_last_.end() && now - it->second < kLayoutIntervalS) {
+                c.out = response(429, "Too Many Requests", "text/plain", "layout requests too fast\n", "Retry-After: 1\r\n");
+                return;
+            }
+            if (layout_last_.size() > 256) layout_last_.clear();
+            layout_last_[c.peer] = now;
             c.out = json_response(200, "OK", fn(t));
         } catch (const json::ParseError&) {
             c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
