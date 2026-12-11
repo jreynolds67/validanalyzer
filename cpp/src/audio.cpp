@@ -317,6 +317,27 @@ const char* leg_name(Leg leg) {
     }
 }
 
+ToneEnergy tone_energy(std::span<const double> x, int fs, double f0) {
+    ToneEnergy e;
+    const std::size_t n = x.size();
+    if (n == 0) return e;
+    // e^{-j w k} by rotation, renormalised every block against drift.
+    const double w = 2 * kPi * f0 / fs;
+    const dsp::cplx step(std::cos(w), -std::sin(w));
+    dsp::cplx rot(1.0, 0.0), acc(0.0, 0.0);
+    double sq = 0;
+    for (std::size_t k = 0; k < n; ++k) {
+        acc += x[k] * rot;
+        sq += x[k] * x[k];
+        rot *= step;
+        if ((k & 1023) == 1023) rot /= std::abs(rot);
+    }
+    const double nd = static_cast<double>(n);
+    e.at_f0 = 2.0 * std::norm(acc) / (nd * nd);
+    e.total = sq / nd;
+    return e;
+}
+
 const char* valid8_role(double f0_hz, Leg leg) {
     if (leg == Leg::None || !(f0_hz > 0)) return nullptr;
     struct Pair { double hz; const char* left; const char* right; };

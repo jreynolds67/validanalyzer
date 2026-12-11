@@ -95,7 +95,7 @@ struct ChannelView {
 // Cycles each channel's coherence and polarity readings are taken over.
 inline constexpr std::size_t kCoherenceCycles = 5;
 
-// The display model (spec 7 step 6): what Monitor out and the log show.
+// The display model (spec 7 step 6): what the web UI and the log show.
 struct Snapshot {
     State state = State::Acquiring;
     std::string mode = "VALID";  // "VALID" | "GLASS"
@@ -173,6 +173,10 @@ public:
     std::vector<Measurement> take_measurements() override;
     std::vector<Event> take_events() override;
 
+    // Audio samples held for one channel (diagnostics and tests: bounded
+    // by audio_history_s plus one search window, whatever the input).
+    std::size_t buffered_samples(int channel) const { return ch_.at(static_cast<std::size_t>(channel - 1)).ring.size(); }
+
 private:
     struct VideoSample {
         double t;
@@ -201,6 +205,9 @@ private:
         std::optional<double> tone_since;  // tone present, no VALID measurement since
         double last_tone = -1e300;      // last time tone was present
         std::int64_t presence_checked = 0;  // absolute index scanned for tone
+        int f0_failures = 0;            // first-f0 estimates that found no tone
+        int f0_incoherent = 0;          // passes in a row with little energy at f0
+        double f0_power = 0;            // power at f0 when first checked (after classification)
     };
 
     void reset_measurement(const std::string& why, double t_s);
