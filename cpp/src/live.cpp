@@ -474,13 +474,13 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     for (double v : span_of(recent, audio_next_)) peak = std::max(peak, std::abs(v));
     if (peak < kSilenceLevel) {
         if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
-        const auto ring = std::move(c.ring);
+        auto ring = std::move(c.ring);  // not const: moved back below, never copied
         const auto base = c.ring_base;
         const bool mismatch = c.family_mismatch;
         const auto since = c.tone_since;
         const double last = c.last_tone;
         c = Channel{};
-        c.ring = ring;
+        c.ring = std::move(ring);
         c.ring_base = base;
         c.presence_checked = audio_next_;
         if (now_ - last <= kToneMemoryS) {
@@ -509,7 +509,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     }
 
     // Has the tone changed under us? Only for a channel already classified
-    // VALID: its energy must still be at f0 (see kF0Coherent).
+    // VALID: its energy must still be at f0 (see kF0Share, kF0Drop).
     if (c.leg && audio_next_ - c.ring_base >= static_cast<std::int64_t>(kF0CheckS * fs_)) {
         const auto w = span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_);
         const auto e = audio::tone_energy(w, fs_, *c.f0);

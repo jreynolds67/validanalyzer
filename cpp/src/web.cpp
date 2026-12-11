@@ -597,6 +597,10 @@ std::vector<std::string> Server::take_notes() {
 }
 
 void Server::set_generator_layout(LayoutFn fn) {
+    // layout_mu_ is held for the whole of a layout call, so clearing the
+    // function waits for one in flight: the caller (genpanel::Panel::stop)
+    // may destroy what the function captures as soon as this returns.
+    std::lock_guard<std::mutex> call(layout_mu_);
     std::lock_guard<std::mutex> lk(mu_);
     gen_layout_ = std::move(fn);
 }
@@ -693,6 +697,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
             c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
             return;
         }
+        std::lock_guard<std::mutex> call(layout_mu_);
         LayoutFn fn;
         {
             std::lock_guard<std::mutex> lk(mu_);

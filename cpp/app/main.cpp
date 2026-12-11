@@ -281,9 +281,7 @@ int cmd_profiles(int argc, char** argv) {
     return service::kOk;
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int dispatch(int argc, char** argv) {
     if (argc < 2) { usage(stderr); return service::kUsage; }
     const std::string cmd = argv[1];
     if (cmd == "run") return cmd_run(argc - 2, argv + 2);
@@ -296,4 +294,20 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "valid: unknown command '%s'\n\n", cmd.c_str());
     usage(stderr);
     return service::kUsage;
+}
+
+}  // namespace
+
+// Anything not handled by a command (a decode error in `valid analyze`, a
+// log directory that cannot be created) ends with a message and exit code,
+// never std::terminate (a crash dialog on Windows).
+int main(int argc, char** argv) {
+    try {
+        return dispatch(argc, argv);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "valid: %s\n", e.what());
+    } catch (...) {
+        std::fprintf(stderr, "valid: unknown error\n");
+    }
+    return service::kError;
 }

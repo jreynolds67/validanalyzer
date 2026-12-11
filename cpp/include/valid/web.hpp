@@ -249,6 +249,7 @@ private:
     std::vector<GeneratorAction> gen_actions_;
     std::vector<std::string> notes_;
     LayoutFn gen_layout_;
+    std::mutex layout_mu_;  // held for a layout call (see set_generator_layout)
     bool ui_saved_ = false;                // ui_hidden_ came from ui_file
     std::vector<std::string> ui_hidden_;   // the current default hidden columns
 
