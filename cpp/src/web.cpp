@@ -71,6 +71,7 @@ constexpr std::uintmax_t kMaxFontBytes = 32u << 20;
 constexpr double kPingS = 15.0;
 constexpr double kShutdownGraceS = 0.3;
 constexpr double kSnapshotWaitS = 3.0;
+constexpr double kLayoutIntervalS = 0.1;  // per peer, /api/generator/layout
 // Kernel send buffer of an event-stream socket. Left alone, the OS grows it
 // (to 4 MB on Linux), so a browser that stopped reading could swallow that
 // much before the server's own backlog even starts to count. Events are a
@@ -696,6 +697,15 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         if (!fn) { c.out = json_response(503, "Service Unavailable", error_json("no generator to lay out text")); return; }
         try {
             const idents::Text t = idents::parse(json::parse(body), idents::font_list(opt_.fonts_dir));
+            // The rasterizing is the cost; a request that fails validation
+            // above is cheap and is not counted.
+            const double now = now_s();
+            if (auto it = layout_last_.find(c.peer); it != layout_last_.end() && now - it->second < kLayoutIntervalS) {
+                c.out = response(429, "Too Many Requests", "text/plain", "layout requests too fast\n", "Retry-After: 1\r\n");
+                return;
+            }
+            if (layout_last_.size() > 256) layout_last_.clear();
+            layout_last_[c.peer] = now;
             c.out = json_response(200, "OK", fn(t));
         } catch (const json::ParseError&) {
             c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
@@ -1059,6 +1069,10 @@ void Server::loop() {
                 c.out = response(503, "Service Unavailable", "text/plain", "no frame\n");
                 c.kind = Client::Kind::Request;
                 c.closing = true;
+            } else if (c.kind == Client::Kind::Request &&
+                       (c.out.empty() ? now - c.opened > opt_.request_timeout_s : now - c.last_progress > opt_.stall_s)) {
+                close_client(c);  // no whole request in time, or not reading its response
+                continue;
             }
             // A client that stopped reading: its backlog has not moved for
             // stall_s, or has grown past the cap.
@@ -1083,7 +1097,10 @@ void Server::loop() {
         // frame arrives every 16.7 ms and must be encoded before the next.
         timeval tv{0, preview_demand_.load() > 0 ? 4000 : 20000};
         const int n = ::select(static_cast<int>(maxfd + 1), &rd, &wr, nullptr, &tv);
-        if (n < 0) continue;
+        if (n < 0) {  // e.g. EINTR; never spin on a persistent error
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
         now = now_s();
 
         if (FD_ISSET(lsock, &rd)) {
