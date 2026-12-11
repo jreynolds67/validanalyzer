@@ -272,11 +272,64 @@ int main() {
                static_cast<unsigned char>(sb[0]) == 0xFF && static_cast<unsigned char>(sb[1]) == 0xD8 &&
                sj.find("X-Source-Size: 1920x1080") != std::string::npos,
            "GET /api/preview.jpg answers with the next frame as JPEG (" + std::to_string(sb.size()) + " bytes)");
+    expect(sj.find("X-Preview-Color: 0") != std::string::npos, "a luma-only frame is sent as a grey JPEG");
+
+    // Colour: a frame carrying 4:2:2 chroma comes out as a 3-component
+    // 4:2:0 JPEG while colour is selected, and grey once Luma is chosen.
+    {
+        std::vector<std::uint8_t> cb(960 * 1080, 90), cr(960 * 1080, 200);
+        TestFrame cf(1920, 1080);
+        cf.f.cb = cb.data();
+        cf.f.cr = cr.data();
+        cf.f.chroma_width = 960;
+        cf.f.chroma_height = 1080;
+        cf.f.chroma_stride = 960;
+        auto snap_of = [&](double t0) {
+            auto fut = std::async(std::launch::async, [&] { return get(pp, "/api/preview.jpg"); });
+            bool wanted = false;
+            for (int i = 0; i < 60 && fut.wait_for(std::chrono::milliseconds(16)) != std::future_status::ready; ++i) {
+                ps.offer_frame(cf.f, t0 + i / 60.0);
+                wanted = wanted || ps.preview_wants_color();
+            }
+            return std::make_pair(fut.get(), wanted);
+        };
+        auto components = [](const std::string& jpg) {
+            const auto sof = jpg.find("\xFF\xC0");
+            return sof == std::string::npos || sof + 9 >= jpg.size() ? 0 : static_cast<int>(static_cast<unsigned char>(jpg[sof + 9]));
+        };
+        const auto [cj, cw] = snap_of(2.0);
+        expect(cj.find("X-Preview-Color: 1") != std::string::npos && components(body_of(cj)) == 3 && cw,
+               "colour selected: the source is asked for chroma and the JPEG has 3 components");
+        const std::string h = "Host: 127.0.0.1:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n";
+        const auto rc = post(pp, "/api/controls/preview_color", R"({"value":"luma"})", h);
+        const auto [lj, lw] = snap_of(2.5);
+        expect(status_code(rc) == 202 && lj.find("X-Preview-Color: 0") != std::string::npos && components(body_of(lj)) == 1 &&
+                   !lw,
+               "Preview colour = Luma: chroma not asked for, grey JPEG");
+        post(pp, "/api/controls/preview_color", R"({"value":"color"})", h);
+        const auto rw = post(pp, "/api/controls/preview_width", R"({"value":"1280"})", h);
+        const auto [wj, ww] = snap_of(2.8);
+        (void)ww;
+        expect(status_code(rw) == 202 && components(body_of(wj)) == 3 &&
+                   body_of(wj).find(std::string("\x02\xD0\x05\x00", 4)) != std::string::npos,
+               "Preview size 1280: the JPEG is 1280x720");
+        post(pp, "/api/controls/preview_width", R"({"value":"640"})", h);
+    }
 
     // One viewer for 1.5 s of a 59.94 Hz input at the given preview rate.
-    struct Watch { long long encoded; std::size_t parts; double worst_ms; bool multipart; };
+    struct Watch { long long encoded; std::size_t parts; double worst_ms; bool multipart; std::size_t color_parts; int offered, with_chroma; };
+    // A 4:2:2 chroma source for the colour run: it attaches chroma only
+    // when the server asked for it after the previous frame, as
+    // DeckLinkSource does.
+    std::vector<std::uint8_t> wcb(960 * 1080, 100), wcr(960 * 1080, 160);
+    video::Frame cfr = fr.f;
+    cfr.cb = wcb.data();
+    cfr.cr = wcr.data();
+    cfr.chroma_width = 960;
+    cfr.chroma_height = 1080;
+    cfr.chroma_stride = 960;
     double t_in = 3.0;
-    auto watch = [&](const char* rate) {
+    auto watch = [&](const char* rate, bool colour_source = false) {
         post(pp, "/api/controls/preview_fps", std::string(R"({"value":")") + rate + "\"}",
              "Host: 127.0.0.1:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n");
         sock_t mv = connect_to(pp);
@@ -294,11 +347,17 @@ int main() {
         });
         const long long e0 = ps.preview_frames_encoded();
         double worst = 0;
+        int offered = 0, with_chroma = 0;
+        bool want = false;
         const auto t0 = clk::now();
         for (int i = 0; clk::now() - t0 < std::chrono::milliseconds(1500); ++i) {  // paced like a 59.94 Hz input
             std::this_thread::sleep_until(t0 + std::chrono::microseconds(16683LL * i));
             const auto a = clk::now();
-            ps.offer_frame(fr.f, t_in += 1001.0 / 60000.0);
+            const bool chroma = colour_source && want;
+            ps.offer_frame(chroma ? cfr : fr.f, t_in += 1001.0 / 60000.0);
+            want = ps.preview_wants_color();
+            ++offered;
+            with_chroma += chroma;
             worst = std::max(worst, std::chrono::duration<double, std::milli>(clk::now() - a).count());
         }
         const long long encoded = ps.preview_frames_encoded() - e0;
@@ -307,7 +366,8 @@ int main() {
         close_sock(mv);
         rd.join();
         return Watch{encoded, count_of(mj, "--validframe\r\nContent-Type: image/jpeg"), worst,
-                     mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos};
+                     mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos,
+                     count_of(mj, "X-Preview-Color: 1"), offered, with_chroma};
     };
     char pm[160];
     for (const auto& [rate, lo, hi] : std::vector<std::tuple<const char*, long long, long long>>{{"30", 43, 46}, {"60", 87, 91}}) {
@@ -317,6 +377,17 @@ int main() {
         expect(w.multipart && w.encoded >= lo && w.encoded <= hi && w.parts + 2 >= static_cast<std::size_t>(w.encoded), pm);
         std::snprintf(pm, sizeof pm, "offer_frame with a viewer at %s fps: worst call %.2f ms (1080p copy, < 5)", rate, w.worst_ms);
         expect(w.worst_ms < 5.0, pm);
+    }
+    {
+        const auto w = watch("30", true);
+        std::snprintf(pm, sizeof pm, "colour at 30 fps: %lld encoded, %zu of %zu received in colour, chroma asked for %d of %d input frames",
+                      w.encoded, w.color_parts, w.parts, w.with_chroma, w.offered);
+        // The first frame is grey (nothing asked yet); every later one is
+        // colour, and chroma is asked for not much more than the frames
+        // taken (about half the input; scheduling jitter adds a few).
+        expect(w.encoded >= 43 && w.encoded <= 46 && w.color_parts + 1 >= w.parts && w.parts > 40 &&
+                   w.with_chroma * 10 <= w.offered * 7,
+               pm);
     }
 
     sock_t lazy = connect_to(pp, 4096);
@@ -356,11 +427,12 @@ int main() {
     try {
         const auto v = json::parse(body_of(list));
         const auto& arr = v.find("controls")->as_array();
-        list_ok = v.string("access") == "local" && v.find("allowed")->as_bool() && arr.size() == 5 &&
-                  arr[0].string("id") == "preview_fps" && arr[1].string("confirm") == "Sure?" &&
-                  arr[3].string("kind") == "choice";
+        list_ok = v.string("access") == "local" && v.find("allowed")->as_bool() && arr.size() == 7 &&
+                  arr[0].string("id") == "preview_fps" && arr[1].string("id") == "preview_color" &&
+                  arr[2].string("id") == "preview_width" && arr[3].string("confirm") == "Sure?" &&
+                  arr[5].string("kind") == "choice";
     } catch (...) {}
-    expect(list_ok, "GET /api/controls: server's preview rate first, then the application's, access local");
+    expect(list_ok, "GET /api/controls: server's preview controls first, then the application's, access local");
 
     const std::string local = "Host: 127.0.0.1:" + std::to_string(pp) + "\r\n";
     const std::string jsonh = local + "Content-Type: application/json\r\n";

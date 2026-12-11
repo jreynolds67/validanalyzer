@@ -124,7 +124,8 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     n_samples_ = audio_.size() / static_cast<std::size_t>(fmt_.audio_channels);
     if (n_samples_ == 0) throw SourceError("audio of '" + opt_.audio_path + "' decoded to nothing");
 
-    frame_.resize(static_cast<std::size_t>(fmt_.width) * fmt_.height);
+    const std::size_t cw = static_cast<std::size_t>(fmt_.width + 1) / 2, ch = static_cast<std::size_t>(fmt_.height + 1) / 2;
+    frame_.resize(static_cast<std::size_t>(fmt_.width) * fmt_.height + 2 * cw * ch);
     open_video();
 }
 
@@ -141,7 +142,7 @@ void FileSource::open_video() {
     // track) makes ffmpeg report a broken pipe, which is expected. A file
     // that fails to decode simply ends the stream.
     video_ = popen(("ffmpeg -v fatal -i " + shell_quote(opt_.path) + " -map 0:v:0 -vf " + shell_quote(vf) +
-                    " -pix_fmt gray -f rawvideo -").c_str(), kReadMode);
+                    " -pix_fmt yuv420p -f rawvideo -").c_str(), kReadMode);
     if (!video_) throw SourceError("cannot start ffmpeg (is it on PATH?)");
 }
 
@@ -218,6 +219,15 @@ Unit FileSource::next() {
     u.kind = Unit::Kind::Frame;
     u.t_s = t;
     u.frame = {frame_.data(), fmt_.width, fmt_.height, fmt_.width};
+    if (want_color()) {
+        const int cw = (fmt_.width + 1) / 2, ch = (fmt_.height + 1) / 2;
+        const std::size_t y_bytes = static_cast<std::size_t>(fmt_.width) * fmt_.height;
+        u.frame.cb = frame_.data() + y_bytes;
+        u.frame.cr = u.frame.cb + static_cast<std::size_t>(cw) * ch;
+        u.frame.chroma_width = cw;
+        u.frame.chroma_height = ch;
+        u.frame.chroma_stride = cw;
+    }
     return u;
 }
 

@@ -44,6 +44,16 @@ public:
     // Blocks until the next unit. Returns End when the input is exhausted
     // or the stop flag given at construction is set.
     virtual Unit next() = 0;
+
+    // Display colour (the web preview): while set, frames carry Cb/Cr
+    // planes where the source has them (video::Frame). Off by default so a
+    // source spends nothing on chroma nobody is watching. May be called
+    // from any thread; takes effect from a following frame.
+    void set_want_color(bool on) { want_color_.store(on, std::memory_order_relaxed); }
+    bool want_color() const { return want_color_.load(std::memory_order_relaxed); }
+
+private:
+    std::atomic<bool> want_color_{false};
 };
 
 struct SourceError : std::runtime_error {
@@ -59,7 +69,8 @@ struct FileOptions {
 };
 
 // Decodes through ffmpeg/ffprobe on PATH, as filemode does: full-range
-// 8-bit luma on the coded raster (a QuickTime clean-aperture crop is
+// 8-bit luma on the coded raster (decoded as yuv420p, whose luma plane is
+// what -pix_fmt gray gives; the chroma rides along for the preview) (a QuickTime clean-aperture crop is
 // undone), audio as f64. Audio may be one multichannel track or several
 // (e.g. 16 mono tracks), concatenated in track order into one channel list
 // as a 2110-30 flow delivers them. Frame k is stamped k/fps; each frame's
@@ -92,7 +103,7 @@ private:
     std::vector<double> audio_;      // whole file, interleaved
     std::size_t n_samples_ = 0;      // per channel
     std::FILE* video_ = nullptr;
-    std::vector<std::uint8_t> frame_;
+    std::vector<std::uint8_t> frame_;  // yuv420p: Y, then Cb, then Cr
     long long k_ = 0;                // frame index within this pass
     int pass_ = 0;
     double pass_t0_ = 0;             // stream time of this pass's frame 0

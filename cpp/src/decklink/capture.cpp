@@ -206,6 +206,17 @@ source::Unit DeckLinkSource::next() {
     u.kind = source::Unit::Kind::Frame;
     u.t_s = double(current_.time) / double(current_.timescale);
     u.frame = {luma_.data(), mode_.width, mode_.height, mode_.width};
+    if (want_color()) {
+        const int cw = mode_.width / 2, ch = (mode_.height + 1) / 2;
+        chroma_.resize(2 * std::size_t(cw) * std::size_t(ch));
+        unpack_chroma420_8(current_.v210.data(), current_.row_bytes, mode_.width, mode_.height, chroma_.data(),
+                           chroma_.data() + std::size_t(cw) * std::size_t(ch));
+        u.frame.cb = chroma_.data();
+        u.frame.cr = chroma_.data() + std::size_t(cw) * std::size_t(ch);
+        u.frame.chroma_width = cw;
+        u.frame.chroma_height = ch;
+        u.frame.chroma_stride = cw;
+    }
     return u;
 }
 

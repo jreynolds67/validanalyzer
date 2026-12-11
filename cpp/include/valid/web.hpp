@@ -29,7 +29,10 @@
 // and the preview interval has passed (wall clock), so the cost is one
 // frame copy at the preview rate, and only while someone is watching. The
 // server thread downscales and JPEG-encodes it once for all viewers; a
-// viewer still sending the previous frame skips this one.
+// viewer still sending the previous frame skips this one. Colour (4:2:0)
+// is used when the frame carries chroma: the application asks its source
+// for chroma only while preview_wants_color() is true, so colour costs
+// nothing when nobody watches or the operator picks luma.
 //
 // Controls: the application declares controls (buttons, toggles, choices)
 // with set_controls(); the page renders whatever is declared. A POST is
@@ -78,8 +81,9 @@ struct Options {
 
     bool preview = true;
     double preview_fps = 30.0;  // initial rate; operators can change it (control "preview_fps")
-    int preview_width = 640;    // downscaled to at most this width
+    int preview_width = 640;    // downscaled to at most this width (control "preview_width")
     int preview_quality = 70;   // JPEG quality 1..100
+    bool preview_color = true;  // colour where the source has it (control "preview_color")
     int max_preview_clients = 8;
 
     bool controls = true;
@@ -152,6 +156,11 @@ public:
     // Live preview: call with every frame; cheap unless due.
     void offer_frame(const video::Frame& f, double stream_t);
     long long preview_frames_encoded() const { return encoded_.load(); }
+    // True while a viewer is connected and colour is selected: the source
+    // should attach chroma to its frames (source::Source::set_want_color).
+    // Call after offer_frame(); it answers for the next frame (true only
+    // when that frame is likely to be taken for the preview).
+    bool preview_wants_color() const { return pv_want_chroma_.load(std::memory_order_relaxed); }
 
     // Replaces the application's controls (the server's own -- the preview
     // rate -- are kept). Publishes a "controls" event.
@@ -215,12 +224,21 @@ private:
     // Preview handoff (measurement thread -> server thread).
     std::mutex pv_mu_;
     std::vector<std::uint8_t> pv_raw_;
+    std::vector<std::uint8_t> pv_chroma_;  // Cb plane then Cr plane; empty: luma only
     int pv_w_ = 0, pv_h_ = 0;
+    int pv_cw_ = 0, pv_ch_ = 0;
     double pv_t_ = 0;
     long long pv_seq_ = 0;
     std::atomic<double> preview_fps_{0};
+    std::atomic<bool> preview_color_{true};
+    std::atomic<int> preview_width_{640};
     std::atomic<double> pv_next_due_{0};  // wall time the next preview frame is due
     long long pv_encoded_seq_ = 0;  // server thread only
+    // Chroma demand (offer_frame's thread only, except the atomic).
+    std::atomic<bool> pv_want_chroma_{false};
+    double pv_last_offer_ = 0, pv_in_period_ = 0;
+    bool pv_color_seen_ = false;
+    int pv_chroma_skips_ = 0;
     std::atomic<long long> encoded_{0};
 };
 

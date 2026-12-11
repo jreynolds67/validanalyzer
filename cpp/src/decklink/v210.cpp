@@ -76,6 +76,37 @@ void unpack_luma8(const std::uint8_t* v210, long row_bytes, int width, int heigh
     }
 }
 
+void unpack_chroma420_8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* cb,
+                        std::uint8_t* cr) {
+    // 2047-entry table over the sum of a vertical pair.
+    static const auto lut = [] {
+        struct T { std::uint8_t v[2048]; } t{};
+        for (unsigned i = 0; i < 2048; ++i) t.v[i] = gen::full8_from_c10_pair(i);
+        return t;
+    }();
+    const int cw = width / 2, ch = (height + 1) / 2;
+    for (int cy = 0; cy < ch; ++cy) {
+        const std::uint8_t* r0 = v210 + std::size_t(2 * cy) * std::size_t(row_bytes);
+        const std::uint8_t* r1 = 2 * cy + 1 < height ? r0 + row_bytes : r0;
+        std::uint8_t* ob = cb + std::size_t(cy) * std::size_t(cw);
+        std::uint8_t* orr = cr + std::size_t(cy) * std::size_t(cw);
+        for (int c0 = 0; c0 < cw; c0 += 3) {
+            const std::size_t off = std::size_t(c0 / 3) * 16;
+            const std::uint32_t a = get32(r0 + off), b = get32(r0 + off + 4), c = get32(r0 + off + 8), d = get32(r0 + off + 12);
+            const std::uint32_t e = get32(r1 + off), f = get32(r1 + off + 4), g = get32(r1 + off + 8), h = get32(r1 + off + 12);
+            const unsigned B[3] = {(a & 0x3FF) + (e & 0x3FF), ((b >> 10) & 0x3FF) + ((f >> 10) & 0x3FF),
+                                   ((c >> 20) & 0x3FF) + ((g >> 20) & 0x3FF)};
+            const unsigned R[3] = {((a >> 20) & 0x3FF) + ((e >> 20) & 0x3FF), (c & 0x3FF) + (g & 0x3FF),
+                                   ((d >> 10) & 0x3FF) + ((h >> 10) & 0x3FF)};
+            const int n = cw - c0 < 3 ? cw - c0 : 3;
+            for (int i = 0; i < n; ++i) {
+                ob[c0 + i] = lut.v[B[i]];
+                orr[c0 + i] = lut.v[R[i]];
+            }
+        }
+    }
+}
+
 gen::Frame unpack(const std::uint8_t* v210, long row_bytes, int width, int height) {
     gen::Frame f(width, height);
     for (int y = 0; y < height; ++y) {

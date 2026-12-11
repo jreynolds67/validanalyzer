@@ -94,6 +94,22 @@
   .preview svg text { fill: #ff7b72; font: 600 13px system-ui, sans-serif; paint-order: stroke;
                       stroke: #000; stroke-width: 3px; }
   .preview svg * { vector-effect: non-scaling-stroke; }
+  /* Full screen: the whole .preview box (picture + overlay) goes full
+     screen, so the overlay stays registered. .pseudo-fs is the fallback
+     where element full screen is missing (iPhone Safari). */
+  .preview:fullscreen { aspect-ratio: auto; width: 100%; height: 100%; border-radius: 0; }
+  .preview:-webkit-full-screen { aspect-ratio: auto; width: 100%; height: 100%; border-radius: 0; }
+  .preview.pseudo-fs { position: fixed; inset: 0; z-index: 1000; aspect-ratio: auto; border-radius: 0; }
+  .preview .fs { position: absolute; top: 8px; right: 8px; z-index: 2; width: 32px; height: 32px; padding: 0;
+                 display: flex; align-items: center; justify-content: center; cursor: pointer;
+                 background: rgba(13,17,23,.65); color: #e6edf3; border: 1px solid rgba(255,255,255,.18);
+                 border-radius: 6px; opacity: .55; transition: opacity .15s; }
+  .preview:hover .fs, .preview .fs:focus-visible { opacity: 1; }
+  .preview .fs svg { position: static; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
+                     stroke-linecap: round; stroke-linejoin: round; }
+  .preview .fs-info { position: absolute; left: 10px; bottom: 8px; z-index: 2; display: none; font-size: 12px;
+                      color: #e6edf3; background: rgba(13,17,23,.65); padding: 3px 8px; border-radius: 4px; }
+  .preview.is-fs .fs-info { display: block; }
   .toolbar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px;
              font-size: 12px; color: var(--dim); }
   .toolbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
@@ -261,14 +277,19 @@
   <aside>
     <section class="card">
       <h2>Preview <span class="meta" id="pv-meta"></span></h2>
-      <div class="preview">
+      <div class="preview" id="pv-box">
         <img id="pv-img" alt="">
         <svg id="pv-ovl" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
         <div class="msg" id="pv-msg">Preview off</div>
+        <button type="button" class="fs" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
+          <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+        </button>
+        <div class="fs-info" id="pv-fs-info"></div>
       </div>
       <div class="toolbar">
         <label><input type="checkbox" id="pv-show"> Show preview</label>
         <label><input type="checkbox" id="pv-overlay"> Overlay</label>
+        <button type="button" class="ctl" id="pv-fs2" title="Full screen (F). Double-click the picture also works.">Full screen</button>
         <span class="legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band
           <i style="color:#ff7b72"></i>event angle</span>
       </div>
@@ -572,11 +593,12 @@ function tick() {
 
 
 // ---- live preview -------------------------------------------------------
-// The MJPEG stream is luma at a reduced size; the overlay is drawn here in
-// source pixels from the status geometry, so it matches at any preview size.
+// The MJPEG stream is colour (or luma, per Controls › Preview colour) at a
+// reduced size; the overlay is drawn here in source pixels from the status
+// geometry, so it matches at any preview size, full screen included.
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 const SVGNS = "http://www.w3.org/2000/svg";
-let previewFps = null, previewWanted = false, previewRetry = null;
+let previewFps = null, previewColor = null, previewWanted = false, previewRetry = null;
 const pvShow = $("pv-show"), pvOverlay = $("pv-overlay"), pvImg = $("pv-img");
 pvShow.checked = localStorage.getItem("valid.preview") !== "0";
 pvOverlay.checked = localStorage.getItem("valid.overlay") !== "0";
@@ -603,6 +625,46 @@ pvShow.addEventListener("change", () => { localStorage.setItem("valid.preview", 
 pvOverlay.addEventListener("change", () => { localStorage.setItem("valid.overlay", pvOverlay.checked ? "1" : "0"); if (last) drawOverlay(last); });
 document.addEventListener("visibilitychange", startPreview);
 
+// Full screen: the .preview box itself (picture + overlay). Falls back to
+// filling the window where element full screen is unavailable.
+const pvBox = $("pv-box");
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+function isFullscreen() { return fsElement() === pvBox || pvBox.classList.contains("pseudo-fs"); }
+function setFullscreen(on) {
+  if (on === isFullscreen()) return;
+  if (on) {
+    const req = pvBox.requestFullscreen || pvBox.webkitRequestFullscreen;
+    if (req) {
+      Promise.resolve(req.call(pvBox)).catch(() => { pvBox.classList.add("pseudo-fs"); fsChanged(); });
+    } else { pvBox.classList.add("pseudo-fs"); fsChanged(); }
+  } else if (pvBox.classList.contains("pseudo-fs")) {
+    pvBox.classList.remove("pseudo-fs"); fsChanged();
+  } else {
+    (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  }
+}
+function fsChanged() {
+  const on = isFullscreen();
+  pvBox.classList.toggle("is-fs", on);
+  $("pv-fs").title = on ? "Exit full screen (F or Esc)" : "Full screen (F)";
+  $("pv-fs").setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
+  $("pv-fs-icon").innerHTML = on ? '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>'
+                                 : '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>';
+  $("pv-fs2").textContent = on ? "Exit full screen" : "Full screen";
+  if (last) drawOverlay(last);
+}
+document.addEventListener("fullscreenchange", fsChanged);
+document.addEventListener("webkitfullscreenchange", fsChanged);
+$("pv-fs").addEventListener("click", () => setFullscreen(!isFullscreen()));
+$("pv-fs2").addEventListener("click", () => setFullscreen(!isFullscreen()));
+pvBox.addEventListener("dblclick", e => { if (!e.target.closest("button")) setFullscreen(!isFullscreen()); });
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (e.key === "f" || e.key === "F") { e.preventDefault(); setFullscreen(!isFullscreen()); }
+  else if ((e.key === "o" || e.key === "O") && isFullscreen()) { pvOverlay.click(); }
+  else if (e.key === "Escape" && pvBox.classList.contains("pseudo-fs")) setFullscreen(false);
+});
+
 function svg(tag, attrs) {
   const e = document.createElementNS(SVGNS, tag);
   for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -612,8 +674,10 @@ function svg(tag, attrs) {
 function drawOverlay(s) {
   const ov = $("pv-ovl"), g = s.geometry;
   ov.textContent = "";
-  $("pv-meta").textContent = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + "luma"
+  const meta = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + (previewColor === "luma" ? "luma" : "colour")
       + (g ? ` · ${g.width}×${g.height}` : "");
+  $("pv-meta").textContent = meta;
+  $("pv-fs-info").textContent = meta + (pvOverlay.checked ? "" : " · overlay off") + " · O overlay · F/Esc exit";
   const q = s.glass_roi;
   if (q && pvOverlay.checked && previewWanted) {
     // Glass: the region the last fade was timed in (the phone).
@@ -683,6 +747,7 @@ function renderControls(list) {
       if (restart) startPreview();
       if (last) drawOverlay(last);
     }
+    if (c.id === "preview_color" && c.value !== previewColor) { previewColor = c.value; if (last) drawOverlay(last); }
     const name = c.group || "General";
     if (!groups.has(name)) {
       const g = document.createElement("div"); g.className = "ctl-group";

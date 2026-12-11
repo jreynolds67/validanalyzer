@@ -22,6 +22,14 @@ YCbCr10 rgb_to_ycbcr709(double r, double g, double b);
 // Narrow-range 10-bit luma from an 8-bit full-range figure, the unit every
 // luma level in the spec and FINDINGS is quoted in.
 double y10_from_full8(double y8);
+// Narrow-range 10-bit chroma to full-range 8-bit (JFIF scaling, 128
+// neutral), for display only: the web preview's colour. `twice` takes the
+// sum of two code values (a vertical pair averaged for 4:2:0).
+inline std::uint8_t full8_from_c10_pair(unsigned twice) {
+    const double v = 128.0 + (double(twice) * 0.5 - 512.0) * 255.0 / 896.0;
+    const long r = v < 0 ? 0 : long(v + 0.5);
+    return std::uint8_t(r > 255 ? 255 : r);
+}
 
 struct Frame {
     int width = 0, height = 0;

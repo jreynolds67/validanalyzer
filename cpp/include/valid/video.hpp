@@ -24,10 +24,21 @@ inline constexpr int kAcquireFrames = 240; // one 4 s cycle at 59.94
 inline constexpr int kBandFrames = 120;
 
 // A luma frame: width*height bytes, row stride in bytes.
+//
+// Sources may also attach colour for display (the web preview) when asked
+// to (source::Source::set_want_color): full-range 8-bit Cb and Cr planes,
+// 128 neutral, chroma_width x chroma_height (subsampled), in the source's
+// own matrix (BT.709 for HD). Measurement never reads them, and they are
+// not copied into the analysis queue.
 struct Frame {
     const std::uint8_t* data = nullptr;
     int width = 0, height = 0;
     std::ptrdiff_t stride = 0;
+    const std::uint8_t* cb = nullptr;
+    const std::uint8_t* cr = nullptr;
+    int chroma_width = 0, chroma_height = 0;
+    std::ptrdiff_t chroma_stride = 0;
+    bool has_color() const { return cb && cr && chroma_width > 0 && chroma_height > 0; }
     std::uint8_t at(int x, int y) const { return data[y * stride + x]; }
 };
 
