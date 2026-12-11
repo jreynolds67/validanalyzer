@@ -49,7 +49,6 @@
              background: linear-gradient(to top, var(--green) 0%, var(--green) var(--g), var(--amber) var(--g),
                                          var(--amber) var(--a), var(--red) var(--a), var(--red) 100%);
              background-size: 100% var(--h); background-position: bottom; }
-  .mt-rms { position: absolute; left: 25%; right: 25%; height: 2px; background: rgba(255,255,255,.55); bottom: 0; display: none; }
   .mt-hold { position: absolute; left: 0; right: 0; height: 2px; background: #fff; bottom: 0; display: none; }
   .mt-line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed rgba(255,255,255,.18); }
   .mt-line.align { border-top: 1px solid rgba(255,255,255,.75); }
@@ -354,7 +353,7 @@
           <div class="mt-scale" id="mt-scale"></div>
           <div class="mt-bars" id="mt-bars"></div>
         </div>
-        <div class="ctl-note" id="mt-note" style="margin-top:4px">Click a channel to reset its peak hold and clip light.</div>
+        <div class="ctl-note" id="mt-note" style="margin-top:4px">Clip lights clear 5 s after the last clip; click a channel to clear its peak hold and clip light now.</div>
       </div>
     </section>
     <dialog class="dlg" id="gen-dlg" aria-labelledby="gen-dlg-title">
@@ -1349,7 +1348,7 @@ $("tone-apply").addEventListener("click", async () => {
 // held 2 s, then falls at 20 dB/s. Bar colours: green to the -18 dBFS
 // alignment level, amber to -9, red above. Display only -- nothing here
 // feeds the measurement.
-const MT = { lo: -60, hi: 0, align: -18, amber: -9, holdS: 2, fallDbS: 20 };
+const MT = { lo: -60, hi: 0, align: -18, amber: -9, holdS: 2, fallDbS: 20, clipS: 5 };
 const mt = { ch: [], last: 0 };
 function mtFrac(db) { return db == null ? 0 : Math.min(1, Math.max(0, (db - MT.lo) / (MT.hi - MT.lo))); }
 function mtBuild(n) {
@@ -1376,13 +1375,12 @@ function mtBuild(n) {
       const ln = document.createElement("div"); ln.className = "mt-line" + (t === MT.align ? " align" : "");
       ln.style.bottom = `${mtFrac(t) * 100}%`; bar.append(ln);
     }
-    const rms = document.createElement("div"); rms.className = "mt-rms";
     const hold = document.createElement("div"); hold.className = "mt-hold";
-    bar.append(fill, rms, hold);
+    bar.append(fill, hold);
     const val = document.createElement("div"); val.className = "mt-val"; val.textContent = "–";
     const num = document.createElement("div"); num.className = "mt-num"; num.textContent = String(c + 1).padStart(2, "0");
     col.append(clip, bar, val, num);
-    const st = { fill, rms, hold, val, clipEl: clip, bar, peak: null, holdDb: null, holdT: 0, clip: false };
+    const st = { fill, hold, val, clipEl: clip, bar, peak: null, holdDb: null, holdT: 0, clip: false };
     col.addEventListener("click", () => { st.holdDb = null; st.clip = false; clip.classList.remove("on"); mtPaint(st); });
     bars.append(col); mt.ch.push(st);
   }
@@ -1391,8 +1389,6 @@ function mtPaint(st) {
   const f = mtFrac(st.peak), h = st.bar.clientHeight || 1;
   st.fill.style.height = `${f * 100}%`;
   st.fill.style.setProperty("--h", `${h}px`);  // gradient spans the whole bar, revealed from the bottom
-  st.rms.style.display = st.rmsDb == null ? "none" : "block";
-  if (st.rmsDb != null) st.rms.style.bottom = `${mtFrac(st.rmsDb) * 100}%`;
   st.hold.style.display = st.holdDb == null || st.holdDb < MT.lo ? "none" : "block";
   if (st.holdDb != null) st.hold.style.bottom = `calc(${mtFrac(st.holdDb) * 100}% - 1px)`;
   st.val.textContent = st.holdDb == null || st.holdDb < MT.lo - 0.05 ? "–" : st.holdDb.toFixed(0);
@@ -1404,9 +1400,9 @@ function mtUpdate(d) {
   const now = performance.now() / 1000;
   mt.last = now;
   mt.ch.forEach((st, c) => {
-    st.peak = d.peak_dbfs[c]; st.rmsDb = d.rms_dbfs[c];
+    st.peak = d.peak_dbfs[c];
     if (st.peak != null && (st.holdDb == null || st.peak >= st.holdDb)) { st.holdDb = st.peak; st.holdT = now; }
-    if (d.clip[c]) { st.clip = true; st.clipEl.classList.add("on"); }
+    if (d.clip[c]) { st.clip = true; st.clipT = now; st.clipEl.classList.add("on"); }
     mtPaint(st);
   });
 }
@@ -1414,6 +1410,8 @@ function mtTick() {
   const now = performance.now() / 1000, dt = Math.min(0.25, now - (mt.tick || now));
   mt.tick = now;
   for (const st of mt.ch) {
+    // The clip light clears itself MT.clipS seconds after the last clip.
+    if (st.clip && now - st.clipT > MT.clipS) { st.clip = false; st.clipEl.classList.remove("on"); }
     if (st.holdDb != null && now - st.holdT > MT.holdS) {
       st.holdDb -= MT.fallDbS * dt;
       if (st.peak != null && st.holdDb < st.peak) st.holdDb = st.peak;
@@ -1422,7 +1420,7 @@ function mtTick() {
     }
   }
   // No meter data for 2 s (input stopped, connection lost): bars drop.
-  if (mt.last && now - mt.last > 2) { for (const st of mt.ch) { st.peak = null; st.rmsDb = null; mtPaint(st); } mt.last = 0; }
+  if (mt.last && now - mt.last > 2) { for (const st of mt.ch) { st.peak = null; mtPaint(st); } mt.last = 0; }
   requestAnimationFrame(mtTick);
 }
 requestAnimationFrame(mtTick);
