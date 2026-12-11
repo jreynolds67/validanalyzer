@@ -113,9 +113,9 @@ std::string Panel::state_json() const {
 
 void Panel::publish() { web_.set_generator_state(state_json(), rendering_.load()); }
 
-void Panel::event(const std::string& text) {
-    web_.publish("event", json::Object().add("t", service::utc_now()).add("type", "event").add("text", text).str());
-}
+// Through the measurement loop (web::Server::add_note), which logs it as
+// an event like any other: JSON log, event history and browsers.
+void Panel::event(const std::string& text) { web_.add_note(text); }
 
 void Panel::loop() {
     auto next_scan = clk::now() + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(kFontRescanS));

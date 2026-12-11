@@ -109,7 +109,7 @@ int cli_main(int argc, char** argv) {
             else if (a == "--background") cfg.background = parse_background(next());
             else if (a == "--level-dbfs") {
                 cfg.audio.tone_dbfs = num("--level-dbfs", next());
-                if (cfg.audio.tone_dbfs < -30 || cfg.audio.tone_dbfs > -12)
+                if (!(cfg.audio.tone_dbfs >= kMinToneDbfs && cfg.audio.tone_dbfs <= kMaxToneDbfs))
                     throw std::invalid_argument("--level-dbfs must be -30..-12");
             } else if (a == "--offset-ms") cfg.audio.global_offset_ms = num("--offset-ms", next());
             else if (a == "--channel-offset") {

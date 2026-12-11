@@ -72,6 +72,9 @@ struct Outcome {
     std::string status;
     int fades = 0;
     std::string shown;  // AutoReader's displayed mode
+    double glass_shown_at = -1;   // stream time AutoReader first showed Glass
+    double first_train_at = -1;   // stream time of the first click-train event
+    bool clock_located = false;   // the VALID reader accepted a clock
 };
 
 Outcome run_scene(const Scene& sc) {
@@ -193,6 +196,13 @@ Outcome run_scene(const Scene& sc) {
             }
         video::Frame f{img.data(), W, H, W};
         an.push_frame(f, t);
+        if (autor) {
+            if (out.glass_shown_at < 0 && autor->active() == "GLASS") out.glass_shown_at = t;
+            for (const auto& e : an.take_events()) {
+                if (out.first_train_at < 0 && e.text.find("click train found") != std::string::npos) out.first_train_at = t;
+                if (e.text.find("clock located") != std::string::npos) out.clock_located = true;
+            }
+        }
         const auto a_end = std::min(ns, static_cast<std::size_t>(std::floor((k + 1) / fps * fs)));
         if (a_end > a_pos) {
             an.push_audio(std::span<const double>(au.data() + a_pos * nch, (a_end - a_pos) * nch), nch,
@@ -345,6 +355,11 @@ int main(int argc, char** argv) {
         std::printf("     Glass at 720p59.94, 16 ch, VALID reader alongside: shown %s, headline %s\n", o.shown.c_str(),
                     o.headline ? std::to_string(*o.headline).c_str() : "none");
         check(o.shown == "GLASS", "Glass scene is shown as Glass");
+        std::printf("     first train at %.2f s, Glass shown at %.2f s\n", o.first_train_at, o.glass_shown_at);
+        // A Glass session is ~3 cycles: the display must follow within one.
+        check(o.first_train_at >= 0 && o.glass_shown_at >= 0 && o.glass_shown_at - o.first_train_at <= 4.5,
+              "Glass shown within one cycle of the first click train");
+        check(!o.clock_located, "no VALID clock accepted in a picture without one");
         check(o.headline && std::abs(*o.headline - 23.0) <= 1.0, "Glass scene read within 1 ms with both readers");
         valid_stays_valid(profiles + "/valid8_720p5994.json");
     }

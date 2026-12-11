@@ -11,7 +11,8 @@
 //     "input": { "type": "file", "path": "media/x.mov",
 //                "audio_path": "...", "realtime": true, "loop": false },
 //     // or { "type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16 }
-//     // or { "type": "generator", ...generator settings... } (in-app loopback)
+//     // or { "type": "generator", ...generator settings...,  (in-app loopback;
+//     //        "max_frames": 0 }  > 0 ends the run after that many frames)
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
 //                 "format": "1080p59.94", "level_dbfs": -20, "offset_ms": 0, ... },
 //     "mode": "AUTO",                                 // or "VALID" / "GLASS" (spec 4, 6.7-6.8)
@@ -91,6 +92,7 @@ struct Config {
     // input.type "generator": the in-app loopback (spec 15). Its settings
     // stay with the source; the analyzer never sees them.
     gen::GeneratorConfig generator;
+    long long generator_max_frames = 0;  // 0: until stopped
     // input.type "decklink": live capture (spec 5.2).
     std::string decklink_device = "0", decklink_mode = "1080p59.94";
     int decklink_channels = 16;

@@ -9,9 +9,9 @@
 // into the analyzer: blindness is structural, not a convention.
 //
 // Settings can change while running (set_offsets, set_tones, set_text). A change is
-// built on a worker thread, then applied at the next epoch frame, preceded
-// by a Discontinuity unit so the reader re-locks instead of blending across
-// the step.
+// built on a worker thread, then applied at the next epoch frame. The
+// reader is not told (no Discontinuity unit), as on a real wire: it must
+// find the step in the signal, through its confirmed step reset.
 #pragma once
 
 #include "valid/gen/generator.hpp"

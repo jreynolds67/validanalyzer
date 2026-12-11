@@ -135,12 +135,12 @@ int main(int argc, char** argv) {
     }
 
     // Live change: start at -7.3 ms, key in +15 ms after two cycles. The
-    // source swaps at the next epoch, announces a discontinuity, and the
-    // reader re-measures from the signal.
+    // source swaps at the next epoch without telling the reader, which
+    // finds the step from the signal (confirmed step reset).
     gen::LoopbackSource c(config(-7.3), opt);
     std::array<double, gen::kChannels> none{};
     const Run rc = run(c, prof, 60 + 10 * 240, 60 + 2 * 240, [&] { c.set_offsets(15.0, none); });
-    CHECK(rc.discontinuities >= 1);
+    CHECK(rc.discontinuities == 0);  // the reader is not told; it finds the step
     CHECK(std::abs(c.settings().audio.global_offset_ms - 15.0) < 1e-12);
     CHECK(!c.change_pending());
     for (size_t i = 0; i < rc.headline.size(); ++i) {

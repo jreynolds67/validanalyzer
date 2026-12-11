@@ -9,11 +9,18 @@ namespace {
 constexpr double kDecideIntervalS = 0.25;
 
 bool valid_present(const Snapshot& s) {
-    for (const auto& c : s.channels)
-        if (c.status == analysis::Status::Locked || c.status == analysis::Status::Acquiring ||
-            c.status == analysis::Status::RangeWarning || c.status == analysis::Status::NoVideoEvent ||
+    // Evidence only: a reading, or a VALID leg heard in the audio. A bare
+    // ACQUIRING is not evidence: every channel reads it while the reader
+    // looks for a clock, and a channel of room noise reads it until the
+    // no-VALID timer runs out, which kept a Glass session on VALID for 16 s.
+    for (const auto& c : s.channels) {
+        if (c.status == analysis::Status::Locked || c.status == analysis::Status::RangeWarning ||
             c.status == analysis::Status::MonoSumSuspect)
             return true;
+        if (c.leg != audio::Leg::None &&
+            (c.status == analysis::Status::Acquiring || c.status == analysis::Status::NoVideoEvent))
+            return true;
+    }
     return false;
 }
 

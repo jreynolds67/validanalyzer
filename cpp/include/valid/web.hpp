@@ -189,6 +189,12 @@ public:
     // refuses render requests while one is running.
     void set_generator_state(std::string json, bool busy);
     std::vector<GeneratorAction> take_generator_actions();
+    // Operator notes from other threads (the generator editor): queued here
+    // and taken by the measurement loop, which logs each one as an event
+    // (JSON log, event history, browsers), so a reading that stepped
+    // because the generator was changed can be explained later.
+    void add_note(std::string text);
+    std::vector<std::string> take_notes();
     // Renders draft text for the placement preview (JSON, see genpanel).
     // Called on the server thread: it must be thread-safe and quick (it is
     // a pure text rasterization of at most idents::kMaxLines short lines).
@@ -241,7 +247,9 @@ private:
     std::string gen_state_ = "{}";
     bool gen_busy_ = false;
     std::vector<GeneratorAction> gen_actions_;
+    std::vector<std::string> notes_;
     LayoutFn gen_layout_;
+    std::mutex layout_mu_;  // held for a layout call (see set_generator_layout)
     bool ui_saved_ = false;                // ui_hidden_ came from ui_file
     std::vector<std::string> ui_hidden_;   // the current default hidden columns
 

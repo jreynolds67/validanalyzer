@@ -205,7 +205,7 @@ private:
         // Family gate (spec 7.1). These survive the silence reset, because
         // a non-VALID signal such as BLITS has silences longer than 1 s.
         bool family_mismatch = false;   // gaps seen, not VALID-shaped
-        std::optional<double> tone_since;  // tone present, no VALID measurement since
+        std::optional<double> tone_since;  // tone present, no VALID evidence (leg or measurement) since
         double last_tone = -1e300;      // last time tone was present
         std::int64_t presence_checked = 0;  // absolute index scanned for tone
         int f0_failures = 0;            // first-f0 estimates that found no tone
@@ -215,6 +215,8 @@ private:
         bool stepped = false;           // window restarted by a confirmed step
         bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)
         double mono_checked = -1e300;   // stream time of the last mono-sum check
+        bool video_missing = false;     // the last classified cycle found no video epoch
+        double last_measured = -1e300;  // stream time of the last paired measurement
     };
 
     void reset_measurement(const std::string& why, double t_s);
@@ -229,6 +231,9 @@ private:
     double audio_time(std::int64_t abs_index) const;
     double period() const;
     void emit(double t, std::string text);
+    // Why a located clock cannot be the VALID clock (off the picture, or
+    // far from the profile's geometry); nullopt when plausible.
+    std::optional<std::string> implausible_clock(const video::ClockGeometry& g) const;
     void coherence(Snapshot& s) const;
 
     Config cfg_;
@@ -243,6 +248,7 @@ private:
     std::optional<video::ClockGeometry> geom_;
     std::optional<video::FeatureExtractor> extractor_;
     std::optional<video::PolarBand> band_;
+    bool acquire_failed_ = false;        // "clock not found" already reported
 
     // Video ring and its analysis
     std::deque<VideoSample> video_;

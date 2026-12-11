@@ -583,7 +583,24 @@ void Server::set_generator_state(std::string json, bool busy) {
     if (opt_.generator) publish("generator", json);
 }
 
+void Server::add_note(std::string text) {
+    std::lock_guard<std::mutex> lk(mu_);
+    notes_.push_back(std::move(text));
+    while (notes_.size() > 256) notes_.erase(notes_.begin());
+}
+
+std::vector<std::string> Server::take_notes() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<std::string> n;
+    n.swap(notes_);
+    return n;
+}
+
 void Server::set_generator_layout(LayoutFn fn) {
+    // layout_mu_ is held for the whole of a layout call, so clearing the
+    // function waits for one in flight: the caller (genpanel::Panel::stop)
+    // may destroy what the function captures as soon as this returns.
+    std::lock_guard<std::mutex> call(layout_mu_);
     std::lock_guard<std::mutex> lk(mu_);
     gen_layout_ = std::move(fn);
 }
@@ -680,6 +697,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
             c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
             return;
         }
+        std::lock_guard<std::mutex> call(layout_mu_);
         LayoutFn fn;
         {
             std::lock_guard<std::mutex> lk(mu_);

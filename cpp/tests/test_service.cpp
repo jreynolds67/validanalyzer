@@ -1,7 +1,9 @@
 // The measurement service: configuration, calibration store, JSON-lines
-// output, and (when ffmpeg and media/ are available) end-to-end runs.
+// output, an end-to-end run through the generator loopback, and (with
+// --media, when ffmpeg and media/ are available) end-to-end runs on the
+// reference recording.
 //
-//   test_service <repo-root>
+//   test_service <repo-root> [--media]
 //
 // End-to-end, on the 720p reference through FileSource:
 //   - every output line is valid JSON with t and type; start first, stop last
@@ -94,6 +96,13 @@ void test_config() {
     expect(throws(d / "b5.json"), "unknown input type refused");
     write(d / "b6.json", R"({"input":{"path":"x"},"profile":"p",})");
     expect(throws(d / "b6.json"), "malformed JSON refused");
+    write(d / "b7.json", R"({"input":{"type":"generator","level_dbfs":6},"profile":"p"})");
+    expect(throws(d / "b7.json"), "generator level outside -30..-12 dBFS refused");
+    write(d / "b8.json", R"({"input":{"type":"generator","max_frames":-1},"profile":"p"})");
+    expect(throws(d / "b8.json"), "negative max_frames refused");
+    write(d / "g.json", R"({"input":{"type":"generator","format":"720p59.94","level_dbfs":-24,"max_frames":600},"profile":"p"})");
+    const auto g = service::load_config((d / "g.json").string());
+    expect(g.generator.audio.tone_dbfs == -24 && g.generator_max_frames == 600, "generator level and max_frames");
 }
 
 void test_calibration() {
@@ -163,7 +172,58 @@ Run run_service(const fs::path& cfg_path, const std::atomic<bool>& stop, web::Se
     return r;
 }
 
-void test_end_to_end(const fs::path& root) {
+// `valid run` end to end with no media: the in-app generator loopback
+// through the whole service (start/stop lines, measurements, UNCAL, the
+// status model, and an operator note from another thread logged as an
+// event). Runs everywhere, CI included.
+void test_loopback_end_to_end(const fs::path& root) {
+    std::printf("end to end (generator loopback, 720p)\n");
+    const auto d = tmp_dir();
+    json::Object in;
+    in.add("type", "generator").add("format", "720p59.94").add("realtime", false).add("max_frames", 60 + 6 * 240);
+    json::Object o;
+    o.add_raw("input", in.str()).add("mode", "VALID").add("profile_dir", (root / "docs" / "profiles").string());
+    write(d / "loop.json", o.str());
+    web::Options wo;
+    wo.port = 0;
+    web::Server ws(wo);
+    ws.add_note("generator offsets set (test)");  // as the generator editor does
+    std::atomic<bool> no_stop{false};
+    const auto r = run_service(d / "loop.json", no_stop, &ws);
+    expect(r.all_valid && !r.lines.empty() && r.lines.front().string("type") == "start" &&
+               r.lines.back().string("type") == "stop",
+           "every line JSON; start first, stop last (" + std::to_string(r.lines.size()) + " lines)");
+    expect(r.sum.exit_code == 0 && r.lines.back().string("reason") == "end of generator run",
+           "ends at max_frames, exit 0 (" + r.lines.back().string("reason").value_or("?") + ")");
+    int n = 0;
+    bool uncal = true, noted = false;
+    for (const auto& l : r.lines) {
+        if (l.string("type") == "measurement") {
+            ++n;
+            uncal = uncal && !l.find("calibrated")->as_bool() && l.find("offset_ms")->is_null();
+        }
+        noted = noted || (l.string("type") == "event" && l.string("text") == "generator offsets set (test)");
+    }
+    expect(n >= 16 * 3 && uncal, "measurements on every channel, all UNCAL (" + std::to_string(n) + ")");
+    expect(noted, "an operator note from another thread is logged as an event");
+    const json::Value* last = nullptr;
+    for (const auto& l : r.lines) if (l.string("type") == "status") last = &l;
+    bool locked = last != nullptr;
+    double lo = 1e9, hi = -1e9;
+    if (last)
+        for (const auto& c : last->find("channels")->as_array()) {
+            locked = locked && c.string("status") == "LOCKED";
+            const double v = c.number("raw_ms").value_or(1e9);
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "final status: 16 LOCKED, raw %+.4f..%+.4f ms (within 0.2 ms of zero, 0.02 apart)", lo, hi);
+    expect(locked && std::abs(lo) < 0.2 && std::abs(hi) < 0.2 && hi - lo < 0.02, buf);
+}
+
+// Returns false when skipped (no media or no ffmpeg).
+bool test_end_to_end(const fs::path& root) {
     const fs::path media = root / "media" / "valid_ref_720p5994.mov";
 #ifdef _WIN32
     const std::string probe = "ffmpeg -version > NUL 2>&1";
@@ -172,7 +232,7 @@ void test_end_to_end(const fs::path& root) {
 #endif
     if (!fs::exists(media) || std::system(probe.c_str()) != 0) {
         std::printf("end to end: skipped (needs ffmpeg and %s)\n", media.string().c_str());
-        return;
+        return false;
     }
     std::printf("end to end (720p reference)\n");
     const auto d = tmp_dir();
@@ -308,16 +368,23 @@ void test_end_to_end(const fs::path& root) {
     const double stream_t = rt.lines.back().number("stream_t").value_or(1e9);
     std::snprintf(buf, sizeof buf, "realtime run stops on request (%.1f s wall, %.2f s stream)", secs, stream_t);
     expect(rt.lines.back().string("reason") == "stopped" && rt.sum.exit_code == 0 && stream_t < 3.0, buf);
+    return true;
 }
 
 }  // namespace
 
+// test_service <repo-root>          configuration, calibration, loopback end to end
+// test_service <repo-root> --media  the 720p reference end to end (exit 77 if absent)
 int main(int argc, char** argv) {
     const fs::path root = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("..")).lexically_normal();
-    test_json();
-    test_config();
-    test_calibration();
-    test_end_to_end(root);
+    if (argc > 2 && std::string(argv[2]) == "--media") {
+        if (!test_end_to_end(root)) return 77;
+    } else {
+        test_json();
+        test_config();
+        test_calibration();
+        test_loopback_end_to_end(root);
+    }
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

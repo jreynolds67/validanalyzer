@@ -50,6 +50,11 @@ struct SourceProfile {
     // partial-revolution bias (0.17 ms on the 720p reference).
     std::optional<double> event_hand_angle_deg;
     bool event_angle_line_model = false;
+    // Where the clock is expected (video.clock_center_fraction, x of the
+    // width and y of the height; video.ring_radius_fraction, of the
+    // height). Used only to refuse an implausible acquisition (a picture
+    // with no clock), never to place the clock.
+    std::optional<double> clock_center_x_fraction, clock_center_y_fraction, ring_radius_fraction;
 };
 
 // Throws json::ParseError / std::runtime_error on unreadable profiles.

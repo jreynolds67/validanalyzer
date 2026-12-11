@@ -49,10 +49,17 @@ constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the e
 // range, so every epoch it could pair with is already frozen.
 constexpr double kVideoSettleS = 0.5;
 constexpr std::size_t kKeepPairedVideo = 32;
+constexpr double kHandSupportS = 0.5;  // <= kVideoSettleS: a settled epoch has its support
 // Mono-sum check (spec 6.3): over the last kMonoWindowS, every
 // kMonoIntervalS, on a channel with tone but no VALID leg.
 constexpr double kMonoWindowS = 8.0;
 constexpr double kMonoIntervalS = 2.0;
+// Clock acquisition plausibility against the profile (see implausible_clock).
+// A channel whose last measurement is older than this many cycles is no
+// longer shown LOCKED (its window holds only old readings).
+constexpr double kStaleCycles = 3.0;
+constexpr double kClockRadiusTolerance = 0.20;
+constexpr double kClockCenterTolerance = 0.25;  // of the expected ring radius
 
 bool locked(const std::deque<double>& window, bool stepped) {
     return window.size() >= 3 || (stepped && window.size() >= 2);
@@ -98,6 +105,36 @@ Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)) {
 
 void Analyzer::emit(double t, std::string text) { events_.push_back({t, std::move(text)}); }
 
+std::optional<std::string> Analyzer::implausible_clock(const video::ClockGeometry& g) const {
+    char buf[256];
+    // The ring must lie inside the picture. Sensor noise over a whole
+    // camera picture otherwise "locates" a clock the size of the frame.
+    if (!(g.ring_radius > 0) || g.center_x - g.ring_radius < 0 || g.center_y - g.ring_radius < 0 ||
+        g.center_x + g.ring_radius > g.width || g.center_y + g.ring_radius > g.height) {
+        std::snprintf(buf, sizeof buf, "candidate at (%.0f, %.0f) radius %.0f px does not fit the picture", g.center_x,
+                      g.center_y, g.ring_radius);
+        return std::string(buf);
+    }
+    const auto& p = cfg_.profile;
+    if (!p.ring_radius_fraction) return std::nullopt;
+    // The profile's ring, with room for generators that draw the clock at
+    // other sizes (kClockRadiusTolerance) and a centre within a quarter of
+    // that radius of the profile's.
+    const double r = *p.ring_radius_fraction * g.height;
+    bool ok = std::abs(g.ring_radius - r) <= kClockRadiusTolerance * r;
+    double cx = g.width / 2.0, cy = g.height / 2.0;
+    if (p.clock_center_x_fraction && p.clock_center_y_fraction) {
+        cx = *p.clock_center_x_fraction * g.width;
+        cy = *p.clock_center_y_fraction * g.height;
+        ok = ok && std::hypot(g.center_x - cx, g.center_y - cy) <= kClockCenterTolerance * r;
+    }
+    if (ok) return std::nullopt;
+    std::snprintf(buf, sizeof buf,
+                  "candidate at (%.0f, %.0f) radius %.0f px; the profile expects (%.0f, %.0f) radius %.0f px +/-%.0f%%",
+                  g.center_x, g.center_y, g.ring_radius, cx, cy, r, kClockRadiusTolerance * 100);
+    return std::string(buf);
+}
+
 double Analyzer::period() const {
     if (!flash_intervals_.empty())
         return dsp::median(std::vector<double>(flash_intervals_.begin(), flash_intervals_.end()));
@@ -139,6 +176,7 @@ void Analyzer::restart(const std::string& why, double t_s) {
     hand_rms_.reset();
     video_method_.clear();
     flash_intervals_.clear();  // the period is re-measured with the clock
+    acquire_failed_ = false;
     state_ = State::Acquiring;
 }
 
@@ -168,13 +206,19 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
             motion_.add(f);
             if (motion_.frames() >= video::kAcquireFrames) {
                 try {
-                    geom_ = video::locate_clock(motion_.activity(), f.width, f.height);
+                    const auto g = video::locate_clock(motion_.activity(), f.width, f.height);
+                    if (const auto why = implausible_clock(g)) throw std::runtime_error(*why);
+                    geom_ = g;
                     band_meter_.emplace(*geom_);
                     state_ = State::MeasuringBand;
+                    acquire_failed_ = false;
                     emit(t_s, fmt("clock located at (%.1f, %.1f), radius %.1f px", geom_->center_x,
                                   geom_->center_y, geom_->ring_radius));
                 } catch (const std::exception& ex) {
-                    emit(t_s, std::string("clock not found (") + ex.what() + "); retrying");
+                    // Reported once per run of failures: a picture with no
+                    // clock (Glass in AUTO mode) would repeat it every cycle.
+                    if (!acquire_failed_) emit(t_s, std::string("clock not found (") + ex.what() + "); retrying");
+                    acquire_failed_ = true;
                 }
                 motion_ = video::MotionAccumulator{};
             }
@@ -372,7 +416,12 @@ void Analyzer::analyze_video(bool final) {
     // has none (e.g. right after a re-lock), but not across a discontinuity.
     if (auto r = video::read_ring_turn(polar)) ring_ = r;
 
-    const auto hand = video::hand_epochs_from_polar(polar, fps_, event_angle_.value_or(-90.0), per);
+    // Each epoch needs the hand seen around it (kHandSupportS each side):
+    // a picture that loses its clock must not get epochs extrapolated from
+    // the line fitted over the frames before (they read 0.6 ms off).
+    // At end of stream (final) the last epochs keep whatever coverage exists.
+    const auto hand = video::hand_epochs_from_polar(polar, fps_, event_angle_.value_or(-90.0), per,
+                                                    video::HandModel::Eccentric, final ? 0.0 : kHandSupportS);
     hand_rms_ = std::isfinite(hand.rms_deg) ? std::optional<double>(hand.rms_deg) : std::nullopt;
     video_epochs_.clear();
     if (hand.ok && !hand.epochs_s.empty()) {
@@ -425,13 +474,13 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     for (double v : span_of(recent, audio_next_)) peak = std::max(peak, std::abs(v));
     if (peak < kSilenceLevel) {
         if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
-        const auto ring = std::move(c.ring);
+        auto ring = std::move(c.ring);  // not const: moved back below, never copied
         const auto base = c.ring_base;
         const bool mismatch = c.family_mismatch;
         const auto since = c.tone_since;
         const double last = c.last_tone;
         c = Channel{};
-        c.ring = ring;
+        c.ring = std::move(ring);
         c.ring_base = base;
         c.presence_checked = audio_next_;
         if (now_ - last <= kToneMemoryS) {
@@ -460,7 +509,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     }
 
     // Has the tone changed under us? Only for a channel already classified
-    // VALID: its energy must still be at f0 (see kF0Coherent).
+    // VALID: its energy must still be at f0 (see kF0Share, kF0Drop).
     if (c.leg && audio_next_ - c.ring_base >= static_cast<std::int64_t>(kF0CheckS * fs_)) {
         const auto w = span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_);
         const auto e = audio::tone_energy(w, fs_, *c.f0);
@@ -538,6 +587,10 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         return;
     }
     c.leg = ep.leg;
+    // VALID-shaped gaps are VALID evidence from the audio alone: restart
+    // the no-VALID timer here, not only on a paired measurement, or a lost
+    // picture would read as "tone of another family" after kNoValidS.
+    c.tone_since = now_;
 
     const double per = period();
     const double half = per / 2.0;
@@ -562,10 +615,18 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         // Wait until every video epoch in the pairing range is frozen.
         if (!final && video_latest < a + half + kVideoSettleS) break;
         c.last_reported = a;
-        if (paired_video_.empty()) continue;
+        // An audio epoch with no video epoch to pair: the picture has lost
+        // its clock (or not found it yet). Shown as NO_VIDEO_EVENT until a
+        // cycle pairs again, so an old reading is not shown as LOCKED.
+        // At end of stream the last cycle can outrun the video: that is not
+        // a missing event.
+        const bool covered = video_latest >= a + half;
+        if (paired_video_.empty()) { c.video_missing = c.video_missing || covered; continue; }
         double v = paired_video_.front();
         for (double e : paired_video_) if (std::abs(a - e) < std::abs(a - v)) v = e;
-        if (std::abs(a - v) > half) continue;
+        if (std::abs(a - v) > half) { c.video_missing = c.video_missing || covered; continue; }
+        c.video_missing = false;
+        c.last_measured = now_;
         const double delta = (a - v) * 1000.0;
 
         // Rolling median with confirmed step reset (spec 7.3): a real
@@ -664,7 +725,10 @@ Snapshot Analyzer::snapshot() const {
                  (c.tone_since && now_ - *c.tone_since > kNoValidS))
             v.status = analysis::Status::FamilyMismatch;
         else if (c.silent) v.status = analysis::Status::NoTone;
-        else if (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) v.status = analysis::Status::NoVideoEvent;
+        else if ((c.leg && c.video_missing) || (video_epochs_.empty() && !video_.empty() && video_.size() >= 60))
+            v.status = analysis::Status::NoVideoEvent;
+        else if (!c.window.empty() && now_ - c.last_measured > kStaleCycles * period())
+            v.status = analysis::Status::Acquiring;  // no new cycle for a while: the window is old
         else if (locked(c.window, c.stepped)) v.status = analysis::Status::Locked;
         else v.status = analysis::Status::Acquiring;
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;

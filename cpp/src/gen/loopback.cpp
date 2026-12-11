@@ -337,7 +337,9 @@ source::Unit LoopbackSource::next() {
 
     if (opt_.max_frames > 0 && k_ >= opt_.max_frames) { u.text = "end of generator run"; return u; }
 
-    // Settings change: swap at an epoch frame, announced as a discontinuity.
+    // Settings change: swap at an epoch frame. Not announced to the reader:
+    // a change on a real wire is not either, so the reader must find the
+    // step from the signal (its confirmed step reset), as it would live.
     if (active_->gen.phase_of(k_) == 0) {
         std::shared_ptr<Engine> e;
         {
@@ -356,10 +358,6 @@ source::Unit LoopbackSource::next() {
             frame_ = active_->base;
             chroma_ = active_->base_c;
             dirty_ = cdirty_ = {};
-            u.kind = source::Unit::Kind::Discontinuity;
-            u.t_s = static_cast<double>(k_) / fps;
-            u.text = "generator settings changed";
-            return u;
         }
     }
 

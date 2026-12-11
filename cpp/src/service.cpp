@@ -56,6 +56,9 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
         g.format = gen::find_format(in.string("format").value_or("1080p59.94"));
         g.background = gen::parse_background(in.string("background").value_or("pathological"));
         g.audio.tone_dbfs = in.number("level_dbfs").value_or(g.audio.tone_dbfs);
+        // As valid generate --level-dbfs: this level goes on the wire.
+        if (!(g.audio.tone_dbfs >= gen::kMinToneDbfs && g.audio.tone_dbfs <= gen::kMaxToneDbfs))
+            throw std::runtime_error("level_dbfs must be -30 to -12 dBFS");
         g.audio.global_offset_ms = in.number("offset_ms").value_or(0.0);
         if (const auto* co = in.find("channel_offsets_ms")) {
             if (!co->is_object()) throw std::runtime_error("channel_offsets_ms must be an object");
@@ -154,6 +157,9 @@ Config load_config(const std::string& path) {
         // The in-app loopback: generator output straight into the reader.
         c.generator = parse_generator(*in, base, path + ": input");
         c.realtime = get_bool(*in, "realtime", true, path);
+        const double mf = in->number("max_frames").value_or(0.0);
+        if (!(mf >= 0 && mf == std::floor(mf))) throw std::runtime_error(path + ": input.max_frames must be a whole number >= 0");
+        c.generator_max_frames = static_cast<long long>(mf);
     } else if (c.input_type == "decklink") {
         // Live capture (spec 5.2). "device": an index from `valid devices`,
         // part of a device name, or "mock" (the software loopback card).
@@ -313,6 +319,7 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
     if (cfg.input_type == "generator") {
         gen::LoopbackOptions o;
         o.realtime = cfg.realtime;
+        o.max_frames = cfg.generator_max_frames;
         o.stop = stop;
         try {
             return std::make_unique<gen::LoopbackSource>(cfg.generator, o);
@@ -618,6 +625,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     double stream_t = 0;
     auto apply_controls = [&] {
         if (!web) return;
+        for (const auto& n : web->take_notes()) event(stream_t, n);
         for (const auto& a : web->take_actions()) {
             auto o = line("control");
             o.add("stream_t", stream_t).add("id", a.id);
