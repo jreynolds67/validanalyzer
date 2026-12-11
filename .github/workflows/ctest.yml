@@ -1,0 +1,46 @@
+# The whole C++ test suite (audit M12): web server, service, Winsock, the
+# ffmpeg pipe and paths, on Linux and on Windows (the appliance target).
+# Reference media is not in git, so the media tests skip here; run those
+# on a machine with media/ before merging. The synthetic Python oracle
+# vectors are exported first so the vector tests run too.
+name: ctest
+
+on:
+  push:
+    branches: [main]
+    paths: ["cpp/**", "python_deprecated/**", "docs/profiles/**", ".github/workflows/ctest.yml"]
+  pull_request:
+    paths: ["cpp/**", "python_deprecated/**", "docs/profiles/**", ".github/workflows/ctest.yml"]
+  workflow_dispatch:
+
+jobs:
+  ctest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tools (ffmpeg)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          else choco install ffmpeg -y --no-progress; fi
+          ffmpeg -version | head -1
+      - name: Oracle vectors (frozen Python reference, synthetic cases)
+        shell: bash
+        run: |
+          python -m pip install -q numpy scipy
+          python python_deprecated/tests/export_vectors.py
+      - name: Configure
+        run: cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/cpp --config Release -j 4
+      - name: Test
+        shell: bash
+        run: ctest --test-dir build/cpp -C Release --output-on-failure --timeout 1800 -j 2
