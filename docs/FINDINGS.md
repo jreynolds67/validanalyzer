@@ -8,7 +8,7 @@ re-derive its numbers rather than hard-code them.
 progressive, 16 × 24-bit PCM @ 48 kHz, 21.3213 s, 1278 frames. Container
 metadata matches §3 exactly.
 
-**Reproduce:** `python -m tools.characterize audio media/valid_ref_720p5994.mov`
+**Reproduce:** `python -m filemode.characterize audio media/valid_ref_720p5994.mov`
 
 ---
 
@@ -53,9 +53,27 @@ The signal tracks the ideal carrier to within 0.5% at sample −2 and is
 exactly zero at sample −1. No ramp, on either edge, on any of the 16
 channels across all 5 cycles.
 
-The gap *end* is equally sharp: the tone resumes as a step, landing on a
-carrier zero crossing (consistent with the phase-locked oscillator of
-§3.2). What looks like a ~12-sample rise in the raw data is just the sine
+The gap *end* is equally sharp: the tone resumes as a step (consistent
+with the phase-locked oscillator of §3.2).
+
+**Correction (2026-12-05): the mute does not generally land on a zero
+crossing.** The table above is CH1, a left leg, which happens to mute one
+sample before the carrier's zero. Measuring the fitted carrier phase at
+every mute on all 16 channels:
+
+| Leg | Where the mute starts | Carrier phase at first muted sample |
+|---|---|---|
+| Left (all 8) | one sample before the epoch-locked zero | −1 sample, every cycle (e.g. 352.7° at 979.5 Hz, 356.8° at 432.6 Hz) |
+| Right (all 8) | exactly on the nominal +36 000 / +72 000 sample | whatever the carrier reached there: CH2 230.5°/101.1°, CH4 153.2°/306.4°, CH6 47.8°/95.7°, … (matches N·36000/192192 to < 0.3°) |
+
+Consequences: (a) an edge estimator whose error depends on carrier phase
+— the earlier power-crossing one did, by tens of µs — reads left and right
+legs differently; that was the ~116 µs inter-channel spread. Replaced by a
+phase-independent model fit (spec §6.4); spread on this file is now 0.1 µs.
+(b) Left-leg epochs sit exactly one sample (20.83 µs) before right-leg
+epochs. Recorded in the profile as `left_gate_lead_samples: 1` and removed
+by the decoder. (c) Snapping edges to zero crossings is invalid; it was
+tried and slips right legs by half a carrier period. What looks like a ~12-sample rise in the raw data is just the sine
 travelling from zero crossing to first peak.
 
 **Where the spec's numbers came from.** Measuring this same file with a
@@ -73,9 +91,10 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
 
 1. **§6.4 matched-filter template.** The template should be a step-gated
    sinusoid, not one gated by a 0.6 ms raised cosine. Worth noting the
-   mute lands *on a zero crossing*, so the edge carries no wideband click —
-   the information is in the absence of subsequent samples, not in a
-   transient. This tempers the §10 error-budget reasoning, which assumes a
+   mute lands at an arbitrary carrier phase (near a zero crossing on left
+   legs only — see the 2026-12-05 correction above), so the estimator must
+   be phase-independent; the information is in the absence of subsequent
+   samples, not in a transient. This tempers the §10 error-budget reasoning, which assumes a
    sharp transition's bandwidth drives the Cramér-Rao bound.
 
 2. **§3.3's "key on gap-START edges only" rule.** The rule is still right,
@@ -99,7 +118,7 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
 
 ## 3. Video characterization (§3.4, §6.6)
 
-**Reproduce:** `python -m tools.characterize video media/valid_ref_720p5994.mov`
+**Reproduce:** `python -m filemode.characterize video media/valid_ref_720p5994.mov`
 
 ### 3.1 The decode rule holds
 
@@ -386,13 +405,48 @@ Operational consequence: **run the decoder with `--profile`.** Without it
 the analyzer still works, but it re-derives the event angle from the file
 in front of it and is ~10× more sensitive to plant video processing.
 
+## 6.3 1080p59.94 re-renders of the reference (2026-12-06)
+
+Two 1080p59.94 files supplied by the operator, both **re-renders of the
+720p reference by an editor**, not native 1080p generator output: an
+H.264 version and a ProRes 422 (Standard) version, each with the 16
+channels as 16 mono tracks. Run through the C++ live loop with
+`valid analyze` (then named `valid_replay`) and the scaled profile `valid8_1080p5994.json`.
+
+| | 720p ProRes (original) | 1080p ProRes | 1080p H.264 |
+|---|---|---|---|
+| Offset, left / right legs | +0.472 / +0.474 ms | +0.482 / +0.484 ms | +0.468 / +0.490 ms |
+| Per-cycle std | 0.010 ms | 0.009–0.012 ms | 0.021–0.027 ms |
+| Video epoch vs 720p, per cycle | — | +8 to +13 µs | +1 to +59 µs |
+| Clock centre / ring (fraction of picture) | 0.50003, 0.50002 / 0.1897 | 0.50008, 0.49994 / 0.1893 | 0.50010, 0.49985 / 0.1896 |
+| Channels LOCKED | 16/16 | 16/16 | 16/16 |
+
+- **Geometry scales.** The clock is the same fraction of the picture at
+  1080 as at 720 (operator's statement, confirmed), so the scaled profile
+  holds.
+- **Audio** in both 1080p files is bit-identical to the reference's,
+  delayed by exactly 1 sample (20.8 µs), so the expected reading is
+  720p + 0.021 ms. Differences between the two 1080p files are video only.
+- **H.264 roughly doubles per-cycle video jitter** (±0.03 ms) and splits
+  the left/right medians by 0.022 ms over four cycles; ProRes behaves like
+  the 720p original. Uncompressed 2110-20 should behave at least as well
+  as ProRes.
+- **Attribution caveat — do not read the small offsets as analyzer
+  behaviour.** The 1-sample audio delay, the ~11 µs steady video shift of
+  the ProRes file, and the residual ~0.01 ms between 1080p ProRes and
+  720p (+0.482 vs an expected +0.493) may all have been introduced by the
+  editor's re-render (timeline conform, scaling, audio export) rather than
+  by the analyzer. These files cannot separate the two. A native 1080p
+  generator capture is needed for that, and before the 1080p profile is
+  marked verified.
+
 ## 7. Not yet verified
 
-- **1080p59.94 geometry (§3.5).** The deployment format. The spec's clock
-  geometry there is explicitly predicted, not measured, and this reference
-  is 720p — so it cannot be validated from available material. Requires a
-  real 1080-line capture once the DeckLink arrives. Audio findings above
-  are raster-independent and do carry over.
+- **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
+  is shown working at 1080 geometry on editor re-renders of the 720p
+  reference (§6.3), but not on the generator's own 1080p output (stroke
+  widths, anti-aliasing). Requires a native 1080p capture once the DeckLink
+  arrives. Audio findings above are raster-independent and do carry over.
 - **Non-59.94 formats.** Per §1.1 the analyzer must tolerate 720p and
   50 Hz sources. All audio findings here are raster-independent, but the
   *cycle period is not frame-rate-independent*: this source measures

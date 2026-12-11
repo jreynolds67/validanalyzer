@@ -1,6 +1,166 @@
-# Install and run (Linux)
+# Install and run
 
-## Which distro
+**Windows is the appliance target** (spec §5.1 — Linux was dropped after
+DeckLink IP / ST 2110 networking trouble). macOS is a development and
+test platform. Linux still works and is kept below as a secondary path.
+
+## What gets installed
+
+The project is two installs from one clone:
+
+- **Core** (`pip install -e .`): the analyzer itself — decoder, timing,
+  profiles. It has no front-end yet; the DeckLink live app is next (spec M1).
+- **filemode** (`pip install -e ./filemode`, optional): the offline file
+  tools — `valid-gui`, `valid-analyze`, `valid-characterize`,
+  `valid-synth`. Needs ffmpeg. Install it for work on recordings or
+  synthetic files; a DeckLink-only appliance can leave it out.
+
+The ffmpeg prerequisite below applies only to filemode.
+
+## Windows (appliance)
+
+### Which Windows
+
+**Windows 10/11 IoT Enterprise LTSC** if you can license it: no feature
+updates, no bundled consumer apps, ten-year servicing. **Windows 11 Pro**
+is fine otherwise. Either way, configure it as an appliance:
+
+- **Windows Update:** defer feature updates; set Active Hours / a
+  maintenance window so a restart never lands mid-measurement.
+- **Power plan:** High Performance (or Ultimate Performance); never
+  sleep, never turn off the PCIe link.
+- **Defender:** add real-time-scan exclusions for the project folder and
+  any recording/media folder. A scan stalling disk I/O mid-capture is the
+  most likely source of dropped frames.
+- **Desktop Video:** install from Blackmagic, then **pin the version**
+  (spec §13; §8.1 requires recalibration after any driver change). Record
+  the version alongside each stored K_cal.
+- **ST 2110 (DeckLink IP):** network, PTP and stream (SDP/NMOS) setup
+  lives in *Blackmagic Desktop Video Setup*, not in this software. Confirm
+  there that **all 16 audio channels arrive on one input**, as over SDI.
+
+Timing accuracy does not depend on Windows being real-time: every offset
+comes from the card's hardware timestamps, never the PC clock (spec §5.4).
+
+### Prerequisites
+
+In PowerShell:
+
+```powershell
+winget install -e --id Python.Python.3.12
+winget install -e --id Gyan.FFmpeg
+winget install -e --id Git.Git
+```
+
+Open a **new** terminal so PATH picks them up, then verify:
+
+```powershell
+python --version           # 3.10 or newer
+ffmpeg -version
+ffprobe -version
+```
+
+No extra Qt libraries are needed — the PySide6 wheel bundles Qt.
+
+### Install
+
+```powershell
+git clone https://github.com/<your-org>/valid-analyzer.git
+cd valid-analyzer
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+pip install -e .
+pip install -e "./filemode[gui]"     # optional offline file tools + GUI
+```
+
+If PowerShell refuses to run `Activate.ps1` ("running scripts is disabled
+on this system"), allow local scripts for your user once:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+Or skip activation and call the venv directly:
+`.\.venv\Scripts\valid-gui.exe`, `.\.venv\Scripts\python.exe -m filemode.gui`.
+
+Note the double quotes in `".[gui]"` — PowerShell and cmd do not treat
+single quotes the way a POSIX shell does.
+
+### Verify
+
+```powershell
+valid-synth --offset-ms 0    --cycles 2 $env:TEMP\a.mov
+valid-synth --offset-ms 12.5 --cycles 2 $env:TEMP\b.mov
+valid-analyze compare $env:TEMP\a.mov $env:TEMP\b.mov --expect-delta-ms 12.5   # ~0 ms
+valid-gui
+```
+
+Self-tests:
+
+```powershell
+python tests\test_offset_recovery.py
+python filemode\tests\test_file_mode.py
+python filemode\tests\test_profile_consistency.py   # needs media\valid_ref_720p5994.mov
+```
+
+### C++ core (the appliance)
+
+The appliance is the C++ application in `cpp/` (spec §5.2c); the Python
+install above is the frozen reference and offline toolkit. To build the core
+and its tests, install Visual Studio 2022 Build Tools with the "Desktop
+development with C++" workload (includes CMake), then from a
+"Developer PowerShell for VS 2022":
+
+```powershell
+python tests\export_vectors.py                 # reference vectors -> build\vectors
+cmake -S cpp -B build\cpp
+cmake --build build\cpp --config Release
+ctest --test-dir build\cpp -C Release --output-on-failure
+```
+
+Not yet verified on Windows — the code is standard C++20 with no
+dependencies and builds warning-free with Apple clang; MSVC is the next
+check.
+
+### Reference media
+
+`media\` is not in git. Copy `valid_ref_720p5994.mov` in from a share or
+USB drive; nothing needs it except reproducing the characterization
+numbers and `test_profile_consistency.py`.
+
+## macOS (development and testing)
+
+The project is developed and tested on macOS, so it runs there with
+no porting — useful for testing before hardware and an appliance exist. The
+only thing macOS cannot do is live DeckLink capture (unwritten everywhere,
+not a platform limit).
+
+```sh
+brew install python ffmpeg git
+
+git clone https://github.com/<your-org>/valid-analyzer.git
+cd valid-analyzer
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
+pip install -e './filemode[gui]'     # optional offline file tools + GUI
+```
+
+No system Qt libraries to install — the PySide6 wheel bundles Qt on macOS.
+Verify:
+
+```sh
+valid-synth --offset-ms 0    --cycles 2 /tmp/a.mov
+valid-synth --offset-ms 12.5 --cycles 2 /tmp/b.mov
+valid-analyze compare /tmp/a.mov /tmp/b.mov --expect-delta-ms 12.5   # ~0 ms
+valid-gui                                                             # native window
+```
+
+## Linux (secondary)
+
+### Which distro
 
 **Ubuntu Server LTS — 24.04, or 22.04 if you want the more heavily trodden
 path.** The reason is the DeckLink card, not this software, which will run
@@ -31,35 +191,8 @@ RHEL/Rocky 9 is a reasonable alternative if that is your house standard.
 Avoid rolling releases (Arch, Fedora Rawhide) for an appliance — the
 kernel moves under the driver.
 
-## macOS (development and testing)
 
-The whole project was developed and tested on macOS, so it runs there with
-no porting — useful for testing before hardware and an appliance exist. The
-only thing macOS cannot do is live DeckLink capture (unwritten everywhere,
-not a platform limit).
-
-```sh
-brew install python ffmpeg git
-
-git clone https://github.com/<your-org>/valid-analyzer.git
-cd valid-analyzer
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e '.[gui]'
-```
-
-No system Qt libraries to install — the PySide6 wheel bundles Qt on macOS.
-Verify:
-
-```sh
-valid-synth --offset-ms 0    --cycles 2 /tmp/a.mov
-valid-synth --offset-ms 12.5 --cycles 2 /tmp/b.mov
-valid-analyze compare /tmp/a.mov /tmp/b.mov --expect-delta-ms 12.5   # ~0 ms
-valid-gui                                                             # native window
-```
-
-Everything below is Linux, which is the appliance target.
-
-## Prerequisites
+### Prerequisites
 
 ```sh
 sudo apt update
@@ -88,7 +221,7 @@ sudo apt install -y \
 Skip that block on a headless box — nothing in the measurement path
 imports Qt.
 
-## Install
+### Install
 
 ```sh
 git clone https://github.com/<your-org>/valid-analyzer.git
@@ -98,7 +231,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 pip install --upgrade pip
-pip install -e '.[gui]'        # or: pip install -e .   (no GUI)
+pip install -e .
+pip install -e './filemode[gui]'     # optional offline file tools + GUI
 ```
 
 Install **editable, from a clone** (`-e`). The tool reads source profiles
@@ -113,7 +247,7 @@ valid-characterize --help
 valid-synth --help
 ```
 
-## Reference media is not in the repository
+### Reference media is not in the repository
 
 `media/` is git-ignored — the production reference is ~336 MB and does not
 belong in version control. Copy it across separately:
@@ -126,7 +260,7 @@ scp you@mac:~/Documents/ValidAnalyzer/media/valid_ref_720p5994.mov media/
 Nothing needs it except reproducing the characterization numbers; you can
 generate your own test material instead (below).
 
-## Run
+## Run (all platforms; examples use POSIX paths)
 
 ### GUI
 
@@ -168,7 +302,8 @@ that an install is sound, and it needs nothing but the repository.
 
 ```sh
 python tests/test_offset_recovery.py     # ~2 min, synthetic only
-python tests/test_file_mode.py           # slower, renders video
+python filemode/tests/test_file_mode.py  # slower, renders video
+python filemode/tests/test_profile_consistency.py   # needs media/
 ```
 
 ## Expected results
@@ -204,13 +339,11 @@ raw and uncalibrated; a file source cannot observe capture-path skew
 (spec §5.2a). Compare two files differentially rather than trusting one
 absolute value.
 
-**Warning: "Hand fit RMS … exceeds the 1.0° target"** — known, and
-currently expected on the production reference (~3.4°). The tracker
-occasionally latches onto the wrong feature in the clock's polar band;
-outlier rejection absorbs it and the final number is still right to ~8 µs
-against the independent characterization cross-check. Being fixed.
+**Warning: "Hand fit RMS … exceeds the 1.0° target"** — should not appear
+on clean signal (the reference fits at ~0.22°). If it does, check the
+GUI overlay: the green tracked hand should sit on the wheel's leading edge.
 
-## Not yet supported on Linux
+## Not yet supported (any platform)
 
 Live DeckLink capture. Everything here is **file input mode** (spec
 §5.2a). The capture layer (spec M1) is unwritten and waits on hardware.

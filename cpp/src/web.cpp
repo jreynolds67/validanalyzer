@@ -1,0 +1,688 @@
+#include "valid/web.hpp"
+
+#include "valid/jpeg.hpp"
+#include "valid/json.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+#ifdef _WIN32
+#ifndef FD_SETSIZE
+#define FD_SETSIZE 256
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
+using socklen_t = int;
+namespace {
+using sock_t = SOCKET;
+constexpr sock_t kBad = INVALID_SOCKET;
+void close_sock(sock_t s) { closesocket(s); }
+bool would_block() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+void set_nonblocking(sock_t s) { u_long on = 1; ioctlsocket(s, FIONBIO, &on); }
+struct WsaInit {
+    WsaInit() { WSADATA d; WSAStartup(MAKEWORD(2, 2), &d); }
+    ~WsaInit() { WSACleanup(); }
+};
+constexpr int kSendFlags = 0;
+}  // namespace
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+namespace {
+using sock_t = int;
+constexpr sock_t kBad = -1;
+void close_sock(sock_t s) { ::close(s); }
+bool would_block() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+void set_nonblocking(sock_t s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK); }
+#ifdef MSG_NOSIGNAL
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
+}  // namespace
+#endif
+
+namespace valid::web {
+
+namespace {
+
+constexpr std::size_t kMaxRequest = 8192;
+constexpr std::size_t kMaxBody = 16384;
+constexpr double kPingS = 15.0;
+constexpr double kShutdownGraceS = 0.3;
+constexpr double kSnapshotWaitS = 3.0;
+constexpr const char* kBoundary = "validframe";
+constexpr const char* kPreviewControl = "preview_fps";
+
+double now_s() {
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+std::string response(int code, const char* reason, const char* type, const std::string& body,
+                     const std::string& extra = "") {
+    std::ostringstream o;
+    o << "HTTP/1.1 " << code << ' ' << reason << "\r\nContent-Type: " << type
+      << "\r\nContent-Length: " << body.size() << "\r\nCache-Control: no-store\r\n"
+      << "X-Content-Type-Options: nosniff\r\nConnection: close\r\n" << extra << "\r\n" << body;
+    return o.str();
+}
+
+std::string json_response(int code, const char* reason, const std::string& body, const std::string& extra = "") {
+    return response(code, reason, "application/json", body, extra);
+}
+
+std::string error_json(const std::string& msg) { return json::Object().add("ok", false).add("error", msg).str(); }
+
+std::string lower(std::string s) {
+    for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s;
+}
+
+std::string trim(const std::string& s) {
+    const auto a = s.find_first_not_of(" \t");
+    if (a == std::string::npos) return {};
+    return s.substr(a, s.find_last_not_of(" \t\r") - a + 1);
+}
+
+// Header names lowercased; the first occurrence wins.
+std::map<std::string, std::string> parse_headers(const std::string& head) {
+    std::map<std::string, std::string> h;
+    std::size_t pos = head.find("\r\n");
+    while (pos != std::string::npos && pos + 2 < head.size()) {
+        const auto next = head.find("\r\n", pos + 2);
+        const std::string ln = head.substr(pos + 2, next == std::string::npos ? std::string::npos : next - pos - 2);
+        const auto colon = ln.find(':');
+        if (colon != std::string::npos) h.emplace(lower(trim(ln.substr(0, colon))), trim(ln.substr(colon + 1)));
+        pos = next;
+    }
+    return h;
+}
+
+// "127.0.0.1:8080", "localhost", "[::1]:80" -> loopback.
+bool loopback_host(const std::string& host_header) {
+    std::string h = lower(host_header);
+    if (!h.empty() && h[0] == '[') {
+        const auto close = h.find(']');
+        h = close == std::string::npos ? h : h.substr(1, close - 1);
+        return h == "::1";
+    }
+    if (const auto colon = h.find(':'); colon != std::string::npos) h = h.substr(0, colon);
+    return h == "localhost" || h.rfind("127.", 0) == 0;
+}
+
+bool same(const std::string& a, const std::string& b) {  // constant time in the length of b
+    unsigned d = a.size() == b.size() ? 0u : 1u;
+    for (std::size_t i = 0; i < b.size(); ++i) d |= static_cast<unsigned>(static_cast<unsigned char>(i < a.size() ? a[i] : 0) ^
+                                                                          static_cast<unsigned char>(b[i]));
+    return d == 0;
+}
+
+std::string fps_value(double fps) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%g", fps);
+    return b;
+}
+
+std::string control_json(const Control& c) {
+    std::string ch = "[";
+    for (const auto& x : c.choices) {
+        if (ch.size() > 1) ch += ',';
+        ch += json::Object().add("value", x.value).add("label", x.label).str();
+    }
+    ch += "]";
+    json::Object o;
+    o.add("id", c.id).add("label", c.label).add("kind", kind_name(c.kind)).add("group", c.group)
+        .add("help", c.help).add("confirm", c.confirm).add_raw("choices", ch);
+    if (c.kind == Control::Kind::Toggle) o.add("value", c.value == "true");
+    else if (c.kind == Control::Kind::Choice) o.add("value", c.value);
+    else o.add_null("value");
+    o.add("enabled", c.enabled);
+    return o.str();
+}
+
+}  // namespace
+
+const char* kind_name(Control::Kind k) {
+    switch (k) {
+        case Control::Kind::Button: return "button";
+        case Control::Kind::Toggle: return "toggle";
+        case Control::Kind::Choice: return "choice";
+    }
+    return "button";
+}
+
+struct Server::Client {
+    enum class Kind { Request, Events, Preview, Snapshot };
+    sock_t fd = kBad;
+    std::string in, out;
+    Kind kind = Kind::Request;
+    bool closing = false;      // close once `out` is flushed
+    bool loopback = false;     // peer address is 127.0.0.0/8
+    std::string peer;
+    double opened = 0;
+    double last_send = 0;      // last byte sent (keepalive pings)
+    double last_progress = 0;  // last time the backlog was empty or shrank (stall detection)
+};
+
+Server::Server(Options opt) : opt_(std::move(opt)) {
+    preview_fps_ = opt_.preview ? std::max(0.0, opt_.preview_fps) : 0.0;
+    if (opt_.preview) {
+        Control c;
+        c.id = kPreviewControl;
+        c.label = "Preview rate";
+        c.kind = Control::Kind::Choice;
+        c.group = "Preview";
+        c.help = "Frames per second sent to browsers watching the preview. Full rate sends every frame (59.94 or 60). "
+                 "Off stops encoding entirely.";
+        c.choices = {{"0", "Off"}, {"1", "1 fps"}, {"5", "5 fps"}, {"10", "10 fps"}, {"15", "15 fps"}, {"30", "30 fps"}, {"60", "Full rate"}};
+        c.value = fps_value(preview_fps_.load());
+        if (std::none_of(c.choices.begin(), c.choices.end(), [&](const Choice& x) { return x.value == c.value; }))
+            c.choices.push_back({c.value, c.value + " fps"});
+        controls_.push_back(std::move(c));
+    }
+}
+
+Server::~Server() { stop(); }
+
+std::string Server::url() const {
+    const std::string host = opt_.host == "0.0.0.0" ? "localhost" : opt_.host;
+    return "http://" + host + ":" + std::to_string(port_) + "/";
+}
+
+void Server::start() {
+#ifdef _WIN32
+    static WsaInit wsa;
+#endif
+    sock_t s = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (s == kBad) throw WebError("web: cannot create socket");
+    int yes = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof yes);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(static_cast<unsigned short>(opt_.port));
+    if (inet_pton(AF_INET, opt_.host.c_str(), &a.sin_addr) != 1) {
+        close_sock(s);
+        throw WebError("web: invalid listen address '" + opt_.host + "' (IPv4 dotted quad)");
+    }
+    if (::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(s, 16) != 0) {
+        close_sock(s);
+        throw WebError("web: cannot listen on " + opt_.host + ":" + std::to_string(opt_.port) +
+                       " (port in use?)");
+    }
+    socklen_t len = sizeof a;
+    getsockname(s, reinterpret_cast<sockaddr*>(&a), &len);
+    port_ = ntohs(a.sin_port);
+    set_nonblocking(s);
+    listen_ = static_cast<std::intptr_t>(s);
+    running_ = true;
+    thread_ = std::thread([this] { loop(); });
+}
+
+void Server::stop() {
+    if (!running_.exchange(false)) return;
+    if (thread_.joinable()) thread_.join();
+    close_sock(static_cast<sock_t>(listen_));
+    listen_ = -1;
+}
+
+void Server::set_status(std::string json) {
+    std::lock_guard<std::mutex> lk(mu_);
+    status_ = std::move(json);
+}
+
+void Server::publish(const std::string& type, const std::string& json) {
+    std::string msg = "event: " + type + "\ndata: " + json + "\n\n";
+    std::lock_guard<std::mutex> lk(mu_);
+    pending_.push_back(std::move(msg));
+    while (pending_.size() > 4096) pending_.pop_front();  // server thread stalled: drop oldest
+}
+
+// ---- preview --------------------------------------------------------------
+
+void Server::offer_frame(const video::Frame& f, double stream_t) {
+    if (preview_demand_.load(std::memory_order_relaxed) == 0) return;
+    const double fps = preview_fps_.load(std::memory_order_relaxed);
+    if (fps <= 0 || !f.data || f.width <= 0 || f.height <= 0) return;
+    const double now = now_s();
+    // A fixed schedule (not "period since the last one taken"), with a
+    // quarter-period of slack, so arrival jitter costs no frames: 30 fps from
+    // a 59.94 Hz input is every second frame. After a gap the schedule
+    // restarts rather than catching up in a burst.
+    const double period = 1.0 / fps, due = pv_next_due_.load(std::memory_order_relaxed);
+    if (now < due - 0.25 * period) return;
+    pv_next_due_ = due + period < now ? now + period : due + period;
+    std::lock_guard<std::mutex> lk(pv_mu_);
+    pv_raw_.resize(static_cast<std::size_t>(f.width) * static_cast<std::size_t>(f.height));
+    for (int y = 0; y < f.height; ++y)
+        std::memcpy(pv_raw_.data() + static_cast<std::size_t>(y) * f.width, f.data + y * f.stride,
+                    static_cast<std::size_t>(f.width));
+    pv_w_ = f.width;
+    pv_h_ = f.height;
+    pv_t_ = stream_t;
+    ++pv_seq_;
+}
+
+void Server::encode_preview(std::vector<Client>& clients, double now) {
+    static thread_local std::vector<std::uint8_t> raw;
+    int w = 0, h = 0;
+    double t = 0;
+    {
+        std::lock_guard<std::mutex> lk(pv_mu_);
+        if (pv_seq_ == pv_encoded_seq_) return;
+        pv_encoded_seq_ = pv_seq_;
+        raw.swap(pv_raw_);
+        w = pv_w_;
+        h = pv_h_;
+        t = pv_t_;
+    }
+    int ow = 0, oh = 0;
+    const auto small = jpeg::downscale(raw.data(), w, h, w, opt_.preview_width, ow, oh);
+    const std::string jpg = jpeg::encode_gray(small.data(), ow, oh, ow, opt_.preview_quality);
+    ++encoded_;
+    char meta[160];
+    std::snprintf(meta, sizeof meta, "X-Stream-Time: %.3f\r\nX-Source-Size: %dx%d\r\n", t, w, h);
+    for (auto& c : clients) {
+        if (c.fd == kBad) continue;
+        if (c.kind == Client::Kind::Preview) {
+            if (!c.out.empty()) continue;  // still sending the last frame: this one is skipped
+            c.out = std::string("--") + kBoundary + "\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                    std::to_string(jpg.size()) + "\r\n" + meta + "\r\n" + jpg + "\r\n";
+            c.last_progress = now;
+        } else if (c.kind == Client::Kind::Snapshot) {
+            c.out = response(200, "OK", "image/jpeg", jpg, meta);
+            c.kind = Client::Kind::Request;
+            c.closing = true;
+        }
+    }
+}
+
+// ---- controls ---------------------------------------------------------------
+
+void Server::set_controls(std::vector<Control> controls) {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        controls_.erase(std::remove_if(controls_.begin(), controls_.end(),
+                                       [](const Control& c) { return c.id != kPreviewControl; }),
+                        controls_.end());
+        for (auto& c : controls) {
+            if (c.id == kPreviewControl) continue;
+            controls_.push_back(std::move(c));
+        }
+    }
+    publish("controls", controls_json(nullptr));
+}
+
+void Server::set_control_value(const std::string& id, const std::string& value) {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (auto& c : controls_)
+            if (c.id == id) c.value = value;
+    }
+    publish("controls", controls_json(nullptr));
+}
+
+std::vector<Action> Server::take_actions() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<Action> a;
+    a.swap(actions_);
+    return a;
+}
+
+std::string Server::controls_json(const Client* c) {
+    std::string list = "[";
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (const auto& x : controls_) {
+            if (list.size() > 1) list += ',';
+            list += control_json(x);
+        }
+    }
+    list += "]";
+    json::Object o;
+    if (c) {
+        const char* access = !opt_.controls ? "off" : opt_.control_token.empty() ? "local" : "token";
+        o.add("access", access);
+        if (!opt_.controls) o.add("allowed", false).add("reason", "controls are disabled in the configuration");
+        else if (opt_.control_token.empty() && !c->loopback)
+            o.add("allowed", false).add("reason", "controls are available only in a browser on the appliance itself "
+                                                  "(set web.control_token to allow them from the network)");
+        else o.add("allowed", true);
+    }
+    return o.add_raw("controls", list).str();
+}
+
+void Server::handle_control(Client& c, const std::string& id, const std::string& body, const std::string& content_type,
+                            const std::string& origin, const std::string& host, const std::string& auth) {
+    if (!opt_.controls) { c.out = json_response(403, "Forbidden", error_json("controls are disabled")); return; }
+    if (lower(content_type).rfind("application/json", 0) != 0) {
+        c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
+        return;
+    }
+    if (!origin.empty() && origin != "http://" + host) {
+        c.out = json_response(403, "Forbidden", error_json("cross-origin request refused"));
+        return;
+    }
+    if (opt_.control_token.empty()) {
+        if (!c.loopback || !loopback_host(host)) {
+            c.out = json_response(403, "Forbidden",
+                                  error_json("controls are available only on the appliance itself "
+                                             "(set web.control_token to allow them from the network)"));
+            return;
+        }
+    } else if (!same(auth, "Bearer " + opt_.control_token)) {
+        c.out = json_response(401, "Unauthorized", error_json("control token required"), "WWW-Authenticate: Bearer\r\n");
+        return;
+    }
+
+    json::Value v;
+    try {
+        v = body.empty() ? json::Value::object({}) : json::parse(body);
+    } catch (const std::exception&) {
+        c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+        return;
+    }
+    const json::Value* val = v.is_object() ? v.find("value") : nullptr;
+
+    Action act;
+    act.id = id;
+    act.peer = c.peer;
+    std::string err;
+    int code = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto it = std::find_if(controls_.begin(), controls_.end(), [&](const Control& x) { return x.id == id; });
+        if (it == controls_.end()) { code = 404; err = "no control '" + id + "'"; }
+        else if (!it->enabled) { code = 409; err = "control '" + id + "' is not available now"; }
+        else if (it->kind == Control::Kind::Toggle) {
+            if (val && val->type() == json::Value::Type::Bool) act.value = val->as_bool() ? "true" : "false";
+            else if (val && val->is_string() && (val->as_string() == "true" || val->as_string() == "false")) act.value = val->as_string();
+            else { code = 400; err = "a toggle needs \"value\": true or false"; }
+        } else if (it->kind == Control::Kind::Choice) {
+            if (val && val->is_string() &&
+                std::any_of(it->choices.begin(), it->choices.end(), [&](const Choice& x) { return x.value == val->as_string(); }))
+                act.value = val->as_string();
+            else { code = 400; err = "\"value\" must be one of the control's choices"; }
+        }
+        if (!code) {
+            if (it->kind != Control::Kind::Button) it->value = act.value;
+            if (id == kPreviewControl) {
+                preview_fps_ = std::stod(act.value);
+                act.applied = true;
+            }
+            actions_.push_back(act);
+            while (actions_.size() > 256) actions_.erase(actions_.begin());
+        }
+    }
+    if (code) {
+        const char* reason = code == 404 ? "Not Found" : code == 409 ? "Conflict" : "Bad Request";
+        c.out = json_response(code, reason, error_json(err));
+        return;
+    }
+    if (!act.value.empty()) publish("controls", controls_json(nullptr));
+    c.out = json_response(202, "Accepted", json::Object().add("ok", true).add("id", id).add("value", act.value).str());
+}
+
+// ---- requests -------------------------------------------------------------
+
+void Server::close_client(Client& c) {
+    if (c.fd != kBad) close_sock(c.fd);
+    c.fd = kBad;
+}
+
+void Server::handle_request(Client& c) {
+    const auto hdr_end = c.in.find("\r\n\r\n");
+    const std::string head = c.in.substr(0, hdr_end);
+    const auto headers = parse_headers(head);
+    const auto hv = [&](const char* k) { const auto it = headers.find(k); return it == headers.end() ? std::string() : it->second; };
+    std::size_t body_len = 0;
+    if (const auto cl = hv("content-length"); !cl.empty()) {
+        try { body_len = static_cast<std::size_t>(std::stoul(cl)); } catch (...) { body_len = kMaxBody + 1; }
+    }
+    c.closing = true;
+    if (body_len > kMaxBody) {
+        c.in.clear();
+        c.out = response(413, "Payload Too Large", "text/plain", "\n");
+        return;
+    }
+    if (c.in.size() < hdr_end + 4 + body_len) {  // body still arriving
+        c.closing = false;
+        return;
+    }
+    const std::string body = c.in.substr(hdr_end + 4, body_len);
+    std::istringstream line(head.substr(0, head.find("\r\n")));
+    std::string method, target;
+    line >> method >> target;
+    c.in.clear();
+    const auto q = target.find('?');
+    const std::string path = target.substr(0, q);
+    const std::string control_prefix = "/api/controls/";
+
+    if (method == "POST" && path.rfind(control_prefix, 0) == 0 && path.size() > control_prefix.size()) {
+        handle_control(c, path.substr(control_prefix.size()), body, hv("content-type"), hv("origin"), hv("host"),
+                       hv("authorization"));
+        return;
+    }
+    if (method != "GET" && method != "HEAD") {
+        c.out = response(405, "Method Not Allowed", "text/plain", "\n", "Allow: GET, HEAD\r\n");
+        return;
+    }
+    if (path == "/" || path == "/index.html") {
+        std::string page = kIndexHtml;
+        if (!opt_.static_dir.empty()) {
+            std::ifstream f(std::filesystem::path(opt_.static_dir) / "index.html", std::ios::binary);
+            if (f) page.assign(std::istreambuf_iterator<char>(f), {});
+        }
+        c.out = response(200, "OK", "text/html; charset=utf-8", page);
+    } else if (path == "/api/status") {
+        std::string st;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            st = status_;
+        }
+        c.out = response(200, "OK", "application/json", st);
+    } else if (path == "/api/controls") {
+        c.out = response(200, "OK", "application/json", controls_json(&c));
+    } else if (path == "/api/events") {
+        if (n_clients_.load() >= opt_.max_clients) {
+            c.out = response(503, "Service Unavailable", "text/plain", "too many clients\n", "Retry-After: 5\r\n");
+        } else {
+            std::string st;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                st = status_;
+            }
+            c.kind = Client::Kind::Events;
+            c.closing = false;
+            ++n_clients_;
+            c.out = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n"
+                    "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 2000\n\n"
+                    "event: status\ndata: " + st + "\n\n";
+        }
+    } else if (path == "/api/preview.mjpg" || path == "/api/preview.jpg") {
+        if (!opt_.preview || preview_fps_.load() <= 0) {
+            c.out = response(503, "Service Unavailable", "text/plain", "preview is off\n");
+        } else if (path == "/api/preview.jpg") {
+            c.kind = Client::Kind::Snapshot;  // answered by the next encoded frame
+            c.closing = false;
+        } else if (n_preview_.load() >= opt_.max_preview_clients) {
+            c.out = response(503, "Service Unavailable", "text/plain", "too many preview viewers\n", "Retry-After: 5\r\n");
+        } else {
+            c.kind = Client::Kind::Preview;
+            c.closing = false;
+            ++n_preview_;
+            c.out = std::string("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=") + kBoundary +
+                    "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+        }
+    } else if (path == "/favicon.ico") {
+        c.out = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+    } else {
+        c.out = response(404, "Not Found", "text/plain", "not found\n");
+    }
+    if (method == "HEAD" && c.kind == Client::Kind::Request) {
+        const auto b = c.out.find("\r\n\r\n");
+        if (b != std::string::npos) c.out.resize(b + 4);
+    }
+}
+
+void Server::loop() {
+    const sock_t lsock = static_cast<sock_t>(listen_);
+    std::vector<Client> clients;
+    char buf[4096];
+    while (running_.load()) {
+        // Distribute published events.
+        std::deque<std::string> msgs;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            msgs.swap(pending_);
+        }
+        double now = now_s();
+        for (auto& c : clients) {
+            if (c.fd == kBad) continue;
+            if (c.kind == Client::Kind::Events) {
+                if (c.out.empty()) c.last_progress = now;  // nothing owed: not stalled
+                for (const auto& m : msgs) c.out += m;
+                if (c.out.empty() && now - c.last_send > kPingS) c.out += ": ping\n\n";  // detects dead peers
+            } else if (c.kind == Client::Kind::Preview) {
+                if (c.out.empty()) c.last_progress = now;
+            } else if (c.kind == Client::Kind::Snapshot && now - c.opened > kSnapshotWaitS) {
+                c.out = response(503, "Service Unavailable", "text/plain", "no frame\n");
+                c.kind = Client::Kind::Request;
+                c.closing = true;
+            }
+            // A client that stopped reading: its backlog has not moved for
+            // stall_s, or has grown past the cap.
+            if ((c.kind == Client::Kind::Events || c.kind == Client::Kind::Preview) &&
+                (c.out.size() > opt_.max_backlog_bytes || (!c.out.empty() && now - c.last_progress > opt_.stall_s)))
+                close_client(c);
+        }
+        encode_preview(clients, now);
+
+        fd_set rd, wr;
+        FD_ZERO(&rd);
+        FD_ZERO(&wr);
+        FD_SET(lsock, &rd);
+        sock_t maxfd = lsock;
+        for (auto& c : clients) {
+            if (c.fd == kBad) continue;
+            FD_SET(c.fd, &rd);
+            if (!c.out.empty()) FD_SET(c.fd, &wr);
+            maxfd = std::max(maxfd, c.fd);
+        }
+        // The wait bounds publish latency, and the preview's: at full rate a
+        // frame arrives every 16.7 ms and must be encoded before the next.
+        timeval tv{0, preview_demand_.load() > 0 ? 4000 : 20000};
+        const int n = ::select(static_cast<int>(maxfd + 1), &rd, &wr, nullptr, &tv);
+        if (n < 0) continue;
+        now = now_s();
+
+        if (FD_ISSET(lsock, &rd)) {
+            for (;;) {
+                sockaddr_in peer{};
+                socklen_t plen = sizeof peer;
+                sock_t fd = ::accept(lsock, reinterpret_cast<sockaddr*>(&peer), &plen);
+                if (fd == kBad) break;
+                if (static_cast<int>(clients.size()) >= opt_.max_clients + opt_.max_preview_clients + 8) {
+                    close_sock(fd);
+                    continue;
+                }
+                set_nonblocking(fd);
+#ifdef SO_NOSIGPIPE
+                int one = 1;
+                setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+                Client c;
+                c.fd = fd;
+                char ip[INET_ADDRSTRLEN] = "?";
+                inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
+                c.peer = ip;
+                c.loopback = (ntohl(peer.sin_addr.s_addr) >> 24) == 127;
+                c.opened = c.last_send = c.last_progress = now;
+                clients.push_back(std::move(c));
+            }
+        }
+        for (auto& c : clients) {
+            if (c.fd == kBad) continue;
+            if (FD_ISSET(c.fd, &rd)) {
+                const auto r = ::recv(c.fd, buf, sizeof buf, 0);
+                if (r <= 0) {
+                    if (r == 0 || !would_block()) { close_client(c); continue; }
+                } else if (c.kind == Client::Kind::Request && !c.closing) {
+                    c.in.append(buf, static_cast<std::size_t>(r));
+                    const auto hdr_end = c.in.find("\r\n\r\n");
+                    if (hdr_end != std::string::npos) {
+                        handle_request(c);
+                        if (c.kind == Client::Kind::Snapshot) c.opened = now;
+                    } else if (c.in.size() > kMaxRequest) {
+                        c.out = response(431, "Request Header Fields Too Large", "text/plain", "\n");
+                        c.closing = true;
+                    }
+                }
+            }
+            if (c.fd != kBad && !c.out.empty()) {
+                const auto w = ::send(c.fd, c.out.data(), static_cast<int>(std::min<std::size_t>(c.out.size(), 1 << 16)),
+                                      kSendFlags);
+                if (w > 0) {
+                    c.out.erase(0, static_cast<std::size_t>(w));
+                    c.last_send = c.last_progress = now;
+                } else if (!would_block()) {
+                    close_client(c);
+                }
+            }
+            if (c.fd != kBad && c.closing && c.out.empty()) close_client(c);
+        }
+        clients.erase(std::remove_if(clients.begin(), clients.end(), [](const Client& c) { return c.fd == kBad; }),
+                      clients.end());
+        int ev = 0, pv = 0, snap = 0;
+        for (const auto& c : clients) {
+            ev += c.kind == Client::Kind::Events;
+            pv += c.kind == Client::Kind::Preview;
+            snap += c.kind == Client::Kind::Snapshot;
+        }
+        n_clients_ = ev;
+        n_preview_ = pv;
+        preview_demand_ = pv + snap;
+    }
+    // Shutting down: deliver what was published last (typically the stop
+    // record), giving clients a short grace period, then close.
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (auto& c : clients)
+            if (c.kind == Client::Kind::Events && c.fd != kBad)
+                for (const auto& m : pending_) c.out += m;
+        pending_.clear();
+    }
+    const double deadline = now_s() + kShutdownGraceS;
+    for (bool owed = true; owed && now_s() < deadline;) {
+        owed = false;
+        for (auto& c : clients) {
+            if (c.fd == kBad || c.out.empty() || c.kind == Client::Kind::Preview) continue;
+            const auto w = ::send(c.fd, c.out.data(), static_cast<int>(std::min<std::size_t>(c.out.size(), 1 << 16)),
+                                  kSendFlags);
+            if (w > 0) c.out.erase(0, static_cast<std::size_t>(w));
+            else if (!would_block()) { close_client(c); continue; }
+            owed = owed || !c.out.empty();
+        }
+        if (owed) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    for (auto& c : clients) close_client(c);
+    n_clients_ = 0;
+    n_preview_ = 0;
+    preview_demand_ = 0;
+}
+
+}  // namespace valid::web

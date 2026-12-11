@@ -15,7 +15,7 @@
 6. [Detection Algorithms](#6-detection-algorithms)
 7. [Timing Engine & Measurement Assembly](#7-timing-engine--measurement-assembly)
 8. [Calibration Procedures](#8-calibration-procedures)
-9. [UI Specification](#9-ui-specification)
+9. [UI Specification (web UI + CLI)](#9-ui-specification)
 10. [Error Budget](#10-error-budget)
 11. [Validation Test Matrix](#11-validation-test-matrix)
 12. [Implementation Milestones](#12-implementation-milestones)
@@ -40,11 +40,11 @@ Build a dedicated-PC application that:
 
 **Deployment priority is 1080p59.94 SDR, but the analyzer must tolerate other rasters and frame rates — 720p and 50 Hz sources both occur in practice.** This is a hard requirement, not a future enhancement, and it constrains the design in three specific ways:
 
-1. **No frame-rate or raster constant may be hard-coded.** Cycle period, frames per cycle, hand angular rate, clock geometry and the raster-correction terms all derive from the source profile and from measurement at runtime (§3, §6.3, §6.6). The characterization toolkit (§12, M2) is the mechanism for producing a profile for any new format.
+1. **No frame-rate or raster constant may be hard-coded.** Cycle period, frames per cycle, hand angular rate and clock geometry all derive from the source profile and from measurement at runtime (§3, §6.3, §6.6). The characterization toolkit (§12, M2) is the mechanism for producing a profile for any new format.
 2. **Hand tracking is mandatory, not optional.** At 50 Hz a 4.000 s cycle is exactly 200 frames, so the flash is perfectly commensurate with the frame rate: no amount of averaging lets a binary flash event dither into sub-frame resolution, capping flash-only accuracy at ±half a frame (±10 ms). Only the continuously-varying hand angle (§6.6 step 4) recovers sub-frame video timing at 50 Hz. Flash-vertex interpolation (§6.6 step 3) remains valuable as a cross-check and as the acquisition method, but cannot be the sole video timing path.
 3. **K_cal is per-format and non-transferable.** Every supported format needs its own calibration entry (§8.1). An uncalibrated format must display `UNCAL` rather than a number derived from another format's constant.
 
-Interlaced support (§6.6 step 6) remains deferred while the plant is progressive, but 50 Hz tolerance makes 1080i50 a plausible future input — do not design the video decoder in a way that forecloses field-based analysis.
+**Scope (decision 2026-12-06): progressive ST 2110 inputs only.** Interlaced and scanned (SDI) sources are out of scope; the format check refuses interlaced input, and no raster-position correction is applied (§3.5, §6.6 step 6). Other progressive rasters and rates (720p, 50 Hz) remain in scope per the rules above.
 
 **Explicitly out of scope:** decoding or generating the Glass QR payload (Hitomi's licensed latency feature — the payload is deliberately scrambled; do not attempt to decrypt or emulate it), and generating Hitomi's proprietary "advanced signature" patterns. The generator emits only the documented legacy VALID/GLITS-compatible structure. Relative camera-to-camera latency (no decode required) is a supported future feature.
 
@@ -102,11 +102,11 @@ Key properties:
 
 - **Both gate edges are instantaneous: a bit-exact single-sample digital mute.** Verified on all 16 channels across all 5 cycles of the reference. Comparing the signal against its own least-squares-fitted carrier extrapolated through the edge, it tracks the ideal to within 0.5% one sample before the cut and is exactly `0.000000` at the next.
 - **There is no ramp on either edge.** The previously specified 0.6 ms and 29 ms figures were envelope-estimator artifacts: measured with a Hilbert envelope they reproduce as ~0.6 ms on the 1 kHz tones and ~1.3 ms on the 440 Hz tones — a 1/f₀ signature, i.e. the detector's own response time, not the signal. The 29 ms figure is consistent with the ±100 Hz narrowband envelope of §6.2, whose FIR is ~40 ms long.
-- **The mute lands on a carrier zero crossing**, so neither edge produces a wideband click. The timing information is in the *absence of subsequent samples*, not in a transient. Detector design must not assume a broadband impulse to correlate against, and the §10 error budget's appeal to transition bandwidth is correspondingly weaker than stated.
+- **Where the mute lands (corrected 2026-12-05).** Measured on all 16 channels, from the carrier phase fitted just before each mute: **left legs** start the mute one sample *before* the epoch-locked carrier's zero (every cycle, every left channel); **right legs** start exactly on their nominal sample (+36 000 / +72 000), at whatever phase the carrier has reached there — a different phase per channel and per gap (e.g. CH2: 230.5° / 101.1°; CH4: 153.2° / 306.4°). Two consequences: (1) the edge is *not* generally at a zero crossing, so any edge estimator whose result depends on carrier phase (power or envelope crossings) reads left and right legs differently — the cause of the ~0.12–0.14 ms inter-channel spread seen until then; (2) left-leg epochs sit **one sample (20.83 µs) earlier** than right-leg epochs. That lead is recorded per source as the profile field `left_gate_lead_samples` and removed by the decoder. The earlier statement here that the mute always lands on a zero crossing was wrong: true for left legs only, and even there one sample early.
 - **Rule: all fine timing keys on gap-START edges only.** This rule stands, but *not* for the reason previously given — gap-end is equally sharp and is not "useless as a timing marker." Gap-start remains the defining epoch because it is the Hitomi convention and is what K_cal is pinned against (§8).
 - **Opportunity (not yet implemented):** since gap-end edges are equally sharp, they can serve as additional timing markers — doubling the measurement rate on left legs and quadrupling it on right legs. Treat as an optional refinement, validated against the gap-start epoch before use, never as the primary measurement.
 - **Do not assume other sources share this gate.** A different generator may genuinely ramp. `gate_type` is a per-source profile field; the characterization tool determines it, and detectors must read it rather than assume.
-- Measured inter-channel epoch spread in the reference render: 6.2 µs (essentially perfectly coherent; the earlier ~10 µs estimate was close). Real plant paths will degrade this; the analyzer reports per-channel values independently.
+- Measured inter-channel epoch spread in the reference render, with the §6.4 model-fit estimator and the left-gate lead removed: **0.1 µs** across all 16 channels (it was ~116 µs with the earlier power-crossing estimator). Real plant paths will degrade this; the analyzer reports per-channel values independently.
 
 ### 3.4 Video: pattern layout and decode rule
 
@@ -149,7 +149,11 @@ The reference measurements were made at 1280×720. The clock is centered on pict
 
 > **Amended 2026-07-19.** The center and radius rows previously read (623.0, 354.5) / (0.4867, 0.4924) / 142 px / 0.1972, giving 1080 predictions of (934.5, 531.8) and 213 px. Those came from clean-aperture-cropped video (see §3.4) and were off by ~25 px in x at 1080. The polar band previously read 0.42–0.92 × ring radius; measured, the hand signal lives at **0.91–1.00**, so the old band very nearly excluded the feature it exists to track (`FINDINGS.md` §3.3). Derive the band by measurement (§6.6 step 2), never from these fractions alone.
 
-**Raster-position correction (§6.6 step 6), 1080-line rasters:**
+> **Checked on an upscaled reference, 2026-12-06.** The clock is drawn at the same fraction of the picture at every raster, so a 1080 picture is the 720 picture at 1.5× and the profile scales (`docs/profiles/valid8_1080p5994.json`, unverified). The 720p reference upscaled to 1920×1080 (ffmpeg Lanczos) and run through the C++ live loop from raw pixels (`ctest -R live_frames`): clock found at (959.52, 539.50) = (0.50001, 0.50000) of the picture, ring 203.9 px (0.1888 × H; 0.5 % under the scaled 204.9, the upscale softens the edge the motion fit finds), band 186–204 px, hand fit RMS 0.030°. Offsets +0.418/+0.423 ms against +0.472/+0.474 ms for the same frames at 720p and +0.4546 ms batch: formats agree within 0.05 ms, every cycle paired. This proves the decoder at 1080 geometry, not the generator's native 1080 render (stroke widths, anti-aliasing) — a real 1080p capture is still needed before the profile is marked verified.
+
+> **Decision 2026-12-06: no raster-position correction; scope is progressive ST 2110 only.** A 2110-20 frame carries one RTP timestamp for the whole picture, which is a single temporal sample (the generator renders each frame at one instant), so there is no scan time inside a frame to correct for. Adding `(L_event/N_lines_total) × T_frame` would move every reading by ≈ 8.6 ms for nothing. Whatever constant the timestamp convention leaves is absorbed by K_cal(format) (§5.4, §8.1); because the clock sits at the same fraction of picture height at every raster, it is the same at 720p and 1080p anyway. Interlaced inputs are refused by the format check. The text below is kept for reference only — it applies to a scanned (SDI/interlaced) source, which is out of scope.
+
+**Raster-position correction (§6.6 step 6), 1080-line rasters:** *(not applied; see decision above)*
 
 - **1080p59.94** (SMPTE 274M: 1125 total lines/frame, active video ≈ lines 42–1121, T_frame = 16.6833 ms):
   - Clock center at active line ≈ 532 → total raster line ≈ 574.
@@ -241,8 +245,8 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 - **Capture:** Blackmagic DeckLink SDK — `IDeckLinkInput` with `IDeckLinkInputCallback` for video frames + audio packets. Enable input format detection.
 - **DSP:** hand-rolled Goertzel/FIR + KissFFT (or FFTW) where needed. No heavyweight frameworks in the hot path.
 - **Video analysis:** raw pixel access on captured frames; OpenCV optional for the Glass QR-presence detector only.
-- **UI:** Qt 6 (or Dear ImGui + OpenGL). Frames uploaded as GPU textures. UI latency is cosmetic and does not affect measurement.
-- **OS:** Linux preferred for the appliance; keep the DeckLink layer isolated so Windows remains possible.
+- **UI:** **no desktop GUI** (decided 2026-12). The operator interface is a **web UI served by the appliance itself** (§9; decided 2026-12-06, replacing the earlier video Monitor out): any browser on the plant network can pull it up, it costs the appliance no video rendering or DeckLink output, and it is quick to change. Plus a command-line front end for control, logging and scripting. Display latency is cosmetic and does not affect measurement.
+- **OS:** **Windows** for the appliance (changed from Linux: DeckLink IP / SMPTE ST 2110 networking proved troublesome on Linux). Windows 10/11 IoT Enterprise LTSC preferred; Pro acceptable with update deferral and controlled restart windows. The code stays portable — the measurement pipeline and UI are platform-neutral, and all platform-specific code lives in the CaptureEngine's DeckLink binding (§5.2b). macOS remains a development/test platform for file mode.
 - **Config/profiles:** JSON or TOML files for signal profiles (frequency tables, sequence geometry), calibration constants, and app settings.
 
 ### 5.2 Module breakdown
@@ -252,7 +256,7 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 |  CaptureEngine   | --> |  AudioDecoder    | --> |                  |
 |  (DeckLink)      |     |  (16 ch, VALID   |     |   TimingEngine   | --> UI overlay
 |                  | --> |   or Glass click)|     |   (pair, filter, |
-|  video frames    |     +------------------+     |    calibrate)    | --> logs/API
+|  video frames    |     +------------------+     |    calibrate)    | --> WebServer / CLI / logs
 |  + audio packets |     +------------------+     |                  |
 |  + hw timestamps | --> |  VideoDecoder    | --> |                  |
 +------------------+     |  (clock/flash or |     +------------------+
@@ -276,10 +280,28 @@ For lip-sync: only the click and the flash matter. The beep payload may be logge
 **TimingEngine**
 - Pairs `AudioEvent` × `VideoEvent` (§7), applies K_cal, maintains per-channel rolling statistics, drives the display model. Pure functions where possible; fully unit-testable without hardware.
 
-**UI**
-- Renders live video + overlay per §9. Reads a snapshot of the display model at vsync; never blocks the pipeline.
+**WebServer** (replaces the desktop UI)
+- Embedded HTTP server in the appliance process: serves the §9 web UI (static page compiled into the binary) and the display model as JSON plus a live event stream. Reads a snapshot of the display model; never blocks the pipeline — a slow or dead browser costs a dropped update, never a measurement.
+
+### 5.2c Appliance I/O topology (operator decision, 2026-12)
+
+The appliance uses two DeckLink streams, both ST 2110 on the DeckLink IP card in the plant (SDI on a Duo 2 is the equivalent bench setup). *Amended 2026-12-06: the third stream, a video "Monitor out" carrying the operator display, was dropped in favour of the web UI (§9).*
+
+| Stream | Direction | Content | Timing |
+|---|---|---|---|
+| **Reader in** | input | Signal under test (VALID, later Glass). | Measurement path — hardware timestamps only (§5.4). |
+| **Generator out** | output | VALID source per §15. | Scheduled playback on the reference clock (PTP / genlock); A/V lockstep is the generator's contract (§15.3). |
+
+Consequences:
+
+- **Loopback self-test is native.** Routing Generator out → Reader in is the §15.4 closed loop without extra hardware.
+- **The operator display is the web UI (§9)**, served over the appliance's management network, not a DeckLink stream.
+- **One C++ application is the appliance.** Capture, analysis, timing engine, generator, the web server and the CLI all run in a single C++ process (§5.1); there is no Python on the appliance. Hardware timestamps never cross a process or language boundary, and the measurement results reach the web server in-process. SDK/COM headers stay confined to the DeckLink binding (§5.2b).
+- **The Python code (`tools/`) is the reference implementation, not the product.** It was where the decoder algorithms were developed, and it is **frozen as of 2026-12-05** (commit `61b5f13`): it is not extended further and is kept only as an independent oracle and as the offline file toolkit. The C++ port is accepted only when, fed identical input (recorded or synthetic), every channel reading agrees with the frozen reference within 0.001 ms; `tests/export_vectors.py` writes those inputs and expected outputs for the C++ test suite. **New algorithm work goes directly into C++.** Throwaway Python experiments are fine, but nothing is kept in sync with them; if a C++ change deliberately alters results, the vectors' expected values are regenerated from C++ and the change is recorded, not back-ported.
 
 ### 5.2a Input sources: live and file (operator requirement)
+
+> **Code location (2026-12):** live DeckLink input is the product. The file source and every file-based tool were moved out of the core into the optional `filemode/` package; the core (`tools/`) is source-agnostic and never imports it. The rules below still govern any file use, and the synthetic regression tests remain in the core as in-memory fixtures (`tests/support/`).
 
 **The analyzer must accept a media file as an input source, not only a DeckLink.** Added 2026-07-19 at operator request, for validating the software against pre-rendered files with deliberately baked-in A/V offsets.
 
@@ -303,19 +325,39 @@ This is not a convenience feature. It is:
 
 A corollary worth stating plainly: a file reading 0.0 ms proves the *decoder* is correct, not that the *instrument* is calibrated.
 
+### 5.2b Platform binding (Windows primary, Linux/macOS portable)
+
+The DeckLink SDK exposes the same interfaces on every platform; only object creation, string types and threading setup differ. These differences are confined to one translation unit behind the CaptureEngine interface — nothing above it may include platform headers.
+
+| Concern | Windows | Linux / macOS |
+|---|---|---|
+| SDK headers | Generated from the SDK's `.idl` files (MIDL) | `DeckLinkAPI.h` + `DeckLinkAPIDispatch.cpp` |
+| Library init | `CoInitializeEx(nullptr, COINIT_MULTITHREADED)` on every thread that touches the SDK | none |
+| Device enumeration | `CoCreateInstance(CLSID_CDeckLinkIterator, …)` | `CreateDeckLinkIteratorInstance()` |
+| Strings | `BSTR` (free with `SysFreeString`) | `const char*` (Linux) / `CFStringRef` (macOS) |
+| Booleans | `BOOL` | `bool` |
+
+Requirements specific to the Windows appliance:
+
+- **Timing does not depend on the OS scheduler.** Windows is not real-time, which is acceptable *only because* §5.4 forbids host clocks in measurement: callback jitter affects required buffer depth, never the measured offset. Any code path that derives a measurement from `QueryPerformanceCounter`, `GetTickCount`, `std::chrono::steady_clock` or callback arrival time is a defect.
+- **Callback discipline (§5.3) is stricter here:** the callback copies, timestamps and enqueues only. Ring depths in §5.2 are sized for multi-hundred-ms scheduling stalls (antivirus scans, update services).
+- **Appliance hardening:** High Performance power plan; Defender real-time-scan exclusions for capture/recording directories; Windows Update deferred with restarts confined to maintenance windows; Desktop Video version pinned (§8.1, §13).
+- **ST 2110 (DeckLink IP):** network, PTP and SDP/NMOS configuration is done in Blackmagic Desktop Video Setup, not by this software. The analyzer requires all 16 audio channels to be delivered on a single capture input, as over SDI; if the ST 2110-30 flows present fewer channels per input, that is a configuration error to surface at startup (channel count < profile's 16 → explicit status, never silent `NO_TONE`). PTP lock state is reported by the card and should be logged alongside measurements; loss of PTP lock is a discontinuity per §5.4 rule 5.
+
 ### 5.3 Threading model
 
 - Thread 1: DeckLink callback (real-time; copy + timestamp + enqueue ONLY — no work in callback).
 - Thread 2: audio DSP worker pool (16 channels; embarrassingly parallel).
 - Thread 3: video feature extraction (per-frame features: flash metric, polar ring samples, hand angle).
 - Thread 4: timing engine (event pairing, statistics) — low rate, trivial load.
-- Thread 5: UI/render.
+- Thread 5: web server (§9) — low priority; serves snapshots of the display model, never waits on the pipeline.
 - All cross-thread data via lock-free queues of POD events; no shared mutable state in the measurement path.
+- *Implemented 2026-12-06 (`valid run`):* thread 1 as a capture thread for the file source (`valid::ingest`: read, copy, enqueue into a bounded ~1 s queue; it also offers preview frames), thread 2 as per-channel parallel analysis within each analysis pass (one worker per core, up to 8; outputs merged in channel order, bit-identical to a sequential pass); threads 3–4 are still the one measurement thread, thread 5 the web server. Measured on the 1080p 16-channel file: steady-state analysis bursts ~0.05 s each second; the longest, re-acquiring all tones after a discontinuity, ~0.6 s (was 4.5 s sequential) — within the queue. Before, the input was read on the measurement thread and stalled for each burst. A full queue blocks the file reader; a live source will need drop-and-mark-discontinuity instead (§5.4 rule 5).
 
 ### 5.4 Timestamp discipline (non-negotiable rules)
 
 1. Measurement math uses DeckLink hardware timestamps exclusively.
-2. Never mix clocks: never compare a hardware timestamp to `CLOCK_MONOTONIC` or wall clock for measurement (logging/UI only).
+2. Never mix clocks: never compare a hardware timestamp to a host clock (`CLOCK_MONOTONIC`, `QueryPerformanceCounter`, `steady_clock`) or wall clock for measurement (logging/UI only).
 3. Audio sample k within a packet: `t = packetTime + k / sampleRate` (use the *measured* effective sample rate if packet times drift vs. sample count — monitor and log this ratio continuously as a health metric).
 4. Frame timestamp semantics (which instant of the frame the timestamp denotes) are treated as unknown-but-constant and absorbed into K_cal, after verification per §8.1.
 5. On any input format change or signal loss: invalidate decoder state, mark channels "acquiring," re-lock. Never blend measurements across a discontinuity.
@@ -348,16 +390,21 @@ A corollary worth stating plainly: a file reading 0.0 ms proves the *decoder* is
 
 ### 6.4 Fine edge timing (per gap-start)
 
-- Window: raw samples ±10 ms around the coarse gap-start estimate.
-- Matched template: f₀ sinusoid gated by the characterized cut-off shape, read from the source profile's `gate_type` — a **step** for hard-gated sources (the measured case for VALID8, §3.3), or the characterized ramp for sources that genuinely ramp. Re-derive per source profile via the characterization tool; never assume.
-- **Note on achievable precision:** because the mute lands on a carrier zero crossing (§3.3), there is no wideband transient to correlate against, and the edge cannot be localized as sharply as a mid-cycle cut would allow. The practical limit is a fraction of a carrier period, which favors the ~1 kHz groups over the ~440 Hz ones. Validate the 10–50 µs expectation below empirically per group before relying on it.
-- Cross-correlate, find peak, refine with 3-point parabolic interpolation → sub-sample edge time.
-- Subtract all known filter delays. Emit `edgeTime` in hardware time.
-- Expected precision: 10–50 µs at plant SNR (Cramér–Rao bound scales as 1/(SNR·bandwidth of the transition)).
+> **Revised 2026-12-05.** The estimator must be independent of carrier phase at the mute (§3.3: left legs mute near a zero crossing, right legs mid-cycle). Reference implementation: `tools/decode/pipeline.py: fit_gap_start`; regression: `tests/test_gap_edge.py`.
+
+- **Stage 1 (coarse, ± a few samples):** narrowband envelope gap detection, then a centred-power 50 % crossing on raw samples. This stage's error depends on carrier phase (up to ~5 samples on the ~440 Hz groups) and must not be used as the final edge.
+- **Stage 2 (model fit):** fit the carrier (sin, cos, DC at f₀) by least squares on ~20 ms of clean tone ending one carrier period before the edge. Model the edge as that carrier muted on the source's sample grid and band-limited (ideal sinc interpolation) — i.e. `x[n] = m(n) − Σ_{i≥0} m(pᵢ)·sinc(n − pᵢ)`, `pᵢ = t₀ + ½ + i`. This depends on `t₀` alone, is exact for integer-sample mutes and for mutes fractionally delayed downstream (resampler, delay line), and is phase-independent.
+- **Solve for `t₀`** by least squares over ±32 samples about the edge. The cost is non-convex (a zero-crossing edge has a shallow secondary minimum ~1 sample away): scan ±8 samples at 0.1-sample steps with a short kernel, refine every local minimum with the full kernel, take the global best; re-centre once if the best lies near the scan edge.
+- **Kernel:** flat to ≥2048 samples, then a long raised-cosine roll-off. A taper that starts at the edge leaves a model-error floor as large as a zero-crossing edge's entire signature.
+- **Fallback:** if the carrier fit is poor (rms residual > 10 % of amplitude — e.g. a codec or heavy processing the model does not describe), keep the stage-1 estimate.
+- **Apply the profile's `left_gate_lead_samples`** to left-leg epochs (§3.3).
+- Measured: exact (< 0.01 µs) on clean synthetic edges at any phase and fractional delay; worst < 1 µs with −80 dBFS noise under a −20 dBFS tone; 0.1 µs inter-channel spread on the production reference.
+- Emit `edgeTime` in hardware time.
 
 ### 6.5 Carrier-phase refinement (optional, phase 2)
 
 - The carrier is phase-locked to the epoch (integer cycles per sequence, §3.2). After the envelope identifies the carrier cycle containing the edge, the measured carrier phase locates the epoch within that cycle to sub-µs.
+- **Never use carrier phase as the lip-sync measurement.** Processing in the plant (EQ, filters, codecs, polarity inversion) changes *phase* delay independently of *group* (envelope) delay; lip sync is the latter. Phase is for the coherence readout only; the offset comes from the §6.4 gate edge.
 - Two-scale rule: envelope resolves *which* cycle (ambiguity = 1/f₀ ≈ 1 ms @ 1 kHz); phase resolves *where within it*.
 - Not needed for 0.1 ms lip-sync display; required only for a future inter-channel coherence readout (0.01-sample class). Carry `carrierPhase` in AudioEvent from day one so this comes cheap later.
 
@@ -367,9 +414,9 @@ Per frame:
 1. **Locate the clock** (on acquisition): motion-activity map over ~2 s of frame diffs; fit circle center + radius. Cache; re-acquire on format change.
 2. **Polar sampling:** radial band **derived by measurement, not assumed** — compute the median per-frame luma difference across radii during acquisition and take the contiguous band around its peak. (Median, not sum, so the once-per-revolution ring-band rewrites of §3.4 do not capture the band selection.) On the 720p reference this yields 0.91–1.00 × ring radius; the previously specified 0.42–0.92 nearly excluded the hand. ≥ 720 angular bins, mean over radii → `polar[θ]` per frame. This is the only per-pixel work; everything downstream operates on polar vectors.
 3. **Flash detection (sub-frame):** compute a per-frame darkness metric over the **inner disc** (measured: r < 0.50 × ring radius) as a **ratio against a surrounding reference annulus**, never against an absolute code value. Two corrections from measurement: the flash is confined to the inner disc — over r < 0.40 R mean luma swings 133→108, but across the full pie the same event only moves 140.0→132.6 and a p10 metric goes essentially flat; and a ratio metric is what makes detection survive plant luma processing (§1.1), since gain/lift/gamma scale numerator and denominator alike. Set the detection threshold from the observed depth and a MAD noise floor, not a fixed fraction of baseline. The flash is a symmetric V-shaped pulse ~133 ms wide dipping to near-black (§3.4). Matched-filter the metric time series against the V template; **epoch = interpolated pulse vertex** (parabolic/centroid fit across the ~8-frame dip profile) — sub-frame by construction, independent of frame-rate commensurability. Validation gates: pulse width within 133 ± 40 ms; onset/offset edge pair present; depth below threshold. Cross-check the vertex against the hand-crossing epoch (must agree within ± 1 frame; disagreement → confidence downgrade).
-4. **Hand tracking:** per-frame polar diff (excluding flash frames); peak + circular centroid over ±4 bins → hand angle. Maintain unwrapped angle; robust linear fit angle-vs-time over a sliding window with the rate constrained near 360°/cycle. Reject outliers (the pie-fill edge is the main confuser — mask the fill by tracking both edges and keeping the one advancing at the constrained rate). Target < 1° RMS.
+4. **Hand tracking:** per-frame polar diff (excluding flash frames); peak + circular centroid over ±4 bins → hand angle. Maintain unwrapped angle; robust linear fit angle-vs-time over a sliding window with the rate constrained near 360°/cycle. **Fit the eccentricity term too** (measured, 2026-12-06): with the rate constrained, fit `angle − rate·t = φ + A·sin θ + B·cos θ` (θ the tracked angle) and take φ as the phase. A clock centre (or hand pivot) a fraction of a pixel off makes the tracked angle err once per revolution; on the 720p reference it is 0.30° (≈ 0.7 px at the ring), which is almost the whole residual (RMS 0.216° → 0.033° when modelled). A pure line fit absorbs that error's mean over the window, which is zero only over whole revolutions, so its phase drifts with where the window falls: up to 0.17 ms on 4-cycle windows and ±0.8 ms on 5 s ones. With the term fitted, the phase is window-independent to ±0.04 ms on any window of at least one revolution. The event angle (step 5) must be calibrated with the same model the epochs are fitted with. Reject outliers (the pie-fill edge is the main confuser — mask the fill by tracking both edges and keeping the one advancing at the constrained rate). Target < 1° RMS.
 5. **Epoch synthesis:** epoch = time when fitted hand angle crosses the calibrated event angle (≈ 12 o'clock; exact angle is part of the source profile, refined during calibration). Cross-check against flash frames (must agree within ± 1 frame; disagreement → confidence downgrade).
-6. **Raster-position correction:** add `(L_event / N_lines_total) × T_frame` to frame-based event times, where L_event is the clock's vertical center line. For interlaced sources: operate on fields, respect field dominance, never deinterlace before measurement.
+6. ~~**Raster-position correction**~~ — **not applied** (decision 2026-12-06, §3.5): inputs are progressive ST 2110, whose frame timestamp is one instant for the whole picture; any constant is absorbed by K_cal(format). Interlaced inputs are out of scope and refused by the format check.
 
 ### 6.7 Glass video decoder (`GlassFlashDecoder`)
 
@@ -426,19 +473,39 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 ## 9. UI Specification
 
-- **Main view:** incoming video full-window (GPU texture, aspect-correct), with an overlay panel (toggle position left/right, opacity slider).
-- **Overlay: 16 rows**, one per channel:
-  - `CH nn | GRP A-H | L/R | ±xx.x ms | status glyph`
-  - Header text includes **"+ = Audio Late"** (first-party convention, §3.6).
-  - Optional 5.1 role labels over each 8-channel block (`L C Ls / R LFE Rs`) and per-channel signal-family badge (GLITS letter = green, BLITS number = future, surround role = blue), per §3.6.
+**The operator display is a web UI served by the appliance (decided 2026-12-06).** It replaced the earlier plan of a video Monitor out on a second DeckLink output: a browser on any machine on the plant's management network can pull it up, it costs the appliance no video rendering or output stream, and it is easy to change. It also carries a live preview of the measured picture and a limited set of operator controls (decided 2026-12-06); configuration proper stays with the config file and CLI (§9.3).
+
+### 9.1 Server
+
+- Embedded in the `valid run` process; dependency-free (plain sockets, the page compiled into the binary). Listen address and port from config; **default 127.0.0.1** (local only) — the operator opts in to network access (e.g. `0.0.0.0`).
+- **Never touches the measurement path:** reads snapshots of the display model; a slow or vanished client costs dropped updates, never a measurement. Bounded client count.
+- Endpoints: `/` (the page), `/api/status` (display model as JSON: the same fields as the §9.3 `status` line plus header data and the acquired clock geometry), `/api/events` (Server-Sent Events: status updates, measurements, events, control changes — the §9.3 JSON lines as they are written), `/api/preview.mjpg` and `/api/preview.jpg` (live preview), `/api/controls` and `POST /api/controls/<id>` (controls).
+- **Live preview:** the luma the analyzer measures, downscaled (default 640 px) and JPEG-encoded (default 30 fps, i.e. every second frame of a 59.94 input; operator-selectable from 1 fps up to full rate — every frame — or off), with clock ring, hand band and event angle drawn over it by the page from the status geometry. The measurement thread only copies a frame when a viewer is connected and the preview interval has passed; encoding is on the server thread, once per frame for all viewers; a viewer still receiving the previous frame skips one. *Implemented 2026-12-06.*
+- **Controls:** declared by the application (id, label, kind button / toggle / choice, group, help, optional confirmation, current value); the page renders whatever is declared. A request is validated by the server, queued, and applied by the measurement thread between units; every operation is logged as a `control` line (§9.3) with the requesting address. Access: without a configured token, only a browser on the appliance itself (loopback peer and loopback Host header — the latter defeats DNS rebinding); with a token, any client presenting it as a Bearer token. Every request must be `application/json` and same-origin when the browser sends an Origin, so a foreign web page cannot operate controls through an operator's browser. No TLS: network access is for a trusted management network. Initial controls: restart measurement (full re-acquisition), insert log marker, preview rate. *Implemented 2026-12-06.*
+
+### 9.2 Main view
+
+- **Header:** input format, source class, profile (and whether verified), mode (VALID / GLASS), measured cycle period, video event method (hand / flash), global state (acquiring / running / no input / profile mismatch), calibration state. **"+ = Audio Late"** (first-party convention, §3.6). A prominent **UNCAL** banner when no K_cal applies: readings are then shown relative to the median of the locked channels, with raw values available on hover/detail, never as absolute offsets.
+- **16 rows**, one per channel: `CH nn | label | GRP A-H | L/R | ±xx.x ms | status`.
+  - Optional 5.1 role labels and per-channel signal-family badge (GLITS letter = green, BLITS number = future, surround role = blue), per §3.6.
   - **Coherence column (future feature): displayed in samples, 2 decimals; `------` when unavailable** for the channel's signal family.
-  - Color: green = |offset| ≤ 5 ms & LOCKED; amber = 5–15 ms; red = > 15 ms; gray = not locked; blue = acquiring. (Thresholds configurable.)
-  - Status glyphs: lock, no-tone, mono-sum warning, range warning, polarity (future).
-- **Header strip:** input format, mode (VALID / GLASS), measured cycle period, video event method (flash/hand), global signal state.
-- **Detail page (per channel, click row):** instantaneous vs. median value, 60 s strip chart, SNR, gap depth, frequency, **level in dBFS to two decimals (§3.8)**, stats.
-- **Diagnostics page:** health metrics from §7.5, calibration constants in effect, driver/SDK versions.
-- **Calibration wizard:** guided flows for §8.1–8.3 with pass/fail readouts.
+  - Colour: green = |offset| ≤ 5 ms & LOCKED; amber = 5–15 ms; red = > 15 ms; gray = not locked; blue = acquiring. (Thresholds configurable.)
+  - Status: lock, no-tone, mono-sum warning, range warning, polarity (future).
+- **No input / service stopped:** the page says so plainly (last format, time since last update) instead of showing stale numbers; it reconnects by itself.
+- **Event log:** recent events (clock located, discontinuities, step resets, warnings).
+
+### 9.2a Further pages
+
+- **Detail (per channel):** instantaneous vs. median value, 60 s strip chart, SNR, gap depth, frequency, **level in dBFS to two decimals (§3.8)**, stats.
+- **Diagnostics:** health metrics from §7.5, calibration constants in effect, driver/SDK versions.
+- **Calibration:** §8.1–8.3 run as CLI commands; the web UI shows progress and the pass/fail readout while they run.
 - Display latency is irrelevant to measurement; never trade pipeline priority for rendering.
+
+### 9.3 Command line
+
+- One long-running service command (`valid run --config …`) owns the appliance; suitable for a Windows service. Subcommands for one-shot work: device/format listing, calibration (§8), generator offset changes (§15.3), status query.
+- **Logging:** one JSON line per channel per measurement interval (timestamp, format, channel, offset, status, source class) plus discontinuity/PTP events — the machine-readable record and the feed for any future UI. *Implemented 2026-12-06 (`valid run`, `cpp/include/valid/service.hpp`):* line types `start`, `event`, `measurement` (per channel per cycle), `status` (all channels, periodic), `control` (an operator control operation), `stop`, `error`; each carries UTC `t` and `type`. Measurement lines carry `stream_t`, `source`, `format`, `channel`, `label`, `status`, `calibrated`, `offset_ms` (null when UNCAL), `raw_ms`, `cycle_raw_ms`, and the paired epochs. K_cal comes from a store keyed by (mode, format, source class); with no matching entry the reading is UNCAL. Exit codes 0 ok, 1 error, 2 usage, 3 refused.
+- Runtime changes (generator offsets, later web UI controls) go through a local control channel to the running service, not by restarting it.
 
 ---
 
@@ -446,11 +513,10 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 | Term | Budget | Basis / control |
 |---|---|---|
-| Audio edge detection | ≤ 0.05 ms (unvalidated) | Hard single-sample gate (§3.3), matched filter + parabolic interpolation, plant SNR. **Caveat:** the mute lands on a carrier zero crossing, so there is no broadband transient; the limit is a fraction of a carrier period and is frequency-dependent. Validate per group before claiming this figure. |
+| Audio edge detection | ≤ 0.05 ms (unvalidated) | Hard single-sample gate (§3.3), phase-independent model fit (§6.4). Measured < 1 µs worst case at 60 dB SNR on synthetic edges and 0.1 µs inter-channel spread on the reference; the budget figure is kept as margin for plant processing the model does not describe. |
 | Video epoch via hand tracking | ≤ 0.5 ms | < 1° hand-fit RMS ⇒ ≤ 11 ms/° × 0.05° effective after multi-frame fit; validate empirically |
 | Video epoch via flash vertex | ≤ 1–2 ms | symmetric ~133 ms pulse, vertex interpolation over ~8 frames (§6.6); sub-frame even at 50 Hz; validate empirically |
 | Video epoch via flash edges only (legacy fallback) | ± half frame | quantization-limited |
-| Raster-position correction residual | ≤ 0.1 ms | line position known to ± a few lines |
 | DeckLink A/V skew | 0 after cal | absorbed in K_cal; stability verified in 24 h soak |
 | Clock consistency | ~0 | single hardware clock for all measurement timestamps |
 | **Total (VALID, hand method)** | **≈ ± 0.5 ms** | display resolution 0.1 ms; accuracy claim ± 1 ms with margin |
@@ -479,13 +545,13 @@ Must pass before production use:
 
 - **M1 — Capture + Recorder:** DeckLink capture with hardware timestamps; recorder mode dumping timestamped frames + 16-ch WAV. *Exit: byte-perfect 10-minute recording with monotonic timestamps.*
 - **M2 — Characterization toolkit (offline, Python acceptable):** re-derive §3 numbers from any recording (frequency table, cycle period, gap geometry, gate shape, clock location, hand rate, flash frames). Outputs a source-profile JSON. *Exit: reproduces this document's numbers from the reference file.*
-- **M3 — Offline decoders (C++):** audio (§6.1–6.4) and video (§6.6) pipelines running against M1 recordings; unit tests against synthetic signals with known offsets. *Exit: synthetic ±10.000 ms offset recovered to ± 0.1 ms.*
-- **M4 — Real-time integration:** decoders on live capture; timing engine; minimal UI (16 numbers). *Exit: live Generator reads stable numbers.*
-- **M5 — Calibration + full UI:** §8 wizard, §9 overlay, logging. *Exit: validation matrix items 1–4.*
+- **M3 — Offline decoders (C++):** port of the frozen Python reference decoders, accepted against exported reference vectors (≤ 0.001 ms agreement, §5.2c); audio (§6.1–6.4) and video (§6.6) pipelines running against M1 recordings; unit tests against synthetic signals with known offsets. *Exit: synthetic ±10.000 ms offset recovered to ± 0.1 ms.*
+- **M4 — Real-time integration:** decoders on live capture; timing engine; CLI service with JSON-lines log (§9.3). *Exit: live Generator reads stable numbers.*
+- **M5 — Web UI + calibration:** embedded web server and UI (§9), §8 calibration commands, logging. *Exit: validation matrix items 1–4; the web UI runs 24 h alongside measurement with no effect on it.*
 - **M6 — Glass mode:** §6.7–6.8, Glass calibration. *Exit: item 7.*
 - **M7 — Hardening:** soak, degradation, discontinuity handling. *Exit: full matrix green.*
 - **M8 — Generator subsystem (§15):** audio/video synthesis, scheduled output, genlock, deliberate-offset feature, loopback calibration. *Exit: closed-loop soak (validation item 9) green; §8.2 linearity re-run using the internal offset feature.*
-- **Future:** carrier-phase coherence readout (display in samples per §3.6); BLITS profile; camera-to-camera / multi-input relative latency with content-match metric, per-input format ID, and a 5-point per-measurement confidence tag (first-party precedent, §3.6/§3.8); REST API; SDI-vs-reference transport timing in lines+pixels (§3.8 — feasibility uncertain on DeckLink).
+- **Future:** carrier-phase coherence readout (display in samples per §3.6); BLITS profile; camera-to-camera / multi-input relative latency with content-match metric, per-input format ID, and a 5-point per-measurement confidence tag (first-party precedent, §3.6/§3.8); web UI (§9.4) / REST API; SDI-vs-reference transport timing in lines+pixels (§3.8 — feasibility uncertain on DeckLink).
 
 ---
 
@@ -494,11 +560,13 @@ Must pass before production use:
 | Item | Status / plan |
 |---|---|
 | Hitomi's exact event-frame convention (which boundary of the 2-frame flash) | Absorbed into K_cal via §8.4 reconciliation. |
+| ST 2110 channel delivery on DeckLink IP | Unverified that all 16 audio channels arrive on one capture input under the plant's 2110-30 flow configuration. Verify in Desktop Video Setup when the card is installed; §5.2b requires an explicit status if not. |
 | DeckLink frame-timestamp semantics per model/driver | Treated as constant-per-config; verified in §8.1; re-cal on driver change. Pin driver version on the appliance. |
 | Frequency table / geometry on other formats (1080i, 50 Hz) | Re-derive with M2 tooling; profiles are data, not code. 50 Hz sources make hand tracking mandatory (flash-only can never resolve sub-frame at 50 Hz — cycle is commensurate with frame rate). |
 | BLITS support | Elevated from "future" to planned (§3.7: first-party generators assign BLITS1/BLITS2 per channel as normal practice). Structure per EBU Tech 3304 + an M2 characterization recording of a BLITS-configured generator. Coherence readout applies to BLITS channels (§3.6). |
 | Cross-family epoch alignment | Unverified whether the generator aligns GLITS/BLITS1/BLITS2 sequence epochs to each other and to the family-locked circle (§3.7). Evidence for: §3.6 screenshot shows all families reporting AV timing simultaneously. Resolve with one M2 recording of a mixed-family configuration; until then the §7 family gate withholds cross-family numbers. |
-| Interlaced sources | Field-based analysis path required before any 1080i deployment; test heavily. |
+| DeckLink IP stream count | **Confirmed by the operator (2026-12-06):** the plant's DeckLink IP card can run 1 capture + 2 playout ST 2110 streams simultaneously (§5.2c); the appliance now needs only 1 + 1 since Monitor out was dropped for the web UI. The CLI still refuses at startup, naming the missing stream, if a configured stream cannot be opened. |
+| Interlaced sources | Out of scope (decision 2026-12-06: progressive ST 2110 only); refused by the format check. |
 | Glass phone-model emission latency | Per-model K_cal profiles (§8.3). |
 | Glass QR payload | Out of scope; deliberately scrambled licensed feature. Detect presence only. |
 | Audio embedded groups 3–4 mangled by upstream gear | Per-channel presence detection + status display handles gracefully. |
@@ -572,6 +640,8 @@ valid-analyzer/
 
 ### Predicted 1080p59.94 profile sketch (`valid8_1080p5994.json`)
 
+> **Superseded 2026-12-06** by `docs/profiles/valid8_1080p5994.json` (the 720p profile scaled 1.5×, unverified; §3.5). The raster-correction fields are dropped: no correction is applied (§3.5 decision).
+
 Identical audio block (frequencies, cycle, gaps are raster-independent at 59.94). Video block per §3.5 — marked unverified until re-characterized from a 1080-line capture:
 
 ```json
@@ -594,10 +664,7 @@ Identical audio block (frequencies, cycle, gaps are raster-independent at 59.94)
     "ring_radius_fraction": 0.1896,
     "ring_radius_px_predicted": 205,
     "polar_band_fraction": [0.91, 1.00],
-    "flash_aperture_fraction": 0.50,
-    "raster_lines_total": 1125,
-    "active_line_offset": 42,
-    "raster_correction_ms_predicted": 8.51
+    "flash_aperture_fraction": 0.50
   },
   "k_cal_ms": null
 }
@@ -617,18 +684,16 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 - **Gate envelope, per §3.1/§3.3 geometry:**
   - Left legs: one gap, decay **starting** at cycle sample 0 (the epoch). Right legs: gaps starting at +750 ms (+36 000 samples) and +1500 ms (+72 000 samples).
   - Gap duration 375 ms (18 000 samples) measured decay-start to attack-start.
-  - **Both edges are hard mutes — no ramp on either** (§3.3, amended). Gate to and from exactly zero on a single sample, landing on a carrier zero crossing so no click is produced. The previously specified 0.6 ms decay / 29 ms attack raised-cosines were estimator artifacts; synthesizing them would emit a signal measurably unlike real VALID and could read differently on a commercial Hitomi Analyser, jeopardizing the §15.4 interop validation.
-  - Because carrier phase is locked to the sequence epoch (integer cycles per buffer, §3.2), the gate boundaries fall naturally on zero crossings — reproducing the measured behavior requires no special handling beyond muting on the exact sample.
+  - **Both edges are hard mutes — no ramp on either** (§3.3, amended). Gate to and from exactly zero on a single sample. Reproduce the reference's placement exactly (§3.3): left-leg mutes start one sample before the epoch-locked carrier's zero, right-leg mutes start on their nominal sample at whatever phase the carrier has there. The previously specified 0.6 ms decay / 29 ms attack raised-cosines were estimator artifacts; synthesizing them would emit a signal measurably unlike real VALID and could read differently on a commercial Hitomi Analyser, jeopardizing the §15.4 interop validation.
+  - Right-leg gates therefore do **not** fall on zero crossings; the mid-cycle mute is a step discontinuity, and it is what the reference does. Do not "fix" it: interop with the commercial Analyser depends on matching the reference, and our own decoder's `left_gate_lead_samples` = 1 assumes it.
 - **Epoch definition (the generator's contract):** the epoch instant = the first sample of the left-leg decay ramp. This sample is scheduled at the identical DeckLink stream time as the presentation start of the epoch video frame (§15.2).
 
 ### 15.2 Video synthesis
 
 - **240-frame sequence** rendered once per format at startup (or cached to disk), looped. 10-bit YUV (v210) frames.
-- Content, matching §3.4: configurable background (default **SMPTE RP 198 pathological checkfield**; bars optional) + ident text from an operator-supplied font, center clock with ring, **rotating hand at exactly 1.5°/frame** (360°/240), pie fill following the hand, and the **flash rendered as the measured symmetric darkening pulse: ~8-frame raised-cosine dip in the pie region to near-black (Y ≈ 6, 8-bit full range), vertex exactly on the epoch frame** (the frame whose presentation start coincides with the audio epoch sample). Reference luma levels (8-bit full-range, from the characterized file): pie light state p90 ≈ 192–203; ring segments dark ≈ 71 / light ≈ 241. Optional secondary blink block for visual parity with the reference (non-timing).
+- Content, matching §3.4: configurable background (bars + ident text), center clock with ring, **rotating hand at exactly 1.5°/frame** (360°/240), pie fill following the hand, and the **flash rendered as the measured symmetric darkening pulse: ~8-frame raised-cosine dip in the pie region to near-black (Y ≈ 6, 8-bit full range), vertex exactly on the epoch frame** (the frame whose presentation start coincides with the audio epoch sample). Reference luma levels (8-bit full-range, from the characterized file): pie light state p90 ≈ 192–203; ring segments dark ≈ 71 / light ≈ 241. Optional secondary blink block for visual parity with the reference (non-timing).
 - **Render quality matters for measurement:** supersample (4×) and downfilter so the hand edge is smoothly anti-aliased — the analyzer's sub-frame accuracy depends on reading hand angle to < 1°, and aliased edges degrade the tracker. Hand at 12 o'clock (−90°) exactly at the epoch frame.
 - Raster-specific geometry from the source profile (§14 JSONs): clock centered on picture center (fraction 0.500, 0.500 — §3.4 amended), ring radius ≈ 0.1896 × H.
-
-> **Amended 2026-12-11.** Default pattern base is the RP 198 SDI checkfield, not bars (operator requirement): top half Y 198h / Cb=Cr 300h, bottom half Y 110h / Cb=Cr 200h, bit-exact everywhere outside the clock and idents. Ident text is rendered with FreeType from a TTF/OTF font file. Implemented in `src/generator` (C++20), file output first; see README "C++ generator". The clock rendering follows the 1080p59.94 reference rather than this section's pie/flash wording: open-centre ring with white glowing borders, a hand with a dissolving tail, and a seven-frame black crosshair (star + full-width line) as the epoch flash.
 
 ### 15.3 Output engine
 
@@ -645,11 +710,11 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 
 ### 15.5 Hardware note
 
-Simultaneous generate + analyze requires independent capture and playback sub-devices: DeckLink Duo 2 (connectors configurable as inputs/outputs) or 8K Pro. On a single half-duplex device, Generator and Analyzer are mutually exclusive modes; the UI must expose the constraint.
+Simultaneous generate + analyze requires independent capture and playback sub-devices. The appliance target is one input and one output (§5.2c): on DeckLink IP, two ST 2110 streams; on SDI, a Duo 2 (connectors configurable as inputs/outputs) or 8K Pro. On hardware that cannot provide both, the CLI must refuse the configuration at startup and say which stream is missing.
 
 ### 15.6 UI additions
 
-Generator page: output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. Deliberately absent vs. first-party: QR beacon (licensed feature, not emulated) and voice idents (optional future; if added, they must be gated outside detection windows).
+Generator settings (config file + CLI, shown on a web UI page): output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. Deliberately absent vs. first-party: QR beacon (licensed feature, not emulated) and voice idents (optional future; if added, they must be gated outside detection windows).
 
 --- 
 

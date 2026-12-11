@@ -1,0 +1,486 @@
+#include "valid/live.hpp"
+
+#include "valid/dsp.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <stdexcept>
+#include <thread>
+
+namespace valid::live {
+
+namespace {
+
+constexpr double kNominalPeriod = 4.004;
+constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
+constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
+constexpr double kF0EstimateS = 6.0;      // audio needed before estimating f0
+constexpr double kSearchOverlapS = 1.0;   // > gap length (375 ms) + fit context
+constexpr double kMinSearchS = 1.0;
+constexpr double kDedupS = 0.05;          // two gap starts closer are one gap
+constexpr std::size_t kKeepStarts = 8;    // ~3-4 cycles of starts per channel
+constexpr double kSilenceLevel = 1e-6;
+constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
+
+std::string fmt(const char* f, double a, double b = 0, double c = 0) {
+    char buf[256];
+    std::snprintf(buf, sizeof buf, f, a, b, c);
+    return buf;
+}
+
+}  // namespace
+
+const char* state_name(State s) {
+    switch (s) {
+        case State::ProfileMismatch: return "PROFILE_MISMATCH";
+        case State::Acquiring: return "ACQUIRING";
+        case State::MeasuringBand: return "MEASURING_BAND";
+        case State::Running: return "RUNNING";
+    }
+    return "?";
+}
+
+Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)) {
+    fps_ = cfg_.format.fps();
+    fs_ = cfg_.format.sample_rate;
+    workers_ = cfg_.analysis_threads > 0 ? static_cast<std::size_t>(cfg_.analysis_threads)
+                                         : std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
+    ch_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
+    check_ = profile::check(cfg_.profile, cfg_.format);
+    for (const auto& w : check_.warnings) emit(0, "profile warning: " + w);
+    if (!check_.ok) {
+        for (const auto& p : check_.problems) emit(0, "profile mismatch: " + p);
+        if (cfg_.allow_profile_mismatch) {
+            emit(0, "profile mismatch OVERRIDDEN by configuration; readings are not trustworthy");
+        } else {
+            state_ = State::ProfileMismatch;
+            emit(0, "refusing to measure: profile '" + cfg_.profile.name + "' does not match input " +
+                        cfg_.format.describe());
+        }
+    }
+}
+
+void Analyzer::emit(double t, std::string text) { events_.push_back({t, std::move(text)}); }
+
+double Analyzer::period() const {
+    if (!flash_intervals_.empty())
+        return dsp::median(std::vector<double>(flash_intervals_.begin(), flash_intervals_.end()));
+    return cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
+}
+
+double Analyzer::audio_time(std::int64_t abs_index) const {
+    return audio_t0_.value_or(0.0) + static_cast<double>(abs_index) / fs_;
+}
+
+void Analyzer::reset_measurement(const std::string& why, double t_s) {
+    ++discontinuities_;
+    emit(t_s, "discontinuity: " + why + "; measurement state reset");
+    video_.clear();
+    video_epochs_.clear();
+    flash_times_.clear();
+    for (auto& c : ch_) c = Channel{};
+    audio_t0_.reset();
+    audio_next_ = 0;
+    last_analysis_t_ = -1e300;
+    if (state_ == State::Acquiring || state_ == State::MeasuringBand) {
+        motion_ = video::MotionAccumulator{};
+        band_meter_.reset();
+        if (!band_) geom_.reset();
+        state_ = State::Acquiring;
+    }
+}
+
+void Analyzer::restart(const std::string& why, double t_s) {
+    reset_measurement(why, t_s);
+    if (state_ == State::ProfileMismatch) return;
+    motion_ = video::MotionAccumulator{};
+    band_meter_.reset();
+    geom_.reset();
+    band_.reset();
+    extractor_.reset();
+    hand_rms_.reset();
+    video_method_.clear();
+    state_ = State::Acquiring;
+}
+
+void Analyzer::set_clock(const video::ClockGeometry& g, video::PolarBand band) {
+    if (state_ == State::ProfileMismatch) return;
+    geom_ = g;
+    band_ = band;
+    extractor_.emplace(g, band);
+    state_ = State::Running;
+}
+
+void Analyzer::push_frame(const video::Frame& f, double t_s) {
+    if (state_ == State::ProfileMismatch) return;
+    if (f.width != cfg_.format.width || f.height != cfg_.format.height) {
+        emit(t_s, fmt("frame %.0fx%.0f does not match the configured format; ignored", f.width, f.height));
+        return;
+    }
+    if (last_frame_t_) {
+        const double expected = 1.0 / fps_;
+        if (std::abs(t_s - *last_frame_t_ - expected) > kFrameTolerance * expected)
+            reset_measurement(fmt("frame interval %.3f ms, expected %.3f ms", (t_s - *last_frame_t_) * 1e3, expected * 1e3), t_s);
+    }
+    last_frame_t_ = t_s;
+
+    switch (state_) {
+        case State::Acquiring:
+            motion_.add(f);
+            if (motion_.frames() >= video::kAcquireFrames) {
+                try {
+                    geom_ = video::locate_clock(motion_.activity(), f.width, f.height);
+                    band_meter_.emplace(*geom_);
+                    state_ = State::MeasuringBand;
+                    emit(t_s, fmt("clock located at (%.1f, %.1f), radius %.1f px", geom_->center_x,
+                                  geom_->center_y, geom_->ring_radius));
+                } catch (const std::exception& ex) {
+                    emit(t_s, std::string("clock not found (") + ex.what() + "); retrying");
+                }
+                motion_ = video::MotionAccumulator{};
+            }
+            break;
+        case State::MeasuringBand:
+            band_meter_->add(f);
+            if (band_meter_->frames() >= video::kBandFrames) {
+                band_ = band_meter_->result();
+                band_meter_.reset();
+                extractor_.emplace(*geom_, *band_);
+                state_ = State::Running;
+                emit(t_s, fmt("hand band %.0f-%.0f px; running", band_->lo, band_->hi));
+            }
+            break;
+        case State::Running: {
+            std::vector<float> polar(video::kAngularBins);
+            const double flash = extractor_->extract(f, polar);
+            video_feature(flash, polar, t_s);
+            break;
+        }
+        case State::ProfileMismatch: break;
+    }
+}
+
+void Analyzer::push_features(double flash_metric, std::span<const float> polar, double t_s) {
+    if (state_ != State::Running) return;
+    if (last_frame_t_) {
+        const double expected = 1.0 / fps_;
+        if (std::abs(t_s - *last_frame_t_ - expected) > kFrameTolerance * expected)
+            reset_measurement(fmt("frame interval %.3f ms, expected %.3f ms", (t_s - *last_frame_t_) * 1e3, expected * 1e3), t_s);
+    }
+    last_frame_t_ = t_s;
+    video_feature(flash_metric, polar, t_s);
+}
+
+void Analyzer::video_feature(double flash, std::span<const float> polar, double t_s) {
+    video_.push_back({t_s, flash, std::vector<float>(polar.begin(), polar.end())});
+    const double keep = cfg_.video_window_cycles * period();
+    while (!video_.empty() && video_.front().t < t_s - keep) video_.pop_front();
+}
+
+void Analyzer::push_audio(std::span<const double> interleaved, int channels, double t_s) {
+    if (state_ == State::ProfileMismatch || channels <= 0) return;
+    const std::size_t n = interleaved.size() / static_cast<std::size_t>(channels);
+    if (audio_t0_) {
+        const double predicted = audio_time(audio_next_);
+        if (std::abs(t_s - predicted) > kAudioTolerance)
+            reset_measurement(fmt("audio packet at %.6f s, expected %.6f s", t_s, predicted), t_s);
+    }
+    if (!audio_t0_) {
+        audio_t0_ = t_s;
+        audio_next_ = 0;
+    }
+    const std::size_t nch = std::min<std::size_t>(ch_.size(), static_cast<std::size_t>(channels));
+    for (std::size_t c = 0; c < nch; ++c) {
+        auto& r = ch_[c].ring;
+        r.reserve(r.size() + n);
+        for (std::size_t i = 0; i < n; ++i) r.push_back(interleaved[i * channels + c]);
+    }
+    audio_next_ += static_cast<std::int64_t>(n);
+    now_ = std::max(now_, audio_time(audio_next_));
+
+    // Trim history, keeping what the next gap search needs.
+    const auto keep_from = audio_next_ - static_cast<std::int64_t>(cfg_.audio_history_s * fs_);
+    for (auto& c : ch_) {
+        const std::int64_t need = std::min<std::int64_t>(keep_from, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_));
+        if (need > c.ring_base + static_cast<std::int64_t>(fs_)) {  // trim in >= 1 s steps
+            c.ring.erase(c.ring.begin(), c.ring.begin() + (need - c.ring_base));
+            c.ring_base = need;
+        }
+    }
+    maybe_analyze(false);
+}
+
+void Analyzer::flush() { maybe_analyze(true); }
+
+void Analyzer::maybe_analyze(bool final) {
+    if (state_ != State::Running) return;
+    if (!final && now_ - last_analysis_t_ < cfg_.analysis_interval_s) return;
+    last_analysis_t_ = now_;
+    analyze_video();
+    // Channels are independent (spec 5.3, thread 2: audio worker pool): each
+    // writes only its own state and output, merged afterwards in channel
+    // order, so the result is identical to a sequential pass.
+    std::vector<ChannelOutput> outs(ch_.size());
+    std::vector<std::exception_ptr> errors(ch_.size());
+    std::atomic<std::size_t> next{0};
+    auto work = [&] {
+        for (std::size_t i; (i = next.fetch_add(1)) < ch_.size();) {
+            try {
+                analyze_channel(static_cast<int>(i), final, outs[i]);
+            } catch (...) {
+                errors[i] = std::current_exception();
+            }
+        }
+    };
+    const std::size_t helpers = std::min<std::size_t>(workers_, ch_.size()) - 1;
+    std::vector<std::thread> pool;
+    pool.reserve(helpers);
+    for (std::size_t k = 0; k < helpers; ++k) pool.emplace_back(work);
+    work();
+    for (auto& t : pool) t.join();
+    for (std::size_t i = 0; i < ch_.size(); ++i) {
+        if (errors[i]) std::rethrow_exception(errors[i]);
+        for (auto& e : outs[i].events) events_.push_back(std::move(e));
+        for (const auto& m : outs[i].measurements) measurements_.push_back(m);
+    }
+}
+
+void Analyzer::analyze_video() {
+    if (video_.size() < 60) { video_epochs_.clear(); return; }
+    const std::size_t n = video_.size();
+    video::Polar polar;
+    polar.frames = n;
+    polar.bins = video::kAngularBins;
+    polar.data.reserve(n * video::kAngularBins);
+    std::vector<double> flash(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        polar.data.insert(polar.data.end(), video_[i].polar.begin(), video_[i].polar.end());
+        flash[i] = video_[i].flash;
+    }
+    auto frame_time = [&](double idx) {
+        const double lo = std::clamp(std::floor(idx), 0.0, static_cast<double>(n - 2));
+        const std::size_t i0 = static_cast<std::size_t>(lo);
+        return video_[i0].t + (idx - lo) * (video_[i0 + 1].t - video_[i0].t);
+    };
+
+    // Flashes: window-relative epochs for calibration; absolute, deduplicated
+    // times for the session's cycle-period estimate.
+    std::vector<double> flash_rel;
+    for (const auto& e : video::detect_flashes(flash)) {
+        if (e.vertex_frame < kFlashEdgeFrames || e.vertex_frame > static_cast<double>(n) - 1 - kFlashEdgeFrames) continue;
+        flash_rel.push_back(e.vertex_frame / fps_);
+        const double t = frame_time(e.vertex_frame);
+        const bool seen = std::any_of(flash_times_.begin(), flash_times_.end(),
+                                      [&](double x) { return std::abs(x - t) < 0.5; });
+        if (seen) continue;
+        if (!flash_times_.empty() && t > flash_times_.back()) {
+            const double d = t - flash_times_.back();
+            const double nominal = cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
+            if (std::abs(d - nominal) < 0.05 * nominal) {
+                flash_intervals_.push_back(d);
+                if (flash_intervals_.size() > 16) flash_intervals_.pop_front();
+            }
+        }
+        flash_times_.push_back(t);
+        if (flash_times_.size() > 8) flash_times_.pop_front();
+    }
+
+    const double per = period();
+    if (cfg_.profile.event_hand_angle_deg) {
+        event_angle_ = cfg_.profile.event_hand_angle_deg;
+        event_angle_source_ = "profile";
+    } else if (!flash_rel.empty()) {
+        if (auto a = video::calibrate_event_angle(polar, fps_, flash_rel, per)) {
+            event_angle_ = a;
+            event_angle_source_ = "calibrated from flash";
+        }
+    }
+
+    const auto hand = video::hand_epochs_from_polar(polar, fps_, event_angle_.value_or(-90.0), per);
+    hand_rms_ = std::isfinite(hand.rms_deg) ? std::optional<double>(hand.rms_deg) : std::nullopt;
+    video_epochs_.clear();
+    if (hand.ok && !hand.epochs_s.empty()) {
+        for (double e : hand.epochs_s) video_epochs_.push_back(frame_time(e * fps_));
+        video_method_ = "hand";
+    } else {
+        for (double r : flash_rel) video_epochs_.push_back(frame_time(r * fps_));
+        video_method_ = flash_rel.empty() ? "none" : "flash";
+    }
+}
+
+void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
+    Channel& c = ch_[static_cast<std::size_t>(ci)];
+    const std::int64_t avail = static_cast<std::int64_t>(c.ring.size());
+    if (avail == 0) return;
+    auto span_of = [&](std::int64_t from_abs, std::int64_t to_abs) {
+        return std::span<const double>(c.ring.data() + (from_abs - c.ring_base),
+                                       static_cast<std::size_t>(to_abs - from_abs));
+    };
+
+    // Signal presence over the last second.
+    const std::int64_t recent = std::max(c.ring_base, audio_next_ - fs_);
+    double peak = 0;
+    for (double v : span_of(recent, audio_next_)) peak = std::max(peak, std::abs(v));
+    if (peak < kSilenceLevel) {
+        if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
+        const auto ring = std::move(c.ring);
+        const auto base = c.ring_base;
+        c = Channel{};
+        c.ring = ring;
+        c.ring_base = base;
+        c.searched_until = audio_next_;
+        c.silent = true;
+        return;
+    }
+    c.silent = false;
+
+    if (!c.f0) {
+        if (avail < static_cast<std::int64_t>(kF0EstimateS * fs_) && !final) return;
+        const std::int64_t from = std::max(c.ring_base, audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_));
+        const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
+        if (!std::isfinite(f0)) return;
+        c.f0 = f0;
+        c.searched_until = c.ring_base;  // search everything already buffered
+    }
+
+    // Fit the gaps that have completed since the last search. The window
+    // reaches back kSearchOverlapS so a gap straddling the previous search's
+    // end is found whole now.
+    const std::int64_t from = std::max(c.ring_base, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_));
+    if (audio_next_ - from >= static_cast<std::int64_t>(kMinSearchS * fs_) || final) {
+        const double t_from = audio_time(from);
+        for (double s : audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0)) {
+            const double t = t_from + s;
+            const bool dup = std::any_of(c.starts.begin(), c.starts.end(),
+                                         [&](double x) { return std::abs(x - t) < kDedupS; });
+            if (!dup) c.starts.insert(std::upper_bound(c.starts.begin(), c.starts.end(), t), t);
+        }
+        while (c.starts.size() > kKeepStarts) c.starts.pop_front();
+        c.searched_until = audio_next_;
+    }
+
+    // Leg classification needs three starts (two spacings), as the batch
+    // reference; until then the channel is acquiring.
+    if (c.starts.size() < 3) return;
+    const std::vector<double> starts(c.starts.begin(), c.starts.end());
+    const auto ep = audio::epochs_from_starts(starts, fs_, cfg_.profile.left_gate_lead_samples);
+    if (c.leg && *c.leg != ep.leg) {
+        out.events.push_back(Event{now_, fmt("ch%.0f: leg changed; re-acquiring", ci + 1)});
+        c.starts.clear();
+        c.window.clear();
+        c.leg.reset();
+        return;
+    }
+    c.leg = ep.leg;
+
+    const double per = period();
+    const double half = per / 2.0;
+    const double video_latest = video_.empty() ? -1e300 : video_.back().t;
+    for (double a : ep.epochs_s) {
+        if (a <= c.last_reported + half) continue;
+        // Wait until the video window covers the whole pairing range.
+        if (!final && video_latest < a + half) break;
+        c.last_reported = a;
+        if (video_epochs_.empty()) continue;
+        double v = video_epochs_.front();
+        for (double e : video_epochs_) if (std::abs(a - e) < std::abs(a - v)) v = e;
+        if (std::abs(a - v) > half) continue;
+        const double delta = (a - v) * 1000.0;
+
+        // Rolling median with step reset (spec 7.3): a real retiming shows
+        // at once instead of being median-smeared over the window.
+        if (c.window.size() >= 3) {
+            const std::vector<double> w(c.window.begin(), c.window.end());
+            const double med = dsp::median(w);
+            double mean = 0, var = 0;
+            for (double x : w) mean += x;
+            mean /= w.size();
+            for (double x : w) var += (x - mean) * (x - mean);
+            const double sigma = std::sqrt(var / w.size());
+            const double limit = std::max(cfg_.step_sigma_factor * sigma, cfg_.step_sigma_floor_ms);
+            if (std::abs(delta - med) > limit) {
+                out.events.push_back(Event{a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
+                c.window.clear();
+            }
+        }
+        c.window.push_back(delta);
+        while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
+        c.instant = delta;
+        ++c.n_total;
+
+        Measurement m;
+        m.channel = ci + 1;
+        m.audio_epoch_s = a;
+        m.video_epoch_s = v;
+        m.delta_ms = delta;
+        m.headline_ms = dsp::median(std::vector<double>(c.window.begin(), c.window.end()));
+        m.status = c.window.size() >= 3 ? analysis::Status::Locked : analysis::Status::Acquiring;
+        if (std::abs(m.headline_ms) > 0.8 * half * 1000.0) m.status = analysis::Status::RangeWarning;
+        out.measurements.push_back(m);
+    }
+}
+
+Snapshot Analyzer::snapshot() const {
+    Snapshot s;
+    s.state = state_;
+    s.format = cfg_.format.describe();
+    s.profile_name = cfg_.profile.name;
+    s.profile_problems = check_.problems;
+    s.profile_overridden = !check_.ok && cfg_.allow_profile_mismatch;
+    if (state_ == State::Running) s.cycle_period_s = period();
+    s.event_angle_deg = event_angle_;
+    s.event_angle_source = event_angle_source_;
+    s.video_method = video_method_;
+    s.hand_fit_rms_deg = hand_rms_;
+    s.geometry = geom_;
+    s.band = band_;
+    s.stream_time_s = now_;
+    s.discontinuities = discontinuities_;
+    const double half = period() / 2.0;
+    for (std::size_t i = 0; i < ch_.size(); ++i) {
+        const Channel& c = ch_[i];
+        ChannelView v;
+        v.channel = static_cast<int>(i) + 1;
+        v.leg = c.leg.value_or(audio::Leg::None);
+        v.f0_hz = c.f0;
+        v.n_window = static_cast<int>(c.window.size());
+        v.n_total = c.n_total;
+        v.instant_ms = c.instant;
+        if (!c.window.empty()) {
+            const std::vector<double> w(c.window.begin(), c.window.end());
+            v.headline_ms = dsp::median(w);
+            v.min_ms = *std::min_element(w.begin(), w.end());
+            v.max_ms = *std::max_element(w.begin(), w.end());
+            double mean = 0, var = 0;
+            for (double x : w) mean += x;
+            mean /= w.size();
+            for (double x : w) var += (x - mean) * (x - mean);
+            v.std_ms = std::sqrt(var / w.size());
+        }
+        if (state_ != State::Running) v.status = analysis::Status::Acquiring;
+        else if (c.silent) v.status = analysis::Status::NoTone;
+        else if (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) v.status = analysis::Status::NoVideoEvent;
+        else if (c.window.size() >= 3) v.status = analysis::Status::Locked;
+        else v.status = analysis::Status::Acquiring;
+        if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
+        s.channels.push_back(v);
+    }
+    return s;
+}
+
+std::vector<Measurement> Analyzer::take_measurements() {
+    std::vector<Measurement> out;
+    out.swap(measurements_);
+    return out;
+}
+
+std::vector<Event> Analyzer::take_events() {
+    std::vector<Event> out;
+    out.swap(events_);
+    return out;
+}
+
+}  // namespace valid::live

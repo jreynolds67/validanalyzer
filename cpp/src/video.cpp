@@ -1,0 +1,550 @@
+#include "valid/video.hpp"
+
+#include "valid/dsp.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <limits>
+#include <numbers>
+#include <numeric>
+#include <stdexcept>
+
+namespace valid::video {
+
+namespace {
+
+constexpr double kPi = std::numbers::pi;
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+
+// numpy.linspace(start, stop, num, endpoint=False): k*step + start.
+std::vector<double> linspace_open(double start, double stop, int num) {
+    const double step = (stop - start) / num;
+    std::vector<double> v(num);
+    for (int k = 0; k < num; ++k) v[k] = static_cast<double>(k) * step + start;
+    return v;
+}
+
+// numpy.linspace(start, stop, num) with endpoint: last value is exactly stop.
+std::vector<double> linspace_closed(double start, double stop, int num) {
+    std::vector<double> v(num);
+    if (num == 1) { v[0] = start; return v; }
+    const double step = (stop - start) / (num - 1);
+    for (int k = 0; k < num; ++k) v[k] = static_cast<double>(k) * step + start;
+    v[num - 1] = stop;
+    return v;
+}
+
+// (cx + r*cos t).astype(int32) clipped to [0, w-1], as the reference
+// computes its sampling grids.
+int grid_coord(double c, double r, double trig, int limit) {
+    const double v = c + r * trig;
+    long long i = static_cast<long long>(v);  // truncation toward zero, like astype
+    return static_cast<int>(std::clamp<long long>(i, 0, limit - 1));
+}
+
+// Python's float %: result takes the divisor's sign.
+double pymod(double a, double b) {
+    double r = std::fmod(a, b);
+    if (r != 0 && ((r < 0) != (b < 0))) r += b;
+    return r;
+}
+
+// numpy.percentile(v, q) with the default 'linear' method, including
+// numpy's two-sided lerp.
+double percentile_linear(std::vector<double> v, double q) {
+    std::sort(v.begin(), v.end());
+    const double virtual_index = (static_cast<double>(v.size()) - 1) * (q / 100.0);
+    const double prev = std::floor(virtual_index);
+    const std::size_t i0 = static_cast<std::size_t>(prev);
+    const std::size_t i1 = std::min(i0 + 1, v.size() - 1);
+    const double t = virtual_index - prev;
+    const double a = v[i0], b = v[i1];
+    const double diff = b - a;
+    return t >= 0.5 ? b - diff * (1.0 - t) : a + diff * t;
+}
+
+// scipy.ndimage.gaussian_filter1d along one axis of a float32 image,
+// mode='reflect', truncate=4.0: double accumulation in scipy's symmetric
+// order, result cast back to float32.
+void gaussian_axis(std::vector<float>& img, int width, int height, double sigma, bool vertical) {
+    const int radius = static_cast<int>(4.0 * sigma + 0.5);
+    std::vector<double> w(radius + 1);
+    {
+        std::vector<double> full(2 * radius + 1);
+        double sum = 0;
+        for (int x = -radius; x <= radius; ++x) {
+            full[x + radius] = std::exp(-0.5 / (sigma * sigma) * static_cast<double>(x * x));
+        }
+        for (double v : full) sum += v;  // numpy sum order is immaterial at this size
+        for (int j = 0; j <= radius; ++j) w[j] = full[radius + j] / sum;
+    }
+    const int len = vertical ? height : width;
+    const int lines = vertical ? width : height;
+    std::vector<double> buf(len + 2 * radius);
+    std::vector<float> out(img.size());
+    for (int line = 0; line < lines; ++line) {
+        auto idx = [&](int i) {
+            return vertical ? static_cast<std::size_t>(i) * width + line
+                            : static_cast<std::size_t>(line) * width + i;
+        };
+        for (int i = -radius; i < len + radius; ++i) {
+            int s = i;
+            if (s < 0) s = -s - 1;                 // reflect: d c b a | a b c d
+            else if (s >= len) s = 2 * len - s - 1;
+            buf[i + radius] = img[idx(s)];
+        }
+        for (int i = 0; i < len; ++i) {
+            const double* c = &buf[i + radius];
+            double acc = c[0] * w[0];
+            for (int j = radius; j >= 1; --j) acc += (c[-j] + c[j]) * w[j];
+            out[idx(i)] = static_cast<float>(acc);
+        }
+    }
+    img.swap(out);
+}
+
+// Binary erosion/dilation by a rectangle, with scipy's border_value=0
+// (pixels outside the image count as 0). Rectangles are separable.
+using Mask = std::vector<std::uint8_t>;
+
+Mask morph_1d(const Mask& m, int width, int height, int half, bool vertical, bool erode) {
+    Mask out(m.size());
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            bool r = erode;
+            for (int d = -half; d <= half; ++d) {
+                const int xx = vertical ? x : x + d, yy = vertical ? y + d : y;
+                const bool inside = xx >= 0 && xx < width && yy >= 0 && yy < height;
+                const bool v = inside && m[static_cast<std::size_t>(yy) * width + xx];
+                if (erode && !v) { r = false; break; }
+                if (!erode && v) { r = true; break; }
+            }
+            out[static_cast<std::size_t>(y) * width + x] = r;
+        }
+    }
+    return out;
+}
+
+Mask morph_rect(const Mask& m, int width, int height, int half_y, int half_x, bool erode) {
+    Mask t = half_y > 0 ? morph_1d(m, width, height, half_y, true, erode) : m;
+    return half_x > 0 ? morph_1d(t, width, height, half_x, false, erode) : t;
+}
+
+}  // namespace
+
+void MotionAccumulator::add(const Frame& f) {
+    if (count_ == 0) {
+        width_ = f.width;
+        height_ = f.height;
+        activity_.assign(static_cast<std::size_t>(width_) * height_, 0.0f);
+        prev_.resize(activity_.size());
+    } else {
+        for (int y = 0; y < height_; ++y) {
+            const std::uint8_t* row = f.data + y * f.stride;
+            const std::uint8_t* prow = prev_.data() + static_cast<std::size_t>(y) * width_;
+            float* arow = activity_.data() + static_cast<std::size_t>(y) * width_;
+            for (int x = 0; x < width_; ++x)
+                arow[x] += static_cast<float>(std::abs(static_cast<int>(row[x]) - static_cast<int>(prow[x])));
+        }
+    }
+    for (int y = 0; y < height_; ++y)
+        std::copy(f.data + y * f.stride, f.data + y * f.stride + width_, prev_.data() + static_cast<std::size_t>(y) * width_);
+    ++count_;
+}
+
+std::vector<float> motion_activity(std::span<const Frame> frames) {
+    if (frames.empty()) throw std::runtime_error("no frames decoded");
+    MotionAccumulator acc;
+    for (const auto& f : frames) acc.add(f);
+    return acc.activity();
+}
+
+ClockGeometry locate_clock(std::span<const float> activity, int width, int height) {
+    std::vector<float> smoothed(activity.begin(), activity.end());
+    gaussian_axis(smoothed, width, height, 2.0, true);   // axis 0 first, as scipy
+    gaussian_axis(smoothed, width, height, 2.0, false);
+
+    const float peak = *std::max_element(smoothed.begin(), smoothed.end());
+    const float threshold = peak * 0.10f;  // float32 arithmetic, as numpy 2 does
+    Mask mask(smoothed.size());
+    for (std::size_t i = 0; i < smoothed.size(); ++i) mask[i] = smoothed[i] > threshold;
+
+    // Opening with a 13x1 (vertical) element removes thin horizontal text
+    // idents that would otherwise merge with the clock; closing 7x7.
+    mask = morph_rect(morph_rect(mask, width, height, 6, 0, true), width, height, 6, 0, false);
+    mask = morph_rect(morph_rect(mask, width, height, 3, 3, false), width, height, 3, 3, true);
+
+    // Largest 4-connected component; labels in raster order of first pixel.
+    std::vector<int> label(mask.size(), 0);
+    std::vector<std::size_t> sizes{0};
+    std::deque<std::size_t> queue;
+    for (std::size_t i = 0; i < mask.size(); ++i) {
+        if (!mask[i] || label[i]) continue;
+        const int id = static_cast<int>(sizes.size());
+        sizes.push_back(0);
+        label[i] = id;
+        queue.push_back(i);
+        while (!queue.empty()) {
+            const std::size_t p = queue.front();
+            queue.pop_front();
+            ++sizes[id];
+            const int px = static_cast<int>(p % width), py = static_cast<int>(p / width);
+            const int nx[4] = {px - 1, px + 1, px, px}, ny[4] = {py, py, py - 1, py + 1};
+            for (int k = 0; k < 4; ++k) {
+                if (nx[k] < 0 || nx[k] >= width || ny[k] < 0 || ny[k] >= height) continue;
+                const std::size_t q = static_cast<std::size_t>(ny[k]) * width + nx[k];
+                if (mask[q] && !label[q]) { label[q] = id; queue.push_back(q); }
+            }
+        }
+    }
+    if (sizes.size() == 1) throw std::runtime_error("no motion found; cannot locate clock");
+    const int best = static_cast<int>(std::max_element(sizes.begin() + 1, sizes.end()) - sizes.begin());
+
+    std::vector<double> xs, ys;
+    for (std::size_t i = 0; i < label.size(); ++i)
+        if (label[i] == best) { xs.push_back(static_cast<double>(i % width)); ys.push_back(static_cast<double>(i / width)); }
+    if (xs.size() < 100) throw std::runtime_error("clock candidate too small to fit");
+
+    double cx = std::accumulate(xs.begin(), xs.end(), 0.0) / xs.size();
+    double cy = std::accumulate(ys.begin(), ys.end(), 0.0) / ys.size();
+    double radius = 0;
+    for (int it = 0; it < 5; ++it) {
+        std::vector<double> dist(xs.size());
+        for (std::size_t i = 0; i < xs.size(); ++i) dist[i] = std::hypot(xs[i] - cx, ys[i] - cy);
+        const double cut = percentile_linear(dist, 80.0);
+        std::vector<double> ex, ey;
+        for (std::size_t i = 0; i < xs.size(); ++i)
+            if (dist[i] > cut) { ex.push_back(xs[i]); ey.push_back(ys[i]); }
+        // Kasa fit: x^2 + y^2 = a x + b y + c. Solved on centred columns
+        // (same least-squares solution, far better conditioned).
+        const double mx = std::accumulate(ex.begin(), ex.end(), 0.0) / ex.size();
+        const double my = std::accumulate(ey.begin(), ey.end(), 0.0) / ey.size();
+        std::vector<double> u(ex.size()), v(ex.size()), one(ex.size(), 1.0), rhs(ex.size());
+        for (std::size_t i = 0; i < ex.size(); ++i) {
+            u[i] = ex[i] - mx; v[i] = ey[i] - my;
+            rhs[i] = ex[i] * ex[i] + ey[i] * ey[i];
+        }
+        double s[3];
+        if (!dsp::solve_least_squares3(u, v, one, rhs, s)) throw std::runtime_error("circle fit failed");
+        const double a = s[0], b = s[1], c = s[2] - s[0] * mx - s[1] * my;
+        cx = a / 2.0;
+        cy = b / 2.0;
+        radius = std::sqrt(c + cx * cx + cy * cy);
+    }
+    return {cx, cy, radius, width, height};
+}
+
+PolarBandMeter::PolarBandMeter(const ClockGeometry& g) {
+    const auto theta = linspace_open(-kPi, kPi, 180);
+    for (int r = 4; r < static_cast<int>(g.ring_radius * 1.35); ++r) radii_.push_back(r);
+    nt_ = theta.size();
+    const std::size_t nr = radii_.size();
+    gx_.resize(nr * nt_);
+    gy_.resize(nr * nt_);
+    for (std::size_t i = 0; i < nr; ++i)
+        for (std::size_t j = 0; j < nt_; ++j) {
+            gx_[i * nt_ + j] = grid_coord(g.center_x, radii_[i], std::cos(theta[j]), g.width);
+            gy_[i * nt_ + j] = grid_coord(g.center_y, radii_[i], std::sin(theta[j]), g.height);
+        }
+    per_radius_.resize(nr);
+}
+
+void PolarBandMeter::add(const Frame& f) {
+    std::vector<std::uint8_t> cur(gx_.size());
+    for (std::size_t k = 0; k < gx_.size(); ++k) cur[k] = f.at(gx_[k], gy_[k]);
+    if (count_ > 0) {
+        // Mean over theta of |sample - prev| (float32: the sum of integers
+        // is exact, one rounding in the division, as numpy).
+        for (std::size_t i = 0; i < radii_.size(); ++i) {
+            int sum = 0;
+            for (std::size_t j = 0; j < nt_; ++j)
+                sum += std::abs(static_cast<int>(cur[i * nt_ + j]) - static_cast<int>(prev_[i * nt_ + j]));
+            per_radius_[i].push_back(static_cast<float>(sum) / static_cast<float>(nt_));
+        }
+    }
+    prev_.swap(cur);
+    ++count_;
+}
+
+PolarBand PolarBandMeter::result() const {
+    const std::size_t nr = radii_.size();
+    if (nr == 0 || count_ < 2) throw std::runtime_error("not enough frames to measure the polar band");
+    std::vector<float> profile(nr);
+    for (std::size_t i = 0; i < nr; ++i) {
+        auto v = per_radius_[i];
+        const std::size_t mid = v.size() / 2;
+        std::nth_element(v.begin(), v.begin() + mid, v.end());
+        float m = v[mid];
+        if (v.size() % 2 == 0) {
+            const float lo = *std::max_element(v.begin(), v.begin() + mid);
+            m = (lo + m) / 2.0f;
+        }
+        profile[i] = m;
+    }
+    const std::size_t peak = static_cast<std::size_t>(std::max_element(profile.begin(), profile.end()) - profile.begin());
+    const float threshold = 0.25f * profile[peak];
+    std::size_t lo = peak, hi = peak;
+    while (lo > 0 && profile[lo - 1] > threshold) --lo;
+    while (hi < nr - 1 && profile[hi + 1] > threshold) ++hi;
+    return {static_cast<double>(radii_[lo]), static_cast<double>(radii_[hi])};
+}
+
+PolarBand measure_polar_band(std::span<const Frame> frames, const ClockGeometry& g) {
+    PolarBandMeter meter(g);
+    for (const auto& f : frames) meter.add(f);
+    return meter.result();
+}
+
+FeatureExtractor::FeatureExtractor(const ClockGeometry& g, PolarBand band) : width_(g.width) {
+    const auto theta = linspace_open(-kPi, kPi, kAngularBins);
+    const auto radii = linspace_closed(band.lo, band.hi, kPolarRadii);
+    polar_index_.resize(static_cast<std::size_t>(kPolarRadii) * kAngularBins);
+    for (int i = 0; i < kPolarRadii; ++i)
+        for (int j = 0; j < kAngularBins; ++j) {
+            const int x = grid_coord(g.center_x, radii[i], std::cos(theta[j]), g.width);
+            const int y = grid_coord(g.center_y, radii[i], std::sin(theta[j]), g.height);
+            polar_index_[static_cast<std::size_t>(i) * kAngularBins + j] = y * g.width + x;
+        }
+    // The flash darkens the inner disc (r < 0.5 R); the surround annulus
+    // (1.2-1.8 R) normalises it so plant gain/lift cancel.
+    for (int y = 0; y < g.height; ++y)
+        for (int x = 0; x < g.width; ++x) {
+            const double d = std::hypot(x - g.center_x, y - g.center_y);
+            if (d < 0.50 * g.ring_radius) pie_index_.push_back(y * g.width + x);
+            if (d > 1.20 * g.ring_radius && d < 1.8 * g.ring_radius) surround_index_.push_back(y * g.width + x);
+        }
+}
+
+double FeatureExtractor::extract(const Frame& f, std::span<float> polar_out) const {
+    auto px = [&](std::int32_t idx) {
+        return f.data[(idx / width_) * f.stride + (idx % width_)];
+    };
+    for (int j = 0; j < kAngularBins; ++j) {
+        int sum = 0;
+        for (int i = 0; i < kPolarRadii; ++i) sum += px(polar_index_[static_cast<std::size_t>(i) * kAngularBins + j]);
+        polar_out[j] = static_cast<float>(sum) / static_cast<float>(kPolarRadii);
+    }
+    long long dark = 0, ref = 0;
+    for (auto i : pie_index_) dark += px(i);
+    for (auto i : surround_index_) ref += px(i);
+    const double ref_mean = surround_index_.empty() ? 0.0 : static_cast<double>(ref) / surround_index_.size();
+    const double dark_mean = pie_index_.empty() ? 0.0 : static_cast<double>(dark) / pie_index_.size();
+    return ref_mean > 0 ? dark_mean / ref_mean : kNaN;
+}
+
+std::vector<FlashEvent> detect_flashes(std::span<const double> metric, double min_prominence) {
+    std::vector<double> finite;
+    for (double v : metric) if (std::isfinite(v)) finite.push_back(v);
+    if (finite.empty()) return {};
+    const double baseline = dsp::median(finite);
+    std::vector<double> depth(metric.size());
+    for (std::size_t i = 0; i < metric.size(); ++i) {
+        const double d = baseline - metric[i];
+        depth[i] = std::isnan(d) ? 0.0 : d;
+    }
+    const double med = dsp::median(depth);
+    std::vector<double> dev(depth.size());
+    for (std::size_t i = 0; i < depth.size(); ++i) dev[i] = std::abs(depth[i] - med);
+    const double noise = 1.4826 * dsp::median(dev);
+    const double dmax = *std::max_element(depth.begin(), depth.end());
+    const double threshold = std::max(min_prominence * dmax, 6.0 * noise);
+    if (dmax <= 0 || threshold <= 0) return {};
+
+    std::vector<std::size_t> cand;
+    for (std::size_t i = 0; i < depth.size(); ++i) if (depth[i] > threshold) cand.push_back(i);
+
+    std::vector<FlashEvent> events;
+    std::size_t g0 = 0;
+    while (g0 < cand.size()) {
+        std::size_t g1 = g0;
+        while (g1 + 1 < cand.size() && cand[g1 + 1] - cand[g1] <= 3) ++g1;  // runs split at gaps > 3
+        if (g1 > g0) {  // group size >= 2
+            const std::size_t lo = cand[g0], hi = cand[g1];
+            const std::size_t core = lo + static_cast<std::size_t>(
+                std::max_element(depth.begin() + lo, depth.begin() + hi + 1) - (depth.begin() + lo));
+            if (core > 0 && core < depth.size() - 1) {
+                // Centroid of the whole dip: returns the vertex of any
+                // symmetric pulse regardless of shape (robust to gamma).
+                const std::size_t w_lo = lo >= 2 ? lo - 2 : 0;
+                const std::size_t w_hi = std::min(depth.size() - 1, hi + 2);
+                double sw = 0, swx = 0;
+                for (std::size_t i = w_lo; i <= w_hi; ++i) {
+                    const double wt = std::max(0.0, depth[i]);
+                    sw += wt;
+                    swx += wt * static_cast<double>(i);
+                }
+                if (sw > 0)
+                    events.push_back({swx / sw, depth[core] / baseline, static_cast<double>(hi - lo + 1)});
+            }
+        }
+        g0 = g1 + 1;
+    }
+    return events;
+}
+
+std::vector<double> hand_angles_from_polar(const Polar& polar) {
+    const int n_bins = polar.bins;
+    const double bin_deg = 360.0 / n_bins;
+    const int half = bin_deg < 3.0 ? std::max(2, static_cast<int>(dsp::round_half_even(3.0 / bin_deg))) : 2;
+    std::vector<double> angles(polar.frames, kNaN);
+    std::vector<float> brighten(n_bins);
+    for (std::size_t i = 1; i < polar.frames; ++i) {
+        const auto cur = polar.row(i), prev = polar.row(i - 1);
+        float mx = 0;
+        int peak = 0;
+        for (int b = 0; b < n_bins; ++b) {
+            const float d = cur[b] - prev[b];  // float32, as the reference
+            brighten[b] = d > 0.0f ? d : 0.0f;
+            if (brighten[b] > mx) { mx = brighten[b]; peak = b; }  // first max
+        }
+        if (mx <= 0) continue;
+        double sw = 0, swo = 0;
+        for (int o = -half; o <= half; ++o) {
+            const double w = brighten[((peak + o) % n_bins + n_bins) % n_bins];
+            sw += w;
+            swo += w * o;
+        }
+        if (sw <= 0) continue;
+        const double centroid = peak + swo / sw;
+        // Bin 0 is theta = -180 deg (the grid starts at -pi).
+        angles[i] = pymod(centroid * bin_deg, 360.0) - 180.0;
+    }
+    return angles;
+}
+
+namespace {
+
+struct LineFit {
+    std::vector<double> x, y;   // valid frame indices, unwrapped degrees
+    std::vector<char> keep;
+    double slope = 0, intercept = 0;
+    double ecc_sin = 0, ecc_cos = 0;  // eccentricity terms (Eccentric model)
+    double model(std::size_t i) const {
+        const double th = y[i] * (kPi / 180.0);
+        return slope * x[i] + intercept + ecc_sin * std::sin(th) + ecc_cos * std::cos(th);
+    }
+};
+
+// Shared by calibrate_event_angle and hand_epochs_from_polar: unwrap the
+// tracked angles, robust line fit, optional rate constraint.
+std::optional<LineFit> fit_hand(const Polar& polar, double fps, std::optional<double> period, HandModel model) {
+    const auto angles = hand_angles_from_polar(polar);
+    LineFit f;
+    std::vector<double> rad;
+    for (std::size_t i = 0; i < angles.size(); ++i)
+        if (std::isfinite(angles[i])) { f.x.push_back(static_cast<double>(i)); rad.push_back(angles[i] * (kPi / 180.0)); }
+    if (f.x.size() < 30) return std::nullopt;
+    dsp::unwrap(rad);
+    for (double r : rad) f.y.push_back(r * (180.0 / kPi));
+
+    auto line = dsp::polyfit1(f.x, f.y);
+    std::vector<double> resid(f.x.size());
+    double mean = 0;
+    for (std::size_t i = 0; i < f.x.size(); ++i) { resid[i] = f.y[i] - (line.slope * f.x[i] + line.intercept); mean += resid[i]; }
+    mean /= resid.size();
+    double var = 0;
+    for (double r : resid) var += (r - mean) * (r - mean);
+    const double lim = 3.0 * std::max(std::sqrt(var / resid.size()), 1e-9);
+    f.keep.assign(f.x.size(), 0);
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < resid.size(); ++i) if (std::abs(resid[i]) < lim) { f.keep[i] = 1; ++kept; }
+    if (kept > 30) {
+        std::vector<double> kx, ky;
+        for (std::size_t i = 0; i < f.x.size(); ++i) if (f.keep[i]) { kx.push_back(f.x[i]); ky.push_back(f.y[i]); }
+        line = dsp::polyfit1(kx, ky);
+    } else {
+        std::fill(f.keep.begin(), f.keep.end(), 1);
+    }
+    f.slope = line.slope;
+    f.intercept = line.intercept;
+
+    if (period && *period > 0) {
+        // Rate constrained to 360/cycle (spec 6.6 step 4); phase only.
+        double constrained = 360.0 / (*period * fps);
+        if (f.slope < 0) constrained = -constrained;
+        f.slope = constrained;
+        double s = 0;
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < f.x.size(); ++i) if (f.keep[i]) { s += f.y[i] - f.slope * f.x[i]; ++n; }
+        f.intercept = s / n;
+
+        // Eccentric model: a clock centre (or hand pivot) a fraction of a
+        // pixel off makes the tracked angle err by e/r * sin(angle - psi),
+        // once per revolution. A line fit absorbs that error's mean over
+        // the window, which is zero only over whole revolutions, so the
+        // phase would depend on where the window falls. Fitting
+        // [1, sin, cos] of the tracked angle removes it; the constant term
+        // is the window-independent phase. Needs a full revolution in the
+        // window, or the terms are not separable from the phase.
+        const double span = std::abs(f.slope) * (f.x.back() - f.x.front());
+        if (model == HandModel::Eccentric && span >= 360.0) {
+            std::vector<double> c0, c1, c2, r;
+            for (std::size_t i = 0; i < f.x.size(); ++i) {
+                if (!f.keep[i]) continue;
+                const double th = f.y[i] * (kPi / 180.0);
+                c0.push_back(1.0);
+                c1.push_back(std::sin(th));
+                c2.push_back(std::cos(th));
+                r.push_back(f.y[i] - f.slope * f.x[i]);
+            }
+            double coef[3];
+            if (dsp::solve_least_squares3(c0, c1, c2, r, coef)) {
+                f.intercept = coef[0];
+                f.ecc_sin = coef[1];
+                f.ecc_cos = coef[2];
+            }
+        }
+    }
+    return f;
+}
+
+}  // namespace
+
+std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
+                                            std::span<const double> flash_epochs_s,
+                                            std::optional<double> cycle_period_s, HandModel model) {
+    if (flash_epochs_s.empty()) return std::nullopt;
+    const auto f = fit_hand(polar, fps, cycle_period_s, model);
+    if (!f) return std::nullopt;
+    double ss = 0, sc = 0;
+    for (double t : flash_epochs_s) {
+        const double a = pymod(f->slope * (t * fps) + f->intercept, 360.0) * (kPi / 180.0);
+        ss += std::sin(a);
+        sc += std::cos(a);
+    }
+    const double n = static_cast<double>(flash_epochs_s.size());
+    const double mean = std::atan2(ss / n, sc / n) * (180.0 / kPi);
+    return pymod(mean + 180.0, 360.0) - 180.0;
+}
+
+HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angle_deg,
+                               std::optional<double> cycle_period_s, HandModel model) {
+    HandFit out;
+    out.rate_deg_per_frame = kNaN;
+    out.rms_deg = kNaN;
+    const auto f = fit_hand(polar, fps, cycle_period_s, model);
+    if (!f) return out;
+
+    double ss = 0;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < f->x.size(); ++i)
+        if (f->keep[i]) { const double r = f->y[i] - f->model(i); ss += r * r; ++n; }
+    out.rms_deg = std::sqrt(ss / n);
+    out.rate_deg_per_frame = f->slope;
+    out.eccentricity_deg = std::hypot(f->ecc_sin, f->ecc_cos);
+    if (std::abs(f->slope) < 1e-9) return out;
+
+    const double last = static_cast<double>(polar.frames) - 1;
+    const long long k0 = static_cast<long long>(std::floor((f->intercept - event_angle_deg) / 360.0));
+    const long long k1 = static_cast<long long>(std::ceil((f->slope * last + f->intercept - event_angle_deg) / 360.0));
+    for (long long k = k0 - 1; k <= k1 + 1; ++k) {
+        const double frame = (event_angle_deg + 360.0 * static_cast<double>(k) - f->intercept) / f->slope;
+        if (frame >= 0 && frame <= last) out.epochs_s.push_back(frame / fps);
+    }
+    std::sort(out.epochs_s.begin(), out.epochs_s.end());
+    out.ok = true;
+    return out;
+}
+
+}  // namespace valid::video

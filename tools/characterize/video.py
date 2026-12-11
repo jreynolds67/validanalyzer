@@ -18,12 +18,42 @@ inherently immune to a static level change.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
 from scipy import ndimage
 
-from tools.characterize.mediaio import VideoInfo, iter_video_luma
+# Source-agnostic: nothing in this module reads files. Every function takes
+# full-range 8-bit luma frames (2-D uint8 arrays on the coded raster) from
+# whatever delivers them -- a DeckLink capture, a recording, or the file
+# reader in the separate `filemode` package.
+Frames = Iterable[np.ndarray]
+
+# Opens a fresh pass over the source's frames, at most `max_frames` of them
+# (None = all). Acquisition makes several passes, so it needs a factory
+# rather than a single iterator.
+OpenFrames = Callable[[int | None], Frames]
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    width: int
+    height: int
+    fps_num: int
+    fps_den: int
+    frame_count: int
+    duration_s: float
+    field_order: str
+    pix_fmt: str
+
+    @property
+    def fps(self) -> float:
+        return self.fps_num / self.fps_den
+
+    @property
+    def frame_period_s(self) -> float:
+        return self.fps_den / self.fps_num
 
 
 # Radial band, as a fraction of ring radius, used for hand tracking.
@@ -77,17 +107,18 @@ class VideoResult:
     event_hand_angle_deg: float | None = None
 
 
-def motion_activity(path, n_frames: int = 240) -> tuple[np.ndarray, np.ndarray]:
+def motion_activity(frames: Frames) -> tuple[np.ndarray, np.ndarray]:
     """Accumulate frame-to-frame absolute difference (spec 6.6 step 1).
 
     Returns (activity, mean_frame). The rotating hand writes a disc of
-    activity; static idents and bars contribute nothing.
+    activity; static idents and bars contribute nothing. Feed it the
+    acquisition window (~240 frames, one 4 s cycle).
     """
     activity = None
     mean_acc = None
     prev = None
     count = 0
-    for frame in iter_video_luma(path, max_frames=n_frames):
+    for frame in frames:
         f = frame.astype(np.float32)
         if activity is None:
             activity = np.zeros_like(f)
@@ -154,9 +185,7 @@ def locate_clock(activity: np.ndarray) -> ClockGeometry:
     )
 
 
-def measure_polar_band(
-    path, geom: ClockGeometry, n_frames: int = 120
-) -> tuple[float, float]:
+def measure_polar_band(frames: Frames, geom: ClockGeometry) -> tuple[float, float]:
     """Derive the hand-tracking radial band from the picture itself.
 
     The spec prescribes 0.42-0.92 x ring radius, but on the reference the
@@ -177,7 +206,7 @@ def measure_polar_band(
 
     prev = None
     per_frame = []
-    for frame in iter_video_luma(path, max_frames=n_frames):
+    for frame in frames:
         sample = frame.astype(np.float32)[ys, xs]
         if prev is not None:
             per_frame.append(np.abs(sample - prev).mean(axis=1))
@@ -255,7 +284,7 @@ def _pie_mask(geom: ClockGeometry) -> tuple[np.ndarray, np.ndarray]:
 
 
 def extract_features(
-    path, geom: ClockGeometry, band: tuple[float, float]
+    frames: Frames, geom: ClockGeometry, band: tuple[float, float]
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per-frame flash metric and polar hand samples.
 
@@ -268,7 +297,7 @@ def extract_features(
     pie, surround = _pie_mask(geom)
 
     flash, polar = [], []
-    for frame in iter_video_luma(path):
+    for frame in frames:
         f = frame.astype(np.float32)
         ref = float(f[surround].mean())
         dark = float(f[pie].mean())
@@ -397,15 +426,23 @@ def fit_hand_rate(
     return float(slope), float(np.sqrt(np.mean(resid**2)))
 
 
-def characterize(path, n_locate_frames: int = 240) -> VideoResult:
-    activity, _ = motion_activity(path, n_frames=n_locate_frames)
+# Frames used to acquire the clock and to measure the hand band.
+ACQUIRE_FRAMES = 240
+BAND_FRAMES = 120
+
+
+def acquire(open_frames: OpenFrames) -> tuple[ClockGeometry, tuple[float, float]]:
+    """Locate the clock and measure the hand band from the source itself."""
+    activity, _ = motion_activity(open_frames(ACQUIRE_FRAMES))
     geom = locate_clock(activity)
-    band = measure_polar_band(path, geom)
+    band = measure_polar_band(open_frames(BAND_FRAMES), geom)
+    return geom, band
 
-    from tools.characterize.mediaio import video_info
 
-    info = video_info(path)
-    flash_metric, polar = extract_features(path, geom, band)
+def characterize(open_frames: OpenFrames, info: VideoInfo) -> VideoResult:
+    """Full video characterization of one source (spec 3.4, 6.6)."""
+    geom, band = acquire(open_frames)
+    flash_metric, polar = extract_features(open_frames(None), geom, band)
     flashes = detect_flashes(flash_metric, info)
 
     flash_frames = set()

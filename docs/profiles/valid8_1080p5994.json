@@ -1,0 +1,125 @@
+{
+  "name": "VALID8 1080p59.94 (scaled from the 720p reference; verify on a 1080p capture)",
+  "mode": "VALID",
+  "verified": false,
+  "derived_from": "valid8_720p5994.json, scaled 1.5x. The VALID clock is the same fraction of the picture at every raster, so pixel geometry scales and every angle, time and ratio carries over unchanged. Checked against the 720p reference upscaled to 1920x1080 (cpp/tests/test_live_replay --frames); not yet against a native 1080p render.",
+  "cycle_period_s": 4.004,
+  "gap_duration_ms": 375.02,
+  "right_leg_offsets_ms": [
+    750.0,
+    1500.0
+  ],
+  "gate_type": "hard",
+  "left_gate_lead_samples": 1,
+  "left_gate_lead_note": "Left-leg gates start 1 sample before the epoch (the epoch-locked carrier's zero); right-leg gates start on their nominal sample. Measured from carrier phase at each mute, FINDINGS.md section 2. Not yet derived by valid-characterize.",
+  "tone_level_dbfs": -20.0,
+  "sample_rate": 48000,
+  "groups": [
+    {
+      "channels": [
+        1,
+        2
+      ],
+      "freq_hz": 979.52,
+      "cycles_per_seq": 3922
+    },
+    {
+      "channels": [
+        3,
+        4
+      ],
+      "freq_hz": 432.568,
+      "cycles_per_seq": 1732
+    },
+    {
+      "channels": [
+        5,
+        6
+      ],
+      "freq_hz": 989.51,
+      "cycles_per_seq": 3962
+    },
+    {
+      "channels": [
+        7,
+        8
+      ],
+      "freq_hz": 436.564,
+      "cycles_per_seq": 1748
+    },
+    {
+      "channels": [
+        9,
+        10
+      ],
+      "freq_hz": 1005.245,
+      "cycles_per_seq": 4025
+    },
+    {
+      "channels": [
+        11,
+        12
+      ],
+      "freq_hz": 444.306,
+      "cycles_per_seq": 1779
+    },
+    {
+      "channels": [
+        13,
+        14
+      ],
+      "freq_hz": 1013.986,
+      "cycles_per_seq": 4060
+    },
+    {
+      "channels": [
+        15,
+        16
+      ],
+      "freq_hz": 448.552,
+      "cycles_per_seq": 1796
+    }
+  ],
+  "legs": {
+    "1": "left",
+    "2": "right",
+    "3": "left",
+    "4": "right",
+    "5": "left",
+    "6": "right",
+    "7": "left",
+    "8": "right",
+    "9": "left",
+    "10": "right",
+    "11": "left",
+    "12": "right",
+    "13": "left",
+    "14": "right",
+    "15": "left",
+    "16": "right"
+  },
+  "video": {
+    "element": "clock",
+    "hand_revs_per_cycle": 1,
+    "clock_center_fraction": [
+      0.4996,
+      0.4993
+    ],
+    "ring_radius_fraction": 0.1897,
+    "raster": [
+      1920,
+      1080
+    ],
+    "fps": 59.9401,
+    "hand_rate_deg_per_frame": 1.5,
+    "video_cycle_period_s": 4.004,
+    "flash_width_frames": 7.0,
+    "flash_depth_ratio": 0.1234,
+    "event_hand_angle_deg_eccentric": -90.7367,
+    "event_hand_angle_note": "Hand angle is raster-independent under uniform scaling, so this is the 720p eccentric-model calibration. Recalibrate from a 1080p capture before setting verified.",
+    "polar_band_fraction": [
+      0.908,
+      0.996
+    ]
+  }
+}

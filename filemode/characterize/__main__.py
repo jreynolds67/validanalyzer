@@ -1,6 +1,6 @@
 """Characterization CLI.
 
-    python -m tools.characterize audio media/valid_ref_720p5994.mov
+    python -m filemode.characterize audio media/valid_ref_720p5994.mov
 
 Re-derives the signal specification from a recording. Where the spec quotes
 a value, the report shows the deviation -- this is how we find out whether
@@ -19,7 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.characterize import audio as audio_char  # noqa: E402
-from tools.characterize import mediaio  # noqa: E402
+from filemode import mediaio  # noqa: E402
 from tools.characterize import profile  # noqa: E402
 
 
@@ -156,7 +156,8 @@ def report_audio(
                     "channels": [r.to_dict() for r in results],
                 },
                 indent=2,
-            )
+            ),
+            encoding="utf-8",
         )
         print(f"\nWrote {json_out}")
 
@@ -172,9 +173,9 @@ def report_audio(
 def report_video(
     path: Path, cross_check: bool, profile_out: Path | None = None
 ) -> int:
-    from tools.characterize import video as video_char
+    from filemode import video_file
 
-    r = video_char.characterize(path)
+    r = video_file.characterize(path)
     g = r.geometry
     info = r.info
     print(f"Source: {path.name}")
@@ -241,7 +242,22 @@ def report_video(
     return 0
 
 
+
+def _utf8_stdout() -> None:
+    """Print UTF-8 even when stdout is redirected on Windows.
+
+    A redirected or piped stdout on Windows uses the ANSI code page
+    (cp1252), which cannot encode characters like the delta in the
+    report headers and raises UnicodeEncodeError mid-report.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 def main() -> int:
+    _utf8_stdout()
     parser = argparse.ArgumentParser(prog="characterize")
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -10,6 +10,8 @@
     1500.0
   ],
   "gate_type": "hard",
+  "left_gate_lead_samples": 1,
+  "left_gate_lead_note": "Left-leg gates start 1 sample before the epoch (the epoch-locked carrier's zero); right-leg gates start on their nominal sample. Measured from carrier phase at each mute, FINDINGS.md section 2. Not yet derived by valid-characterize.",
   "tone_level_dbfs": -20.0,
   "sample_rate": 48000,
   "groups": [
@@ -115,6 +117,8 @@
     "flash_width_frames": 7.0,
     "flash_depth_ratio": 0.1234,
     "event_hand_angle_deg": -90.722,
+    "event_hand_angle_deg_eccentric": -90.7367,
+    "event_hand_angle_note": "event_hand_angle_deg is the frozen Python reference's line-model calibration, valid only for its own calibration window (it carries that window's partial-revolution bias). event_hand_angle_deg_eccentric is calibrated by the C++ eccentric hand model (line + once-per-revolution sin/cos term; hand fit rms 0.033 deg vs 0.216 deg, eccentricity 0.30 deg) on the same recording; the appliance uses it.",
     "polar_band_fraction": [
       0.908,
       0.996
