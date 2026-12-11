@@ -1,5 +1,5 @@
 // The gap-start edge estimator must not depend on carrier phase (spec 6.4).
-// C++ counterpart of tests/test_gap_edge.py; needs no exported vectors.
+// C++ counterpart of python_deprecated/tests/test_gap_edge.py; needs no exported vectors.
 //
 // Each edge has an exactly known position, at random carrier phase and a
 // random fractional delay (what a resampler or delay line downstream of

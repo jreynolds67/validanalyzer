@@ -35,19 +35,6 @@ int slot_of(const std::string& role) {
 
 }  // namespace
 
-const char* tone_name(Tone t) {
-    switch (t) {
-        case Tone::Lfe: return "lfe";
-        case Tone::Surround: return "surround";
-        case Tone::Front: return "front";
-        case Tone::Ref1k: return "1k";
-        case Tone::Centre: return "centre";
-        case Tone::Ref2k: return "2k";
-        case Tone::Other: return "other";
-        default: return "none";
-    }
-}
-
 Detector::Detector(int sample_rate)
     : fs_(sample_rate),
       window_(static_cast<int>(std::lround(kWindowS * sample_rate))),

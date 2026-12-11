@@ -45,7 +45,6 @@ constexpr double kBlitsPeriodS = 13.4;  // Tech 3304
 
 // "hitomi" or "ebu" (case-insensitive); throws std::invalid_argument.
 BlitsVariant parse_blits_variant(const std::string& s);
-const char* blits_variant_name(BlitsVariant v);
 
 // "valid", "L", "R", "C", "LFE", "Ls", "Rs" (case-insensitive). Throws
 // std::invalid_argument on anything else.

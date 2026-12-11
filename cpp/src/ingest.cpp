@@ -44,7 +44,6 @@ bool Ingest::push(OwnedUnit&& u) {
     not_full_.wait(lk, [&] { return closed_ || q_.size() < 2 || bytes_ + b <= max_bytes_; });
     if (closed_) return false;
     bytes_ += b;
-    peak_ = std::max(peak_.load(), bytes_);
     q_.push_back(std::move(u));
     lk.unlock();
     not_empty_.notify_one();

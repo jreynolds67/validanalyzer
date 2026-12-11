@@ -1,5 +1,5 @@
 // Acceptance test: the C++ audio decoder against vectors exported from the
-// frozen Python reference (tests/export_vectors.py, spec 5.2c).
+// frozen Python reference (python_deprecated/tests/export_vectors.py, spec 5.2c).
 //
 //   test_vectors <vectors-dir>
 //
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     const fs::path root = argc > 1 ? fs::path(argv[1]) : fs::path("build/vectors");
     if (!fs::is_directory(root)) {
         std::cout << "vectors not found at " << root.string()
-                  << " -- run: .venv/bin/python tests/export_vectors.py\n";
+                  << " -- run: .venv/bin/python python_deprecated/tests/export_vectors.py\n";
         return 77;
     }
     std::vector<fs::path> cases;

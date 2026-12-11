@@ -109,10 +109,6 @@ BlitsVariant parse_blits_variant(const std::string& in) {
     throw std::invalid_argument("BLITS variant must be hitomi or ebu: " + in);
 }
 
-const char* blits_variant_name(BlitsVariant v) {
-    return v == BlitsVariant::Hitomi12 ? "hitomi" : "ebu";
-}
-
 std::array<ToneRole, 16> tone_preset(const std::string& name) {
     std::array<ToneRole, 16> t{};
     if (name == "valid") return t;

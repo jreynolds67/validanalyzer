@@ -446,15 +446,6 @@ void Server::set_controls(std::vector<Control> controls) {
     publish("controls", controls_json(nullptr));
 }
 
-void Server::set_control_value(const std::string& id, const std::string& value) {
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        for (auto& c : controls_)
-            if (c.id == id) c.value = value;
-    }
-    publish("controls", controls_json(nullptr));
-}
-
 std::vector<Action> Server::take_actions() {
     std::lock_guard<std::mutex> lk(mu_);
     std::vector<Action> a;

@@ -27,7 +27,7 @@ too if media/valid_ref_720p5994.mov exists and the optional filemode
 package (ffmpeg reader) is installed. Vectors are generated, not committed:
 the reference media stays out of git.
 
-Run:  ./.venv/bin/python tests/export_vectors.py [--out build/vectors]
+Run:  ./.venv/bin/python python_deprecated/tests/export_vectors.py [--out build/vectors]
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1]   # python_deprecated/: the packages
+REPO = ROOT.parent                          # repository: media/, docs/, build/
 sys.path.insert(0, str(ROOT))
 
 from tools.characterize import audio as audio_char  # noqa: E402
@@ -50,8 +51,8 @@ from tools.decode import analysis  # noqa: E402
 from tools.decode.source import build_features  # noqa: E402
 from tests.support.valid_signal import SynthConfig, synth_audio, synth_video_array  # noqa: E402
 
-REFERENCE_MEDIA = ROOT / "media" / "valid_ref_720p5994.mov"
-REFERENCE_PROFILE = ROOT / "docs" / "profiles" / "valid8_720p5994.json"
+REFERENCE_MEDIA = REPO / "media" / "valid_ref_720p5994.mov"
+REFERENCE_PROFILE = REPO / "docs" / "profiles" / "valid8_720p5994.json"
 
 
 def _channel_record(samples: np.ndarray, fs: int, ch: int, lead: int) -> dict:
@@ -151,7 +152,7 @@ def write_analysis(case: Path, open_frames, info: VideoInfo, samples: np.ndarray
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, default=ROOT / "build" / "vectors")
+    ap.add_argument("--out", type=Path, default=REPO / "build" / "vectors")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 

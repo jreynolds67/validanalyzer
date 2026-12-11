@@ -92,6 +92,4 @@ private:
     std::array<Chan, kMaxChannels> ch_;
 };
 
-const char* tone_name(Tone t);
-
 }  // namespace valid::blits

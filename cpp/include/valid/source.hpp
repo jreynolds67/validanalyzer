@@ -75,7 +75,7 @@ struct FileOptions {
     const std::atomic<bool>* stop = nullptr;
 };
 
-// Decodes through ffmpeg/ffprobe on PATH, as filemode does: full-range
+// Decodes through ffmpeg/ffprobe on PATH, as python_deprecated/filemode does: full-range
 // 8-bit luma on the coded raster (with 4:2:0 chroma decoded alongside for
 // the preview) (a QuickTime clean-aperture crop is
 // undone), audio as f64. Audio may be one multichannel track or several
@@ -96,7 +96,6 @@ public:
     const char* source_class() const override { return "file"; }
     Unit next() override;
 
-    int audio_tracks() const { return tracks_; }
 
 private:
     double audio_shift_s_ = 0;  // audio start minus video start, applied

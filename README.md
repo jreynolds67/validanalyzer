@@ -70,8 +70,8 @@ Quick version — requires `ffmpeg`/`ffprobe` on PATH and Python 3.10+:
 ```sh
 git clone <repo-url> && cd valid-analyzer
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
-pip install -e .                       # core analyzer (no file tools)
-pip install -e "./filemode[gui]"       # optional: offline file tools + GUI
+pip install -e ./python_deprecated                        # frozen Python reference (oracle)
+pip install -e "./python_deprecated/filemode[gui]"        # optional: offline file tools + GUI
 ```
 
 Install editable from a clone: the tool reads source profiles from
@@ -82,24 +82,25 @@ copy it into `media/` separately, or generate test files with `valid-synth`.
 
 Commands (from the optional `filemode` install): `valid-gui`, `valid-analyze`,
 `valid-characterize`, `valid-synth`. Each is also runnable as
-`python -m filemode.<name>` from the repository root.
+`python -m filemode.<name>` from `python_deprecated/` (or from the repository root with `PYTHONPATH=python_deprecated`).
 
 ## Project layout
 
 | Path | What | Installed by |
 |---|---|---|
 | `cpp/` | **The appliance** (spec §5.2c): C++20 core library, generator (`cpp/src/gen`) and tests. No installed third-party dependencies; `cpp/third_party/stb_truetype.h` (public domain/MIT) is vendored for ident text. All new algorithm work goes here. | CMake (below) |
-| `tools/` | **Frozen Python reference**: decoder DSP, timing, profiles. Source-agnostic. The C++ port's acceptance oracle. | `pip install -e .` |
-| `filemode/` | Offline file workbench: ffmpeg reader, file analyze/compare, characterization, GUI, synthetic file renderer. Imports the core; the core never imports it. | `pip install -e ./filemode` (optional) |
-| `tests/` | Python regression tests (synthetic, in-memory) and `export_vectors.py`, which writes the C++ acceptance vectors to `build/vectors/`. | — |
-| `filemode/tests/` | File round-trip and reference-profile tests (need ffmpeg; the latter needs `media/`). | — |
+| `python_deprecated/` | **Retired Python, kept frozen** (Dec 2026). Everything below lives here; none of it is part of the product. | — |
+| `python_deprecated/tools/` | **Frozen Python reference**: decoder DSP, timing, profiles. Source-agnostic. The C++ port's acceptance oracle. | `pip install -e ./python_deprecated` |
+| `python_deprecated/filemode/` | Offline file workbench: ffmpeg reader, file analyze/compare, characterization, GUI (retired), synthetic file renderer. Imports the reference; the reference never imports it. | `pip install -e ./python_deprecated/filemode` (optional) |
+| `python_deprecated/tests/` | Python regression tests (synthetic, in-memory) and `export_vectors.py`, which writes the C++ acceptance vectors to `build/vectors/`. | — |
+| `python_deprecated/filemode/tests/` | File round-trip and reference-profile tests (need ffmpeg; the latter needs `media/`). | — |
 
 ### Building and testing the C++ core
 
 Needs CMake ≥ 3.20 and a C++20 compiler (Apple clang, MSVC 2022, GCC/Clang).
 
 ```sh
-.venv/bin/python tests/export_vectors.py        # once: reference vectors -> build/vectors
+.venv/bin/python python_deprecated/tests/export_vectors.py   # once: reference vectors -> build/vectors
 cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cpp -j
 ctest --test-dir build/cpp --output-on-failure
@@ -342,13 +343,13 @@ deltas, so the tool can disagree with the spec, which it does.
 ```sh
 # Audio: per-channel frequency, cycle period, leg identity, gap geometry,
 # gate shape, tone level.
-./.venv/bin/python -m filemode.characterize audio media/valid_ref_720p5994.mov \
+PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.characterize audio media/valid_ref_720p5994.mov \
     --json out/audio_char.json \
     --profile docs/profiles/valid8_720p5994.json
 
 # Video: clock geometry, flash vertices, hand rate — and the audio/video
 # cross-check that verifies the decode rule.
-./.venv/bin/python -m filemode.characterize video media/valid_ref_720p5994.mov \
+PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.characterize video media/valid_ref_720p5994.mov \
     --profile docs/profiles/valid8_720p5994.json
 ```
 
@@ -359,8 +360,8 @@ milliseconds — currently 0.47 ms on the reference.
 ## Python desktop GUI (retired)
 
 ```sh
-./.venv/bin/python -m filemode.gui                       # then open or drag a file
-./.venv/bin/python -m filemode.gui media/valid_ref_720p5994.mov
+PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.gui                       # then open or drag a file
+PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.gui media/valid_ref_720p5994.mov
 ```
 
 Qt (PySide6), so the layout and display rules port to the C++ Qt app the
@@ -378,7 +379,7 @@ than quietly producing a confident-looking number.
 ## Validation
 
 ```sh
-./.venv/bin/python tests/test_offset_recovery.py
+./.venv/bin/python python_deprecated/tests/test_offset_recovery.py
 ```
 
 Synthesizes VALID audio and video with a known injected A/V offset and
@@ -401,14 +402,14 @@ instrument reads a known offset before trusting it on air.
 
 ```sh
 # Render a file with a deliberately baked-in A/V offset
-./.venv/bin/python -m filemode.synth --offset-ms 12.5 --cycles 3 out.mov
+PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.synth --offset-ms 12.5 --cycles 3 out.mov
 
 # Measure a file (pass --profile: see below)
-./.venv/bin/python -m filemode.decode analyze out.mov \
+PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.decode analyze out.mov \
     --profile docs/profiles/valid8_720p5994.json
 
 # Differential validation between two known files (the real verdict)
-./.venv/bin/python -m filemode.decode compare a.mov b.mov --expect-delta-ms 19.8
+PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.decode compare a.mov b.mov --expect-delta-ms 19.8
 ```
 
 **Validate differentially, not absolutely.** A single file's reading carries

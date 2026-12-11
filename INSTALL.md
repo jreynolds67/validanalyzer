@@ -8,9 +8,9 @@ test platform. Linux still works and is kept below as a secondary path.
 
 The project is two installs from one clone:
 
-- **Core** (`pip install -e .`): the analyzer itself — decoder, timing,
+- **Core** (`pip install -e ./python_deprecated`): the analyzer itself — decoder, timing,
   profiles. It has no front-end yet; the DeckLink live app is next (spec M1).
-- **filemode** (`pip install -e ./filemode`, optional): the offline file
+- **filemode** (`pip install -e ./python_deprecated/filemode`, optional): the offline file
   tools — `valid-gui`, `valid-analyze`, `valid-characterize`,
   `valid-synth`. Needs ffmpeg. Install it for work on recordings or
   synthetic files; a DeckLink-only appliance can leave it out.
@@ -72,8 +72,8 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 python -m pip install --upgrade pip
-pip install -e .
-pip install -e "./filemode[gui]"     # optional offline file tools + GUI
+pip install -e ./python_deprecated
+pip install -e "./python_deprecated/filemode[gui]"     # optional offline file tools + GUI
 ```
 
 If PowerShell refuses to run `Activate.ps1` ("running scripts is disabled
@@ -101,9 +101,9 @@ valid-gui
 Self-tests:
 
 ```powershell
-python tests\test_offset_recovery.py
-python filemode\tests\test_file_mode.py
-python filemode\tests\test_profile_consistency.py   # needs media\valid_ref_720p5994.mov
+python python_deprecated\tests\test_offset_recovery.py
+python python_deprecated\filemode\tests\test_file_mode.py
+python python_deprecated\filemode\tests\test_profile_consistency.py   # needs media\valid_ref_720p5994.mov
 ```
 
 ### C++ core (the appliance)
@@ -115,7 +115,7 @@ development with C++" workload (includes CMake), then from a
 "Developer PowerShell for VS 2022":
 
 ```powershell
-python tests\export_vectors.py                 # reference vectors -> build\vectors
+python python_deprecated\tests\export_vectors.py                 # reference vectors -> build\vectors
 cmake -S cpp -B build\cpp
 cmake --build build\cpp --config Release
 ctest --test-dir build\cpp -C Release --output-on-failure
@@ -144,8 +144,8 @@ brew install python ffmpeg git
 git clone https://github.com/<your-org>/valid-analyzer.git
 cd valid-analyzer
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
-pip install -e './filemode[gui]'     # optional offline file tools + GUI
+pip install -e ./python_deprecated
+pip install -e './python_deprecated/filemode[gui]'     # optional offline file tools + GUI
 ```
 
 No system Qt libraries to install — the PySide6 wheel bundles Qt on macOS.
@@ -231,8 +231,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 pip install --upgrade pip
-pip install -e .
-pip install -e './filemode[gui]'     # optional offline file tools + GUI
+pip install -e ./python_deprecated
+pip install -e './python_deprecated/filemode[gui]'     # optional offline file tools + GUI
 ```
 
 Install **editable, from a clone** (`-e`). The tool reads source profiles
@@ -301,9 +301,9 @@ that an install is sound, and it needs nothing but the repository.
 ### Self-test
 
 ```sh
-python tests/test_offset_recovery.py     # ~2 min, synthetic only
-python filemode/tests/test_file_mode.py  # slower, renders video
-python filemode/tests/test_profile_consistency.py   # needs media/
+python python_deprecated/tests/test_offset_recovery.py     # ~2 min, synthetic only
+python python_deprecated/filemode/tests/test_file_mode.py  # slower, renders video
+python python_deprecated/filemode/tests/test_profile_consistency.py   # needs media/
 ```
 
 ## Expected results

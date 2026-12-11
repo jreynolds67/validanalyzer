@@ -1,9 +1,9 @@
 // VALID audio decoder: carrier frequency, gap detection, gap-start edge
 // timing, cycle epochs (spec 6.1-6.4, 7 step 1).
 //
-// C++ port of the frozen Python reference (tools/characterize/audio.py,
-// tools/decode/pipeline.py at commit 61b5f13). Accepted against vectors
-// exported by tests/export_vectors.py: epochs must agree within 1 us.
+// C++ port of the frozen Python reference (python_deprecated/tools/characterize/audio.py,
+// python_deprecated/tools/decode/pipeline.py at commit 61b5f13). Accepted against vectors
+// exported by python_deprecated/tests/export_vectors.py: epochs must agree within 1 us.
 #pragma once
 
 #include <optional>

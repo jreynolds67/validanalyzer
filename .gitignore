@@ -1,5 +1,4 @@
-# Reference media — large binaries, kept out of history.
-# See docs/MEDIA.md for provenance and expected checksums.
+# Reference media — large binaries, kept out of history (see README.md).
 media/
 *.mov
 *.mxf

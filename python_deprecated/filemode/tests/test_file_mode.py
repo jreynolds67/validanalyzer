@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[2]  # python_deprecated/: `-m filemode.*` runs from here
 # The interpreter running this test, so it works in any venv layout
 # (.venv/bin on Linux/macOS, .venv\\Scripts on Windows).
 PY = sys.executable

@@ -140,7 +140,7 @@ void FileSource::open_video() {
     const std::string vf = "scale=in_range=tv:out_range=pc,crop='min(iw," + W + ")':'min(ih," + H + ")',pad=" + W +
                            ":" + H + ":(ow-iw)/2:(oh-ih)/2";
     // The luma the analysis reads is the -pix_fmt gray conversion, exactly
-    // as filemode decodes it: the yuv420p luma plane is not bit-identical on
+    // as python_deprecated/filemode decodes it: the yuv420p luma plane is not bit-identical on
     // every ffmpeg build (it moved the 720p reference reading by 0.05 ms on
     // the Mac). The preview's chroma is converted separately and stacked
     // under the luma as one gray picture: Y rows, then rows of Cb|Cr.

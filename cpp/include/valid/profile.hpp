@@ -50,10 +50,6 @@ struct SourceProfile {
     // partial-revolution bias (0.17 ms on the 720p reference).
     std::optional<double> event_hand_angle_deg;
     bool event_angle_line_model = false;
-
-    analysis::Profile analysis_constants() const {
-        return {event_hand_angle_deg, left_gate_lead_samples, video::HandModel::Eccentric};
-    }
 };
 
 // Throws json::ParseError / std::runtime_error on unreadable profiles.
