@@ -36,6 +36,31 @@ be validated until hardware arrives.
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
 
+### Known issues and next steps
+
+- **Never compiled on Windows.** The Winsock, ffmpeg-pipe and path code is
+  untested there. The development Mac has no Windows compiler (mingw or
+  `cl.exe`), no DeckLink card, no Desktop Video driver and no DeckLink SDK.
+  Which machine has the card is still to be decided.
+- **Brief NO TONE on channels 13 and 15 after a file loop.** Seen once, not
+  investigated.
+- **1080p59.94 profile** is scaled from 720p and not yet checked against a
+  native 1080p capture.
+
+Next steps (not yet prioritized):
+
+1. **DeckLink 2110 input** (critical path, M4 exit: a live generator reads
+   stable numbers). Needs the card, Desktop Video 12+ and the SDK headers,
+   plus: a live queue policy (when the ingest queue is full, drop frames and
+   mark a discontinuity instead of blocking), and the service staying up on a
+   wrong-format or missing live input (today it exits, which is right for a
+   file). Optionally a colour preview.
+2. **Windows build check**, then a Windows service wrapper.
+3. **`valid calibrate`**: measure and store K_cal per format and input type,
+   with a web UI page, so the UI shows real offsets instead of UNCAL.
+4. **Generator (M8)**, rendering the configured output format (default
+   1080p59.94), after DeckLink output exists.
+
 ## Setup
 
 Full instructions — **[INSTALL.md](INSTALL.md)** — covering Windows (the
@@ -80,6 +105,9 @@ cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cpp -j
 ctest --test-dir build/cpp --output-on-failure
 ```
+
+The tests need `ffmpeg` and `curl` on PATH. The full run (10 tests) takes about
+3 minutes, mostly the realtime service and web tests.
 
 ### The `valid` command
 
