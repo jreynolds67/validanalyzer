@@ -43,7 +43,7 @@ std::string json_list(const std::vector<std::string>& v) {
 }  // namespace
 
 Panel::Panel(Options opt, web::Server& web, Hooks hooks)
-    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets) {}
+    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets), tones_(hooks_.initial_tones) {}
 
 Panel::~Panel() { stop(); }
 
@@ -76,6 +76,11 @@ idents::Offsets Panel::offsets() const {
     return offsets_;
 }
 
+idents::Tones Panel::tones() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return tones_;
+}
+
 idents::Text Panel::text() const {
     std::lock_guard<std::mutex> lk(mu_);
     return text_;
@@ -95,7 +100,8 @@ std::string Panel::state_json() const {
     json::Object extra;
     extra.add_raw("fonts", json_list(fonts_)).add("warning", warning_).add_raw("render", render.str())
         .add_raw("limits", limits.str()).add("can_render", static_cast<bool>(hooks_.render))
-        .add_raw("offsets", idents::to_json(offsets_)).add("live", hooks_.live_name);
+        .add_raw("offsets", idents::to_json(offsets_)).add_raw("tones", idents::to_json(tones_))
+        .add_raw("tone_names", json_list(idents::tone_names())).add("live_tones", static_cast<bool>(hooks_.live_tones)).add("live", hooks_.live_name);
     const std::string e = extra.str();
     return body + "," + e.substr(1);
 }
@@ -145,6 +151,20 @@ void Panel::loop() {
                     warning_ = std::string("generator offsets not applied: ") + e.what();
                 }
                 changed = true;
+            } else if (a.kind == web::GeneratorAction::Kind::Tones) {
+                try {
+                    const idents::Tones t = idents::parse_tones(json::parse(a.text_json));
+                    if (hooks_.live_tones) hooks_.live_tones(t);
+                    {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        tones_ = t;
+                    }
+                    event("generator tones set (" + a.peer + ")");
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    warning_ = std::string("generator tones not applied: ") + e.what();
+                }
+                changed = true;
             } else if (a.kind == web::GeneratorAction::Kind::Render) {
                 if (!hooks_.render) {
                     std::lock_guard<std::mutex> lk(mu_);
@@ -180,10 +200,12 @@ void Panel::start_render(const std::string& peer) {
         out.replace_filename(out.stem().string().substr(0, 31) + "-" + std::to_string(n) + ".mov");
     idents::Text t;
     idents::Offsets offs;
+    idents::Tones tones;
     {
         std::lock_guard<std::mutex> lk(mu_);
         t = text_;
         offs = offsets_;
+        tones = tones_;
         render_state_ = "running";
         render_output_ = out.string();
         render_message_ = "";
@@ -193,10 +215,10 @@ void Panel::start_render(const std::string& peer) {
     const std::string font = t.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / t.font).string();
     rendering_ = true;
     event("generator render started: " + out.filename().string() + " (" + peer + ")");
-    render_ = std::thread([this, t, offs, font, out] {
+    render_ = std::thread([this, t, offs, tones, font, out] {
         std::string err;
         try {
-            err = hooks_.render(t, font, offs, out.string(), stop_);
+            err = hooks_.render(t, font, offs, tones, out.string(), stop_);
         } catch (const std::exception& e) {
             err = e.what();
         }

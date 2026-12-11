@@ -49,6 +49,18 @@ idents::Offsets offsets_of(const gen::AudioConfig& a) {
     return o;
 }
 
+std::array<gen::ToneRole, gen::kChannels> to_gen(const idents::Tones& t) {
+    std::array<gen::ToneRole, gen::kChannels> out{};
+    for (int i = 0; i < gen::kChannels; ++i) out[static_cast<std::size_t>(i)] = gen::parse_tone_role(t[static_cast<std::size_t>(i)]);
+    return out;
+}
+
+idents::Tones tones_of(const gen::AudioConfig& a) {
+    idents::Tones t;
+    for (int i = 0; i < gen::kChannels; ++i) t[static_cast<std::size_t>(i)] = gen::tone_role_name(a.tone[static_cast<std::size_t>(i)]);
+    return t;
+}
+
 idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_dir) {
     idents::Text t;
     if (!cfg.font_path.empty() && !fonts_dir.empty()) {
@@ -73,7 +85,8 @@ idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_d
 genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* live, const std::string& fonts_dir) {
     genpanel::Hooks h;
     h.render = [base, live](const idents::Text& text, const std::string& font_path, const idents::Offsets& offs,
-                            const std::string& output_path, const std::atomic<bool>& stop) -> std::string {
+                            const idents::Tones& tones, const std::string& output_path,
+                            const std::atomic<bool>& stop) -> std::string {
         gen::GeneratorConfig cfg = live ? live->settings() : base;
         cfg.font_path = font_path;
         cfg.text = to_gen(text);
@@ -81,6 +94,7 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
         cfg.audio.global_offset_ms = offs.global_ms;
         for (int i = 0; i < idents::kChannels; ++i)
             cfg.audio.channel_offset_ms[static_cast<std::size_t>(i)] = offs.channel_ms[static_cast<std::size_t>(i)];
+        cfg.audio.tone = to_gen(tones);
         gen::FileOutputOptions o;
         o.path = output_path;
         o.progress = false;
@@ -103,7 +117,9 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
             for (int i = 0; i < gen::kChannels; ++i) ch[static_cast<std::size_t>(i)] = o.channel_ms[static_cast<std::size_t>(i)];
             live->set_offsets(o.global_ms, ch);
         };
+        h.live_tones = [live](const idents::Tones& t) { live->set_tones(to_gen(t)); };
         const gen::GeneratorConfig on_air = live->settings();
+        h.initial_tones = tones_of(on_air.audio);
         h.initial_offsets = offsets_of(on_air.audio);
         h.initial_text = text_of(on_air, fonts_dir);
         h.live_name = "loopback input";

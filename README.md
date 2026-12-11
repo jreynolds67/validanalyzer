@@ -243,8 +243,11 @@ not saved, so a restart always comes up at zero. With the loopback input
 (`"input": {"type": "generator"}`, see `config/valid.loopback.example.json`)
 saved text and applied offsets go to the running generator live (from the
 next sequence epoch, up to ~4 s); the reader is told nothing and re-locks
-on the new signal. *Render file* writes a test-signal file (FFV1, 3
-cycles) with the saved text and applied offsets into `output_dir`. Saving,
+on the new signal. *Channel tones* picks the tone on each channel: VALID, or a
+BLITS 5.1 role (experimental; presets *All VALID* and *BLITS on 1–6*),
+applied live to the loopback like the offsets. *Render file* writes a
+test-signal file (FFV1, 3 cycles) with the saved text and the applied
+offsets and tones into `output_dir`. Saving,
 offsets and rendering follow the same access rules as the controls.
 
 Note: until K_cal exists the channel table shows offsets relative to the
@@ -260,7 +263,8 @@ disk instead of the compiled-in copy, so it can be edited with a browser
 reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
 `/api/preview.mjpg`, `/api/preview.jpg`, `/api/controls`,
 `POST /api/controls/<id>` with `{"value": …}`, and with the generator
-enabled `GET`/`PUT /api/generator`, `POST /api/generator/render` and
+enabled `GET`/`PUT /api/generator`, `PUT /api/generator/offsets`,
+`PUT /api/generator/tones`, `POST /api/generator/render` and
 `GET /api/generator/fonts/<name>`.
 
 ## Characterization toolkit

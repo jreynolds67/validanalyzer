@@ -13,7 +13,8 @@
 //   GET  /api/generator      generator ident text, fonts, render state (spec 15.6)
 //   PUT  /api/generator      replace the ident text: {"font": ..., "lines": [...]}
 //   PUT  /api/generator/offsets  keyed audio offsets: {"global_ms", "channel_ms": [16]}
-//   POST /api/generator/render   render a file with the current text and offsets
+//   PUT  /api/generator/tones    tone per channel: {"tones": ["valid"|"L"|"R"|"C"|"LFE"|"Ls"|"Rs", x16]}
+//   POST /api/generator/render   render a file with the current settings
 //   GET  /api/generator/fonts/<name>  a font file, so the page previews with it
 //
 // The measurement thread only calls set_status(), publish(), offer_frame()
@@ -107,7 +108,7 @@ struct Control {
 
 // One accepted generator request, for the generator panel to apply.
 struct GeneratorAction {
-    enum class Kind { Text, Offsets, Render };
+    enum class Kind { Text, Offsets, Tones, Render };
     Kind kind = Kind::Text;
     std::string text_json;  // Text / Offsets: validated, normalized idents::to_json()
     std::string peer;

@@ -140,7 +140,11 @@
   .off-grid input { width: 100%; min-width: 0; }
   .off-grid input.nz, .off-global input.nz { border-color: var(--red); color: #ffb3ad; }
   .off-grid input.bad, .off-global input.bad { border-color: var(--red); background: #3a1210; }
-  #off-msg.err { color: var(--red); } #off-msg.ok { color: var(--green); }
+  #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
+  .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
+                     font: 11px var(--mono); padding: 4px 2px; width: 100%; min-width: 0; appearance: none;
+                     text-align: center; text-align-last: center; cursor: pointer; }
+  .off-grid select.blits { border-color: var(--blue); color: #a5c8ff; }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
 </style>
 </head>
@@ -211,10 +215,21 @@
         <button class="ctl" type="button" id="off-apply" disabled>Apply offsets</button>
       </div>
       <div id="off-msg" class="ctl-note"></div>
+      <h3 class="gen-sub">Channel tones <span class="meta" id="tone-live"></span></h3>
+      <div class="off-grid" id="tone-grid"></div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="tone-valid">All VALID</button>
+        <button class="ctl" type="button" id="tone-blits" title="BLITS 5.1 on channels 1-6 (L R C LFE Ls Rs), VALID on the rest">BLITS on 1–6</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
+        <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
+      </div>
+      <div class="ctl-note">B· = BLITS role, experimental (EBU Tech 3304). The analyzer measures VALID channels; BLITS channels read NOT VALID.</div>
+      <div id="tone-msg" class="ctl-note"></div>
       <h3 class="gen-sub">Test file</h3>
       <div class="gen-actions" style="margin-top:0">
         <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
-        <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets.</span>
+        <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets and tones.</span>
       </div>
       <div id="gen-render"></div>
     </section>
@@ -647,7 +662,7 @@ function genStatus() {
   rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
   rb.title = !canRender ? "Rendering is not available in this build yet"
            : gen.dirty ? "Save first: a render uses the saved text" : "Write a test-signal file with the saved text and the applied offsets";
-  $("gen-rendernote").textContent = canRender ? "Uses the saved text and the applied offsets."
+  $("gen-rendernote").textContent = canRender ? "Uses the saved text and the applied offsets and tones."
                                              : "Not available yet: this build has no generator in it.";
   rs.className = r ? r.state : "";
   rs.textContent = !r || r.state === "idle" ? "" : r.state === "running" ? `Rendering ${r.output}…`
@@ -675,7 +690,7 @@ function genApplyServer(st, force) {
   }
   gen.lastSaved = { font: st.font, lines: st.lines };
   genEnsureFont(gen.draft.font);
-  genFonts(); genDraw(); genStatus(); offFromServer(false);
+  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false);
 }
 
 async function loadGenerator() {
@@ -813,6 +828,52 @@ $("off-zero").addEventListener("click", () => {
   off.draft = { global_ms: 0, channel_ms: new Array(16).fill(0) }; off.dirty = true; offShow(true);
 });
 $("off-revert").addEventListener("click", () => { offMessage(""); offFromServer(true); });
+
+
+// Tone per channel (spec 3.7): VALID, or a BLITS 5.1 role (experimental).
+// Short labels to fit 8 across; BLITS roles are outlined in blue.
+const TONE_LABEL = { valid: "VALID", L: "B·L", R: "B·R", C: "B·C", LFE: "B·LFE", Ls: "B·Ls", Rs: "B·Rs" };
+const tone = { draft: null, dirty: false };
+function toneShow(fill) {
+  const grid = $("tone-grid"), names = (gen.server && gen.server.tone_names) || Object.keys(TONE_LABEL);
+  if (!grid.children.length) {
+    for (let i = 0; i < 16; i++) {
+      const lab = document.createElement("label");
+      lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
+      const sel = document.createElement("select");
+      sel.dataset.ch = i;
+      sel.title = "Tone on channel " + (i + 1) + ": VALID, or a BLITS 5.1 role (B·L = BLITS left, …)";
+      for (const n of names) { const o = document.createElement("option"); o.value = n; o.textContent = TONE_LABEL[n] || n; sel.append(o); }
+      sel.addEventListener("change", () => { tone.draft[i] = sel.value; tone.dirty = true; toneShow(false); });
+      lab.append(sel); grid.append(lab);
+    }
+  }
+  if (!tone.draft) return;
+  grid.querySelectorAll("select").forEach((sel, i) => {
+    if (fill) sel.value = tone.draft[i];
+    sel.classList.toggle("blits", tone.draft[i] !== "valid");
+    sel.disabled = !gen.allowed;
+  });
+  $("tone-live").textContent = gen.server && gen.server.live_tones ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("tone-apply").disabled = !gen.allowed || !tone.dirty;
+  $("tone-revert").disabled = !tone.dirty;
+  $("tone-valid").disabled = $("tone-blits").disabled = !gen.allowed;
+}
+function toneFromServer(force) {
+  const t = gen.server && gen.server.tones;
+  if (!t) return;
+  if (force || !tone.dirty) { tone.draft = [...t]; tone.dirty = false; toneShow(true); } else toneShow(false);
+}
+function toneSet(list) { tone.draft = list; tone.dirty = true; toneShow(true); }
+$("tone-valid").addEventListener("click", () => toneSet(new Array(16).fill("valid")));
+$("tone-blits").addEventListener("click", () => toneSet(["L", "R", "C", "LFE", "Ls", "Rs", ...new Array(10).fill("valid")]));
+$("tone-revert").addEventListener("click", () => { $("tone-msg").textContent = ""; toneFromServer(true); });
+$("tone-apply").addEventListener("click", async () => {
+  const d = await genSend("PUT", "api/generator/tones", { tones: tone.draft });
+  const m = $("tone-msg");
+  if (!d) { m.textContent = $("gen-msg").textContent; m.className = "ctl-note err"; return; }
+  tone.dirty = false; m.textContent = "Tones applied."; m.className = "ctl-note ok"; toneShow(false);
+});
 
 function connect() {
   const es = new EventSource("api/events");

@@ -574,6 +574,26 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("offsets", norm).str());
         return;
     }
+    if (path == "/api/generator/tones" && (method == "PUT" || method == "POST")) {
+        if (!authorize(c, content_type, origin, host, auth)) return;
+        idents::Tones t;
+        try {
+            t = idents::parse_tones(json::parse(body));
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+            return;
+        } catch (const idents::Invalid& e) {
+            c.out = json_response(400, "Bad Request", error_json(e.what()));
+            return;
+        }
+        const std::string norm = "{\"tones\":" + idents::to_json(t) + "}";
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            gen_actions_.push_back({GeneratorAction::Kind::Tones, norm, c.peer});
+        }
+        c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("tones", idents::to_json(t)).str());
+        return;
+    }
     if (path == "/api/generator/render" && method == "POST") {
         if (!authorize(c, content_type, origin, host, auth)) return;
         {
