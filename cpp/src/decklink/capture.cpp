@@ -1,0 +1,212 @@
+#include "valid/decklink/capture.hpp"
+
+#include "valid/decklink/v210.hpp"
+
+#include <chrono>
+#include <cstring>
+
+namespace valid::decklink {
+
+DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
+    try {
+        mode_ = find_mode(opt_.mode);
+        card_ = opt_.card ? opt_.card : open_card(opt_.device);
+        dev_ = card_->info();
+        if (!dev_.can_capture) throw CardError(dev_.describe() + " cannot capture");
+        // Spec 5.2b: fewer channels than the profile needs is a configuration
+        // error to name at startup, never a silent NO_TONE later.
+        if (dev_.max_audio_channels && dev_.max_audio_channels < opt_.audio_channels)
+            throw CardError(dev_.describe() + " delivers at most " + std::to_string(dev_.max_audio_channels) +
+                            " audio channels on one input; " + std::to_string(opt_.audio_channels) +
+                            " are required (check the ST 2110-30 flow in Desktop Video Setup)");
+        class_ = dev_.id == "mock" ? "mock" : "decklink";
+        fmt_.width = mode_.width;
+        fmt_.height = mode_.height;
+        fmt_.fps_num = mode_.fps_num;
+        fmt_.fps_den = mode_.fps_den;
+        fmt_.progressive = mode_.progressive;
+        fmt_.sample_rate = 48000;
+        fmt_.audio_channels = opt_.audio_channels;
+        luma_.resize(std::size_t(mode_.width) * mode_.height);
+        input_ = card_->open_input();
+        input_->start(mode_, opt_.audio_channels, *this);
+    } catch (const CardError& e) {
+        throw source::SourceError(std::string("decklink: ") + e.what());
+    }
+}
+
+DeckLinkSource::~DeckLinkSource() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        opt_.block_when_full = false;  // release a callback waiting for room
+    }
+    cv_.notify_all();
+    if (input_) input_->stop();
+}
+
+std::string DeckLinkSource::describe() const {
+    return std::string(class_ == std::string("mock") ? "mock card " : "DeckLink ") + dev_.describe() + ", " + mode_.name +
+           ", " + std::to_string(opt_.audio_channels) + " ch";
+}
+
+DeckLinkSource::Stats DeckLinkSource::stats() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return stats_;
+}
+
+void DeckLinkSource::push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale) {
+    Item it;
+    it.kind = Item::Kind::Discontinuity;
+    it.time = time;
+    it.timescale = timescale;
+    it.text = why;
+    q_.push_back(std::move(it));
+    cv_.notify_all();
+}
+
+void DeckLinkSource::on_frame(const CapturedFrame& f) {
+    Item it;
+    {
+        std::unique_lock<std::mutex> lk(m_);
+        if (f.no_signal) {
+            ++stats_.no_signal_frames;
+            if (!in_no_signal_) {
+                in_no_signal_ = true;
+                push_discontinuity("no input signal", f.time, f.timescale);
+            }
+            have_prev_ = false;
+            return;
+        }
+        if (in_no_signal_) {
+            in_no_signal_ = false;
+            push_discontinuity("input signal restored", f.time, f.timescale);
+        }
+        if (f.width != mode_.width || f.height != mode_.height) {
+            push_discontinuity("card delivered " + std::to_string(f.width) + "x" + std::to_string(f.height) +
+                                   ", expected " + mode_.name + "; frame ignored",
+                               f.time, f.timescale);
+            have_prev_ = false;
+            return;
+        }
+        if (have_prev_) {
+            if (f.time != next_time_ && f.duration > 0) {
+                const long long missing = (f.time - next_time_) / f.duration;
+                stats_.dropped_card += missing > 0 ? missing : 0;
+                push_discontinuity("card stream time jumped by " + std::to_string(missing) + " frame(s)", f.time,
+                                   f.timescale);
+            } else if (f.audio_frames > 0 && f.audio_time != next_audio_) {
+                ++stats_.audio_gaps;
+                push_discontinuity("audio packet time not contiguous (" + std::to_string(f.audio_time - next_audio_) +
+                                       " samples)",
+                                   f.time, f.timescale);
+            }
+        }
+        have_prev_ = true;
+        next_time_ = f.time + f.duration;
+        next_audio_ = f.audio_time + f.audio_frames;
+
+        if (frames_queued_ >= opt_.queue_frames) {
+            if (opt_.block_when_full) {
+                cv_.wait(lk, [&] { return frames_queued_ < opt_.queue_frames || !opt_.block_when_full || stopped(); });
+            }
+            if (frames_queued_ >= opt_.queue_frames) {
+                ++pending_overflow_;
+                ++stats_.dropped_overflow;
+                return;
+            }
+        }
+        if (pending_overflow_) {
+            push_discontinuity("capture overflow: " + std::to_string(pending_overflow_) +
+                                   " frame(s) dropped, reader behind",
+                               f.time, f.timescale);
+            pending_overflow_ = 0;
+        }
+        if (!pool_.empty()) {
+            it = std::move(pool_.back());
+            pool_.pop_back();
+        }
+        ++frames_queued_;  // reserve the slot; filled outside the lock
+        ++stats_.frames;
+    }
+    // Copy only (spec 5.3).
+    it.kind = Item::Kind::Frame;
+    it.time = f.time;
+    it.timescale = f.timescale;
+    it.row_bytes = f.row_bytes;
+    it.v210.assign(f.v210, f.v210 + std::size_t(f.row_bytes) * f.height);
+    it.audio_frames = f.audio ? f.audio_frames : 0;
+    it.audio_time = f.audio_time;
+    it.sample_rate = f.sample_rate;
+    it.audio.assign(f.audio, f.audio + std::size_t(it.audio_frames) * f.audio_channels);
+    if (f.audio_channels != opt_.audio_channels) it.audio_frames = 0;  // refused at start; never mix layouts
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        q_.push_back(std::move(it));
+    }
+    cv_.notify_all();
+}
+
+void DeckLinkSource::on_format_change(const Mode* detected, const std::string& what) {
+    std::lock_guard<std::mutex> lk(m_);
+    const std::string got = detected ? detected->name : what;
+    push_discontinuity("input format changed to " + got + "; capturing as configured " + mode_.name, next_time_,
+                       mode_.fps_num);
+    have_prev_ = false;
+}
+
+void DeckLinkSource::on_status(const std::string& what) {
+    std::lock_guard<std::mutex> lk(m_);
+    push_discontinuity(what, next_time_, mode_.fps_num);
+}
+
+source::Unit DeckLinkSource::next() {
+    source::Unit u;
+    if (audio_pending_) {
+        audio_pending_ = false;
+        if (current_.audio_frames > 0) {
+            const std::size_t n = current_.audio.size();
+            audio_.resize(n);
+            // 24-bit samples left-justified in int32 -> [-1, 1), as the
+            // loopback and ffmpeg's s24 decode do.
+            for (std::size_t i = 0; i < n; ++i) audio_[i] = current_.audio[i] / 2147483648.0;
+            u.kind = source::Unit::Kind::Audio;
+            u.t_s = double(current_.audio_time) / current_.sample_rate;
+            u.audio = std::span<const double>(audio_.data(), n);
+            u.channels = opt_.audio_channels;
+            return u;
+        }
+    }
+
+    std::unique_lock<std::mutex> lk(m_);
+    if (current_.kind == Item::Kind::Frame && !current_.v210.empty()) {
+        pool_.push_back(std::move(current_));
+        current_ = Item{};
+    }
+    while (q_.empty()) {
+        if (stopped()) {
+            u.text = "stopped";
+            return u;
+        }
+        cv_.wait_for(lk, std::chrono::milliseconds(50));
+    }
+    current_ = std::move(q_.front());
+    q_.pop_front();
+    if (current_.kind == Item::Kind::Discontinuity) {
+        u.kind = source::Unit::Kind::Discontinuity;
+        u.t_s = double(current_.time) / double(current_.timescale);
+        u.text = current_.text;
+        return u;
+    }
+    --frames_queued_;
+    lk.unlock();
+    cv_.notify_all();  // room for a blocked lockstep callback
+
+    unpack_luma8(current_.v210.data(), current_.row_bytes, mode_.width, mode_.height, luma_.data());
+    audio_pending_ = true;
+    u.kind = source::Unit::Kind::Frame;
+    u.t_s = double(current_.time) / double(current_.timescale);
+    u.frame = {luma_.data(), mode_.width, mode_.height, mode_.width};
+    return u;
+}
+
+}  // namespace valid::decklink

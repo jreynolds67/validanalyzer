@@ -1,5 +1,6 @@
 #include "valid/service.hpp"
 
+#include "valid/decklink/capture.hpp"
 #include "valid/gen/loopback.hpp"
 
 #include "valid/ingest.hpp"
@@ -38,6 +39,43 @@ bool get_bool(const json::Value& v, std::string_view key, bool dflt, const std::
     if (!x) return dflt;
     if (x->type() != json::Value::Type::Bool) throw std::runtime_error(where + ": \"" + std::string(key) + "\" must be true or false");
     return x->as_bool();
+}
+
+// Generator settings shared by input.type "generator" (the in-app loopback)
+// and "output" (DeckLink playout).
+gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base, const std::string& where) {
+    gen::GeneratorConfig g;
+    try {
+        g.format = gen::find_format(in.string("format").value_or("1080p59.94"));
+        g.background = gen::parse_background(in.string("background").value_or("pathological"));
+        g.audio.tone_dbfs = in.number("level_dbfs").value_or(g.audio.tone_dbfs);
+        g.audio.global_offset_ms = in.number("offset_ms").value_or(0.0);
+        if (const auto* co = in.find("channel_offsets_ms")) {
+            if (!co->is_object()) throw std::runtime_error("channel_offsets_ms must be an object");
+            for (const auto& [k, v] : co->as_object()) {
+                char* end = nullptr;
+                const long ch = std::strtol(k.c_str(), &end, 10);
+                if (*end || ch < 1 || ch > gen::kChannels || !v.is_number())
+                    throw std::runtime_error("channel_offsets_ms keys are channels 1-16, values ms");
+                g.audio.channel_offset_ms[static_cast<std::size_t>(ch - 1)] = v.as_number();
+            }
+        }
+        for (double v : g.audio.channel_offset_ms)
+            if (!(std::abs(v + g.audio.global_offset_ms) <= 2000.0))
+                throw std::runtime_error("total channel offset must be within +/-2000 ms");
+        g.font_path = resolve(base, in.string("font").value_or(""));
+        if (const auto* t = in.find("text")) {
+            if (!t->is_array()) throw std::runtime_error("text must be an array of \"x,y,size,#RRGGBB,TEXT\"");
+            for (const auto& line : t->as_array()) {
+                if (!line.is_string()) throw std::runtime_error("text entries must be strings");
+                g.text.push_back(gen::parse_text_line(line.as_string()));
+            }
+        }
+        g.default_idents = get_bool(in, "default_idents", true, where);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(where + ": " + e.what());
+    }
+    return g;
 }
 
 }  // namespace
@@ -82,41 +120,39 @@ Config load_config(const std::string& path) {
         c.loop = get_bool(*in, "loop", false, path);
     } else if (c.input_type == "generator") {
         // The in-app loopback: generator output straight into the reader.
-        auto& g = c.generator;
-        const std::string where = path + ": input";
-        try {
-            g.format = gen::find_format(in->string("format").value_or("1080p59.94"));
-            g.background = gen::parse_background(in->string("background").value_or("pathological"));
-            g.audio.tone_dbfs = in->number("level_dbfs").value_or(g.audio.tone_dbfs);
-            g.audio.global_offset_ms = in->number("offset_ms").value_or(0.0);
-            if (const auto* co = in->find("channel_offsets_ms")) {
-                if (!co->is_object()) throw std::runtime_error("channel_offsets_ms must be an object");
-                for (const auto& [k, v] : co->as_object()) {
-                    char* end = nullptr;
-                    const long ch = std::strtol(k.c_str(), &end, 10);
-                    if (*end || ch < 1 || ch > gen::kChannels || !v.is_number())
-                        throw std::runtime_error("channel_offsets_ms keys are channels 1-16, values ms");
-                    g.audio.channel_offset_ms[static_cast<std::size_t>(ch - 1)] = v.as_number();
-                }
-            }
-            for (double v : g.audio.channel_offset_ms)
-                if (!(std::abs(v + g.audio.global_offset_ms) <= 2000.0))
-                    throw std::runtime_error("total channel offset must be within +/-2000 ms");
-            g.font_path = resolve(base, in->string("font").value_or(""));
-            if (const auto* t = in->find("text")) {
-                if (!t->is_array()) throw std::runtime_error("text must be an array of \"x,y,size,#RRGGBB,TEXT\"");
-                for (const auto& line : t->as_array()) {
-                    if (!line.is_string()) throw std::runtime_error("text entries must be strings");
-                    g.text.push_back(gen::parse_text_line(line.as_string()));
-                }
-            }
-            g.default_idents = get_bool(*in, "default_idents", true, path);
-        } catch (const std::exception& e) {
-            throw std::runtime_error(where + ": " + e.what());
-        }
+        c.generator = parse_generator(*in, base, path + ": input");
         c.realtime = get_bool(*in, "realtime", true, path);
-    } else if (c.input_type != "decklink") {
+    } else if (c.input_type == "decklink") {
+        // Live capture (spec 5.2). "device": an index from `valid devices`,
+        // part of a device name, or "mock" (the software loopback card).
+        c.decklink_device = in->string("device").value_or("0");
+        c.decklink_mode = in->string("mode").value_or("1080p59.94");
+        c.decklink_channels = static_cast<int>(in->number("channels").value_or(16));
+        try {
+            decklink::find_mode(c.decklink_mode);
+        } catch (const std::exception& e) {
+            throw std::runtime_error(path + ": input.mode: " + e.what());
+        }
+        if (c.decklink_channels < 1 || c.decklink_channels > 64)
+            throw std::runtime_error(path + ": input.channels must be 1-64");
+    } else {
         throw std::runtime_error(path + ": input.type must be \"file\", \"generator\" or \"decklink\"");
+    }
+
+    // Generator out (spec 5.2c, 15.3): the generator played out of a card.
+    if (const auto* o = doc.find("output")) {
+        if (!o->is_object()) throw std::runtime_error(path + ": \"output\" must be an object");
+        c.output_enabled = get_bool(*o, "enabled", true, path);
+        const std::string type = o->string("type").value_or("decklink");
+        if (type != "decklink") throw std::runtime_error(path + ": output.type must be \"decklink\"");
+        c.output_device = o->string("device").value_or("0");
+        c.output_preroll_frames = static_cast<int>(o->number("preroll_frames").value_or(60));
+        if (c.output_preroll_frames < 2 || c.output_preroll_frames > 600)
+            throw std::runtime_error(path + ": output.preroll_frames must be 2-600");
+        c.output_generator = parse_generator(*o, base, path + ": output");
+        if (c.output_enabled && c.input_type == "generator")
+            throw std::runtime_error(path + ": \"output\" and the in-app loopback input are exclusive "
+                                     "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
 
     c.profile_path = resolve(base, doc.string("profile").value_or(""));
@@ -213,7 +249,27 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
             throw source::SourceError(std::string("generator: ") + e.what());
         }
     }
+    if (cfg.input_type == "decklink") {
+        decklink::CaptureOptions o;
+        o.device = cfg.decklink_device;
+        o.mode = cfg.decklink_mode;
+        o.audio_channels = cfg.decklink_channels;
+        o.stop = stop;
+        return std::make_unique<decklink::DeckLinkSource>(std::move(o));
+    }
     throw source::SourceError("input type \"" + cfg.input_type + "\" is not implemented yet");
+}
+
+std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
+    if (!cfg.output_enabled) return nullptr;
+    decklink::PlayoutOptions o;
+    o.device = cfg.output_device;
+    o.preroll_frames = cfg.output_preroll_frames;
+    try {
+        return std::make_unique<decklink::GeneratorOutput>(cfg.output_generator, o);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(std::string("output: ") + e.what());
+    }
 }
 
 Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,

@@ -1,0 +1,289 @@
+#include "valid/decklink/playout.hpp"
+
+#include "valid/decklink/v210.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+namespace valid::decklink {
+
+struct GeneratorOutput::Program {
+    explicit Program(const gen::GeneratorConfig& cfg) : gen(cfg) {}
+    gen::Generator gen;
+    long row_bytes = 0;
+    std::vector<std::uint8_t> base;  // background + idents, whole frame
+    struct Patch {
+        int y0 = 0, y1 = 0, g0 = 0, g1 = 0;  // rows, six-pixel groups
+        std::vector<std::uint8_t> bytes;     // (y1 - y0) rows of (g1 - g0) * 16 bytes
+    };
+    std::vector<Patch> phases;
+};
+
+std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::GeneratorConfig& cfg) {
+    auto p = std::make_shared<Program>(cfg);
+    const gen::Generator& g = p->gen;
+    const int W = g.format().width, H = g.format().height, F = g.format().frames_per_cycle;
+    p->row_bytes = v210_row_bytes(W);
+    const int groups = int(p->row_bytes / 16);
+    p->base.resize(std::size_t(p->row_bytes) * H);
+    pack_rows(g.base(), 0, H, p->base.data(), p->row_bytes);
+
+    // The clock's box (every phase) and the crosshair's (seven phases).
+    const auto& clk = g.clock();
+    const double r = clk.outer_radius() + 2;
+    const int ry0 = std::max(0, int(std::floor(clk.center_y() - r)));
+    const int ry1 = std::min(H, int(std::ceil(clk.center_y() + r)));
+    const int rx0 = std::max(0, int(std::floor(clk.center_x() - r)));
+    const int rx1 = std::min(W, int(std::ceil(clk.center_x() + r)));
+
+    p->phases.resize(std::size_t(F));
+    const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+    std::vector<std::thread> pool;
+    std::atomic<int> next{0};
+    for (unsigned t = 0; t < n_threads; ++t)
+        pool.emplace_back([&] {
+            for (int ph; (ph = next.fetch_add(1)) < F;) {
+                const gen::Frame f = g.video_frame(cfg.lead_in_frames + ph);
+                int y0 = ry0, y1 = ry1, x0 = rx0, x1 = rx1;
+                if (auto cross = clk.crosshair(ph)) {
+                    y0 = std::min(y0, std::max(0, cross->y0));
+                    y1 = std::max(y1, std::min(H, cross->y0 + cross->height));
+                    x0 = std::min(x0, std::max(0, cross->x0));
+                    x1 = std::max(x1, std::min(W, cross->x0 + cross->width));
+                }
+                auto& patch = p->phases[std::size_t(ph)];
+                patch.y0 = y0;
+                patch.y1 = y1;
+                patch.g0 = x0 / 6;
+                patch.g1 = std::min(groups, (x1 + 5) / 6);
+                const long pb = long(patch.g1 - patch.g0) * 16;
+                patch.bytes.resize(std::size_t(pb) * (y1 - y0));
+                pack_region(f, y0, y1, patch.g0, patch.g1, patch.bytes.data(), pb, y0, patch.g0);
+            }
+        });
+    for (auto& t : pool) t.join();
+    return p;
+}
+
+void GeneratorOutput::frame_bytes(Program& p, std::int64_t k, std::vector<std::uint8_t>& out) {
+    out = p.base;
+    const auto& patch = p.phases[std::size_t(p.gen.phase_of(k))];
+    const long pb = long(patch.g1 - patch.g0) * 16;
+    for (int y = patch.y0; y < patch.y1; ++y)
+        std::memcpy(out.data() + std::size_t(p.row_bytes) * y + std::size_t(patch.g0) * 16,
+                    patch.bytes.data() + std::size_t(pb) * (y - patch.y0), std::size_t(pb));
+}
+
+GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions opt)
+    : opt_(std::move(opt)), requested_(cfg), on_air_(cfg) {
+    mode_ = find_mode(cfg.format.name);
+    card_ = opt_.card ? opt_.card : open_card(opt_.device);
+    dev_ = card_->info();
+    if (!dev_.can_playout) throw CardError(dev_.describe() + " cannot play out");
+    if (dev_.max_audio_channels && dev_.max_audio_channels < gen::kChannels)
+        throw CardError(dev_.describe() + " plays at most " + std::to_string(dev_.max_audio_channels) +
+                        " audio channels; the generator needs " + std::to_string(gen::kChannels));
+    if (cfg.audio.sample_rate != 48000) throw std::invalid_argument("DeckLink playout is 48 kHz only");
+    active_ = build(cfg);
+    on_air_warnings_ = active_->gen.warnings();
+    frame_ = active_->base;
+    out_ = card_->open_output();
+    out_->on_completion([this](std::int64_t, Completion c) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            switch (c) {
+                case Completion::Displayed: ++stats_.displayed; break;
+                case Completion::Late: ++stats_.late; break;
+                case Completion::Dropped: ++stats_.dropped; break;
+                case Completion::Flushed: break;
+            }
+        }
+        cv_.notify_all();
+    });
+    out_->enable(mode_, gen::kChannels);
+    // Pre-roll, then start on the card clock (spec 15.3).
+    for (int i = 0; i < std::max(1, opt_.preroll_frames); ++i) schedule(next_k_++);
+    out_->start(0);
+    worker_ = std::thread([this] { worker(); });
+    feeder_ = std::thread([this] { feeder(); });
+}
+
+GeneratorOutput::~GeneratorOutput() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        quit_ = true;
+    }
+    cv_.notify_all();
+    if (feeder_.joinable()) feeder_.join();
+    if (worker_.joinable()) worker_.join();
+    if (out_) {
+        out_->stop();
+        out_->on_completion(nullptr);
+    }
+}
+
+std::string GeneratorOutput::describe() const {
+    return std::string(dev_.id == "mock" ? "mock card " : "DeckLink ") + dev_.describe() + ", " + mode_.name +
+           ", 16 ch";
+}
+
+void GeneratorOutput::schedule(std::int64_t k) {
+    gen::Generator& g = active_->gen;
+    // Swap in a pending change at an epoch frame. Formats cannot change: the
+    // card's output mode is fixed while playing.
+    if (g.phase_of(k) == 0) {
+        std::shared_ptr<Program> e;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (pending_) {
+                e = std::move(pending_);
+                on_air_ = e->gen.config();
+                on_air_warnings_ = e->gen.warnings();
+            }
+        }
+        if (e) {
+            active_ = std::move(e);
+            frame_ = active_->base;
+            dirty_y0_ = dirty_y1_ = 0;
+        }
+    }
+    gen::Generator& gg = active_->gen;
+    // Audio first, so a lockstep card never waits on a frame's samples.
+    const std::int64_t s0 = gg.samples_before_frame(k), s1 = gg.samples_before_frame(k + 1);
+    audio_.resize(std::size_t(s1 - s0) * gen::kChannels);
+    gg.audio_s32(s0, s1 - s0, audio_.data());
+    out_->schedule_audio(audio_.data(), long(s1 - s0), s0);
+
+    const long rb = active_->row_bytes;
+    const auto& patch = active_->phases[std::size_t(gg.phase_of(k))];
+    // Restore what the previous patch changed outside this one, then patch.
+    for (int y = dirty_y0_; y < dirty_y1_; ++y) {
+        const std::size_t at = std::size_t(rb) * y + std::size_t(dirty_g0_) * 16;
+        std::memcpy(frame_.data() + at, active_->base.data() + at, std::size_t(dirty_g1_ - dirty_g0_) * 16);
+    }
+    const long pb = long(patch.g1 - patch.g0) * 16;
+    for (int y = patch.y0; y < patch.y1; ++y)
+        std::memcpy(frame_.data() + std::size_t(rb) * y + std::size_t(patch.g0) * 16,
+                    patch.bytes.data() + std::size_t(pb) * (y - patch.y0), std::size_t(pb));
+    dirty_y0_ = patch.y0;
+    dirty_y1_ = patch.y1;
+    dirty_g0_ = patch.g0;
+    dirty_g1_ = patch.g1;
+    out_->schedule_frame(frame_.data(), rb, k);
+    std::lock_guard<std::mutex> lk(m_);
+    ++stats_.scheduled;
+}
+
+void GeneratorOutput::feeder() {
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            cv_.wait(lk, [&] {
+                const long long done = stats_.displayed + stats_.late + stats_.dropped;
+                return quit_ || stats_.scheduled - done < opt_.preroll_frames;
+            });
+            if (quit_) return;
+        }
+        try {
+            schedule(next_k_++);
+        } catch (const std::exception& e) {
+            std::lock_guard<std::mutex> lk(m_);
+            stats_.error = e.what();
+            return;
+        }
+    }
+}
+
+void GeneratorOutput::request(const gen::GeneratorConfig& cfg) {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        requested_ = cfg;
+        ++requested_version_;
+    }
+    cv_.notify_all();
+}
+
+void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms) {
+    for (double v : channel_ms)
+        if (!(std::abs(global_ms + v) <= 2000.0))
+            throw std::invalid_argument("total channel offset must be within +/-2000 ms");
+    gen::GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.audio.global_offset_ms = global_ms;
+    c.audio.channel_offset_ms = channel_ms;
+    request(c);
+}
+
+void GeneratorOutput::set_text(const std::string& font_path, const std::vector<gen::TextLine>& lines,
+                               bool default_idents) {
+    gen::GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.font_path = font_path;
+    c.text = lines;
+    c.default_idents = default_idents;
+    request(c);
+}
+
+void GeneratorOutput::worker() {
+    std::unique_lock<std::mutex> lk(m_);
+    for (;;) {
+        cv_.wait(lk, [&] { return quit_ || requested_version_ != built_version_; });
+        if (quit_) return;
+        const auto version = requested_version_;
+        const gen::GeneratorConfig cfg = requested_;
+        lk.unlock();
+        std::shared_ptr<Program> e;
+        std::string err;
+        try {
+            if (cfg.format.name != mode_.name) throw std::invalid_argument("output format cannot change while playing");
+            e = build(cfg);
+        } catch (const std::exception& ex) {
+            err = ex.what();
+        }
+        lk.lock();
+        built_version_ = version;
+        if (version != requested_version_) continue;
+        if (e) {
+            pending_ = std::move(e);
+            last_error_.clear();
+        } else {
+            last_error_ = err;
+            requested_ = on_air_;
+        }
+    }
+}
+
+gen::GeneratorConfig GeneratorOutput::settings() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return on_air_;
+}
+
+bool GeneratorOutput::change_pending() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return pending_ != nullptr || requested_version_ != built_version_;
+}
+
+std::string GeneratorOutput::last_error() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return last_error_;
+}
+
+std::vector<std::string> GeneratorOutput::warnings() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return on_air_warnings_;
+}
+
+GeneratorOutput::Stats GeneratorOutput::stats() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return stats_;
+}
+
+}  // namespace valid::decklink

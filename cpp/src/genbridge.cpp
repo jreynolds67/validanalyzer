@@ -70,7 +70,7 @@ idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_d
     return t;
 }
 
-genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* live, const std::string& fonts_dir) {
+genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live, const std::string& fonts_dir) {
     genpanel::Hooks h;
     h.render = [base, live](const idents::Text& text, const std::string& font_path, const idents::Offsets& offs,
                             const std::string& output_path, const std::atomic<bool>& stop) -> std::string {
@@ -106,7 +106,7 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
         const gen::GeneratorConfig on_air = live->settings();
         h.initial_offsets = offsets_of(on_air.audio);
         h.initial_text = text_of(on_air, fonts_dir);
-        h.live_name = "loopback input";
+        h.live_name = live->live_name();
     }
     return h;
 }

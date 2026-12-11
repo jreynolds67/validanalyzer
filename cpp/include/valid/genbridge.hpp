@@ -8,7 +8,7 @@
 #pragma once
 
 #include "valid/gen/generator.hpp"
-#include "valid/gen/loopback.hpp"
+#include "valid/gen/live.hpp"
 #include "valid/genpanel.hpp"
 #include "valid/idents.hpp"
 
@@ -29,6 +29,6 @@ idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_d
 // configuration on air) with the panel's text and offsets; with `live`,
 // saved text and applied offsets also go to the running generator.
 // `live` must outlive the panel.
-genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* live, const std::string& fonts_dir);
+genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live, const std::string& fonts_dir);
 
 }  // namespace valid::genbridge

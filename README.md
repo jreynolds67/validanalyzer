@@ -26,7 +26,7 @@ be validated until hardware arrives.
 |---|---|
 | M2 characterization — audio | Done. Reproduces the spec's frequency table, cycle period, gap geometry and leg assignment from the reference recording. |
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
-| M1 capture + recorder | Blocked on DeckLink hardware |
+| M1 capture + recorder | Capture and generator playout written against the DeckLink SDK 16.6 (`cpp/src/decklink`), tested end to end through a software mock card; not yet run on hardware. Recorder not started. |
 | M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
 | User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate). The Python desktop GUI in `filemode/` is retired. |
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
@@ -134,6 +134,26 @@ decoded with ffmpeg (on PATH); `"realtime": true` paces it like a live
 feed and `"loop": true` replays it, each pass logged as a discontinuity.
 Audio may be one multichannel track or several mono tracks, merged in order.
 `config/valid.example.json` shows every setting.
+
+### DeckLink input and generator output (spec §5.2, §15.3)
+
+`"input": {"type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16}`
+captures from a card; a top-level `"output": {"type": "decklink", "device": "0", ...}`
+plays the generator out (same generator settings as the loopback input).
+`valid devices` lists the devices and their ids. The device `"mock"` is a
+software card whose output is wired to its own input, so
+`config/valid.decklink-mock.example.json` runs generator → card → reader with
+no hardware, exercising everything but the SDK calls.
+
+The SDK binding (`cpp/src/decklink/sdk_card.cpp`, the only file that includes
+Blackmagic headers) is built with `-DVALID_DECKLINK=ON`, the default on
+Windows; the headers are vendored in `cpp/third_party/decklink` (see its
+README for the licence). It also builds on macOS and Linux, where it loads
+Desktop Video at run time and reports "no DeckLink driver" without it.
+Capture is v210 + 16 × 32-bit audio at 48 kHz, stamped only with the card's
+stream clock. A full queue drops frames and marks a discontinuity rather
+than stalling the card; no-signal, format change, card frame drops, audio
+gaps and PTP loss of lock are also discontinuities.
 
 ### Generator (spec §15)
 

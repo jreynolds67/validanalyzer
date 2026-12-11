@@ -1,0 +1,136 @@
+// DeckLink card abstraction (spec 5.2, 5.2b, 15.3).
+//
+// This is the narrow seam between the appliance and a capture/playout card.
+// Everything above it -- DeckLinkSource (capture into the reader) and
+// GeneratorOutput (scheduled playback of the generator) -- is plain C++ and
+// is tested against MockCard, a software card whose output is wired to its
+// own input. Only sdk_card.cpp, compiled when VALID_DECKLINK is on, talks to
+// the Blackmagic SDK; no SDK or COM header is visible from here (5.2b).
+//
+// Pixels cross the seam as v210 (10-bit 4:2:2, the native format of an
+// ST 2110-20 / SDI stream) and audio as 32-bit integer PCM (24-bit samples
+// left-justified), both exactly as IDeckLinkInput/IDeckLinkOutput carry
+// them, so nothing is converted twice.
+//
+// Times are the card's stream clock: a frame time in `timescale` units and
+// an audio packet time in samples. They are the only times the reader may
+// use for measurement (spec 5.4).
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace valid::decklink {
+
+struct CardError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Display modes the appliance uses. Names match gen::VideoFormat names.
+struct Mode {
+    std::string name;      // "1080p59.94"
+    int width = 0, height = 0;
+    int fps_num = 0, fps_den = 1;
+    bool progressive = true;
+    double fps() const { return double(fps_num) / fps_den; }
+};
+
+const std::vector<Mode>& modes();
+// Throws CardError listing the supported names.
+Mode find_mode(const std::string& name);
+// Nullptr if no supported mode matches.
+const Mode* match_mode(int width, int height, int fps_num, int fps_den, bool progressive);
+
+struct DeviceInfo {
+    std::string id;            // what open_card() accepts: "mock" or an index
+    std::string model, name;   // e.g. "DeckLink IP HD Optical", "DeckLink IP HD Optical (1)"
+    std::string persistent_id;
+    bool can_capture = false, can_playout = false;
+    int max_audio_channels = 0;
+    std::string describe() const;
+};
+
+// One captured frame and the audio that arrived with it. Pointers are valid
+// only for the duration of CaptureHandler::on_frame.
+struct CapturedFrame {
+    const std::uint8_t* v210 = nullptr;
+    long row_bytes = 0;
+    int width = 0, height = 0;
+    std::int64_t time = 0, duration = 0, timescale = 1;  // stream time of the frame
+    bool no_signal = false;                             // card reports no input source
+    const std::int32_t* audio = nullptr;                // interleaved, audio_channels per sample
+    long audio_frames = 0;
+    int audio_channels = 0;
+    std::int64_t audio_time = 0;                         // stream time of the first sample, in samples
+    int sample_rate = 48000;
+};
+
+// Called on the card's thread. Copy, stamp and enqueue only (spec 5.3).
+class CaptureHandler {
+public:
+    virtual ~CaptureHandler() = default;
+    virtual void on_frame(const CapturedFrame& f) = 0;
+    // The card detected a different input format. `detected` is null if it
+    // is not one the appliance supports; `what` names it either way.
+    virtual void on_format_change(const Mode* detected, const std::string& what) = 0;
+    // Card-level status worth logging and treating as a discontinuity
+    // (e.g. PTP lock lost on an ST 2110 card).
+    virtual void on_status(const std::string& what) { (void)what; }
+};
+
+class Input {
+public:
+    virtual ~Input() = default;
+    // Throws CardError if the mode, pixel format or channel count is refused.
+    virtual void start(const Mode& mode, int audio_channels, CaptureHandler& handler) = 0;
+    virtual void stop() = 0;
+};
+
+enum class Completion { Displayed, Late, Dropped, Flushed };
+
+class Output {
+public:
+    virtual ~Output() = default;
+    // Throws CardError if refused.
+    virtual void enable(const Mode& mode, int audio_channels) = 0;
+    // Copies one v210 frame into the schedule, to be displayed at stream time
+    // k frame durations. Throws CardError if the card refuses it.
+    virtual void schedule_frame(const std::uint8_t* v210, long row_bytes, std::int64_t k) = 0;
+    // Copies `frames` interleaved samples into the schedule at stream sample
+    // `first_sample`. The audio and video stream clocks are one clock: sample
+    // s plays at s / sample_rate seconds, frame k at k / fps.
+    virtual void schedule_audio(const std::int32_t* samples, long frames, std::int64_t first_sample) = 0;
+    // Starts scheduled playback at frame `first_frame` (after pre-roll).
+    virtual void start(std::int64_t first_frame) = 0;
+    virtual void stop() = 0;
+    virtual std::uint32_t buffered_frames() = 0;
+    // Called on the card's thread as each scheduled frame leaves the queue.
+    virtual void on_completion(std::function<void(std::int64_t k, Completion c)> cb) = 0;
+};
+
+// One DeckLink sub-device (a card exposes each stream it can run as one).
+class Card {
+public:
+    virtual ~Card() = default;
+    virtual DeviceInfo info() const = 0;
+    virtual std::unique_ptr<Input> open_input() = 0;    // throws CardError
+    virtual std::unique_ptr<Output> open_output() = 0;  // throws CardError
+};
+
+// True if this build includes the Blackmagic SDK binding.
+bool sdk_compiled();
+// Every device the driver reports, then the mock. Never throws; a missing
+// driver just means no hardware entries (and a note in `why`, if given).
+std::vector<DeviceInfo> list_devices(std::string* why = nullptr);
+// "mock", a device index from list_devices ("0", "1", ...) or a substring of
+// a device's display name. Throws CardError naming what is available.
+std::shared_ptr<Card> open_card(const std::string& device);
+
+// v210 row size for a width (48-pixel blocks of 128 bytes).
+inline long v210_row_bytes(int width) { return long((width + 47) / 48) * 128; }
+
+}  // namespace valid::decklink

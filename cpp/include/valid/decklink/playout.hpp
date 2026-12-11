@@ -1,0 +1,103 @@
+// GeneratorOutput: the generator played out of a DeckLink (spec 15.3).
+//
+// Scheduled playback on the card's clock: frame k is scheduled at stream
+// time k frame durations and its audio, samples [S(k), S(k+1)) with
+// S(k) = floor(k * 48000 * den / num), at the same stream clock, so video
+// and audio advance in exact integer lockstep and cannot drift. A feeder
+// thread keeps `preroll_frames` scheduled ahead and refills as the card
+// completes frames; a late or dropped frame is counted as an underrun and
+// reported in stats() (spec 15.3: an underrun invalidates the A/V contract).
+//
+// Frames are pre-rendered once per sequence as v210: the background and
+// idents in full, and per phase only the six-pixel groups the clock and
+// crosshair touch, patched over a working frame. A 1080p59.94 sequence
+// builds in a few seconds and costs ~30 MB.
+//
+// Settings can change while playing (LiveGenerator): a change is built on a
+// worker thread and swapped in at the next epoch frame, as the loopback does.
+#pragma once
+
+#include "valid/decklink/card.hpp"
+#include "valid/gen/generator.hpp"
+#include "valid/gen/live.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace valid::decklink {
+
+struct PlayoutOptions {
+    std::string device = "0";           // see open_card()
+    std::shared_ptr<Card> card;         // use this card instead of opening `device`
+    int preroll_frames = 60;            // ~1 s at 59.94 (spec 15.3)
+};
+
+class GeneratorOutput final : public gen::LiveGenerator {
+public:
+    // Builds the first sequence, pre-rolls and starts playback. Throws
+    // CardError (the card refused) or std::invalid_argument (bad config).
+    GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions opt);
+    ~GeneratorOutput() override;
+    GeneratorOutput(const GeneratorOutput&) = delete;
+    GeneratorOutput& operator=(const GeneratorOutput&) = delete;
+
+    std::string describe() const;
+
+    void set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms) override;
+    void set_text(const std::string& font_path, const std::vector<gen::TextLine>& lines, bool default_idents) override;
+    gen::GeneratorConfig settings() const override;
+    bool change_pending() const override;
+    std::string last_error() const override;
+    std::vector<std::string> warnings() const override;
+    std::string live_name() const override { return "DeckLink output"; }
+
+    struct Stats {
+        long long scheduled = 0, displayed = 0, late = 0, dropped = 0;
+        std::string error;  // the feeder stopped on this card error
+    };
+    Stats stats() const;
+
+    // One pre-rendered sequence (public for the tests' frame comparison).
+    struct Program;
+    static std::shared_ptr<Program> build(const gen::GeneratorConfig& cfg);
+    // v210 bytes of stream frame k as the program plays it.
+    static void frame_bytes(Program& p, std::int64_t k, std::vector<std::uint8_t>& out);
+
+private:
+    void request(const gen::GeneratorConfig& cfg);
+    void worker();
+    void feeder();
+    void schedule(std::int64_t k);  // feeder thread only
+
+    PlayoutOptions opt_;
+    Mode mode_;
+    DeviceInfo dev_;
+    std::shared_ptr<Card> card_;
+    std::unique_ptr<Output> out_;
+
+    // Feeder thread only.
+    std::shared_ptr<Program> active_;
+    std::vector<std::uint8_t> frame_;
+    std::vector<std::int32_t> audio_;
+    int dirty_y0_ = 0, dirty_y1_ = 0, dirty_g0_ = 0, dirty_g1_ = 0;
+    std::int64_t next_k_ = 0;
+
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    bool quit_ = false;
+    gen::GeneratorConfig requested_;
+    unsigned long long requested_version_ = 0, built_version_ = 0;
+    std::shared_ptr<Program> pending_;
+    gen::GeneratorConfig on_air_;
+    std::vector<std::string> on_air_warnings_;
+    std::string last_error_;
+    Stats stats_;
+    std::thread worker_, feeder_;
+};
+
+}  // namespace valid::decklink

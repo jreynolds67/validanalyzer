@@ -1,0 +1,118 @@
+// DeckLinkSource: live capture into the reader (spec 5.2 CaptureEngine).
+//
+// A source::Source like FileSource or the in-app loopback. The card's
+// callback only copies the v210 frame and its audio packet into a small
+// pool and enqueues them (spec 5.3); luma extraction and the int32 -> f64
+// audio conversion happen in next(), on the ingest thread.
+//
+// Times are the card's stream clock only (spec 5.4): a frame is stamped
+// GetStreamTime / timescale, its audio GetPacketTime / sample rate. The
+// host clock is never read for a timestamp.
+//
+// Discontinuities (spec 5.4 rule 5), each delivered as a Discontinuity unit
+// so the reader re-locks rather than blending across the break:
+//   - the card reports no input source (cable pull, flow stopped), and again
+//     when the signal returns;
+//   - the card detects a different input format (the source keeps the
+//     configured mode: the profile was chosen for it);
+//   - a gap in frame stream time (the card dropped frames) or in audio
+//     packet time (audio no longer contiguous with the samples counted);
+//   - the queue overflowed because the reader fell behind: frames are
+//     dropped, never allowed to stall the card's callback;
+//   - card status events such as PTP lock lost.
+#pragma once
+
+#include "valid/decklink/card.hpp"
+#include "valid/source.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace valid::decklink {
+
+struct CaptureOptions {
+    std::string device = "0";         // see open_card()
+    std::string mode = "1080p59.94";
+    int audio_channels = 16;
+    // Frames buffered between the card callback and next(). The ingest
+    // queue behind next() holds ~1 s more; this only absorbs callback jitter.
+    std::size_t queue_frames = 16;
+    // Tests with a lockstep mock only: wait for room instead of dropping.
+    bool block_when_full = false;
+    const std::atomic<bool>* stop = nullptr;
+    std::shared_ptr<Card> card;       // use this card instead of opening `device`
+};
+
+class DeckLinkSource final : public source::Source, private CaptureHandler {
+public:
+    // Opens the card and starts capture. Throws source::SourceError naming
+    // the device, mode or channel count the card refused.
+    explicit DeckLinkSource(CaptureOptions opt);
+    ~DeckLinkSource() override;
+    DeckLinkSource(const DeckLinkSource&) = delete;
+    DeckLinkSource& operator=(const DeckLinkSource&) = delete;
+
+    profile::InputFormat format() const override { return fmt_; }
+    std::string describe() const override;
+    // "decklink" for hardware; "mock" for the software card, so a K_cal
+    // measured through the mock is never applied to a real card (5.2a).
+    const char* source_class() const override { return class_; }
+    source::Unit next() override;
+
+    struct Stats {
+        long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
+        long long audio_gaps = 0;
+    };
+    Stats stats() const;
+
+private:
+    struct Item {
+        enum class Kind { Frame, Discontinuity } kind = Kind::Frame;
+        std::int64_t time = 0, timescale = 1;
+        std::vector<std::uint8_t> v210;
+        long row_bytes = 0;
+        std::vector<std::int32_t> audio;
+        long audio_frames = 0;
+        std::int64_t audio_time = 0;
+        int sample_rate = 48000;
+        std::string text;
+    };
+
+    void on_frame(const CapturedFrame& f) override;
+    void on_format_change(const Mode* detected, const std::string& what) override;
+    void on_status(const std::string& what) override;
+    void push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale);  // holds m_
+    bool stopped() const { return opt_.stop && opt_.stop->load(); }
+
+    CaptureOptions opt_;
+    Mode mode_;
+    profile::InputFormat fmt_;
+    DeviceInfo dev_;
+    const char* class_ = "decklink";
+    std::shared_ptr<Card> card_;
+    std::unique_ptr<Input> input_;
+
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Item> q_;
+    std::vector<Item> pool_;
+    std::size_t frames_queued_ = 0;
+    bool in_no_signal_ = false;
+    bool have_prev_ = false;
+    std::int64_t next_time_ = 0, next_audio_ = 0;
+    long long pending_overflow_ = 0;
+    Stats stats_;
+
+    // next() state: the frame handed out is valid until the following call.
+    Item current_;
+    bool audio_pending_ = false;
+    std::vector<std::uint8_t> luma_;
+    std::vector<double> audio_;
+};
+
+}  // namespace valid::decklink

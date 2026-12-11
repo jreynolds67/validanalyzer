@@ -10,6 +10,10 @@
 //   {
 //     "input": { "type": "file", "path": "media/x.mov",
 //                "audio_path": "...", "realtime": true, "loop": false },
+//     // or { "type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16 }
+//     // or { "type": "generator", ...generator settings... } (in-app loopback)
+//     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
+//                 "format": "1080p59.94", "level_dbfs": -18, "offset_ms": 0, ... },
 //     "profile": "profiles/valid8_1080p5994.json",   // or "profile_dir": "profiles"
 //     "allow_profile_mismatch": false,
 //     "calibration": "calibration.json",
@@ -46,6 +50,7 @@
 #pragma once
 
 #include "valid/calibration.hpp"
+#include "valid/decklink/playout.hpp"
 #include "valid/genpanel.hpp"
 #include "valid/live.hpp"
 #include "valid/gen/generator.hpp"
@@ -70,6 +75,15 @@ struct Config {
     // input.type "generator": the in-app loopback (spec 15). Its settings
     // stay with the source; the analyzer never sees them.
     gen::GeneratorConfig generator;
+    // input.type "decklink": live capture (spec 5.2).
+    std::string decklink_device = "0", decklink_mode = "1080p59.94";
+    int decklink_channels = 16;
+
+    // Top-level "output": the generator played out of a DeckLink (15.3).
+    bool output_enabled = false;
+    std::string output_device = "0";
+    int output_preroll_frames = 60;
+    gen::GeneratorConfig output_generator;
 
     std::string profile_path, profile_dir;  // exactly one
     bool allow_profile_mismatch = false;
@@ -98,6 +112,9 @@ struct Config {
 Config load_config(const std::string& path);
 
 std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic<bool>* stop);
+// The configured generator output, started; nullptr if none. Throws
+// std::runtime_error naming the device or setting the card refused.
+std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg);
 
 enum ExitCode { kOk = 0, kError = 1, kUsage = 2, kRefused = 3 };
 

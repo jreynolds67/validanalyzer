@@ -6,12 +6,14 @@
 //                                      human-readable (bench work)
 //   valid profiles [dir]               list source profiles
 //   valid generate [options] <out>     render the VALID generator signal to
-//                                      a file (spec 15; DeckLink output later)
+//                                      a file (spec 15)
+//   valid devices                      list DeckLink devices (and the mock)
 //   valid version
 //
 // Ctrl-C / SIGTERM stop `run` cleanly: the current state is logged and a
 // stop line is written.
 
+#include "valid/decklink/card.hpp"
 #include "valid/gen/cli.hpp"
 #include "valid/gen/loopback.hpp"
 #include "valid/genbridge.hpp"
@@ -57,6 +59,8 @@ void usage(std::FILE* to) {
                  "  valid generate [options] <output>\n"
                  "      Render the generator signal (tones, clock, crosshair, RP 198 background,\n"
                  "      ident text) to a file. See valid generate --help.\n"
+                 "  valid devices\n"
+                 "      List DeckLink devices for input.device / output.device.\n"
                  "  valid version\n",
                  service::kVersion);
 }
@@ -104,6 +108,20 @@ int cmd_run(int argc, char** argv) {
         }
         std::fprintf(stderr, "valid run: web UI at %s\n", web->url().c_str());
     }
+    // Generator out (spec 15.3) first, so a loop through the card (or the
+    // mock) has signal on the wire when capture starts. Declared before
+    // `src`, so capture stops first.
+    std::unique_ptr<decklink::GeneratorOutput> output;
+    try {
+        output = service::open_output(cfg);
+    } catch (const std::exception& e) {
+        json::Object o;
+        o.add("t", service::utc_now()).add("type", "error").add("message", e.what());
+        for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
+        std::fprintf(stderr, "valid run: %s\n", e.what());
+        return service::kError;
+    }
+    if (output) std::fprintf(stderr, "valid run: generator out on %s\n", output->describe().c_str());
     std::unique_ptr<source::Source> src;
     try {
         src = service::open_source(cfg, &g_stop);
@@ -117,12 +135,13 @@ int cmd_run(int argc, char** argv) {
     }
     // The web UI's generator editor (spec 15.6): its own thread, so it keeps
     // working whatever the measurement loop is doing. With the loopback
-    // input it drives that generator live; the analyzer below still gets
-    // only frames and audio from `src`. Declared after `src`, so it stops
-    // before the source is destroyed.
+    // input or a generator output it drives that generator live; the
+    // analyzer below still gets only frames and audio from `src`. Declared
+    // after `src` and `output`, so it stops before either is destroyed.
     std::unique_ptr<genpanel::Panel> panel;
     if (web && cfg.panel_enabled) {
-        auto* live = dynamic_cast<gen::LoopbackSource*>(src.get());
+        gen::LiveGenerator* live = output ? static_cast<gen::LiveGenerator*>(output.get())
+                                          : dynamic_cast<gen::LiveGenerator*>(src.get());
         gen::GeneratorConfig base;  // renders without a loopback: the deployment format
         base.format = gen::find_format("1080p59.94");
         panel = std::make_unique<genpanel::Panel>(cfg.panel, *web, genbridge::hooks(base, live, cfg.panel.fonts_dir));
@@ -224,6 +243,19 @@ int cmd_analyze(int argc, char** argv) {
     return service::kOk;
 }
 
+int cmd_devices() {
+    std::string why;
+    const auto devs = decklink::list_devices(&why);
+    std::printf("DeckLink SDK binding: %s\n", decklink::sdk_compiled() ? "built in" : "not in this build");
+    if (!why.empty()) std::printf("  %s\n", why.c_str());
+    for (const auto& d : devs) {
+        std::printf("  %s\n", d.describe().c_str());
+        if (!d.model.empty() && d.model != d.name) std::printf("      model %s\n", d.model.c_str());
+    }
+    std::printf("Use the id in brackets (or part of the name) as input.device / output.device.\n");
+    return 0;
+}
+
 int cmd_profiles(int argc, char** argv) {
     const std::string dir = argc > 0 ? argv[0] : "docs/profiles";
     if (!fs::is_directory(dir)) { std::fprintf(stderr, "valid profiles: '%s' is not a directory\n", dir.c_str()); return service::kUsage; }
@@ -252,6 +284,7 @@ int main(int argc, char** argv) {
     if (cmd == "run") return cmd_run(argc - 2, argv + 2);
     if (cmd == "analyze") return cmd_analyze(argc - 2, argv + 2);
     if (cmd == "profiles") return cmd_profiles(argc - 2, argv + 2);
+    if (cmd == "devices") return cmd_devices();
     if (cmd == "generate") return gen::cli_main(argc - 2, argv + 2);
     if (cmd == "version" || cmd == "--version") { std::printf("valid %s\n", service::kVersion); return 0; }
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { usage(stdout); return 0; }
