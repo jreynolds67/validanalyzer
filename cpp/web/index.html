@@ -194,6 +194,7 @@
   .r51 span { height: 9px; border-radius: 2px; border: 1px solid #30363d; }
   .r51 span.on { background: var(--blue); border-color: var(--blue); }
   th .r51 span { height: auto; border: none; font-size: 9px; line-height: 10px; text-align: center; letter-spacing: 0; }
+  .dmx { width: 14px; font: 700 10px var(--mono); color: var(--blue); margin: 0 -4px; }
   .gl-leg { display: inline-block; width: 18px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 3px;
             border: 1px solid #30363d; color: var(--gray); line-height: 16px; }
   .gl-leg.L { background: #b62324; border-color: #b62324; color: #fff; }
@@ -242,7 +243,7 @@
   <div class="tbl-wrap"><table>
     <thead><tr>
       <th>Ch</th><th>Label</th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), lit when the reader identifies a BLITS role. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile's group letter.">
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), lit from the measured tone and leg (VALID8: 980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs; 436 Hz shows Lo/Ro). Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile's group letter.">
         <div class="idt-box"><div class="r51"><span>L</span><span>C</span><span>Ls</span><span>R</span><span>LFE</span><span>Rs</span></div><span>Leg Grp</span></div></th>
       <th id="av-head" title="AV timing bar. Green to the green threshold, amber to the amber threshold, red beyond. Full scale is a guess (see AVBAR in the page source). + = audio late.">
         AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></th>
@@ -465,9 +466,9 @@ function render(s) {
     tr.id = "ch" + c.channel;
     cell(tr, String(c.channel).padStart(2, "0"), "ch");
     cell(tr, c.label || "", "label");
-    // Idents: 5.1 role slots (lit only when the reader reports a role from
-    // the signal; the current reader has no BLITS decoder, so none light
-    // yet), then the leg box and the group letter.
+    // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
+    // measured tone + leg; never the generator's settings), then the leg
+    // box and the group letter.
     const it = cell(tr, "", "idt"), box = document.createElement("div"); box.className = "idt-box";
     const r51 = document.createElement("div"); r51.className = "r51";
     for (const role of ["L", "C", "Ls", "R", "LFE", "Rs"]) {
@@ -478,7 +479,13 @@ function render(s) {
     leg.title = lg ? `${lg === "L" ? "Left" : "Right"} leg (${lg === "L" ? "one gap" : "two gaps"} per cycle)` : "Leg not identified yet";
     const grp = document.createElement("span"); grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
     grp.title = c.group ? `Group ${c.group} (from the profile)` : "No group";
-    box.append(r51, leg, grp); it.append(box);
+    r51.title = c.role ? `VALID8 role ${c.role} (from the measured tone and the leg)` : "No 5.1 role identified";
+    box.append(r51);
+    // VALID8 downmix pair (Lo/Ro) has no 5.1 slot: a small label instead.
+    const dm = document.createElement("span"); dm.className = "dmx";
+    if (c.role === "Lo" || c.role === "Ro") { dm.textContent = c.role; dm.title = r51.title; }
+    box.append(dm);
+    box.append(leg, grp); it.append(box);
     avBar(cell(tr, "", "av"), value, c.status, th);
     const col = colour(c, value, th);
     const o = cell(tr, fmtOffset(value), "offset " + col);

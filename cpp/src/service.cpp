@@ -375,6 +375,9 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             if (const auto l = label(c.channel); !l.empty()) o.add("label", l);
             if (const auto g = prof.group_of.find(c.channel); g != prof.group_of.end())
                 o.add("group", std::string(1, g->second));
+            // VALID8 5.1 role from the measured tone and leg (never from config).
+            if (c.f0_hz && c.status != analysis::Status::FamilyMismatch)
+                if (const char* r = audio::valid8_role(*c.f0_hz, c.leg)) o.add("role", std::string(r));
             o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
                 .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms) : std::nullopt, 4)
                 .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)

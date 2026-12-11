@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <numbers>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace valid;
@@ -87,6 +88,19 @@ int main() {
             std::printf("%-10s f0 %9.4f  mean %+.3f  rms %.3f  worst %.3f us (limit %.2f)  %s\n",
                         c.label, f0, s.mean, s.rms, s.worst, c.limit_us, pass ? "ok" : "FAIL");
         }
+    }
+    // VALID8 roles from frequency + leg.
+    struct R { double f; valid::audio::Leg leg; const char* want; };
+    using L = valid::audio::Leg;
+    const R roles[] = {{979.520, L::Left, "L"}, {979.520, L::Right, "R"}, {432.567, L::Left, "C"},
+                       {432.567 * 1.001, L::Right, "LFE"}, {989.510, L::Left, "Ls"}, {989.510, L::Right, "Rs"},
+                       {436.563, L::Left, "Lo"}, {436.563, L::Right, "Ro"}, {1005.245, L::Left, nullptr},
+                       {979.520, L::None, nullptr}, {880.0, L::Left, nullptr}};
+    for (const auto& r : roles) {
+        const char* got = valid::audio::valid8_role(r.f, r.leg);
+        const bool pass = (got == nullptr) == (r.want == nullptr) && (!got || std::string(got) == r.want);
+        ok = ok && pass;
+        if (!pass) std::printf("role %.3f Hz leg %d: got %s, want %s  FAIL\n", r.f, int(r.leg), got ? got : "none", r.want ? r.want : "none");
     }
     std::printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
