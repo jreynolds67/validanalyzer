@@ -59,6 +59,10 @@ struct Hooks {
     // generator is showing); idents::defaults() if unset.
     std::optional<idents::Text> initial_text;
     std::string live_name;            // shown on the page, e.g. "loopback input"
+    // The generator's own rendering of draft text (font resolved to a path):
+    // {"width": W, "height": H, "lines": [{"w","h","png"}]}, png = base64 of
+    // the line box's glyph coverage. Thread-safe; called per preview update.
+    std::function<std::string(const idents::Text&, const std::string& font_path)> layout;
 };
 
 class Panel {

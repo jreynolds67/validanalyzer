@@ -469,6 +469,11 @@ void Server::set_generator_state(std::string json, bool busy) {
     if (opt_.generator) publish("generator", json);
 }
 
+void Server::set_generator_layout(LayoutFn fn) {
+    std::lock_guard<std::mutex> lk(mu_);
+    gen_layout_ = std::move(fn);
+}
+
 std::vector<GeneratorAction> Server::take_generator_actions() {
     std::lock_guard<std::mutex> lk(mu_);
     std::vector<GeneratorAction> a;
@@ -552,6 +557,31 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
             gen_actions_.push_back({GeneratorAction::Kind::Text, norm, c.peer});
         }
         c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("text", norm).str());
+        return;
+    }
+    if (path == "/api/generator/layout" && method == "POST") {
+        // Read-only, so open to every viewer; JSON only, so another site
+        // cannot make a browser spend the appliance's CPU on it.
+        if (lower(content_type).rfind("application/json", 0) != 0) {
+            c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
+            return;
+        }
+        LayoutFn fn;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            fn = gen_layout_;
+        }
+        if (!fn) { c.out = json_response(503, "Service Unavailable", error_json("no generator to lay out text")); return; }
+        try {
+            const idents::Text t = idents::parse(json::parse(body), idents::font_list(opt_.fonts_dir));
+            c.out = json_response(200, "OK", fn(t));
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+        } catch (const idents::Invalid& e) {
+            c.out = json_response(400, "Bad Request", error_json(e.what()));
+        } catch (const std::exception& e) {
+            c.out = json_response(422, "Unprocessable Entity", error_json(e.what()));
+        }
         return;
     }
     if (path == "/api/generator/offsets" && (method == "PUT" || method == "POST")) {

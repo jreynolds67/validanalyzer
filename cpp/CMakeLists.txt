@@ -46,6 +46,7 @@ add_library(valid_core
   src/idents.cpp
   src/genpanel.cpp
   src/genbridge.cpp
+  src/png.cpp
   "${VALID_WEB_ASSETS}"
 )
 

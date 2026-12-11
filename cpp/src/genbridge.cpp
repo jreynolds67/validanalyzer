@@ -1,6 +1,13 @@
 #include "valid/genbridge.hpp"
 
 #include "valid/gen/file_output.hpp"
+#include "valid/gen/text.hpp"
+#include "valid/json.hpp"
+#include "valid/png.hpp"
+
+#include <map>
+#include <memory>
+#include <mutex>
 
 #include <cmath>
 #include <cstdio>
@@ -107,6 +114,35 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
             return e.what();
         }
         return {};
+    };
+    // Placement preview: the same TextRenderer the generator composites
+    // with, at the output raster, so box and glyphs match pixel for pixel.
+    // One renderer per font file, kept (a font is a few MB at most).
+    auto cache = std::make_shared<std::pair<std::mutex, std::map<std::string, std::shared_ptr<gen::TextRenderer>>>>();
+    h.layout = [base, live, cache](const idents::Text& text, const std::string& font_path) -> std::string {
+        const gen::VideoFormat fmt = (live ? live->settings() : base).format;
+        std::string lines = "[";
+        std::shared_ptr<gen::TextRenderer> tr;
+        if (!font_path.empty()) {
+            std::lock_guard<std::mutex> lk(cache->first);
+            auto& slot = cache->second[font_path];
+            if (!slot) slot = std::make_shared<gen::TextRenderer>(font_path);
+            tr = slot;
+        }
+        for (const auto& g : to_gen(text)) {
+            if (lines.size() > 1) lines += ',';
+            if (!tr) { lines += "null"; continue; }
+            const gen::Overlay ov = tr->render(g, fmt.width, fmt.height);
+            std::vector<std::uint8_t> a(ov.alpha.size());
+            for (std::size_t i = 0; i < a.size(); ++i)
+                a[i] = static_cast<std::uint8_t>(std::lround(std::fmin(1.0f, std::fmax(0.0f, ov.alpha[i])) * 255.0f));
+            json::Object o;
+            o.add("x0", ov.x0).add("y0", ov.y0).add("w", ov.width).add("h", ov.height);
+            if (ov.width > 0 && ov.height > 0) o.add("png", png::base64(png::encode_gray(a.data(), ov.width, ov.height, ov.width)));
+            lines += o.str();
+        }
+        lines += "]";
+        return json::Object().add("width", fmt.width).add("height", fmt.height).add_raw("lines", lines).str();
     };
     if (live) {
         h.live_text = [live](const idents::Text& text, const std::string& font_path) {

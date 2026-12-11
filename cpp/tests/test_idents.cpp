@@ -19,6 +19,7 @@
 #include "valid/genpanel.hpp"
 #include "valid/idents.hpp"
 #include "valid/json.hpp"
+#include "valid/png.hpp"
 #include "valid/web.hpp"
 
 #include <atomic>
@@ -193,6 +194,14 @@ int main() {
         expect(std::string(e.what()).find("channel 5 totals") != std::string::npos, "channel total beyond ±2000 ms refused");
     }
 
+    {
+        const std::uint8_t px[6] = {0, 128, 255, 1, 2, 3};
+        const std::string p = png::encode_gray(px, 3, 2, 3);
+        expect(p.rfind("\x89PNG\r\n\x1a\n", 0) == 0 && p.find("IHDR") == 12 && p.find("IEND") != std::string::npos,
+               "png: signature, IHDR first, IEND");
+        expect(png::base64("Man") == "TWFu" && png::base64("Ma") == "TWE=" && png::base64("M") == "TQ==", "base64");
+    }
+
     std::printf("http\n");
     // A stand-in renderer: records what it was given and writes a file.
     std::mutex rmu;
@@ -238,6 +247,9 @@ int main() {
     idents::Tones live_tones = idents::default_tones();
     hooks.live_tones = [&](const idents::Tones& t) { std::lock_guard<std::mutex> lk(lmu); live_tones = t; };
     hooks.live_name = "loopback input";
+    hooks.layout = [](const idents::Text& tx, const std::string& font) {
+        return "{\"width\":1920,\"height\":1080,\"n\":" + std::to_string(tx.lines.size()) + ",\"font\":" + json::quote(font) + "}";
+    };
     genpanel::Panel panel(go, srv, hooks);
     panel.start();
 
@@ -258,6 +270,15 @@ int main() {
         std::lock_guard<std::mutex> lk(lmu);
         expect(live_text.lines.size() == 2, "saved text applied to the live generator");
     }
+
+    r = request(port, "POST", "/api/generator/layout", kGood, jh);
+    expect(code_of(r) == 200 && body_of(r).find("\"n\":2") != std::string::npos &&
+               body_of(r).find((dir / "fonts" / "Test.ttf").string()) != std::string::npos,
+           "POST layout: draft text laid out by the hook, font resolved to its path");
+    expect(code_of(request(port, "POST", "/api/generator/layout", kGood, "Host: 127.0.0.1\r\nContent-Type: text/plain\r\n")) == 415,
+           "layout needs JSON");
+    expect(code_of(request(port, "POST", "/api/generator/layout", R"({"font":"Nope.ttf","lines":[]})", jh)) == 400,
+           "layout validates like a save");
 
     std::printf("offsets\n");
     expect(!st.find("offsets")->find("active")->as_bool() && st.find("live")->as_string() == "loopback input",

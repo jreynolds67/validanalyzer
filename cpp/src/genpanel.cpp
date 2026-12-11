@@ -61,11 +61,16 @@ void Panel::start() {
         text_ = idents::defaults();
         warning_ = std::string("saved generator text was not loaded: ") + e.what();
     }
+    if (hooks_.layout)
+        web_.set_generator_layout([this](const idents::Text& t) {
+            return hooks_.layout(t, t.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / t.font).string());
+        });
     publish();
     thread_ = std::thread([this] { loop(); });
 }
 
 void Panel::stop() {
+    web_.set_generator_layout(nullptr);
     stop_ = true;
     if (thread_.joinable()) thread_.join();
     if (render_.joinable()) render_.join();
