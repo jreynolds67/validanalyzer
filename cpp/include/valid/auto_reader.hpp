@@ -3,8 +3,10 @@
 //
 // Both readers see every unit. The display, status and readings follow
 // whichever signal is present:
-//   - VALID is present when any channel has a VALID tone (ACQUIRING,
-//     LOCKED, RANGE_WARNING or NO_VIDEO_EVENT);
+//   - VALID is present when any channel has a VALID reading (LOCKED,
+//     RANGE_WARNING, MONO_SUM_SUSPECT) or a VALID leg heard in its audio
+//     (ACQUIRING or NO_VIDEO_EVENT with a leg). ACQUIRING alone is not
+//     enough: every channel reads it while the clock is being looked for;
 //   - Glass is present when any channel has had a Glass click train in
 //     the last 9 s. A Glass fade alone is not enough: the VALID clock's
 //     flash is a similar pulse, but VALID tones never make click trains.

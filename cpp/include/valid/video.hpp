@@ -160,9 +160,13 @@ struct HandFit {
 
 // Epochs where the fitted hand crosses event_angle_deg. With a known cycle
 // period the rate is constrained to 360/period and only phase is fitted.
+// support_s > 0: an epoch is returned only if the hand was tracked (and
+// kept by the fit) in at least half the frames within support_s on each
+// side of it, so the line is never extrapolated over a picture that has
+// lost its clock. 0 (the batch reference) returns every crossing.
 HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angle_deg,
                                std::optional<double> cycle_period_s,
-                               HandModel model = HandModel::Eccentric);
+                               HandModel model = HandModel::Eccentric, double support_s = 0);
 
 // Which turn of the clock ring's three-turn BLITS map (valid/blits_ring.hpp)
 // the picture is on, read from the ring band's luma alone. Each frame, the

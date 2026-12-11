@@ -520,7 +520,7 @@ std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
 }
 
 HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angle_deg,
-                               std::optional<double> cycle_period_s, HandModel model) {
+                               std::optional<double> cycle_period_s, HandModel model, double support_s) {
     HandFit out;
     out.rate_deg_per_frame = kNaN;
     out.rms_deg = kNaN;
@@ -537,11 +537,28 @@ HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angl
     if (std::abs(f->slope) < 1e-9) return out;
 
     const double last = static_cast<double>(polar.frames) - 1;
+    // kept[i]: frames before i whose hand angle the fit kept.
+    std::vector<int> kept(polar.frames + 1, 0);
+    {
+        std::vector<char> k(polar.frames, 0);
+        for (std::size_t i = 0; i < f->x.size(); ++i)
+            if (f->keep[i]) k[static_cast<std::size_t>(f->x[i])] = 1;
+        for (std::size_t i = 0; i < polar.frames; ++i) kept[i + 1] = kept[i] + k[i];
+    }
+    const long long support = static_cast<long long>(std::lround(support_s * fps));
+    auto supported = [&](double frame) {
+        if (support <= 0) return true;
+        const long long c = static_cast<long long>(std::floor(frame));
+        const long long n = static_cast<long long>(polar.frames);
+        const long long a0 = c - support + 1, b1 = c + support + 1;  // [a0, c] and [c+1, b1)
+        if (a0 < 0 || b1 > n) return false;
+        return 2 * (kept[c + 1] - kept[a0]) >= support && 2 * (kept[b1] - kept[c + 1]) >= support;
+    };
     const long long k0 = static_cast<long long>(std::floor((f->intercept - event_angle_deg) / 360.0));
     const long long k1 = static_cast<long long>(std::ceil((f->slope * last + f->intercept - event_angle_deg) / 360.0));
     for (long long k = k0 - 1; k <= k1 + 1; ++k) {
         const double frame = (event_angle_deg + 360.0 * static_cast<double>(k) - f->intercept) / f->slope;
-        if (frame >= 0 && frame <= last) out.epochs_s.push_back(frame / fps);
+        if (frame >= 0 && frame <= last && supported(frame)) out.epochs_s.push_back(frame / fps);
     }
     std::sort(out.epochs_s.begin(), out.epochs_s.end());
     out.ok = true;

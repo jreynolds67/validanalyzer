@@ -9,6 +9,7 @@
 //   ch 15    a click train (impulsive, no tone segment): must not grow the
 //            channel's audio buffer without bound.
 //   ch 16    a -80 dBFS noise floor: must read NO_TONE, not "not VALID".
+// Then a second run whose picture loses its clock (see lost_picture).
 // Everything is judged before flush(), as a live service never flushes.
 //
 //   test_live_robust <docs/profiles dir>
@@ -31,6 +32,59 @@ static int failures = 0;
             ++failures;                                                              \
         }                                                                            \
     } while (0)
+
+// The picture loses its clock (frames keep coming, black) while the audio
+// stays a perfect VALID tone. Readings must stop at once, not continue from
+// epochs extrapolated over the black frames; the channel must read
+// NO_VIDEO_EVENT, never a stale LOCKED, and never "not VALID".
+static void lost_picture(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    const double cut = 40.0, end = 75.0;
+    std::vector<std::uint8_t> black(static_cast<std::size_t>(cfg.format.width) * cfg.format.height, 16);
+    bool locked_before = false, stale_locked = false, mismatch = false, no_video = false;
+    int late_measurements = 0;
+    for (long long n = 0;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            if (u.t_s >= cut) {
+                video::Frame f{black.data(), cfg.format.width, cfg.format.height, cfg.format.width};
+                an.push_frame(f, u.t_s);
+            } else {
+                an.push_frame(u.frame, u.t_s);
+            }
+            if (u.t_s >= end) break;
+            if (++n % 30 == 0) {
+                const auto st = an.snapshot().channels[0].status;
+                if (u.t_s < cut) locked_before = locked_before || st == analysis::Status::Locked;
+                // One cycle to notice (the last cycle before the cut pairs).
+                if (u.t_s > cut + 6.0) stale_locked = stale_locked || st == analysis::Status::Locked;
+                if (u.t_s > cut + 6.0) no_video = no_video || st == analysis::Status::NoVideoEvent;
+                mismatch = mismatch || st == analysis::Status::FamilyMismatch;
+            }
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            an.push_audio(u.audio, u.channels, u.t_s);
+        }
+        for (const auto& m : an.take_measurements())
+            if (m.audio_epoch_s > cut + 0.5) ++late_measurements;
+        an.take_events();
+    }
+    std::printf("lost picture: locked before %d, measurements after the cut %d, stale LOCKED %d, NO_VIDEO_EVENT %d, "
+                "FAMILY_MISMATCH %d\n", locked_before, late_measurements, stale_locked, no_video, mismatch);
+    CHECK(locked_before);
+    CHECK(late_measurements == 0);
+    CHECK(!stale_locked);
+    CHECK(no_video);
+    CHECK(!mismatch);
+}
 
 int main(int argc, char** argv) {
     if (argc < 2) {
@@ -101,6 +155,7 @@ int main(int argc, char** argv) {
     // audio_history_s (12 s) + the trim step and search overlap.
     std::printf("largest channel buffer %.1f s\n", max_buffered / 48000.0);
     CHECK(max_buffered <= static_cast<std::size_t>(14.5 * 48000));
+    lost_picture(dir);
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("live robustness: all checks passed\n");
     return failures ? 1 : 0;

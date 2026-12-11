@@ -50,6 +50,11 @@ SourceProfile load(const std::string& path) {
             p.raster_height = static_cast<int>(r->as_array()[1].as_number());
         }
         p.fps = video->number("fps");
+        if (const auto* c = video->find("clock_center_fraction"); c && c->is_array() && c->as_array().size() == 2) {
+            p.clock_center_x_fraction = c->as_array()[0].as_number();
+            p.clock_center_y_fraction = c->as_array()[1].as_number();
+        }
+        p.ring_radius_fraction = video->number("ring_radius_fraction");
         p.event_hand_angle_deg = video->number("event_hand_angle_deg_eccentric");
         if (!p.event_hand_angle_deg) {
             p.event_hand_angle_deg = video->number("event_hand_angle_deg");
