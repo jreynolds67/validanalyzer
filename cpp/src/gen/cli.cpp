@@ -36,7 +36,7 @@ void usage() {
         "  --background NAME      pathological (SMPTE RP 198 checkfield, default),\n"
         "                         bars, grey, black (black defeats the decoder's\n"
         "                         flash normalization; for viewing only)\n"
-        "  --level-dbfs DB        tone peak level, -30..-12 (default -20)\n"
+        "  --level-dbfs DB        tone peak level, -30..-12 (default -18, EBU R68 alignment level)\n"
         "  --offset-ms MS         global A/V offset, +/-2000; positive = audio late\n"
         "  --channel-offset CH=MS additional offset for one channel (repeatable)\n"
         "  --mute CH              disable a channel (repeatable)\n"
