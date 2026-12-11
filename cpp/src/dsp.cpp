@@ -4,9 +4,21 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <list>
+#include <memory>
+#include <mutex>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
+
+// The decoder must match the frozen Python reference (spec 5.2c): no fused
+// multiply-add anywhere in this file, whatever the compiler's default.
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#elif defined(__GNUC__)
+#pragma GCC optimize("fp-contract=off")
+#endif
 
 namespace valid::dsp {
 
@@ -22,33 +34,120 @@ std::size_t next_pow2(std::size_t n) {
     return p;
 }
 
-// Iterative radix-2 Cooley-Tukey. Twiddles are computed directly with
-// cos/sin per stage (not by recurrence) to keep errors at ~1e-16 relative.
+// Complex product with the textbook formula, which is exactly what
+// std::complex's operator* computes for finite operands; it only skips the
+// library's NaN/inf recovery (and its out-of-line call, which dominated the
+// FFT's run time). Results are bit-identical for every finite input.
+inline cplx mul(cplx a, cplx b) {
+    const double ar = a.real(), ai = a.imag(), br = b.real(), bi = b.imag();
+    return {ar * br - ai * bi, ar * bi + ai * br};
+}
+
+// Small bounded cache of per-size tables, shared across threads. The tables
+// are the same values the transforms used to compute on every call, so
+// caching changes run time only.
+template <class Key, class Value>
+class TableCache {
+public:
+    template <class Make>
+    std::shared_ptr<const Value> get(const Key& k, Make make) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            for (auto it = items_.begin(); it != items_.end(); ++it)
+                if (it->first == k) {
+                    items_.splice(items_.begin(), items_, it);
+                    return items_.front().second;
+                }
+        }
+        auto v = std::make_shared<const Value>(make());
+        std::lock_guard<std::mutex> lk(m_);
+        items_.emplace_front(k, v);
+        if (items_.size() > kMax) items_.pop_back();
+        return v;
+    }
+
+private:
+    static constexpr std::size_t kMax = 12;
+    std::mutex m_;
+    std::list<std::pair<Key, std::shared_ptr<const Value>>> items_;
+};
+
+// Twiddles exp(sign * 2 pi i k / n), k < n/2, computed directly with
+// cos/sin (not by recurrence) to keep errors at ~1e-16 relative.
+std::shared_ptr<const std::vector<cplx>> twiddles(std::size_t n, bool inverse) {
+    static TableCache<std::pair<std::size_t, bool>, std::vector<cplx>> cache;
+    return cache.get({n, inverse}, [&] {
+        const double sign = inverse ? 1.0 : -1.0;
+        std::vector<cplx> tw(n / 2);
+        for (std::size_t k = 0; k < n / 2; ++k) {
+            const double ang = sign * 2.0 * kPi * static_cast<double>(k) / static_cast<double>(n);
+            tw[k] = {std::cos(ang), std::sin(ang)};
+        }
+        return tw;
+    });
+}
+
+// Iterative radix-2 Cooley-Tukey. Every butterfly is the same arithmetic on
+// the same operands as the textbook stage-by-stage loop, so the result is
+// bit-identical to it; only the order of independent butterflies changes:
+// the first stages run block by block inside a cache-sized block, and each
+// stage reads its twiddles from a contiguous copy.
 void fft_pow2(std::vector<cplx>& a, bool inverse) {
     const std::size_t n = a.size();
     if (n <= 1) return;
-    for (std::size_t i = 1, j = 0; i < n; ++i) {
-        std::size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(a[i], a[j]);
+    {
+        // Bit-reversal swaps, as (i, j) pairs cached per size.
+        static TableCache<std::size_t, std::vector<std::uint32_t>> cache;
+        const auto pairs = cache.get(n, [&] {
+            std::vector<std::uint32_t> p;
+            for (std::size_t i = 1, j = 0; i < n; ++i) {
+                std::size_t bit = n >> 1;
+                for (; j & bit; bit >>= 1) j ^= bit;
+                j ^= bit;
+                if (i < j) { p.push_back(std::uint32_t(i)); p.push_back(std::uint32_t(j)); }
+            }
+            return p;
+        });
+        const std::uint32_t* q = pairs->data();
+        for (std::size_t k = 0; k < pairs->size(); k += 2) std::swap(a[q[k]], a[q[k + 1]]);
     }
-    const double sign = inverse ? 1.0 : -1.0;
-    std::vector<cplx> tw(n / 2);
-    for (std::size_t k = 0; k < n / 2; ++k) {
-        const double ang = sign * 2.0 * kPi * static_cast<double>(k) / static_cast<double>(n);
-        tw[k] = {std::cos(ang), std::sin(ang)};
-    }
-    for (std::size_t len = 2; len <= n; len <<= 1) {
-        const std::size_t half = len / 2, stride = n / len;
-        for (std::size_t i = 0; i < n; i += len) {
+    const auto table = twiddles(n, inverse);
+    const cplx* tw = table->data();
+    std::vector<cplx> stage(n / 2);
+    auto run_stage = [&](std::size_t len, std::size_t from, std::size_t to, const cplx* w) {
+        const std::size_t half = len / 2;
+        for (std::size_t i = from; i < to; i += len) {
+            cplx* lo = a.data() + i;
+            cplx* hi = lo + half;
             for (std::size_t k = 0; k < half; ++k) {
-                const cplx u = a[i + k];
-                const cplx v = a[i + k + half] * tw[k * stride];
-                a[i + k] = u + v;
-                a[i + k + half] = u - v;
+                const cplx u = lo[k];
+                const cplx v = mul(hi[k], w[k]);
+                lo[k] = u + v;
+                hi[k] = u - v;
             }
         }
+    };
+    auto stage_twiddles = [&](std::size_t len, std::vector<cplx>& out) {
+        const std::size_t half = len / 2, stride = n / len;
+        out.resize(half);
+        for (std::size_t k = 0; k < half; ++k) out[k] = tw[k * stride];
+    };
+    constexpr std::size_t kBlock = std::size_t(1) << 12;  // 64 KB of samples
+    const std::size_t block = std::min(n, kBlock);
+    // Stages up to `block`, one block at a time.
+    std::vector<std::vector<cplx>> small;
+    for (std::size_t len = 2; len <= block; len <<= 1) {
+        small.emplace_back();
+        stage_twiddles(len, small.back());
+    }
+    for (std::size_t b = 0; b < n; b += block) {
+        std::size_t s = 0;
+        for (std::size_t len = 2; len <= block; len <<= 1, ++s) run_stage(len, b, b + block, small[s].data());
+    }
+    // The remaining stages over the whole array.
+    for (std::size_t len = block << 1; len <= n; len <<= 1) {
+        stage_twiddles(len, stage);
+        run_stage(len, 0, n, stage.data());
     }
 }
 
@@ -58,24 +157,34 @@ void fft_pow2(std::vector<cplx>& a, bool inverse) {
 void fft_bluestein(std::vector<cplx>& a, bool inverse) {
     const std::size_t n = a.size();
     const std::size_t m = next_pow2(2 * n - 1);
-    const double sign = inverse ? 1.0 : -1.0;
-    std::vector<cplx> chirp(n);
-    const std::uint64_t two_n = 2 * static_cast<std::uint64_t>(n);
-    for (std::size_t k = 0; k < n; ++k) {
-        const std::uint64_t kk = (static_cast<std::uint64_t>(k) * k) % two_n;
-        const double ang = sign * kPi * static_cast<double>(kk) / static_cast<double>(n);
-        chirp[k] = {std::cos(ang), std::sin(ang)};
-    }
-    std::vector<cplx> u(m), v(m);
-    for (std::size_t k = 0; k < n; ++k) u[k] = a[k] * chirp[k];
-    v[0] = std::conj(chirp[0]);
-    for (std::size_t k = 1; k < n; ++k) v[k] = v[m - k] = std::conj(chirp[k]);
+    // The chirp and the transformed kernel depend only on n and direction.
+    struct Plan { std::vector<cplx> chirp, kernel; };
+    static TableCache<std::pair<std::size_t, bool>, Plan> cache;
+    const auto plan = cache.get({n, inverse}, [&] {
+        Plan p;
+        const double sign = inverse ? 1.0 : -1.0;
+        p.chirp.resize(n);
+        const std::uint64_t two_n = 2 * static_cast<std::uint64_t>(n);
+        for (std::size_t k = 0; k < n; ++k) {
+            const std::uint64_t kk = (static_cast<std::uint64_t>(k) * k) % two_n;
+            const double ang = sign * kPi * static_cast<double>(kk) / static_cast<double>(n);
+            p.chirp[k] = {std::cos(ang), std::sin(ang)};
+        }
+        p.kernel.assign(m, cplx{});
+        p.kernel[0] = std::conj(p.chirp[0]);
+        for (std::size_t k = 1; k < n; ++k) p.kernel[k] = p.kernel[m - k] = std::conj(p.chirp[k]);
+        fft_pow2(p.kernel, false);
+        return p;
+    });
+    const auto& chirp = plan->chirp;
+    const auto& v = plan->kernel;
+    std::vector<cplx> u(m);
+    for (std::size_t k = 0; k < n; ++k) u[k] = mul(a[k], chirp[k]);
     fft_pow2(u, false);
-    fft_pow2(v, false);
-    for (std::size_t k = 0; k < m; ++k) u[k] *= v[k];
+    for (std::size_t k = 0; k < m; ++k) u[k] = mul(u[k], v[k]);
     fft_pow2(u, true);
     const double scale = 1.0 / static_cast<double>(m);
-    for (std::size_t k = 0; k < n; ++k) a[k] = u[k] * scale * chirp[k];
+    for (std::size_t k = 0; k < n; ++k) a[k] = mul(u[k] * scale, chirp[k]);
 }
 
 }  // namespace
@@ -138,7 +247,7 @@ std::vector<cplx> fir_filter(std::span<const double> taps, std::span<const cplx>
     std::copy(taps.begin(), taps.end(), b.begin());
     fft_pow2(a, false);
     fft_pow2(b, false);
-    for (std::size_t k = 0; k < m; ++k) a[k] *= b[k];
+    for (std::size_t k = 0; k < m; ++k) a[k] = mul(a[k], b[k]);
     fft_pow2(a, true);
     const double scale = 1.0 / static_cast<double>(m);
     std::vector<cplx> y(n);

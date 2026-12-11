@@ -184,7 +184,7 @@ private:
         std::vector<Event> events;
         std::vector<Measurement> measurements;
     };
-    void analyze_channel(int ci, bool final, ChannelOutput& out);
+    void analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput& out);
     double audio_time(std::int64_t abs_index) const;
     double period() const;
     void emit(double t, std::string text);

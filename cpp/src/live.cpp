@@ -18,6 +18,7 @@ constexpr double kNominalPeriod = 4.004;
 constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
 constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
 constexpr double kF0EstimateS = 6.0;      // audio needed before estimating f0
+constexpr std::size_t kFirstEstimatesPerPass = 4;  // first f0 estimates per analysis pass
 constexpr double kSearchOverlapS = 1.0;   // > gap length (375 ms) + fit context
 constexpr double kMinSearchS = 1.0;
 constexpr double kDedupS = 0.05;          // two gap starts closer are one gap
@@ -231,11 +232,31 @@ void Analyzer::maybe_analyze(bool final) {
     // order, so the result is identical to a sequential pass.
     std::vector<ChannelOutput> outs(ch_.size());
     std::vector<std::exception_ptr> errors(ch_.size());
+    // A channel's first f0 estimate is the costliest step (two Hilbert
+    // transforms over 6 s). All 16 at once made a multi-second burst after
+    // every discontinuity, longer than a live capture can buffer, so the
+    // queue overflowed, reset the reader and the burst came again. Allow
+    // kFirstEstimatesPerPass per pass, in channel order; a constant, not the
+    // worker count, so the result does not depend on the machine. The rest
+    // follow on the next passes and still search everything buffered, so no
+    // cycle is lost.
+    std::vector<char> allow_f0(ch_.size(), 0);
+    {
+        std::size_t budget = final ? ch_.size() : kFirstEstimatesPerPass;
+        const auto need = static_cast<std::size_t>(kF0EstimateS * fs_);
+        for (std::size_t i = 0; i < ch_.size(); ++i) {
+            if (ch_[i].f0) continue;
+            if (ch_[i].ring.size() < need && !final) continue;
+            if (budget == 0) break;
+            allow_f0[i] = 1;
+            --budget;
+        }
+    }
     std::atomic<std::size_t> next{0};
     auto work = [&] {
         for (std::size_t i; (i = next.fetch_add(1)) < ch_.size();) {
             try {
-                analyze_channel(static_cast<int>(i), final, outs[i]);
+                analyze_channel(static_cast<int>(i), final, allow_f0[i] != 0, outs[i]);
             } catch (...) {
                 errors[i] = std::current_exception();
             }
@@ -317,7 +338,7 @@ void Analyzer::analyze_video() {
     }
 }
 
-void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
+void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput& out) {
     Channel& c = ch_[static_cast<std::size_t>(ci)];
     const std::int64_t avail = static_cast<std::int64_t>(c.ring.size());
     if (avail == 0) return;
@@ -367,6 +388,7 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
 
     if (!c.f0) {
         if (avail < static_cast<std::int64_t>(kF0EstimateS * fs_) && !final) return;
+        if (!allow_f0) return;  // budgeted per pass; see maybe_analyze
         const std::int64_t from = std::max(c.ring_base, audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_));
         const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
         if (!std::isfinite(f0)) return;
