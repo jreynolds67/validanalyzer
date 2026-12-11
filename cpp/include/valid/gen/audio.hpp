@@ -56,6 +56,9 @@ const char* tone_role_name(ToneRole r);
 // measurable). Throws std::invalid_argument on an unknown name.
 std::array<ToneRole, 16> tone_preset(const std::string& name);
 
+// Tone level range (peak dBFS), for every way a level is set.
+inline constexpr double kMinToneDbfs = -30.0, kMaxToneDbfs = -12.0;
+
 struct AudioConfig {
     int sample_rate = 48000;
     double tone_dbfs = -20.0;        // peak; Jack normalized to -20 dBFS (2026-12-11); range -30..-12

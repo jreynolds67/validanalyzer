@@ -583,6 +583,19 @@ void Server::set_generator_state(std::string json, bool busy) {
     if (opt_.generator) publish("generator", json);
 }
 
+void Server::add_note(std::string text) {
+    std::lock_guard<std::mutex> lk(mu_);
+    notes_.push_back(std::move(text));
+    while (notes_.size() > 256) notes_.erase(notes_.begin());
+}
+
+std::vector<std::string> Server::take_notes() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<std::string> n;
+    n.swap(notes_);
+    return n;
+}
+
 void Server::set_generator_layout(LayoutFn fn) {
     std::lock_guard<std::mutex> lk(mu_);
     gen_layout_ = std::move(fn);

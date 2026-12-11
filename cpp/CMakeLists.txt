@@ -242,6 +242,8 @@ add_test(NAME decklink COMMAND test_decklink "${CMAKE_CURRENT_SOURCE_DIR}/../doc
 add_executable(test_service tests/test_service.cpp)
 target_link_libraries(test_service PRIVATE valid_core)
 add_test(NAME service COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_test(NAME service_media COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/.." --media)
+set_tests_properties(service_media PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_web tests/test_web.cpp)
 target_link_libraries(test_web PRIVATE valid_core)
