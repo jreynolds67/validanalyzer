@@ -976,6 +976,7 @@ function genRequestLayout() {
                                                 body: JSON.stringify({ font, lines }) });
     } catch (e) { return; }
     if (r.status === 503) { genLayout.ok = false; return; }  // no generator in this build: browser fallback
+    if (r.status === 429) { setTimeout(genRequestLayout, 250); return; }  // another tab here is laying out too
     if (!r.ok || seq !== genLayout.seq) return;
     const d = await r.json();
     if (d.width && d.height && (d.width !== GEN.W || d.height !== GEN.H)) {

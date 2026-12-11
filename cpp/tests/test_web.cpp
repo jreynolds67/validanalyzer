@@ -550,6 +550,38 @@ int main() {
         std::filesystem::remove_all(dir);
     }
 
+    // Idle connections (pre-connects, scanners) time out instead of holding
+    // every connection slot; and layout requests are rate-limited per peer.
+    {
+        web::Options io;
+        io.port = 0;
+        io.max_clients = 1;
+        io.max_preview_clients = 1;
+        io.request_timeout_s = 0.5;
+        io.generator = true;
+        web::Server is(io);
+        is.set_generator_layout([](const idents::Text&) { return std::string(R"({"lines":[]})"); });
+        is.start();
+        const int ip = is.port();
+        std::vector<sock_t> idle;
+        for (int i = 0; i < io.max_clients + io.max_preview_clients + 8; ++i) idle.push_back(connect_to(ip));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        expect(get(ip, "/api/status").empty(), "idle: all connection slots held by idle sockets");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        expect(get(ip, "/api/status").rfind("HTTP/1.1 200", 0) == 0, "idle: sockets without a request time out, slots freed");
+        for (auto s : idle) close_sock(s);
+
+        const std::string jh = "Host: 127.0.0.1:" + std::to_string(ip) + "\r\nContent-Type: application/json\r\n";
+        const std::string lb = R"({"font":"","lines":[]})";
+        const int a = status_code(post(ip, "/api/generator/layout", lb, jh));
+        const int b = status_code(post(ip, "/api/generator/layout", lb, jh));
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const int c = status_code(post(ip, "/api/generator/layout", lb, jh));
+        std::printf("  layout: %d %d %d\n", a, b, c);
+        expect(b == 429 && c != 429, "layout: a second request within 0.1 s gets 429, a later one is served");
+        is.stop();
+    }
+
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

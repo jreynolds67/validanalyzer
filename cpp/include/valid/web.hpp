@@ -63,6 +63,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -81,6 +82,10 @@ struct Options {
     // buffer is capped (128 kB) so the cap is reached at about that size.
     std::size_t max_backlog_bytes = 8u << 20;
     double stall_s = 5.0;
+    // A connection that has not sent a whole request within this is
+    // closed: idle or stuck sockets (browser pre-connects, scanners) would
+    // otherwise hold the connection slots for good.
+    double request_timeout_s = 10.0;
 
     bool preview = true;
     double preview_fps = 30.0;  // initial rate; operators can change it (control "preview_fps")
@@ -229,6 +234,9 @@ private:
     std::mutex mu_;
     std::string status_ = "{}";
     std::deque<std::string> pending_;  // framed SSE messages not yet distributed
+    // Server thread only: last /api/generator/layout per peer address, so
+    // one viewer cannot keep the server thread rasterizing.
+    std::map<std::string, double> layout_last_;
     std::vector<Control> controls_;    // server's own first, then the application's
     std::vector<Action> actions_;
     std::string gen_state_ = "{}";
