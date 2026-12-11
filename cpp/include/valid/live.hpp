@@ -146,6 +146,12 @@ private:
         std::optional<double> instant;
         long long n_total = 0;
         bool silent = false;            // true once the last second measured silent
+        // Family gate (spec 7.1). These survive the silence reset, because
+        // a non-VALID signal such as BLITS has silences longer than 1 s.
+        bool family_mismatch = false;   // gaps seen, not VALID-shaped
+        std::optional<double> tone_since;  // tone present, no VALID measurement since
+        double last_tone = -1e300;      // last time tone was present
+        std::int64_t presence_checked = 0;  // absolute index scanned for tone
     };
 
     void reset_measurement(const std::string& why, double t_s);

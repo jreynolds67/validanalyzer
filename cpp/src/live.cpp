@@ -23,6 +23,11 @@ constexpr double kMinSearchS = 1.0;
 constexpr double kDedupS = 0.05;          // two gap starts closer are one gap
 constexpr std::size_t kKeepStarts = 8;    // ~3-4 cycles of starts per channel
 constexpr double kSilenceLevel = 1e-6;
+// Family gate timers. A VALID channel classifies within ~3 cycles of tone
+// appearing; tone for longer with no VALID leg is another signal. Silences
+// shorter than kToneMemoryS (> one 13.4 s BLITS loop) keep that verdict.
+constexpr double kNoValidS = 16.0;
+constexpr double kToneMemoryS = 15.0;
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
 
 std::string fmt(const char* f, double a, double b = 0, double c = 0) {
@@ -320,6 +325,19 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
                                        static_cast<std::size_t>(to_abs - from_abs));
     };
 
+    // Family-gate timers watch for tone anywhere since the last call, so a
+    // short burst between calls (BLITS idents are 600 ms) is not missed.
+    {
+        const std::int64_t from = std::max(c.ring_base, c.presence_checked);
+        double p = 0;
+        for (double v : span_of(from, audio_next_)) p = std::max(p, std::abs(v));
+        if (p >= kSilenceLevel) {
+            if (!c.tone_since) c.tone_since = audio_time(from);
+            c.last_tone = now_;
+        }
+        c.presence_checked = audio_next_;
+    }
+
     // Signal presence over the last second.
     const std::int64_t recent = std::max(c.ring_base, audio_next_ - fs_);
     double peak = 0;
@@ -328,9 +346,18 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
         if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
         const auto ring = std::move(c.ring);
         const auto base = c.ring_base;
+        const bool mismatch = c.family_mismatch;
+        const auto since = c.tone_since;
+        const double last = c.last_tone;
         c = Channel{};
         c.ring = ring;
         c.ring_base = base;
+        c.presence_checked = audio_next_;
+        if (now_ - last <= kToneMemoryS) {
+            c.family_mismatch = mismatch;
+            c.tone_since = since;
+            c.last_tone = last;
+        }
         c.searched_until = audio_next_;
         c.silent = true;
         return;
@@ -367,6 +394,18 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
     if (c.starts.size() < 3) return;
     const std::vector<double> starts(c.starts.begin(), c.starts.end());
     const auto ep = audio::epochs_from_starts(starts, fs_, cfg_.profile.left_gate_lead_samples);
+    if (ep.family_mismatch) {
+        if (!c.family_mismatch)
+            out.events.push_back(Event{now_, fmt("ch%.0f: tone is not VALID-shaped (family mismatch)", ci + 1)});
+        c.family_mismatch = true;
+        c.window.clear();
+        c.leg.reset();
+        return;
+    }
+    if (c.family_mismatch) {
+        out.events.push_back(Event{now_, fmt("ch%.0f: VALID tone found; acquiring", ci + 1)});
+        c.family_mismatch = false;
+    }
     if (c.leg && *c.leg != ep.leg) {
         out.events.push_back(Event{now_, fmt("ch%.0f: leg changed; re-acquiring", ci + 1)});
         c.starts.clear();
@@ -407,6 +446,7 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
             }
         }
         c.window.push_back(delta);
+        c.tone_since = now_;  // a VALID measurement: restart the no-VALID timer
         while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
         c.instant = delta;
         ++c.n_total;
@@ -461,6 +501,9 @@ Snapshot Analyzer::snapshot() const {
             v.std_ms = std::sqrt(var / w.size());
         }
         if (state_ != State::Running) v.status = analysis::Status::Acquiring;
+        else if (c.family_mismatch ||
+                 (c.tone_since && now_ - *c.tone_since > kNoValidS))
+            v.status = analysis::Status::FamilyMismatch;
         else if (c.silent) v.status = analysis::Status::NoTone;
         else if (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) v.status = analysis::Status::NoVideoEvent;
         else if (c.window.size() >= 3) v.status = analysis::Status::Locked;

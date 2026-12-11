@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "valid/gen/format.hpp"
@@ -21,6 +22,27 @@ constexpr int kChannels = 16;
 // what must be preserved exactly.
 constexpr std::array<int, 8> kCyclesPerSeq5994 = {
     3922, 1732, 3962, 1748, 4025, 1779, 4060, 1796};
+
+// Per-channel tone family. Valid is the VALID/GLITS lip-sync sequence that
+// the reader measures. The Blits* roles carry the EBU Tech 3304 BLITS 5.1
+// line-up ident instead (L/R 880 Hz, C 1320, LFE 82.5, Ls/Rs 660; then a
+// 1 kHz stereo section and a 2 kHz phase check; 13.40 s period). BLITS is
+// an experimental option: it is line-up, not lip-sync, so our reader does
+// not measure A/V offset on those channels, and how a Hitomi analyser
+// treats it is untested.
+enum class ToneRole { Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs };
+
+constexpr double kBlitsPeriodS = 13.4;
+
+// "valid", "L", "R", "C", "LFE", "Ls", "Rs" (case-insensitive). Throws
+// std::invalid_argument on anything else.
+ToneRole parse_tone_role(const std::string& s);
+const char* tone_role_name(ToneRole r);
+
+// Preset names: "valid" (all VALID) and "blits" (channels 1-6 =
+// L R C LFE Ls Rs, channels 7-16 stay VALID so lip-sync is still
+// measurable). Throws std::invalid_argument on an unknown name.
+std::array<ToneRole, 16> tone_preset(const std::string& name);
 
 struct AudioConfig {
     int sample_rate = 48000;
@@ -37,6 +59,7 @@ struct AudioConfig {
         a.fill(true);
         return a;
     }();
+    std::array<ToneRole, kChannels> tone{};  // default: all Valid
     bool dither = false;             // TPDF at the 24-bit LSB
     uint32_t dither_seed = 1;
 };
@@ -55,6 +78,10 @@ public:
 
     int64_t samples_per_cycle() const { return spc_; }
     const AudioConfig& config() const { return cfg_; }
+
+    // Loop length of one channel's buffer: samples_per_cycle() for VALID
+    // channels, 13.40 s for BLITS channels. Both loops start at the epoch.
+    int64_t period(int channel) const { return period_[channel - 1]; }
 
     // Undelayed one-cycle sequence for a 1-based channel, as floats in
     // [-1, 1]. Sample 0 is the epoch: the first muted sample of the
@@ -77,6 +104,7 @@ private:
     VideoFormat fmt_;
     AudioConfig cfg_;
     int64_t spc_;
+    std::vector<int64_t> period_;  // per channel: spc_ or the BLITS period
     std::vector<std::vector<double>> raw_;
     std::vector<std::vector<double>> delayed_;
     uint64_t rng_;
