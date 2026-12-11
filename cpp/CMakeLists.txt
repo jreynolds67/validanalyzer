@@ -8,9 +8,10 @@ project(valid_analyzer LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# windows.h (via winsock2.h) defines min/max macros that break std::max.
+# windows.h (via winsock2.h) defines min/max macros that break std::max;
+# MSVC defines M_PI only with _USE_MATH_DEFINES.
 if(WIN32)
-  add_compile_definitions(NOMINMAX)
+  add_compile_definitions(NOMINMAX _USE_MATH_DEFINES)
 endif()
 set(CMAKE_CXX_EXTENSIONS OFF)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
