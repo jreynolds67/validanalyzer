@@ -84,6 +84,11 @@ void write_file(Generator& gen, const FileOutputOptions& opt) {
     }
     cmd += " -c:a pcm_s24le " + quote(opt.path);
 
+#ifdef _WIN32
+    // _popen runs `cmd /c <cmd>`, which strips the first and last quote when
+    // the line starts with one ("ffmpeg" ... "out.mov"): wrap it once more.
+    cmd = "\"" + cmd + "\"";
+#endif
     std::FILE* p = popen(cmd.c_str(), kWriteMode);
     if (!p) throw std::runtime_error("cannot run ffmpeg (is it on PATH?)");
 

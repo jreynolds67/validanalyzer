@@ -78,7 +78,7 @@ void test_config() {
     const auto c = service::load_config((d / "ok.json").string());
     expect(c.input_path == (d / "media/x.mov").lexically_normal().string(), "input path relative to the config");
     expect(c.profile_dir == (d.parent_path() / "profiles").lexically_normal().string(), "profile_dir resolved");
-    expect(!c.realtime && !c.loop && !c.log_stdout && c.log_file == (d / "logs/v.jsonl").string(), "flags and log file");
+    expect(!c.realtime && !c.loop && !c.log_stdout && c.log_file == (d / "logs/v.jsonl").lexically_normal().string(), "flags and log file");
     expect(c.channel_labels.size() == 2 && c.channel_labels.at(16) == "X", "channel labels");
     expect(c.filter_window == 7 && c.status_interval_s == 5 && c.analysis_interval_s == 1.0, "analyzer settings, defaults");
 

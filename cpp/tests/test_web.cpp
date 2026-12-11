@@ -33,6 +33,8 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 using sock_t = SOCKET;
 static void close_sock(sock_t s) { closesocket(s); }
 #else
@@ -139,6 +141,11 @@ std::size_t count_of(const std::string& hay, const std::string& needle) {
 }  // namespace
 
 int main() {
+#ifdef _WIN32
+    // 1 ms sleep granularity (default 15.6 ms), so the paced 59.94 Hz test
+    // input below arrives on time.
+    timeBeginPeriod(1);
+#endif
     web::Options o;
     o.port = 0;
     o.max_backlog_bytes = 1024 * 1024;
