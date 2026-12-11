@@ -1,0 +1,261 @@
+#include "valid/idents.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <system_error>
+
+namespace valid::idents {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+// Well-formed UTF-8 with no C0/C1 control characters or DEL.
+bool clean_utf8(const std::string& s) {
+    const auto* p = reinterpret_cast<const unsigned char*>(s.data());
+    const std::size_t n = s.size();
+    for (std::size_t i = 0; i < n;) {
+        const unsigned c = p[i];
+        if (c < 0x20 || c == 0x7F) return false;
+        if (c < 0x80) { ++i; continue; }
+        int len;
+        unsigned cp;
+        if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+        else return false;
+        if (i + len > n) return false;
+        for (int k = 1; k < len; ++k) {
+            if ((p[i + k] & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (p[i + k] & 0x3F);
+        }
+        static const unsigned kMin[] = {0, 0, 0x80, 0x800, 0x10000};
+        if (cp < kMin[len] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;  // overlong, surrogate
+        if (cp >= 0x80 && cp <= 0x9F) return false;                                         // C1 controls
+        if (cp == 0x2028 || cp == 0x2029) return false;                                     // line breaks
+        i += static_cast<std::size_t>(len);
+    }
+    return true;
+}
+
+bool hex_color(const std::string& s) {
+    return s.size() == 7 && s[0] == '#' &&
+           std::all_of(s.begin() + 1, s.end(), [](char ch) { return std::isxdigit(static_cast<unsigned char>(ch)) != 0; });
+}
+
+std::string upper(std::string s) {
+    for (auto& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return s;
+}
+
+double field(const json::Value& o, const char* key, double lo, double hi, const std::string& where) {
+    const json::Value* v = o.find(key);
+    if (!v || !v->is_number()) throw Invalid(where + ": \"" + key + "\" must be a number");
+    const double d = v->as_number();
+    if (!std::isfinite(d) || d < lo || d > hi) {
+        char b[128];
+        std::snprintf(b, sizeof b, ": \"%s\" must be between %g and %g", key, lo, hi);
+        throw Invalid(where + b);
+    }
+    return d;
+}
+
+}  // namespace
+
+bool safe_font_name(const std::string& name) {
+    if (name.empty() || name.size() > 200 || name[0] == '.') return false;
+    if (name.find_first_of("/\\:") != std::string::npos) return false;
+    if (!clean_utf8(name)) return false;
+    const auto dot = name.rfind('.');
+    if (dot == std::string::npos) return false;
+    std::string ext = name.substr(dot);
+    for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return ext == ".ttf" || ext == ".otf" || ext == ".ttc";
+}
+
+std::vector<std::string> font_list(const std::string& dir) {
+    std::vector<std::string> out;
+    if (dir.empty()) return out;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::string name = it->path().filename().string();
+        if (safe_font_name(name)) out.push_back(name);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+Text parse(const json::Value& v, const std::vector<std::string>& fonts) {
+    if (!v.is_object()) throw Invalid("the generator text must be a JSON object");
+    Text t;
+    if (const json::Value* f = v.find("font"); f && !f->is_null()) {
+        if (!f->is_string()) throw Invalid("\"font\" must be a string");
+        t.font = f->as_string();
+        if (!t.font.empty() && std::find(fonts.begin(), fonts.end(), t.font) == fonts.end())
+            throw Invalid("font \"" + t.font + "\" is not in the fonts folder");
+    }
+    const json::Value* ls = v.find("lines");
+    if (!ls || !ls->is_array()) throw Invalid("\"lines\" must be an array");
+    if (ls->as_array().size() > static_cast<std::size_t>(kMaxLines))
+        throw Invalid("at most " + std::to_string(kMaxLines) + " lines");
+    int i = 0;
+    for (const auto& o : ls->as_array()) {
+        const std::string where = "line " + std::to_string(++i);
+        if (!o.is_object()) throw Invalid(where + ": must be an object");
+        Line ln;
+        const json::Value* tx = o.find("text");
+        if (!tx || !tx->is_string()) throw Invalid(where + ": \"text\" must be a string");
+        ln.text = tx->as_string();
+        if (ln.text.empty()) throw Invalid(where + ": text is empty (remove the line instead)");
+        if (ln.text.size() > kMaxTextBytes)
+            throw Invalid(where + ": text is longer than " + std::to_string(kMaxTextBytes) + " bytes");
+        if (!clean_utf8(ln.text)) throw Invalid(where + ": text must be one line of printable characters");
+        ln.x = field(o, "x", 0.0, kMaxPos, where);
+        ln.y = field(o, "y", 0.0, kMaxPos, where);
+        ln.size = field(o, "size", kMinSize, kMaxSize, where);
+        const json::Value* c = o.find("color");
+        if (!c || !c->is_string() || !hex_color(c->as_string())) throw Invalid(where + ": \"color\" must be #RRGGBB");
+        ln.color = upper(c->as_string());
+        t.lines.push_back(std::move(ln));
+    }
+    return t;
+}
+
+std::string to_json(const Text& t) {
+    std::string lines = "[";
+    for (const auto& l : t.lines) {
+        if (lines.size() > 1) lines += ',';
+        lines += json::Object().add("text", l.text).add("x", l.x, 4).add("y", l.y, 4).add("size", l.size, 4)
+                     .add("color", l.color).str();
+    }
+    lines += "]";
+    return json::Object().add("font", t.font).add_raw("lines", lines).str();
+}
+
+bool Offsets::active() const {
+    if (global_ms != 0) return true;
+    for (double c : channel_ms)
+        if (c != 0) return true;
+    return false;
+}
+
+Offsets parse_offsets(const json::Value& v) {
+    if (!v.is_object()) throw Invalid("the offsets must be a JSON object");
+    Offsets o;
+    o.global_ms = field(v, "global_ms", -kMaxOffsetMs, kMaxOffsetMs, "offsets");
+    const json::Value* ch = v.find("channel_ms");
+    if (!ch || !ch->is_array() || ch->as_array().size() != static_cast<std::size_t>(kChannels))
+        throw Invalid("offsets: \"channel_ms\" must be an array of " + std::to_string(kChannels) + " numbers");
+    for (int i = 0; i < kChannels; ++i) {
+        const auto& x = ch->as_array()[static_cast<std::size_t>(i)];
+        const double d = x.is_number() ? x.as_number() : NAN;
+        if (!std::isfinite(d) || d < -kMaxOffsetMs || d > kMaxOffsetMs)
+            throw Invalid("offsets: channel " + std::to_string(i + 1) + " must be a number between -2000 and 2000 ms");
+        o.channel_ms[static_cast<std::size_t>(i)] = d;
+        // The generator's own limit is on the total a channel is delayed by.
+        if (std::fabs(d + o.global_ms) > kMaxOffsetMs)
+            throw Invalid("offsets: channel " + std::to_string(i + 1) + " totals " + std::to_string(d + o.global_ms) +
+                          " ms with the global offset; the limit is ±2000 ms");
+    }
+    return o;
+}
+
+std::string to_json(const Offsets& o) {
+    std::string ch = "[";
+    for (double c : o.channel_ms) {
+        if (ch.size() > 1) ch += ',';
+        char b[32];
+        std::snprintf(b, sizeof b, "%.3f", c);
+        ch += b;
+    }
+    ch += "]";
+    return json::Object().add("global_ms", o.global_ms, 3).add_raw("channel_ms", ch).add("active", o.active()).str();
+}
+
+Tones default_tones() {
+    Tones t;
+    t.fill("valid");
+    return t;
+}
+
+const std::vector<std::string>& tone_names() {
+    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs"};
+    return n;
+}
+
+Tones parse_tones(const json::Value& v) {
+    const json::Value* a = v.is_object() ? v.find("tones") : nullptr;
+    if (!a || !a->is_array() || a->as_array().size() != static_cast<std::size_t>(kChannels))
+        throw Invalid("\"tones\" must be an array of " + std::to_string(kChannels) + " tone names");
+    Tones t;
+    const auto& names = tone_names();
+    for (int i = 0; i < kChannels; ++i) {
+        const auto& x = a->as_array()[static_cast<std::size_t>(i)];
+        if (!x.is_string() || std::find(names.begin(), names.end(), x.as_string()) == names.end())
+            throw Invalid("tones: channel " + std::to_string(i + 1) + " must be one of valid, L, R, C, LFE, Ls, Rs");
+        t[static_cast<std::size_t>(i)] = x.as_string();
+    }
+    return t;
+}
+
+std::string to_json(const Tones& t) {
+    std::string a = "[";
+    for (const auto& x : t) {
+        if (a.size() > 1) a += ',';
+        a += json::quote(x);
+    }
+    return a + "]";
+}
+
+Text defaults() {
+    // Mirrors the static lines of va::gen::default_ident_lines(); the format
+    // line there is generated from the output settings, so it is left out.
+    Text t;
+    t.lines.push_back({"VALIDANALYZER GENERATOR", 0.05, 0.05, 0.055, "#FFFFFF"});
+    t.lines.push_back({"UNCAL SOURCE", 0.05, 0.88, 0.04, "#FFD933"});
+    return t;
+}
+
+Text load(const std::string& path, const std::vector<std::string>& fonts) {
+    std::error_code ec;
+    if (path.empty() || !fs::exists(path, ec)) return defaults();
+    json::Value v;
+    try {
+        v = json::parse_file(path);
+    } catch (const std::exception& e) {
+        throw Invalid(path + ": " + e.what());
+    }
+    // A saved font that has since been removed is dropped, not fatal: the
+    // page then asks the operator to pick one.
+    std::vector<std::string> allowed = fonts;
+    if (const auto f = v.string("font"); f && safe_font_name(*f)) allowed.push_back(*f);
+    try {
+        Text t = parse(v, allowed);
+        if (!t.font.empty() && std::find(fonts.begin(), fonts.end(), t.font) == fonts.end()) t.font.clear();
+        return t;
+    } catch (const Invalid& e) {
+        throw Invalid(path + ": " + e.what());
+    }
+}
+
+void save(const std::string& path, const Text& t) {
+    const fs::path p(path);
+    std::error_code ec;
+    if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
+    const fs::path tmp = p.string() + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) throw std::runtime_error("cannot write " + tmp.string());
+        f << to_json(t) << '\n';
+        if (!f) throw std::runtime_error("cannot write " + tmp.string());
+    }
+    fs::rename(tmp, p, ec);
+    if (ec) throw std::runtime_error("cannot replace " + path + ": " + ec.message());
+}
+
+}  // namespace valid::idents

@@ -224,6 +224,37 @@ session). Every request must be JSON and same-origin, so another web site
 open in an operator's browser cannot press the buttons. `"enabled": false`
 turns controls off entirely.
 
+**Generator text** (spec §15.6). With a `"generator"` block in the config,
+the page has a *Generator text* card for the generator's ident lines: what
+each line says, its colour, size and position, and the font. Lines can be
+dragged on a placement preview that marks the clock ring (text crossing it
+is drawn over by the ring) and warns about text running off the picture.
+Positions use the generator's own coordinates (x = left edge, y = top of
+the line box, size = line height, all fractions of the picture), so the
+preview matches where the generator draws. Fonts are the `.ttf`/`.otf`
+files in `fonts_dir`; the browser picks one by name and never sends a path.
+*Save* validates the text on the server, writes it to `text_file` and
+updates every open page.
+
+The same card keys **audio offsets** into the generator for testing: one
+value for all channels plus one per channel (ms, + = audio late; each
+channel's total within ±2000 ms), with an OFFSETS ACTIVE badge. They are
+not saved, so a restart always comes up at zero. With the loopback input
+(`"input": {"type": "generator"}`, see `config/valid.loopback.example.json`)
+saved text and applied offsets go to the running generator live (from the
+next sequence epoch, up to ~4 s); the reader is told nothing and re-locks
+on the new signal. *Channel tones* picks the tone on each channel: VALID, or a
+BLITS 5.1 role (experimental; presets *All VALID* and *BLITS on 1–6*),
+applied live to the loopback like the offsets. *Render file* writes a
+test-signal file (FFV1, 3 cycles) with the saved text and the applied
+offsets and tones into `output_dir`. Saving,
+offsets and rendering follow the same access rules as the controls.
+
+Note: until K_cal exists the channel table shows offsets relative to the
+median of the locked channels, so an offset keyed on *all* channels does
+not show there (the raw value is in each offset's tooltip); per-channel
+differences do.
+
 The server binds to `127.0.0.1` by default. To let operators on the plant
 network open it, set `"host": "0.0.0.0"` (and a control token if they
 should operate the controls); there is no TLS, so do that only on a
@@ -231,7 +262,10 @@ trusted management network. `"static_dir": "cpp/web"` serves the page from
 disk instead of the compiled-in copy, so it can be edited with a browser
 reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
 `/api/preview.mjpg`, `/api/preview.jpg`, `/api/controls`,
-`POST /api/controls/<id>` with `{"value": …}`.
+`POST /api/controls/<id>` with `{"value": …}`, and with the generator
+enabled `GET`/`PUT /api/generator`, `PUT /api/generator/offsets`,
+`PUT /api/generator/tones`, `POST /api/generator/render` and
+`GET /api/generator/fonts/<name>`.
 
 ## Characterization toolkit
 

@@ -30,6 +30,7 @@
   .banner.bad { background: #4a1715; color: #ffb3ad; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 18px; padding: 18px 20px; }
   @media (max-width: 1200px) { main { grid-template-columns: 1fr; } }
+  main > table { align-self: start; }  /* rows keep their height however tall the side column is */
   table { width: 100%; border-collapse: collapse; background: var(--panel);
           border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   th { text-align: left; font-size: 12px; font-weight: 600; color: var(--dim);
@@ -92,6 +93,69 @@
   #ctl-msg.err { color: var(--red); } #ctl-msg.ok { color: var(--green); }
   #events li { padding: 5px 0; border-bottom: 1px solid var(--line); }
   #events .when { font-family: var(--mono); color: var(--dim); margin-right: 8px; }
+  /* ---- generator text editor ---- */
+  #gen-card[hidden] { display: none; }
+  .gen-canvas { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #3a3540;
+                touch-action: none; user-select: none; }
+  .gen-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .gen-canvas .bg-hi { fill: #4a3f52; } .gen-canvas .bg-lo { fill: #4c4c4c; }
+  .gen-canvas .clock { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 2; }
+  .gen-canvas .clock-zone { fill: none; stroke: rgba(255,255,255,.18); stroke-dasharray: 5 5; stroke-width: 1.5; }
+  .gen-canvas .gl { cursor: grab; }
+  .gen-canvas .gl.dragging { cursor: grabbing; }
+  .gen-canvas .box { fill: none; stroke: transparent; stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .gen-canvas .gl.sel .box { stroke: #39c5cf; }
+  .gen-canvas .gl.warn .box { stroke: var(--amber); }
+  .gen-canvas .caption { fill: rgba(255,255,255,.45); font: 600 26px system-ui, sans-serif; }
+  .gen-canvas * { vector-effect: non-scaling-stroke; }
+  .gen-row { display: grid; grid-template-columns: 1fr 34px 64px 64px 64px 28px; gap: 4px; align-items: center;
+             padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .gen-row.sel { background: rgba(56,139,253,.08); }
+  .gen-head { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; border-bottom: none; padding-bottom: 0; }
+  .gen-row input, .gen-font select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
+             font: inherit; font-size: 13px; padding: 4px 6px; min-width: 0; width: 100%; }
+  .gen-row input[type=number] { font-family: var(--mono); font-size: 12px; padding: 4px 3px; text-align: right; }
+  .gen-row input[type=color] { padding: 0 2px; height: 28px; }
+  .stepper { position: relative; display: block; min-width: 0; }
+  .stepper input[type=number] { padding-right: 22px; -moz-appearance: textfield; appearance: textfield; }
+  .stepper input[type=number]::-webkit-inner-spin-button,
+  .stepper input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .stepper .steps { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 20px; display: flex; flex-direction: column; }
+  .stepper .step { flex: 1; border: none; border-left: 1px solid #363b42; background: #21262d; color: var(--dim);
+                   font-size: 9px; line-height: 1; padding: 0; cursor: pointer; user-select: none; }
+  .stepper .step.up { border-radius: 0 4px 0 0; border-bottom: 1px solid #363b42; }
+  .stepper .step.down { border-radius: 0 0 4px 0; }
+  .stepper .step:hover:not(:disabled) { background: var(--blue); color: #fff; }
+  .stepper .step:disabled { opacity: .4; cursor: not-allowed; }
+  .gen-row input:disabled, .gen-font select:disabled { opacity: .5; }
+  .gen-row input.bad { border-color: var(--red); }
+  .gen-row .rm { padding: 4px 0; }
+  .gen-font { display: flex; align-items: center; gap: 8px; margin: 10px 0 6px; font-size: 13px; }
+  .gen-font select { width: auto; flex: 1; }
+  .gen-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .gen-actions .spacer { flex: 1; }
+  #gen-msg { font-size: 12px; min-height: 16px; margin-top: 8px; }
+  #gen-msg.err { color: var(--red); } #gen-msg.ok { color: var(--green); } #gen-msg.warn { color: var(--amber); }
+  #gen-render { font-size: 12px; color: var(--dim); margin-top: 6px; word-break: break-all; }
+  #gen-render.failed { color: var(--red); } #gen-render.done { color: var(--green); }
+  .gen-sub { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase;
+             letter-spacing: .06em; display: flex; gap: 8px; }
+  .gen-sub .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .card h2 .off-badge { background: var(--red); color: #fff; margin-left: 0; }
+  .off-badge[hidden] { display: none; }
+  .off-global { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; margin-bottom: 6px; }
+  .off-global input, .off-grid input { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
+             font: 12px var(--mono); padding: 4px 3px; text-align: right; width: 72px; }
+  .off-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+  .off-grid label { display: flex; flex-direction: column; font-size: 10px; color: var(--dim); gap: 2px; }
+  .off-grid input { width: 100%; min-width: 0; }
+  .off-grid input.nz, .off-global input.nz { border-color: var(--red); color: #ffb3ad; }
+  .off-grid input.bad, .off-global input.bad { border-color: var(--red); background: #3a1210; }
+  #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
+  .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
+                     font: 11px var(--mono); padding: 4px 2px; width: 100%; min-width: 0; appearance: none;
+                     text-align: center; text-align-last: center; cursor: pointer; }
+  .off-grid select.blits { border-color: var(--blue); color: #a5c8ff; }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
 </style>
 </head>
@@ -134,6 +198,51 @@
         <span class="legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band
           <i style="color:#ff7b72"></i>event angle</span>
       </div>
+    </section>
+    <section class="card" id="gen-card" hidden>
+      <h2>Generator <span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span><span class="meta" id="gen-meta"></span></h2>
+      <h3 class="gen-sub">Ident text</h3>
+      <div class="gen-canvas" id="gen-canvas">
+        <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <div class="gen-font"><span>Font</span><select id="gen-font"></select></div>
+      <div class="gen-row gen-head"><span>Text</span><span>Col</span><span>Size %</span><span>X %</span><span>Y %</span><span></span></div>
+      <div id="gen-lines"></div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="gen-add">Add line</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="gen-revert" disabled>Revert</button>
+        <button class="ctl" type="button" id="gen-save" disabled>Save</button>
+      </div>
+      <div id="gen-msg"></div>
+      <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
+      <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1" min="-2000" max="2000"> ms</label>
+        <span class="ctl-note">+ = audio late. Each channel gets all + its own.</span></div>
+      <div class="off-grid" id="off-grid"></div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="off-zero">Zero all</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="off-revert" disabled>Revert</button>
+        <button class="ctl" type="button" id="off-apply" disabled>Apply offsets</button>
+      </div>
+      <div id="off-msg" class="ctl-note"></div>
+      <h3 class="gen-sub">Channel tones <span class="meta" id="tone-live"></span></h3>
+      <div class="off-grid" id="tone-grid"></div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="tone-valid">All VALID</button>
+        <button class="ctl" type="button" id="tone-blits" title="BLITS 5.1 on channels 1-6 (L R C LFE Ls Rs), VALID on the rest">BLITS on 1–6</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
+        <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
+      </div>
+      <div class="ctl-note">B· = BLITS role, experimental (EBU Tech 3304). The analyzer measures VALID channels; BLITS channels read NOT VALID.</div>
+      <div id="tone-msg" class="ctl-note"></div>
+      <h3 class="gen-sub">Test file</h3>
+      <div class="gen-actions" style="margin-top:0">
+        <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
+        <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets and tones.</span>
+      </div>
+      <div id="gen-render"></div>
     </section>
     <section class="card">
       <h2>Controls</h2>
@@ -413,12 +522,483 @@ async function send(c, value, retried) {
                   : `Refused: ${d.error || r.status}`, r.ok);
 }
 
+// ---- generator text -----------------------------------------------------
+// The generator's ident lines (spec 15.6): what each says, where, how big,
+// what colour. Coordinates are the generator's own (fractions of the
+// picture: x = left edge, y = top of the line box, size = line height), so
+// the placement shown here is where valid-gen draws it. The picture behind
+// is only a stand-in for the test pattern; the clock outline is drawn from
+// the generator's clock geometry (centre, R = 0.1896 × height). Edits stay
+// local until Save; another browser's save arrives as a "generator" event.
+const GEN = { W: 1920, H: 1080, R: 0.1896 * 1080, IN: 0.845, OUT: 1.05 };
+// The generator's own rendering of each line (POST api/generator/layout):
+// box size and glyph coverage from the same rasterizer that draws the
+// output, keyed by font + text + size. Position is applied here (x0 =
+// round(x·W) rounded down to even, y0 = round(y·H), as the generator does),
+// so dragging needs no new request. Lines not yet laid out (or with no
+// generator in this build) fall back to the browser's own text rendering.
+const genLayout = { map: new Map(), timer: null, seq: 0, ok: true };
+function genKey(font, l) { return JSON.stringify([font, l.text, l.size]); }
+const gen = { server: null, draft: null, dirty: false, sel: 0, allowed: false, fontsLoaded: new Map(), enabled: false };
+const genCtx = document.createElement("canvas").getContext("2d");
+
+function genFontFamily(name) { return name ? "vg-" + name.replace(/[^A-Za-z0-9_-]/g, "_") : null; }
+
+function genEnsureFont(name) {
+  if (!name || gen.fontsLoaded.has(name)) return;
+  gen.fontsLoaded.set(name, "loading");
+  const face = new FontFace(genFontFamily(name), `url(api/generator/fonts/${encodeURIComponent(name)})`);
+  face.load().then((f) => { document.fonts.add(f); gen.fontsLoaded.set(name, "ok"); genDraw(); })
+             .catch(() => { gen.fontsLoaded.set(name, "failed"); genDraw(); });
+}
+
+function genCssFont(px) {
+  const name = gen.draft && gen.draft.font, st = name && gen.fontsLoaded.get(name);
+  return `${px}px ${st === "ok" ? `"${genFontFamily(name)}", ` : ""}system-ui, sans-serif`;
+}
+
+// Box of one line in picture pixels, as the generator lays it out: top at
+// y, baseline at y + ascender, width = advance of the text.
+function genBox(l) {
+  const lay = gen.draft && genLayout.map.get(genKey(gen.draft.font, l));
+  if (lay) {
+    const x = Math.round(l.x * GEN.W) & ~1, y = Math.round(l.y * GEN.H);
+    return { exact: lay, x, y, w: lay.w, h: lay.h };
+  }
+  // The generator scales a font so ascender-to-descender = the line height
+  // (stb_truetype ScaleForPixelHeight), not so the em = it, as CSS does.
+  const lh = Math.max(4, Math.round(l.size * GEN.H));
+  genCtx.font = genCssFont(lh);
+  const m0 = genCtx.measureText(l.text || " ");
+  const k = m0.fontBoundingBoxAscent != null ? lh / (m0.fontBoundingBoxAscent + m0.fontBoundingBoxDescent) : 1;
+  const px = lh * k;
+  genCtx.font = genCssFont(px);
+  const m = genCtx.measureText(l.text || " ");
+  const asc = m.fontBoundingBoxAscent ?? px * 0.8, desc = m.fontBoundingBoxDescent ?? px * 0.2;
+  const x = Math.round(l.x * GEN.W) & ~1, y = Math.round(l.y * GEN.H);
+  return { px, x, y, w: Math.ceil(m.width) + 4, h: Math.ceil(asc + desc) + 2, base: y + asc };
+}
+
+// Warnings the generator would also give: text crossing the clock ring is
+// drawn over by it; text past the right or bottom edge is cut off.
+function genWarnings(l) {
+  const b = genBox(l), cx = GEN.W / 2, cy = GEN.H / 2, w = [];
+  const nx = Math.min(Math.max(cx, b.x), b.x + b.w), ny = Math.min(Math.max(cy, b.y), b.y + b.h);
+  const near = Math.hypot(nx - cx, ny - cy);
+  let far = 0;
+  for (const x of [b.x, b.x + b.w]) for (const y of [b.y, b.y + b.h]) far = Math.max(far, Math.hypot(x - cx, y - cy));
+  if (near < GEN.R * GEN.OUT && far > GEN.R * GEN.IN) w.push("crosses the clock ring");
+  if (b.x + b.w > GEN.W || b.y + b.h > GEN.H) w.push("runs off the picture");
+  return w;
+}
+
+function genDraw() {
+  const svgEl = $("gen-svg");
+  svgEl.textContent = "";
+  svgEl.append(svg("rect", { class: "bg-hi", x: 0, y: 0, width: GEN.W, height: GEN.H / 2 }),
+               svg("rect", { class: "bg-lo", x: 0, y: GEN.H / 2, width: GEN.W, height: GEN.H / 2 }));
+  const cap = svg("text", { class: "caption", x: GEN.W - 24, y: GEN.H - 24, "text-anchor": "end" });
+  cap.textContent = "placement preview";
+  svgEl.append(cap);
+  const cx = GEN.W / 2, cy = GEN.H / 2;
+  svgEl.append(svg("circle", { class: "clock-zone", cx, cy, r: GEN.R * GEN.OUT }),
+               svg("circle", { class: "clock", cx, cy, r: GEN.R }),
+               svg("circle", { class: "clock-zone", cx, cy, r: GEN.R * GEN.IN }));
+  if (!gen.draft) return;
+  gen.draft.lines.forEach((l, i) => {
+    const b = genBox(l), warn = genWarnings(l).length > 0;
+    const g = svg("g", { class: "gl" + (i === gen.sel ? " sel" : "") + (warn ? " warn" : ""), "data-i": i });
+    g.append(svg("rect", { class: "box", x: b.x - 3, y: b.y - 3, width: b.w + 6, height: b.h + 6 }));
+    if (b.exact && b.exact.png) {
+      // Glyph coverage as a luminance mask over a rect in the line's colour.
+      const id = "gm" + i;
+      const m = svg("mask", { id, maskUnits: "userSpaceOnUse", x: b.x, y: b.y, width: b.w, height: b.h });
+      m.append(svg("image", { href: "data:image/png;base64," + b.exact.png, x: b.x, y: b.y, width: b.w, height: b.h,
+                              preserveAspectRatio: "none" }));
+      g.append(m, svg("rect", { x: b.x, y: b.y, width: b.w, height: b.h, fill: l.color, mask: `url(#${id})` }));
+      // Transparent hit area, so the whole box can be grabbed.
+      g.append(svg("rect", { x: b.x, y: b.y, width: b.w, height: b.h, fill: "transparent" }));
+    } else if (!b.exact) {
+      const t = svg("text", { x: b.x, y: b.base, fill: l.color, style: `font: ${genCssFont(b.px)}; white-space: pre` });
+      t.textContent = l.text;
+      g.append(t);
+    }
+    svgEl.append(g);
+  });
+  genRequestLayout();
+}
+
+// Ask the server for any line it has not laid out yet (debounced).
+function genRequestLayout() {
+  if (!gen.draft || !genLayout.ok || !gen.server || !gen.server.can_render) return;
+  const font = gen.draft.font;
+  if (!font || gen.draft.lines.every((l) => genLayout.map.has(genKey(font, l)))) return;
+  clearTimeout(genLayout.timer);
+  genLayout.timer = setTimeout(async () => {
+    const lines = gen.draft.lines.filter((l) => l.text && !genLayout.map.has(genKey(font, l)));
+    if (!lines.length) return;
+    const seq = ++genLayout.seq;
+    let r;
+    try {
+      r = await fetch("api/generator/layout", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ font, lines }) });
+    } catch (e) { return; }
+    if (r.status === 503) { genLayout.ok = false; return; }  // no generator in this build: browser fallback
+    if (!r.ok || seq !== genLayout.seq) return;
+    const d = await r.json();
+    if (d.width && d.height && (d.width !== GEN.W || d.height !== GEN.H)) {
+      GEN.W = d.width; GEN.H = d.height; GEN.R = 0.1896 * d.height;
+      $("gen-svg").setAttribute("viewBox", `0 0 ${GEN.W} ${GEN.H}`);
+    }
+    d.lines.forEach((lay, k) => { if (lay) genLayout.map.set(genKey(font, lines[k]), lay); });
+    while (genLayout.map.size > 200) genLayout.map.delete(genLayout.map.keys().next().value);
+    genDraw(); genStatus();
+  }, 120);
+}
+
+// Up/down nudge buttons inside a number field: one click = one step
+// (0.1 %), Shift-click = 1 %, hold to repeat. Arrow keys in the field do
+// the same as the native control. Each step goes through the field's own
+// input handler, so validation and the preview behave as when typing.
+function genStepper(inp, disabled) {
+  const wrap = document.createElement("span");
+  wrap.className = "stepper";
+  const nudge = (dir, big) => {
+    const step = parseFloat(inp.step) || 1, lo = parseFloat(inp.min), hi = parseFloat(inp.max);
+    let v = (parseFloat(inp.value) || 0) + dir * step * (big ? 10 : 1);
+    v = Math.round(v / step) * step;
+    if (isFinite(lo)) v = Math.max(lo, v);
+    if (isFinite(hi)) v = Math.min(hi, v);
+    inp.value = String(+v.toFixed(3));
+    inp.dispatchEvent(new Event("input"));
+  };
+  const btn = (dir, label) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "step " + (dir > 0 ? "up" : "down"); b.textContent = label;
+    b.title = (dir > 0 ? "Up" : "Down") + " one step (Shift: ×10, hold to repeat)";
+    b.tabIndex = -1; b.disabled = disabled;
+    let t0 = null, t1 = null;
+    const stop = () => { clearTimeout(t0); clearInterval(t1); t0 = t1 = null; };
+    b.addEventListener("pointerdown", (e) => {
+      if (b.disabled) return;
+      e.preventDefault();
+      inp.focus({ preventScroll: true });
+      nudge(dir, e.shiftKey);
+      t0 = setTimeout(() => { t1 = setInterval(() => nudge(dir, e.shiftKey), 60); }, 400);
+      b.setPointerCapture(e.pointerId);
+    });
+    b.addEventListener("pointerup", stop);
+    b.addEventListener("pointercancel", stop);
+    b.addEventListener("lostpointercapture", stop);
+    return b;
+  };
+  const col = document.createElement("span");
+  col.className = "steps";
+  col.append(btn(1, "▲"), btn(-1, "▼"));
+  wrap.append(inp, col);
+  return wrap;
+}
+
+function genPct(v) { return (Math.round(v * 1000) / 10).toString(); }
+
+function genRows() {
+  const box = $("gen-lines"), dis = !gen.allowed;
+  box.textContent = "";
+  if (!gen.draft) return;
+  const lim = gen.server.limits || { max_lines: 8, max_text_bytes: 120, min_size: 0.01, max_size: 0.25, max_pos: 0.98 };
+  gen.draft.lines.forEach((l, i) => {
+    const row = document.createElement("div");
+    row.className = "gen-row" + (i === gen.sel ? " sel" : "");
+    const mk = (type, value, attrs, apply) => {
+      const inp = document.createElement("input");
+      inp.type = type; inp.value = value; inp.disabled = dis;
+      for (const k in attrs) inp.setAttribute(k, attrs[k]);
+      inp.addEventListener("focus", () => { if (gen.sel !== i) { gen.sel = i; genDraw(); markSel(); } });
+      inp.addEventListener("input", () => {
+        const ok = apply(inp.value);
+        inp.classList.toggle("bad", !ok);
+        if (ok) genChanged(false);
+      });
+      row.append(type === "number" ? genStepper(inp, dis) : inp);
+      return inp;
+    };
+    const num = (lo, hi) => (v) => { const n = parseFloat(v) / 100; return isFinite(n) && n >= lo && n <= hi ? n : null; };
+    const txt = mk("text", l.text, { maxlength: lim.max_text_bytes, placeholder: "ident text" }, (v) => {
+      if (!v || new TextEncoder().encode(v).length > lim.max_text_bytes) return false;
+      l.text = v; return true;
+    });
+    txt.title = "What the line says";
+    mk("color", l.color.toLowerCase(), { title: "Colour" }, (v) => { l.color = v.toUpperCase(); return true; });
+    const set = (key, lo, hi) => (v) => { const n = num(lo, hi)(v); if (n === null) return false; l[key] = n; return true; };
+    mk("number", genPct(l.size), { min: lim.min_size * 100, max: lim.max_size * 100, step: 0.1, title: "Line height, % of picture height" },
+       set("size", lim.min_size, lim.max_size));
+    mk("number", genPct(l.x), { min: 0, max: lim.max_pos * 100, step: 0.1, title: "Left edge, % of picture width" }, set("x", 0, lim.max_pos));
+    mk("number", genPct(l.y), { min: 0, max: lim.max_pos * 100, step: 0.1, title: "Top edge, % of picture height" }, set("y", 0, lim.max_pos));
+    const rm = ctlButton("✕", () => { gen.draft.lines.splice(i, 1); gen.sel = Math.min(gen.sel, gen.draft.lines.length - 1); genChanged(true); }, !dis);
+    rm.classList.add("rm"); rm.title = "Remove this line";
+    row.append(rm);
+    box.append(row);
+  });
+  $("gen-add").disabled = dis || gen.draft.lines.length >= lim.max_lines;
+  function markSel() { [...box.children].forEach((r, k) => r.classList.toggle("sel", k === gen.sel)); }
+}
+
+function genFonts() {
+  const sel = $("gen-font"), fonts = (gen.server && gen.server.fonts) || [];
+  sel.textContent = "";
+  const none = document.createElement("option");
+  none.value = ""; none.textContent = fonts.length ? "— choose a font (no text without one) —" : "No fonts in the fonts folder";
+  sel.append(none);
+  for (const f of fonts) { const o = document.createElement("option"); o.value = f; o.textContent = f; sel.append(o); }
+  sel.value = gen.draft ? gen.draft.font : "";
+  sel.disabled = !gen.allowed;
+}
+
+function genMessage(text, cls) { const m = $("gen-msg"); m.textContent = text; m.className = cls || ""; }
+
+function genStatus() {
+  const warns = [];
+  if (gen.draft) {
+    if (!gen.draft.font && gen.draft.lines.length) warns.push("No font chosen: the generator draws no text.");
+    gen.draft.lines.forEach((l, i) => { for (const w of genWarnings(l)) warns.push(`Line ${i + 1} ${w}.`); });
+    const st = gen.draft.font && gen.fontsLoaded.get(gen.draft.font);
+    if (st === "failed") warns.push("This font could not be loaded for the preview; sizes shown are approximate.");
+  }
+  if (gen.server && gen.server.warning) warns.unshift(gen.server.warning);
+  if (!gen.allowed && gen.server) warns.unshift((gen.server.access && gen.server.access.reason) || "Editing is not available.");
+  $("gen-meta").textContent = gen.dirty ? "text not saved" : "";
+  $("gen-save").disabled = !gen.allowed || !gen.dirty;
+  $("gen-revert").disabled = !gen.dirty;
+  if (!$("gen-msg").classList.contains("err")) genMessage(warns.join(" "), warns.length ? "warn" : "");
+  const r = gen.server && gen.server.render, rb = $("gen-renderbtn"), rs = $("gen-render");
+  const canRender = !!(gen.server && gen.server.can_render);
+  rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
+  rb.title = !canRender ? "Rendering is not available in this build yet"
+           : gen.dirty ? "Save first: a render uses the saved text" : "Write a test-signal file with the saved text and the applied offsets";
+  $("gen-rendernote").textContent = canRender ? "Uses the saved text and the applied offsets and tones."
+                                             : "Not available yet: this build has no generator in it.";
+  rs.className = r ? r.state : "";
+  rs.textContent = !r || r.state === "idle" ? "" : r.state === "running" ? `Rendering ${r.output}…`
+                 : r.state === "done" ? `Rendered ${r.output}` : `Render failed: ${r.message}`;
+}
+
+function genChanged(rebuildRows) {
+  gen.dirty = true;
+  $("gen-msg").classList.remove("err");
+  if (rebuildRows) genRows();
+  genDraw(); genStatus();
+}
+
+function genApplyServer(st, force) {
+  gen.server = st;
+  if (st.access) gen.allowed = !!st.access.allowed;
+  // Another browser's save does not overwrite edits in progress here.
+  if (force || !gen.dirty) {
+    gen.draft = { font: st.font || "", lines: (st.lines || []).map((l) => ({ ...l })) };
+    gen.dirty = false;
+    gen.sel = Math.min(gen.sel, Math.max(0, gen.draft.lines.length - 1));
+    genRows();
+  } else if (JSON.stringify({ font: st.font, lines: st.lines }) !== JSON.stringify(gen.lastSaved)) {
+    genMessage("The generator text was changed from another browser. Revert to load it, or Save to replace it.", "warn");
+  }
+  gen.lastSaved = { font: st.font, lines: st.lines };
+  genEnsureFont(gen.draft.font);
+  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false);
+}
+
+async function loadGenerator() {
+  let r;
+  try { r = await fetch("api/generator", { cache: "no-store" }); } catch (e) { return; }
+  $("gen-card").hidden = r.status !== 200;
+  gen.enabled = r.status === 200;
+  if (r.ok) genApplyServer(await r.json(), false);
+}
+
+async function genSend(method, url, body, retried) {
+  const headers = { "Content-Type": "application/json" };
+  const token = sessionStorage.getItem("valid.token");
+  if (token) headers.Authorization = "Bearer " + token;
+  let r;
+  try { r = await fetch(url, { method, headers, body: JSON.stringify(body) }); }
+  catch (e) { genMessage("Not sent: no connection to the analyzer.", "err"); return null; }
+  if (r.status === 401 && !retried) {
+    const t = prompt("Control token for this analyzer:");
+    if (!t) { genMessage("Not sent: a control token is required.", "err"); return null; }
+    sessionStorage.setItem("valid.token", t);
+    return genSend(method, url, body, true);
+  }
+  if (r.status === 401) sessionStorage.removeItem("valid.token");
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { genMessage(`Refused: ${d.error || r.status}`, "err"); return null; }
+  return d;
+}
+
+$("gen-svg").addEventListener("pointerdown", (ev) => {
+  const g = ev.target.closest(".gl");
+  if (!g || !gen.allowed) { if (g) { gen.sel = +g.dataset.i; genRows(); genDraw(); } return; }
+  const i = +g.dataset.i, l = gen.draft.lines[i], svgEl = $("gen-svg");
+  gen.sel = i;
+  const toPic = (e) => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svgEl.getScreenCTM().inverse()); return p; };
+  const p0 = toPic(ev), x0 = l.x, y0 = l.y;
+  const lim = (gen.server.limits || {}).max_pos ?? 0.98;
+  g.setPointerCapture(ev.pointerId);
+  g.classList.add("dragging");
+  let moved = false;
+  const move = (e) => {
+    const p = toPic(e);
+    l.x = Math.min(lim, Math.max(0, Math.round((x0 + (p.x - p0.x) / GEN.W) * 1000) / 1000));
+    l.y = Math.min(lim, Math.max(0, Math.round((y0 + (p.y - p0.y) / GEN.H) * 1000) / 1000));
+    moved = true;
+    genDraw(); genStatus();
+  };
+  const up = () => {
+    g.removeEventListener("pointermove", move);
+    if (moved) genChanged(true); else { genRows(); genDraw(); }
+  };
+  g.addEventListener("pointermove", move);
+  g.addEventListener("pointerup", up, { once: true });
+  g.addEventListener("pointercancel", up, { once: true });
+});
+
+$("gen-font").addEventListener("change", (e) => { gen.draft.font = e.target.value; genEnsureFont(gen.draft.font); genChanged(false); });
+$("gen-add").addEventListener("click", () => {
+  const last = gen.draft.lines[gen.draft.lines.length - 1];
+  gen.draft.lines.push({ text: "NEW LINE", x: last ? last.x : 0.05, y: last ? Math.min(0.9, last.y + last.size * 1.4) : 0.05,
+                         size: last ? last.size : 0.045, color: "#FFFFFF" });
+  gen.sel = gen.draft.lines.length - 1;
+  genChanged(true);
+});
+$("gen-revert").addEventListener("click", () => { $("gen-msg").classList.remove("err"); genApplyServer(gen.server, true); });
+$("gen-save").addEventListener("click", async () => {
+  const d = await genSend("PUT", "api/generator", gen.draft);
+  if (!d) return;
+  // The panel saves it and sends the new state to every browser.
+  gen.dirty = false;
+  genMessage("Saved.", "ok");
+  genStatus();
+});
+$("gen-renderbtn").addEventListener("click", async () => {
+  if (await genSend("POST", "api/generator/render", {})) genMessage("Render started.", "ok");
+});
+document.fonts && document.fonts.addEventListener && document.fonts.addEventListener("loadingdone", () => gen.draft && genDraw());
+
+
+// Keyed audio offsets (spec 15.3), for testing the reader: the generator
+// delays each channel by all + its own. The analyzer is never told; it has
+// to find these numbers from the signal. Not saved: a restart is back to 0.
+const off = { draft: null, dirty: false };
+function offInputs() { return [$("off-global"), ...$("off-grid").querySelectorAll("input")]; }
+function offBuild() {
+  const grid = $("off-grid");
+  if (grid.children.length) return;
+  for (let i = 0; i < 16; i++) {
+    const lab = document.createElement("label");
+    lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
+    const inp = document.createElement("input");
+    inp.type = "number"; inp.step = "0.1"; inp.min = "-2000"; inp.max = "2000"; inp.dataset.ch = i;
+    lab.append(inp); grid.append(lab);
+  }
+  for (const inp of offInputs()) inp.addEventListener("input", () => {
+    const v = parseFloat(inp.value === "" ? "0" : inp.value), ok = isFinite(v) && Math.abs(v) <= 2000;
+    inp.classList.toggle("bad", !ok);
+    if (!ok) return;
+    if (inp.dataset.ch === undefined) off.draft.global_ms = v; else off.draft.channel_ms[+inp.dataset.ch] = v;
+    off.dirty = true; offShow(false);
+  });
+}
+function offShow(fill) {
+  offBuild();
+  const d = off.draft, srv = gen.server && gen.server.offsets;
+  if (!d) return;
+  const ins = offInputs();
+  ins.forEach((inp, k) => {
+    const v = k === 0 ? d.global_ms : d.channel_ms[k - 1];
+    if (fill) { inp.value = String(+v.toFixed(3)); inp.classList.remove("bad"); }
+    inp.classList.toggle("nz", v !== 0);
+    inp.disabled = !gen.allowed;
+  });
+  const active = !!(srv && srv.active);
+  $("gen-offbadge").hidden = !active;
+  $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("off-apply").disabled = !gen.allowed || !off.dirty || ins.some((i) => i.classList.contains("bad"));
+  $("off-revert").disabled = !off.dirty;
+  $("off-zero").disabled = !gen.allowed;
+}
+function offFromServer(force) {
+  const o = gen.server && gen.server.offsets;
+  if (!o) return;
+  if (force || !off.dirty) { off.draft = { global_ms: o.global_ms, channel_ms: [...o.channel_ms] }; off.dirty = false; offShow(true); }
+  else offShow(false);
+}
+function offMessage(t, ok) { const m = $("off-msg"); m.textContent = t; m.className = "ctl-note " + (ok ? "ok" : t ? "err" : ""); }
+$("off-apply").addEventListener("click", async () => {
+  const d = await genSend("PUT", "api/generator/offsets", off.draft);
+  if (!d) { offMessage($("gen-msg").textContent, false); return; }
+  off.dirty = false; offMessage(off.draft.global_ms || off.draft.channel_ms.some((x) => x) ? "Offsets applied." : "Offsets cleared.", true);
+  offShow(false);
+});
+$("off-zero").addEventListener("click", () => {
+  off.draft = { global_ms: 0, channel_ms: new Array(16).fill(0) }; off.dirty = true; offShow(true);
+});
+$("off-revert").addEventListener("click", () => { offMessage(""); offFromServer(true); });
+
+
+// Tone per channel (spec 3.7): VALID, or a BLITS 5.1 role (experimental).
+// Short labels to fit 8 across; BLITS roles are outlined in blue.
+const TONE_LABEL = { valid: "VALID", L: "B·L", R: "B·R", C: "B·C", LFE: "B·LFE", Ls: "B·Ls", Rs: "B·Rs" };
+const tone = { draft: null, dirty: false };
+function toneShow(fill) {
+  const grid = $("tone-grid"), names = (gen.server && gen.server.tone_names) || Object.keys(TONE_LABEL);
+  if (!grid.children.length) {
+    for (let i = 0; i < 16; i++) {
+      const lab = document.createElement("label");
+      lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
+      const sel = document.createElement("select");
+      sel.dataset.ch = i;
+      sel.title = "Tone on channel " + (i + 1) + ": VALID, or a BLITS 5.1 role (B·L = BLITS left, …)";
+      for (const n of names) { const o = document.createElement("option"); o.value = n; o.textContent = TONE_LABEL[n] || n; sel.append(o); }
+      sel.addEventListener("change", () => { tone.draft[i] = sel.value; tone.dirty = true; toneShow(false); });
+      lab.append(sel); grid.append(lab);
+    }
+  }
+  if (!tone.draft) return;
+  grid.querySelectorAll("select").forEach((sel, i) => {
+    if (fill) sel.value = tone.draft[i];
+    sel.classList.toggle("blits", tone.draft[i] !== "valid");
+    sel.disabled = !gen.allowed;
+  });
+  $("tone-live").textContent = gen.server && gen.server.live_tones ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("tone-apply").disabled = !gen.allowed || !tone.dirty;
+  $("tone-revert").disabled = !tone.dirty;
+  $("tone-valid").disabled = $("tone-blits").disabled = !gen.allowed;
+}
+function toneFromServer(force) {
+  const t = gen.server && gen.server.tones;
+  if (!t) return;
+  if (force || !tone.dirty) { tone.draft = [...t]; tone.dirty = false; toneShow(true); } else toneShow(false);
+}
+function toneSet(list) { tone.draft = list; tone.dirty = true; toneShow(true); }
+$("tone-valid").addEventListener("click", () => toneSet(new Array(16).fill("valid")));
+$("tone-blits").addEventListener("click", () => toneSet(["L", "R", "C", "LFE", "Ls", "Rs", ...new Array(10).fill("valid")]));
+$("tone-revert").addEventListener("click", () => { $("tone-msg").textContent = ""; toneFromServer(true); });
+$("tone-apply").addEventListener("click", async () => {
+  const d = await genSend("PUT", "api/generator/tones", { tones: tone.draft });
+  const m = $("tone-msg");
+  if (!d) { m.textContent = $("gen-msg").textContent; m.className = "ctl-note err"; return; }
+  tone.dirty = false; m.textContent = "Tones applied."; m.className = "ctl-note ok"; toneShow(false);
+});
+
 function connect() {
   const es = new EventSource("api/events");
-  es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); };
+  es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); loadGenerator(); };
   es.onerror = () => { const was = connected; connected = false; tick(); if (was) startPreview(); };
   es.addEventListener("controls", (m) => renderControls(JSON.parse(m.data).controls || []));
   es.addEventListener("status", (m) => render(JSON.parse(m.data)));
+  es.addEventListener("generator", (m) => {
+    const st = JSON.parse(m.data);
+    st.access = gen.server && gen.server.access;  // events carry no per-client access
+    if (gen.enabled) genApplyServer(st, false);
+  });
   es.addEventListener("event", (m) => {
     events.push(JSON.parse(m.data));
     while (events.length > 50) events.shift();

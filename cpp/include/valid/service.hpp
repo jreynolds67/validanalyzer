@@ -22,8 +22,14 @@
 //              "static_dir": "",
 //              "preview": { "enabled": true, "fps": 30, "width": 640, "quality": 70 },
 //              "controls": { "enabled": true, "token": "" } },
-//     "display": { "green_ms": 5, "amber_ms": 15 }
+//     "display": { "green_ms": 5, "amber_ms": 15 },
+//     "generator": { "enabled": true, "text_file": "generator_text.json",
+//                    "fonts_dir": "fonts", "output_dir": "renders" }
 //   }
+//
+// "generator" adds the ident text editor to the web UI (spec 15.6; needs
+// "web"). Text is saved to text_file; fonts are the .ttf/.otf files in
+// fonts_dir; "Render file" writes into output_dir. See genpanel.hpp.
 //
 // The web UI (spec 9) is served by the same process when "web" is present
 // (and not disabled): /api/status carries the display model built here,
@@ -40,6 +46,7 @@
 #pragma once
 
 #include "valid/calibration.hpp"
+#include "valid/genpanel.hpp"
 #include "valid/live.hpp"
 #include "valid/gen/generator.hpp"
 #include "valid/source.hpp"
@@ -81,6 +88,10 @@ struct Config {
     web::Options web;
 
     double green_ms = 5.0, amber_ms = 15.0;  // spec 9.2 colour thresholds
+
+    // Top-level "generator": the web UI's generator editor (not the input).
+    bool panel_enabled = false;
+    genpanel::Options panel;
 };
 
 // Throws std::runtime_error (with the file name) on any invalid setting.

@@ -13,6 +13,9 @@
 // stop line is written.
 
 #include "valid/gen/cli.hpp"
+#include "valid/gen/loopback.hpp"
+#include "valid/genbridge.hpp"
+#include "valid/genpanel.hpp"
 #include "valid/json.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
@@ -101,7 +104,6 @@ int cmd_run(int argc, char** argv) {
         }
         std::fprintf(stderr, "valid run: web UI at %s\n", web->url().c_str());
     }
-
     std::unique_ptr<source::Source> src;
     try {
         src = service::open_source(cfg, &g_stop);
@@ -112,6 +114,19 @@ int cmd_run(int argc, char** argv) {
         for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
         std::fprintf(stderr, "valid run: %s\n", msg.c_str());
         return service::kError;
+    }
+    // The web UI's generator editor (spec 15.6): its own thread, so it keeps
+    // working whatever the measurement loop is doing. With the loopback
+    // input it drives that generator live; the analyzer below still gets
+    // only frames and audio from `src`. Declared after `src`, so it stops
+    // before the source is destroyed.
+    std::unique_ptr<genpanel::Panel> panel;
+    if (web && cfg.panel_enabled) {
+        auto* live = dynamic_cast<gen::LoopbackSource*>(src.get());
+        gen::GeneratorConfig base;  // renders without a loopback: the deployment format
+        base.format = gen::find_format("1080p59.94");
+        panel = std::make_unique<genpanel::Panel>(cfg.panel, *web, genbridge::hooks(base, live, cfg.panel.fonts_dir));
+        panel->start();
     }
     const auto sum = service::run(cfg, *src, out, g_stop, web.get());
     if (sum.exit_code != service::kOk) std::fprintf(stderr, "valid run: %s\n", sum.reason.c_str());
