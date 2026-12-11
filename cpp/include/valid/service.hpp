@@ -13,7 +13,7 @@
 //     // or { "type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16 }
 //     // or { "type": "generator", ...generator settings... } (in-app loopback)
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
-//                 "format": "1080p59.94", "level_dbfs": -18, "offset_ms": 0, ... },
+//                 "format": "1080p59.94", "level_dbfs": -20, "offset_ms": 0, ... },
 //     "mode": "AUTO",                                 // or "VALID" / "GLASS" (spec 4, 6.7-6.8)
 //     "glass": { "distance_m": 0, "shutter_fraction": 0.5,
 //                "roi": [x, y, w, h], "phone_model": "iPhone 15" },

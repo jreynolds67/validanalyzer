@@ -49,7 +49,6 @@
              background: linear-gradient(to top, var(--green) 0%, var(--green) var(--g), var(--amber) var(--g),
                                          var(--amber) var(--a), var(--red) var(--a), var(--red) 100%);
              background-size: 100% var(--h); background-position: bottom; }
-  .mt-rms { position: absolute; left: 25%; right: 25%; height: 2px; background: rgba(255,255,255,.55); bottom: 0; display: none; }
   .mt-hold { position: absolute; left: 0; right: 0; height: 2px; background: #fff; bottom: 0; display: none; }
   .mt-line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed rgba(255,255,255,.18); }
   .mt-line.align { border-top: 1px solid rgba(255,255,255,.75); }
@@ -209,9 +208,15 @@
   .idt-box { display: flex; align-items: center; gap: 8px; }
   .r51 { display: grid; grid-template-columns: repeat(3, 22px); gap: 2px; }
   .r51 span { height: 9px; border-radius: 2px; border: 1px solid #30363d; }
-  .r51 span.on { background: var(--blue); border-color: var(--blue); }
-  th .r51 span { height: auto; border: none; font-size: 9px; line-height: 10px; text-align: center; letter-spacing: 0; }
-  .dmx { width: 14px; font: 700 10px var(--mono); color: var(--blue); margin: 0 -4px; }
+  /* 5.1 role colours = the VALID clock ring blocks for each BLITS ident
+     (sampled from the reference card): red L, green R, yellow C, purple LFE,
+     lavender Ls, blue Rs. A lit slot gets a light outline so the dark ones
+     (L, LFE, Rs) still stand out from the page. */
+  .r51 .L { --rc: #890000; } .r51 .R { --rc: #018701; } .r51 .C { --rc: #868700; }
+  .r51 .LFE { --rc: #5c2463; } .r51 .Ls { --rc: #5a5ca0; } .r51 .Rs { --rc: #000089; }
+  .r51 span.on { background: var(--rc); border-color: #e6edf3; }
+  th .r51 span { height: auto; border: none; text-transform: none; background: var(--rc); color: #fff; font-size: 9px; line-height: 11px; text-align: center; letter-spacing: 0; }
+  th .r51 span.C { color: #000; }
   .gl-leg { display: inline-block; width: 18px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 3px;
             border: 1px solid #30363d; color: var(--gray); line-height: 16px; }
   .gl-leg.L { background: #b62324; border-color: #b62324; color: #fff; }
@@ -311,8 +316,8 @@
   <div class="tbl-wrap"><table id="readout">
     <thead><tr>
       <th>Ch</th><th>Label</th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs; 436 Hz shows Lo/Ro). Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
-        <div class="idt-box"><div class="r51"><span>L</span><span>C</span><span>Ls</span><span>R</span><span>LFE</span><span>Rs</span></div><span>Leg Grp</span></div></th>
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
+        <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
       <th id="av-head" title="AV timing bar. Green to the green threshold, amber to the amber threshold, red beyond. Full scale is a guess (see AVBAR in the page source). + = audio late.">
         AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></th>
       <th class="num" id="offset-head">Offset</th>
@@ -343,12 +348,12 @@
           <i style="color:#ff7b72"></i>event angle</span>
       </div>
       <div id="meters">
-        <h3 class="mt-head">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −18</span></h3>
+        <h3 class="mt-head">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></h3>
         <div class="mt-wrap">
           <div class="mt-scale" id="mt-scale"></div>
           <div class="mt-bars" id="mt-bars"></div>
         </div>
-        <div class="ctl-note" id="mt-note" style="margin-top:4px">Click a channel to reset its peak hold and clip light.</div>
+        <div class="ctl-note" id="mt-note" style="margin-top:4px">Clip lights clear 5 s after the last clip; click a channel to clear its peak hold and clip light now.</div>
       </div>
     </section>
     <dialog class="dlg" id="gen-dlg" aria-labelledby="gen-dlg-title">
@@ -556,8 +561,11 @@ function render(s) {
     // box and the group letter.
     const it = cell(tr, "", "idt"), box = document.createElement("div"); box.className = "idt-box";
     const r51 = document.createElement("div"); r51.className = "r51";
-    for (const role of ["L", "C", "Ls", "R", "LFE", "Rs"]) {
-      const sp = document.createElement("span"); if (c.role === role) sp.className = "on"; sp.title = role; r51.append(sp);
+    // Only 5.1 roles are shown; the reader's VALID8 downmix pair (436 Hz
+    // Lo/Ro) is ignored here.
+    const R51 = ["L", "C", "Ls", "R", "LFE", "Rs"], role51 = R51.includes(c.role) ? c.role : null;
+    for (const role of R51) {
+      const sp = document.createElement("span"); sp.className = role + (role51 === role ? " on" : ""); sp.title = role; r51.append(sp);
     }
     const leg = document.createElement("span"), lg = c.leg === "left" ? "L" : c.leg === "right" ? "R" : "";
     leg.className = "gl-leg " + lg; leg.textContent = lg || "–";
@@ -570,14 +578,10 @@ function render(s) {
       grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
       grp.title = c.group ? `Group ${c.group} (from the profile)` : "No group";
     }
-    r51.title = !c.role ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
-      : c.role_source === "blits" ? `BLITS role ${c.role} (from the ident tones heard on this channel)`
-      : `VALID8 role ${c.role} (from the measured tone and the leg)`;
+    r51.title = !role51 ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
+      : c.role_source === "blits" ? `BLITS role ${role51} (from the ident tones heard on this channel)`
+      : `VALID8 role ${role51} (from the measured tone and the leg)`;
     box.append(r51);
-    // VALID8 downmix pair (Lo/Ro) has no 5.1 slot: a small label instead.
-    const dm = document.createElement("span"); dm.className = "dmx";
-    if (c.role === "Lo" || c.role === "Ro") { dm.textContent = c.role; dm.title = r51.title; }
-    box.append(dm);
     box.append(leg, grp); it.append(box);
     avBar(cell(tr, "", "av"), value, c.status, th);
     const col = colour(c, value, th);
@@ -1340,11 +1344,11 @@ $("tone-apply").addEventListener("click", async () => {
 
 // ---- audio meters -------------------------------------------------------
 // The reader's input levels ("meters" events, ~15/s): sample peak per
-// channel in dBFS, with the RMS as a thin tick. Peak hold is kept here:
-// held 2 s, then falls at 20 dB/s. Bar colours: green to the -18 dBFS
+// channel in dBFS. Peak hold is kept here:
+// held 2 s, then falls at 20 dB/s. Bar colours: green to the -20 dBFS
 // alignment level, amber to -9, red above. Display only -- nothing here
 // feeds the measurement.
-const MT = { lo: -60, hi: 0, align: -18, amber: -9, holdS: 2, fallDbS: 20 };
+const MT = { lo: -60, hi: 0, align: -20, amber: -9, holdS: 2, fallDbS: 20, clipS: 5 };
 const mt = { ch: [], last: 0 };
 function mtFrac(db) { return db == null ? 0 : Math.min(1, Math.max(0, (db - MT.lo) / (MT.hi - MT.lo))); }
 function mtBuild(n) {
@@ -1352,7 +1356,7 @@ function mtBuild(n) {
   if (mt.ch.length === n) return;
   bars.textContent = ""; scale.textContent = ""; mt.ch = [];
   bars.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-  const ticks = [0, -9, -18, -30, -45, -60];
+  const ticks = [0, -9, -20, -30, -45, -60];
   // Scale labels sit alongside the bar area (below the clip light, above the numbers).
   const top = 4 + 2, bottom = 12 + 12 + 4;
   for (const t of ticks) {
@@ -1371,13 +1375,12 @@ function mtBuild(n) {
       const ln = document.createElement("div"); ln.className = "mt-line" + (t === MT.align ? " align" : "");
       ln.style.bottom = `${mtFrac(t) * 100}%`; bar.append(ln);
     }
-    const rms = document.createElement("div"); rms.className = "mt-rms";
     const hold = document.createElement("div"); hold.className = "mt-hold";
-    bar.append(fill, rms, hold);
+    bar.append(fill, hold);
     const val = document.createElement("div"); val.className = "mt-val"; val.textContent = "–";
     const num = document.createElement("div"); num.className = "mt-num"; num.textContent = String(c + 1).padStart(2, "0");
     col.append(clip, bar, val, num);
-    const st = { fill, rms, hold, val, clipEl: clip, bar, peak: null, holdDb: null, holdT: 0, clip: false };
+    const st = { fill, hold, val, clipEl: clip, bar, peak: null, holdDb: null, holdT: 0, clip: false };
     col.addEventListener("click", () => { st.holdDb = null; st.clip = false; clip.classList.remove("on"); mtPaint(st); });
     bars.append(col); mt.ch.push(st);
   }
@@ -1386,8 +1389,6 @@ function mtPaint(st) {
   const f = mtFrac(st.peak), h = st.bar.clientHeight || 1;
   st.fill.style.height = `${f * 100}%`;
   st.fill.style.setProperty("--h", `${h}px`);  // gradient spans the whole bar, revealed from the bottom
-  st.rms.style.display = st.rmsDb == null ? "none" : "block";
-  if (st.rmsDb != null) st.rms.style.bottom = `${mtFrac(st.rmsDb) * 100}%`;
   st.hold.style.display = st.holdDb == null || st.holdDb < MT.lo ? "none" : "block";
   if (st.holdDb != null) st.hold.style.bottom = `calc(${mtFrac(st.holdDb) * 100}% - 1px)`;
   st.val.textContent = st.holdDb == null || st.holdDb < MT.lo - 0.05 ? "–" : st.holdDb.toFixed(0);
@@ -1399,9 +1400,9 @@ function mtUpdate(d) {
   const now = performance.now() / 1000;
   mt.last = now;
   mt.ch.forEach((st, c) => {
-    st.peak = d.peak_dbfs[c]; st.rmsDb = d.rms_dbfs[c];
+    st.peak = d.peak_dbfs[c];
     if (st.peak != null && (st.holdDb == null || st.peak >= st.holdDb)) { st.holdDb = st.peak; st.holdT = now; }
-    if (d.clip[c]) { st.clip = true; st.clipEl.classList.add("on"); }
+    if (d.clip[c]) { st.clip = true; st.clipT = now; st.clipEl.classList.add("on"); }
     mtPaint(st);
   });
 }
@@ -1409,6 +1410,8 @@ function mtTick() {
   const now = performance.now() / 1000, dt = Math.min(0.25, now - (mt.tick || now));
   mt.tick = now;
   for (const st of mt.ch) {
+    // The clip light clears itself MT.clipS seconds after the last clip.
+    if (st.clip && now - st.clipT > MT.clipS) { st.clip = false; st.clipEl.classList.remove("on"); }
     if (st.holdDb != null && now - st.holdT > MT.holdS) {
       st.holdDb -= MT.fallDbS * dt;
       if (st.peak != null && st.holdDb < st.peak) st.holdDb = st.peak;
@@ -1417,7 +1420,7 @@ function mtTick() {
     }
   }
   // No meter data for 2 s (input stopped, connection lost): bars drop.
-  if (mt.last && now - mt.last > 2) { for (const st of mt.ch) { st.peak = null; st.rmsDb = null; mtPaint(st); } mt.last = 0; }
+  if (mt.last && now - mt.last > 2) { for (const st of mt.ch) { st.peak = null; mtPaint(st); } mt.last = 0; }
   requestAnimationFrame(mtTick);
 }
 requestAnimationFrame(mtTick);
@@ -1440,7 +1443,7 @@ genDlg.addEventListener("click", (e) => { if (e.target === genDlg) genDlg.close(
 const COLS = [
   { key: "ch", label: "Ch", fixed: true },
   { key: "label", label: "Label" },
-  { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51, .dmx" },
+  { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51" },
   { key: "leg", label: "Leg", part: "idents", sel: ".gl-leg, .h-leg" },
   { key: "grp", label: "Group", part: "idents", sel: ".grp, .h-grp" },
   { key: "av", label: "AV timing bar" },
