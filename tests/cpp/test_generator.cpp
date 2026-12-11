@@ -168,7 +168,7 @@ static void test_clock() {
     const Frame epoch = gen.video_frame(60);
     const auto black = uint16_t(std::lround(y10_from_full8(0.0)));
     CHECK(epoch.Y(cx, cy) == black);
-    CHECK(epoch.Y(cx, cy - int(0.3 * R)) == black);   // vertical arm
+    CHECK(epoch.Y(cx, cy - int(0.3 * R)) < grey - 100);  // soft vertical arm
     CHECK(epoch.Y(cx + 30, cy + 30) == grey);          // between the arms
     CHECK(epoch.Y(cx, cy - int(0.9 * R)) != black);    // arm ends inside ring
 

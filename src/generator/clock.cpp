@@ -121,18 +121,24 @@ Overlay ClockRenderer::render(int phase) const {
 }
 
 Overlay ClockRenderer::make_crosshair(const ClockConfig::CrosshairStep& st) const {
-    const double H = fmt_.height;
-    const double half_line = 0.5 * st.line * H;
-    const double hl = st.h_len * R_, hw = st.h_width * H;
-    const double vl = st.v_len * R_, vw = st.v_width * H;
-    // Half-thickness of an arm at distance d from the centre.
-    auto arm = [](double d, double len, double width) {
-        if (d >= len) return 0.0;
-        const double t = 1.0 - d / len;
-        return 0.5 * width * t * t;
+    // Parameters are in 1080-line pixels; scale to this raster.
+    const double sc = fmt_.height / 1080.0;
+    struct Arm { double A, L, p, k, d0, s; };
+    const Arm h{st.h.A, st.h.L * sc, st.h.p, st.h.k * sc * sc, st.h.d0 * sc, st.h.s};
+    const Arm v{st.v.A, st.v.L * sc, st.v.p, st.v.k * sc * sc, st.v.d0 * sc, st.v.s};
+    const double half_line = 0.5 * st.line * sc;
+
+    auto arm = [](const Arm& a, double d, double t) {
+        if (d >= a.L) return 0.0;
+        const double w = a.k / (d + a.d0);
+        if (t >= w) return 0.0;
+        const double T = a.A * (1.0 - std::pow(d / a.L, a.p));
+        return clamp01(T * std::pow(1.0 - t / w, a.s));
     };
 
-    const double reach = std::max({half_line, vl, 0.5 * hw}) + 2.0;
+    // Rows the star or line can reach: the vertical arm's length, the
+    // horizontal arm's widest point (at its centre) and the line.
+    const double reach = std::max({half_line + 1.0, v.L, h.k / h.d0}) + 2.0;
     const int y0 = std::max(0, int(std::floor(cy_ - reach)));
     const int y1 = std::min(fmt_.height, int(std::ceil(cy_ + reach)));
     Overlay ov(0, y0, fmt_.width, y1 - y0);
@@ -142,23 +148,21 @@ Overlay ClockRenderer::make_crosshair(const ClockConfig::CrosshairStep& st) cons
     const float level = float(y10_from_full8(cfg_.crosshair_level));
     for (int py = y0; py < y1; ++py)
         for (int px = 0; px < fmt_.width; ++px) {
-            const double ddy = std::abs(py + 0.5 - cy_);
-            const double ddx = std::abs(px + 0.5 - cx_);
-            // Fast path: clear of the line and of both arms.
-            if (ddy > half_line + 1.0 && ddy > arm(std::max(0.0, ddx - 1.0), hl, hw) + 1.0 &&
-                ddx > arm(std::max(0.0, ddy - 1.0), vl, vw) + 1.0)
-                continue;
-            int hits = 0;
+            double acc = 0.0;
             for (int sy = 0; sy < ss; ++sy) {
                 const double dy = std::abs(py + (sy + 0.5) * pitch - cy_);
                 for (int sx = 0; sx < ss; ++sx) {
                     const double dx = std::abs(px + (sx + 0.5) * pitch - cx_);
-                    if (dy < half_line || dy < arm(dx, hl, hw) || dx < arm(dy, vl, vw)) ++hits;
+                    // The line: a box with a one-pixel soft edge.
+                    double a = half_line > 0.0 ? clamp01(half_line + 0.5 - dy) : 0.0;
+                    a = std::max(a, arm(h, dx, dy));
+                    a = std::max(a, arm(v, dy, dx));
+                    acc += a;
                 }
             }
-            if (!hits) continue;
+            if (acc <= 0.0) continue;
             const size_t i = ov.at(px, py - y0);
-            ov.alpha[i] = float(hits) / float(ss * ss);
+            ov.alpha[i] = float(acc / (ss * ss));
             ov.y[i] = level;
         }
     return ov;

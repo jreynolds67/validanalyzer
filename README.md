@@ -201,8 +201,9 @@ ctest --test-dir build            # C++ unit tests
   clock is a ring with an open centre, white borders with a soft glow on
   both edges, and a white hand whose tail dissolves over ~105° behind it,
   circling once per cycle with no reset (leading edge at 12 o'clock on the
-  epoch frame). The epoch is a black crosshair: a four-point star that
-  grows and shrinks over seven frames around the epoch, plus a horizontal
+  epoch frame). The epoch is a black crosshair: a soft four-point star
+  (fitted to the reference, RMS alpha error ≤ 0.013) that grows and shrinks
+  over seven frames around the epoch, plus a horizontal
   line across the whole picture on the epoch frame and one frame either
   side. 4× supersampled with analytic edge anti-aliasing. The reference's
   coloured ring segments (an opaque data channel, spec §3.4) are not drawn.

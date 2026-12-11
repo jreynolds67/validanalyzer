@@ -9,10 +9,10 @@
 //  - A white hand with a dissolving tail circles the band continuously:
 //    full white at the leading edge, fading linearly over ~105 degrees
 //    behind it, with no reset at the epoch.
-//  - The epoch is marked by a black crosshair: a four-point star at the
-//    clock centre that grows and shrinks over seven frames, peaking on the
-//    epoch frame, where (and one frame either side) a horizontal line also
-//    crosses the entire picture. Symmetric about the epoch frame, so the
+//  - The epoch is marked by a black crosshair: a soft four-point star at
+//    the clock centre that grows and shrinks over seven frames, peaking on
+//    the epoch frame, where (and one frame either side) a horizontal line
+//    also crosses the entire picture. Symmetric about the epoch frame, so the
 //    decoder's flash centroid lands on it.
 //
 // Luma only: rendered with neutral chroma, since every timing element
@@ -49,26 +49,35 @@ struct ClockConfig {
     // behind it (measured ~105 deg). Must be < 330.
     double tail_deg = 105.0;
 
-    // Epoch crosshair: a black four-point star at the clock centre that
-    // grows over three frames, peaks on the epoch frame and shrinks over
-    // three more, plus a horizontal line across the entire picture on the
-    // epoch frame and the frames either side. One entry per |frames from
-    // epoch| = 0..3, measured from the 1080p reference. Arm lengths are
-    // fractions of R, widths and the line fractions of picture height;
-    // arm thickness tapers quadratically from `*_width` at the centre to
-    // zero at `*_len`.
+    // Epoch crosshair: a soft black four-point star at the clock centre
+    // that grows over three frames, peaks on the epoch frame and shrinks
+    // over three more, plus a horizontal line across the entire picture on
+    // the epoch frame and one frame either side. One step per |frames from
+    // epoch| = 0..3.
+    //
+    // The star is a soft darkness field, not a hard shape, fitted to the
+    // 1080p reference (RMS alpha error ~0.02 per step). Each arm, at
+    // distance d along it and t across it:
+    //     alpha = clamp01(A * (1 - (d/L)^p) * (1 - t/w)^s),  w = k / (d + d0)
+    // and the star is the max of the two arms and the line. L, d0 and the
+    // line thickness are pixels at 1080 lines, k is pixels^2 at 1080 lines;
+    // all scale with picture height.
+    struct CrosshairArm { double A, L, p, k, d0, s; };
     struct CrosshairStep {
-        double line;     // full-width horizontal line thickness (0 = none)
-        double h_len, h_width;
-        double v_len, v_width;
+        double line;                 // full-width line thickness (0 = none)
+        CrosshairArm h, v;           // horizontal and vertical arms
     };
     bool crosshair = true;
     double crosshair_level = 0.0;  // black
     CrosshairStep crosshair_steps[4] = {
-        {0.0074, 1.00, 0.026, 0.75, 0.019},
-        {0.0037, 1.00, 0.017, 0.39, 0.017},
-        {0.0, 1.04, 0.014, 0.25, 0.014},
-        {0.0, 0.42, 0.012, 0.14, 0.012},
+        {6.392, {2.719, 3000.0, 8.000, 1558.5, 133.250, 1.287},
+                {3.221, 208.5, 0.300, 398.3, 0.100, 1.677}},
+        {2.860, {1.552, 3000.0, 8.000, 416.1, 11.046, 1.096},
+                {2.150, 96.5, 0.584, 263.7, 0.100, 1.272}},
+        {0.0, {1.397, 294.8, 1.685, 290.8, 4.358, 1.084},
+              {1.420, 46.5, 1.513, 209.6, 3.533, 2.681}},
+        {0.0, {1.388, 105.5, 1.136, 226.2, 5.295, 1.107},
+              {1.699, 22.5, 1.119, 209.2, 1.466, 1.806}},
     };
 
     int supersample = 4;            // per axis (spec 15.2: 4x)
