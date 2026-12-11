@@ -7,14 +7,14 @@
 #include <numbers>
 #include <string>
 
-#include "generator/audio.h"
-#include "generator/background.h"
-#include "generator/clock.h"
-#include "generator/format.h"
-#include "generator/generator.h"
-#include "generator/text.h"
+#include "valid/gen/audio.hpp"
+#include "valid/gen/background.hpp"
+#include "valid/gen/clock.hpp"
+#include "valid/gen/format.hpp"
+#include "valid/gen/generator.hpp"
+#include "valid/gen/text.hpp"
 
-using namespace va::gen;
+using namespace valid::gen;
 
 static int failures = 0;
 #define CHECK(cond)                                                          \
@@ -207,7 +207,6 @@ static void test_text() {
     CHECK(t.text == "Hello, world");
     CHECK(std::abs(t.r - 1.0) < 1e-12 && std::abs(t.g - 128 / 255.0) < 1e-12 && t.b == 0.0);
 
-    if (!TextRenderer::available()) { std::printf("  (FreeType not built; text skipped)\n"); return; }
     const std::string font = find_test_font();
     if (font.empty()) { std::printf("  (no test font; set VA_TEST_FONT)\n"); return; }
 

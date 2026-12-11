@@ -1,9 +1,9 @@
-#include "generator/background.h"
+#include "valid/gen/background.hpp"
 
 #include <cmath>
 #include <stdexcept>
 
-namespace va::gen {
+namespace valid::gen {
 
 Background parse_background(const std::string& n) {
     if (n == "pathological" || n == "checkfield") return Background::Pathological;
@@ -68,4 +68,4 @@ Frame render_background(Background b, int w, int h) {
     return f;
 }
 
-}  // namespace va::gen
+}  // namespace valid::gen

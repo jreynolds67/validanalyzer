@@ -1,11 +1,11 @@
-#include "generator/generator.h"
+#include "valid/gen/generator.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
 
-namespace va::gen {
+namespace valid::gen {
 
 namespace {
 std::string fmt_ms(double v) {
@@ -112,4 +112,4 @@ bool Generator::offsets_active() const {
     return false;
 }
 
-}  // namespace va::gen
+}  // namespace valid::gen

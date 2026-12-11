@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace va::gen {
+namespace valid::gen {
 
 struct YCbCr10 {
     double y = 64, cb = 512, cr = 512;
@@ -59,4 +59,4 @@ struct Overlay {
 // touched.
 void composite(Frame& frame, const Overlay& ov);
 
-}  // namespace va::gen
+}  // namespace valid::gen

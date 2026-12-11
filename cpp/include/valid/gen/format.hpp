@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace va::gen {
+namespace valid::gen {
 
 struct VideoFormat {
     std::string name;      // e.g. "720p59.94"
@@ -39,4 +39,4 @@ const std::vector<VideoFormat>& supported_formats();
 // Throws std::invalid_argument for an unknown name.
 VideoFormat find_format(const std::string& name);
 
-}  // namespace va::gen
+}  // namespace valid::gen

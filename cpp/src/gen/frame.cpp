@@ -1,9 +1,9 @@
-#include "generator/frame.h"
+#include "valid/gen/frame.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace va::gen {
+namespace valid::gen {
 
 namespace {
 uint16_t clamp10(double v) {
@@ -78,4 +78,4 @@ void composite(Frame& f, const Overlay& ov) {
     }
 }
 
-}  // namespace va::gen
+}  // namespace valid::gen

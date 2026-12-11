@@ -45,6 +45,21 @@ add_library(valid_core
   src/ingest.cpp
   "${VALID_WEB_ASSETS}"
 )
+
+# The generator (spec 15): sequence synthesis, clock and crosshair, RP 198
+# background, ident text (stb_truetype, vendored) and file output.
+add_library(valid_gen
+  src/gen/format.cpp
+  src/gen/audio.cpp
+  src/gen/frame.cpp
+  src/gen/background.cpp
+  src/gen/clock.cpp
+  src/gen/text.cpp
+  src/gen/generator.cpp
+  src/gen/file_output.cpp
+  src/gen/cli.cpp
+)
+target_include_directories(valid_gen PUBLIC include PRIVATE third_party)
 target_include_directories(valid_core PUBLIC include)
 find_package(Threads REQUIRED)
 target_link_libraries(valid_core PUBLIC Threads::Threads)
@@ -100,7 +115,17 @@ endforeach()
 
 # The appliance executable (spec 9.3): valid run / analyze / profiles.
 add_executable(valid app/main.cpp)
-target_link_libraries(valid PRIVATE valid_core)
+target_link_libraries(valid PRIVATE valid_core valid_gen)
+
+add_executable(test_generator tests/test_generator.cpp)
+target_link_libraries(test_generator PRIVATE valid_gen)
+add_test(NAME generator COMMAND test_generator)
+
+# Generator -> file -> `valid analyze`, differential to 0.1 ms on all 16
+# channels. Needs ffmpeg; skipped otherwise.
+add_test(NAME generator_roundtrip COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/generator_roundtrip.sh"
+  "$<TARGET_FILE:valid>" "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/gen_roundtrip")
+set_tests_properties(generator_roundtrip PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_service tests/test_service.cpp)
 target_link_libraries(test_service PRIVATE valid_core)

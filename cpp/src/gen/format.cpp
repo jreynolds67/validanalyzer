@@ -1,8 +1,8 @@
-#include "generator/format.h"
+#include "valid/gen/format.hpp"
 
 #include <stdexcept>
 
-namespace va::gen {
+namespace valid::gen {
 
 namespace {
 
@@ -53,4 +53,4 @@ VideoFormat find_format(const std::string& name) {
     throw std::invalid_argument("unknown format '" + name + "'; supported:" + known);
 }
 
-}  // namespace va::gen
+}  // namespace valid::gen

@@ -1,10 +1,10 @@
-#include "generator/clock.h"
+#include "valid/gen/clock.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 
-namespace va::gen {
+namespace valid::gen {
 
 namespace {
 constexpr double kPi = std::numbers::pi;
@@ -175,4 +175,4 @@ std::optional<Overlay> ClockRenderer::crosshair(int phase) const {
     return std::nullopt;
 }
 
-}  // namespace va::gen
+}  // namespace valid::gen

@@ -8,14 +8,14 @@
 #include <string>
 #include <vector>
 
-#include "generator/audio.h"
-#include "generator/background.h"
-#include "generator/clock.h"
-#include "generator/format.h"
-#include "generator/frame.h"
-#include "generator/text.h"
+#include "valid/gen/audio.hpp"
+#include "valid/gen/background.hpp"
+#include "valid/gen/clock.hpp"
+#include "valid/gen/format.hpp"
+#include "valid/gen/frame.hpp"
+#include "valid/gen/text.hpp"
 
-namespace va::gen {
+namespace valid::gen {
 
 struct GeneratorConfig {
     VideoFormat format = find_format("720p59.94");
@@ -69,4 +69,4 @@ private:
 // state, and an OFFSETS ACTIVE banner when any offset is non-zero.
 std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offsets_active);
 
-}  // namespace va::gen
+}  // namespace valid::gen

@@ -1,10 +1,10 @@
-#include "generator/audio.h"
+#include "valid/gen/audio.hpp"
 
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
 
-namespace va::gen {
+namespace valid::gen {
 
 namespace {
 
@@ -142,4 +142,4 @@ void AudioSequence::render_s32(int64_t first, int64_t count, int64_t epoch_sampl
     }
 }
 
-}  // namespace va::gen
+}  // namespace valid::gen

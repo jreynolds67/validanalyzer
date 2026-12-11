@@ -1,9 +1,11 @@
-// valid-gen: render the VALID generator signal to a file (spec 15).
+// `valid generate`: render the VALID generator signal to a file (spec 15).
 //
-//   valid-gen [options] OUTPUT
+//   valid generate [options] OUTPUT
 //
-// See --help. Output is checked against the Python reference decoder:
-//   python -m tools.decode analyze OUTPUT
+// File output stands in for the DeckLink output stream until hardware is
+// available; `valid analyze OUTPUT` measures the result.
+#include "valid/gen/cli.hpp"
+
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -11,22 +13,22 @@
 #include <stdexcept>
 #include <string>
 
-#include "generator/file_output.h"
-#include "generator/generator.h"
+#include "valid/gen/file_output.hpp"
+#include "valid/gen/generator.hpp"
 
-using namespace va::gen;
+namespace valid::gen {
 
 namespace {
 
 void usage() {
     std::printf(
-        "usage: valid-gen [options] OUTPUT\n"
+        "usage: valid generate [options] OUTPUT\n"
         "\n"
         "Render the VALID 16-channel tone sequence and clock/flash pattern to a\n"
         "media file (10-bit 4:2:2 video, 16 x 24-bit PCM audio).\n"
         "\n"
         "Signal:\n"
-        "  --format NAME          output format (default 720p59.94); one of:\n"
+        "  --format NAME          output format (default 1080p59.94); one of:\n"
         "                        ");
     for (const auto& f : supported_formats()) std::printf(" %s", f.name.c_str());
     std::printf(
@@ -76,14 +78,17 @@ int channel(const char* opt, const std::string& v) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int cli_main(int argc, char** argv) {
+#ifdef SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);  // report a dead ffmpeg as an error instead
+#endif
     GeneratorConfig cfg;
+    cfg.format = find_format("1080p59.94");  // the appliance's default output
     FileOutputOptions out;
     int cycles = 3;
 
     try {
-        for (int i = 1; i < argc; ++i) {
+        for (int i = 0; i < argc; ++i) {
             const std::string a = argv[i];
             auto next = [&]() -> const char* {
                 if (i + 1 >= argc) throw std::invalid_argument(a + " needs a value");
@@ -159,7 +164,9 @@ int main(int argc, char** argv) {
         std::printf("Done.\n");
         return 0;
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "valid-gen: %s\n", e.what());
+        std::fprintf(stderr, "valid generate: %s\n", e.what());
         return 1;
     }
 }
+
+}  // namespace valid::gen

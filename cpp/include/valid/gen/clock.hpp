@@ -23,10 +23,10 @@
 #include <optional>
 #include <vector>
 
-#include "generator/format.h"
-#include "generator/frame.h"
+#include "valid/gen/format.hpp"
+#include "valid/gen/frame.hpp"
 
-namespace va::gen {
+namespace valid::gen {
 
 struct ClockConfig {
     // R: radius of the outer white border, as a fraction of picture
@@ -121,4 +121,4 @@ private:
     std::vector<Overlay> cross_;  // by |frames from epoch|
 };
 
-}  // namespace va::gen
+}  // namespace valid::gen

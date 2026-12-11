@@ -10,9 +10,9 @@
 #include <cstdint>
 #include <vector>
 
-#include "generator/format.h"
+#include "valid/gen/format.hpp"
 
-namespace va::gen {
+namespace valid::gen {
 
 constexpr int kChannels = 16;
 
@@ -88,4 +88,4 @@ private:
 // same thing a real delay line approximates. Exposed for tests.
 std::vector<double> circular_delay(const std::vector<double>& x, double d);
 
-}  // namespace va::gen
+}  // namespace valid::gen

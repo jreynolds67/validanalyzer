@@ -6,9 +6,9 @@
 
 #include <string>
 
-#include "generator/generator.h"
+#include "valid/gen/generator.hpp"
 
-namespace va::gen {
+namespace valid::gen {
 
 enum class Codec {
     Ffv1,    // lossless 10-bit 4:2:2; keeps RP 198 codes exact (default)
@@ -29,4 +29,4 @@ struct FileOutputOptions {
 // Throws std::runtime_error on failure (ffmpeg missing, write error...).
 void write_file(Generator& gen, const FileOutputOptions& opt);
 
-}  // namespace va::gen
+}  // namespace valid::gen

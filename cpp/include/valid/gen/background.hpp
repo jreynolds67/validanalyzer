@@ -3,9 +3,9 @@
 
 #include <string>
 
-#include "generator/frame.h"
+#include "valid/gen/frame.hpp"
 
-namespace va::gen {
+namespace valid::gen {
 
 enum class Background {
     // SMPTE RP 198 SDI checkfield ("pathological"). Upper half of the
@@ -34,4 +34,4 @@ struct CheckfieldWords {
 
 Frame render_background(Background b, int width, int height);
 
-}  // namespace va::gen
+}  // namespace valid::gen

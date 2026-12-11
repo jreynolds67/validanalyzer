@@ -1,4 +1,5 @@
-// Ident text from an operator-supplied TTF/OTF font (spec 3.7, 15.6).
+// Ident text from an operator-supplied TTF/OTF font (spec 3.7, 15.6),
+// rendered with the vendored stb_truetype.
 //
 // Idents are static and never timing elements; the decoder ignores
 // everything outside the clock. They are kept clear of the clock and its
@@ -9,9 +10,9 @@
 #include <string>
 #include <vector>
 
-#include "generator/frame.h"
+#include "valid/gen/frame.hpp"
 
-namespace va::gen {
+namespace valid::gen {
 
 struct TextLine {
     std::string text;      // UTF-8
@@ -27,8 +28,7 @@ TextLine parse_text_line(const std::string& spec);
 
 class TextRenderer {
 public:
-    // Throws std::runtime_error if the font cannot be loaded or FreeType
-    // support was not compiled in.
+    // Throws std::runtime_error if the font cannot be loaded.
     explicit TextRenderer(const std::string& font_path);
     ~TextRenderer();
     TextRenderer(const TextRenderer&) = delete;
@@ -51,4 +51,4 @@ private:
 // reference annulus.
 bool overlaps_disc(const Overlay& ov, double cx, double cy, double r);
 
-}  // namespace va::gen
+}  // namespace valid::gen
