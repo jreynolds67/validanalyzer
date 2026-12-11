@@ -1,5 +1,8 @@
 #include "valid/gen/audio.hpp"
 
+#include "valid/blits_ring.hpp"
+
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <numbers>
@@ -29,15 +32,21 @@ int64_t to_samples(double s, int fs) {
     return n;
 }
 
-// One BLITS loop for a role, per EBU Tech 3304 figure 2. Phase is taken
-// from each section's start, so every burst starts and ends on a zero
-// crossing and the 1 kHz and 2 kHz sections are coherent across channels.
-void render_blits(ToneRole role, double amp, int fs, std::vector<double>& buf) {
+// One BLITS loop for a role, per EBU Tech 3304 figure 2, in nominal
+// seconds stretched onto a loop of `period` samples (`nominal_s` long
+// nominally): gate positions scale, frequencies do not. Phase is taken
+// from each section's start, so the 1 kHz and 2 kHz sections are coherent
+// across channels.
+void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64_t period,
+                  std::vector<double>& buf) {
+    const bool hitomi = variant == BlitsVariant::Hitomi12;
+    const double nominal_s = hitomi ? blits::kRingSeqNominalS : kBlitsPeriodS;
+    const double scale = double(period) / (nominal_s * fs);  // samples per nominal sample
+    auto at = [&](double t) { return int64_t(std::llround(t * fs * scale)); };
     auto put = [&](double t0, double t1, double ref, double hz, double a) {
-        const int64_t n0 = to_samples(t0, fs), n1 = to_samples(t1, fs);
-        const int64_t r = to_samples(ref, fs);
+        const int64_t n0 = at(t0), n1 = std::min<int64_t>(at(t1), period), r = at(ref);
         for (int64_t n = n0; n < n1; ++n)
-            buf[n] = a * std::sin(2.0 * kPi * hz * double(n - r) / fs);
+            buf[size_t(n)] = a * std::sin(2.0 * kPi * hz * double(n - r) / fs);
     };
     struct Ident { ToneRole role; double hz; };
     static const Ident idents[] = {
@@ -46,19 +55,22 @@ void render_blits(ToneRole role, double amp, int fs, std::vector<double>& buf) {
     // Section 1, 0-4.8 s: one 600 ms burst per channel, 800 ms apart.
     for (int i = 0; i < 6; ++i)
         if (idents[i].role == role) put(0.8 * i, 0.8 * i + 0.6, 0.8 * i, idents[i].hz, amp);
-    // Section 2, 4.8-10.2 s: 1 kHz on L and R only. R is steady for 5.1 s;
+    // Section 2, 4.8-9.9 s: 1 kHz on L and R only. R is steady for 5.1 s;
     // L breaks at 1 s for 300 ms, then on/off 300 ms three more times,
-    // then 2 s steady. Then 300 ms silence.
+    // then 2 s steady. Both variants agree here.
     if (role == ToneRole::BlitsR) put(4.8, 9.9, 4.8, 1000.0, amp);
     if (role == ToneRole::BlitsL) {
         put(4.8, 5.8, 4.8, 1000.0, amp);
         for (int j = 0; j < 3; ++j) put(6.1 + 0.6 * j, 6.4 + 0.6 * j, 4.8, 1000.0, amp);
         put(7.9, 9.9, 4.8, 1000.0, amp);
     }
-    // Section 3, 10.2-13.4 s: 3 s in-phase 2 kHz on all channels at 6 dB
-    // below the ident level (-24 vs -18 dBFS in the standard), then 200 ms
-    // silence.
-    put(10.2, 13.2, 10.2, 2000.0, amp * std::pow(10.0, -6.0 / 20.0));
+    // Section 3: in-phase 2 kHz on all channels at 6 dB below the ident
+    // level (-24 vs -18 dBFS in the standard). Tech 3304: 0.3 s silence,
+    // 10.2-13.2 s, then 0.2 s silence. Hitomi12 (the ring): 0.2 s silence,
+    // 10.1-11.8 s, 0.2 s silence.
+    const double g = std::pow(10.0, -6.0 / 20.0);
+    if (hitomi) put(blits::kSec3StartS, blits::kSec3EndS, blits::kSec3StartS, 2000.0, amp * g);
+    else put(10.2, 13.2, 10.2, 2000.0, amp * g);
 }
 
 }  // namespace
@@ -87,6 +99,18 @@ const char* tone_role_name(ToneRole r) {
         case ToneRole::BlitsRs: return "Rs";
     }
     return "?";
+}
+
+BlitsVariant parse_blits_variant(const std::string& in) {
+    std::string s;
+    for (char c : in) s += char(std::tolower(static_cast<unsigned char>(c)));
+    if (s == "hitomi" || s == "hitomi12" || s == "12") return BlitsVariant::Hitomi12;
+    if (s == "ebu" || s == "ebu13.4" || s == "13.4" || s == "tech3304") return BlitsVariant::Ebu13_4;
+    throw std::invalid_argument("BLITS variant must be hitomi or ebu: " + in);
+}
+
+const char* blits_variant_name(BlitsVariant v) {
+    return v == BlitsVariant::Hitomi12 ? "hitomi" : "ebu";
 }
 
 std::array<ToneRole, 16> tone_preset(const std::string& name) {
@@ -162,7 +186,9 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
     raw_.resize(kChannels);
     period_.resize(kChannels);
     delayed_.resize(kChannels);
-    const int64_t blits_period = to_samples(kBlitsPeriodS, fs);
+    const int64_t blits_period = cfg.blits == BlitsVariant::Hitomi12
+                                     ? int64_t(blits::kRingTurns) * spc_
+                                     : to_samples(kBlitsPeriodS, fs);
 
     for (int ch = 1; ch <= kChannels; ++ch) {
         const ToneRole role = cfg.tone[ch - 1];
@@ -170,7 +196,7 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
         auto& buf = raw_[ch - 1];
         buf.assign(size_t(period_[ch - 1]), 0.0);
         if (cfg.enabled[ch - 1] && role != ToneRole::Valid) {
-            render_blits(role, amp, fs, buf);
+            render_blits(role, cfg.blits, amp, fs, blits_period, buf);
         } else if (cfg.enabled[ch - 1]) {
             const int64_t cycles = carrier_cycles(fmt, ch, fs);
             for (int64_t n = 0; n < spc_; ++n) {

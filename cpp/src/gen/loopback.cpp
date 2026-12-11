@@ -24,19 +24,21 @@ std::uint8_t full8(std::uint16_t y10) {
 
 }  // namespace
 
-// One built sequence. Only the rows the clock and crosshair touch change
-// from frame to frame, so each phase stores just those rows; frames are
-// assembled by patching them over the base.
+// One built sequence. Only the box the clock and crosshair touch changes
+// from frame to frame, so each frame of the repeat (three turns with the
+// BLITS ring map) stores just that box; frames are assembled by patching
+// it over the base.
 struct LoopbackSource::Engine {
     explicit Engine(const GeneratorConfig& cfg) : gen(cfg) {}
     Generator gen;
     std::vector<std::uint8_t> base;                 // full frame, 8-bit
-    struct Patch { int y0 = 0, y1 = 0; std::vector<std::uint8_t> rows; };
-    std::vector<Patch> phases;                      // one per sequence frame
+    // Box [x0, x1) x [y0, y1), row-major; chroma patches hold Cb rows then
+    // Cr rows of the box in 4:2:0 units.
+    struct Patch { int x0 = 0, x1 = 0, y0 = 0, y1 = 0; std::vector<std::uint8_t> rows; };
+    std::vector<Patch> phases;                      // one per ring_phase_of()
     // Preview colour (display only): the base's chroma at 4:2:0, Cb plane
-    // then Cr plane. The clock and crosshair are neutral overlays, so a
-    // phase normally changes no chroma; a phase that does keeps chroma
-    // rows (Cb rows then Cr rows), otherwise its patch is empty.
+    // then Cr plane. A phase whose box changes no chroma keeps an empty
+    // chroma patch.
     int cw = 0, ch = 0;
     std::vector<std::uint8_t> base_c;
     std::vector<Patch> phases_c;
@@ -44,17 +46,18 @@ struct LoopbackSource::Engine {
 
 namespace {
 
-// Chroma rows [cy0, cy1) of a 4:2:2 frame at 4:2:0: Cb rows then Cr rows.
-void chroma420(const Frame& f, int cy0, int cy1, std::vector<std::uint8_t>& out) {
-    const int cw = f.width / 2, n = cy1 - cy0;
-    out.resize(2 * size_t(n) * cw);
+// Chroma box [cx0, cx1) x [cy0, cy1) of a 4:2:2 frame at 4:2:0: Cb rows
+// then Cr rows.
+void chroma420(const Frame& f, int cx0, int cx1, int cy0, int cy1, std::vector<std::uint8_t>& out) {
+    const int w = cx1 - cx0, n = cy1 - cy0;
+    out.resize(2 * size_t(n) * w);
     for (int cy = cy0; cy < cy1; ++cy) {
         const int y0 = 2 * cy, y1 = std::min(2 * cy + 1, f.height - 1);
-        std::uint8_t* b = out.data() + size_t(cy - cy0) * cw;
-        std::uint8_t* r = b + size_t(n) * cw;
-        for (int cx = 0; cx < cw; ++cx) {
-            b[cx] = full8_from_c10_pair(unsigned(f.Cb(cx, y0)) + f.Cb(cx, y1));
-            r[cx] = full8_from_c10_pair(unsigned(f.Cr(cx, y0)) + f.Cr(cx, y1));
+        std::uint8_t* b = out.data() + size_t(cy - cy0) * w;
+        std::uint8_t* r = b + size_t(n) * w;
+        for (int cx = cx0; cx < cx1; ++cx) {
+            b[cx - cx0] = full8_from_c10_pair(unsigned(f.Cb(cx, y0)) + f.Cb(cx, y1));
+            r[cx - cx0] = full8_from_c10_pair(unsigned(f.Cr(cx, y0)) + f.Cr(cx, y1));
         }
     }
 }
@@ -64,22 +67,26 @@ void chroma420(const Frame& f, int cy0, int cy1, std::vector<std::uint8_t>& out)
 std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorConfig& cfg) {
     auto e = std::make_shared<Engine>(cfg);
     const Generator& g = e->gen;
-    const int W = g.format().width, H = g.format().height, F = g.format().frames_per_cycle;
+    const int W = g.format().width, H = g.format().height;
 
+    const int S = g.frames_per_sequence();
     e->base.resize(size_t(W) * H);
     for (size_t i = 0; i < e->base.size(); ++i) e->base[i] = full8(g.base().y[i]);
     e->cw = W / 2;
     e->ch = (H + 1) / 2;
-    chroma420(g.base(), 0, e->ch, e->base_c);
-    e->phases_c.resize(size_t(F));
+    chroma420(g.base(), 0, e->cw, 0, e->ch, e->base_c);
+    e->phases_c.resize(size_t(S));
 
-    // Rows touched by the ring (every phase) and by the crosshair (seven
-    // phases around the epoch).
+    // The box the ring touches (every phase), widened by the crosshair's
+    // (seven phases around each epoch).
     const auto& clk = g.clock();
-    const int ring_y0 = std::max(0, int(std::floor(clk.center_y() - clk.outer_radius() - 2)));
-    const int ring_y1 = std::min(H, int(std::ceil(clk.center_y() + clk.outer_radius() + 2)));
+    const double r = clk.outer_radius() + 2;
+    const int ring_y0 = std::max(0, int(std::floor(clk.center_y() - r)));
+    const int ring_y1 = std::min(H, int(std::ceil(clk.center_y() + r)));
+    const int ring_x0 = std::max(0, int(std::floor(clk.center_x() - r)) & ~1);
+    const int ring_x1 = std::min(W, (int(std::ceil(clk.center_x() + r)) + 1) & ~1);
 
-    e->phases.resize(size_t(F));
+    e->phases.resize(size_t(S));
     // Phases are independent and Generator::video_frame is const: render
     // them in parallel so a 1080p sequence builds in a few seconds.
     const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
@@ -87,33 +94,35 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
     std::atomic<int> next{0};
     for (unsigned t = 0; t < n_threads; ++t)
         pool.emplace_back([&] {
-            for (int p; (p = next.fetch_add(1)) < F;) {
-                // Stream frame whose phase is p.
+            for (int p; (p = next.fetch_add(1)) < S;) {
+                // Stream frame whose ring phase is p.
                 const Frame f = g.video_frame(cfg.lead_in_frames + p);
-                int y0 = ring_y0, y1 = ring_y1;
-                if (auto cross = clk.crosshair(p)) {
-                    y0 = std::min(y0, cross->y0);
-                    y1 = std::max(y1, cross->y0 + cross->height);
+                int x0 = ring_x0, x1 = ring_x1, y0 = ring_y0, y1 = ring_y1;
+                if (auto cross = clk.crosshair(g.phase_of(cfg.lead_in_frames + p))) {
+                    x0 = std::min(x0, std::max(0, cross->x0) & ~1);
+                    x1 = std::max(x1, std::min(W, (cross->x0 + cross->width + 1) & ~1));
+                    y0 = std::min(y0, std::max(0, cross->y0));
+                    y1 = std::max(y1, std::min(H, cross->y0 + cross->height));
                 }
                 auto& patch = e->phases[size_t(p)];
-                patch.y0 = y0;
-                patch.y1 = y1;
-                patch.rows.resize(size_t(y1 - y0) * W);
+                patch = {x0, x1, y0, y1, {}};
+                const int w = x1 - x0;
+                patch.rows.resize(size_t(y1 - y0) * w);
                 for (int y = y0; y < y1; ++y)
-                    for (int x = 0; x < W; ++x)
-                        patch.rows[size_t(y - y0) * W + x] = full8(f.Y(x, y));
+                    for (int x = x0; x < x1; ++x)
+                        patch.rows[size_t(y - y0) * w + (x - x0)] = full8(f.Y(x, y));
                 // Chroma: kept only where it differs from the base's.
-                const int cy0 = y0 / 2, cy1 = (y1 + 1) / 2, cw = e->cw, ch = e->ch;
+                const int cx0 = x0 / 2, cx1 = std::min(e->cw, (x1 + 1) / 2);
+                const int cy0 = y0 / 2, cy1 = std::min(e->ch, (y1 + 1) / 2);
+                const int cwb = cx1 - cx0, nrow = cy1 - cy0;
                 std::vector<std::uint8_t> c;
-                chroma420(f, cy0, cy1, c);
-                const size_t n = size_t(cy1 - cy0) * cw;
-                if (std::memcmp(c.data(), e->base_c.data() + size_t(cy0) * cw, n) != 0 ||
-                    std::memcmp(c.data() + n, e->base_c.data() + size_t(ch) * cw + size_t(cy0) * cw, n) != 0) {
-                    auto& pc = e->phases_c[size_t(p)];
-                    pc.y0 = cy0;
-                    pc.y1 = cy1;
-                    pc.rows = std::move(c);
-                }
+                chroma420(f, cx0, cx1, cy0, cy1, c);
+                bool same = true;
+                for (int cy = cy0; cy < cy1 && same; ++cy)
+                    for (size_t o : {size_t(0), size_t(e->ch) * e->cw})
+                        same = same && std::memcmp(c.data() + (o ? size_t(nrow) * cwb : 0) + size_t(cy - cy0) * cwb,
+                                                   e->base_c.data() + o + size_t(cy) * e->cw + cx0, size_t(cwb)) == 0;
+                if (!same) e->phases_c[size_t(p)] = {cx0, cx1, cy0, cy1, std::move(c)};
             }
         });
     for (auto& t : pool) t.join();
@@ -253,33 +262,45 @@ std::vector<std::string> LoopbackSource::warnings() const {
     return on_air_warnings_;
 }
 
+namespace {
+
+// Copy box `from` (row-major, its own width) into a plane of width W.
+void put_box(std::uint8_t* plane, int W, const LoopbackSource::Box& b, const std::uint8_t* from) {
+    const int w = b.x1 - b.x0;
+    for (int y = b.y0; y < b.y1; ++y)
+        std::memcpy(plane + size_t(y) * W + b.x0, from + size_t(y - b.y0) * w, size_t(w));
+}
+
+// Restore box `b` of a plane of width W from the same box of `base`.
+void restore_box(std::uint8_t* plane, const std::uint8_t* base, int W, const LoopbackSource::Box& b) {
+    for (int y = b.y0; y < b.y1; ++y)
+        std::memcpy(plane + size_t(y) * W + b.x0, base + size_t(y) * W + b.x0, size_t(b.x1 - b.x0));
+}
+
+}  // namespace
+
 void LoopbackSource::paint(int phase) {
     const int W = fmt_.width;
     const auto& patch = active_->phases[size_t(phase)];
-    // Restore rows the previous frame patched that this one does not.
-    for (int y = dirty_y0_; y < dirty_y1_; ++y)
-        if (y < patch.y0 || y >= patch.y1)
-            std::memcpy(frame_.data() + size_t(y) * W, active_->base.data() + size_t(y) * W, size_t(W));
-    std::memcpy(frame_.data() + size_t(patch.y0) * W, patch.rows.data(), patch.rows.size());
-    dirty_y0_ = patch.y0;
-    dirty_y1_ = patch.y1;
+    // Restore what the previous frame patched, then patch this one.
+    restore_box(frame_.data(), active_->base.data(), W, dirty_);
+    const Box pb{patch.x0, patch.x1, patch.y0, patch.y1};
+    put_box(frame_.data(), W, pb, patch.rows.data());
+    dirty_ = pb;
 
-    // Preview chroma, the same way (rarely anything to do).
+    // Preview chroma, the same way.
     const auto& pc = active_->phases_c[size_t(phase)];
     const int cw = active_->cw, ch = active_->ch;
     const size_t plane = size_t(cw) * ch;
-    for (int y = cdirty_y0_; y < cdirty_y1_; ++y)
-        if (pc.rows.empty() || y < pc.y0 || y >= pc.y1)
-            for (size_t o : {size_t(0), plane})
-                std::memcpy(chroma_.data() + o + size_t(y) * cw, active_->base_c.data() + o + size_t(y) * cw, size_t(cw));
+    for (size_t o : {size_t(0), plane})
+        restore_box(chroma_.data() + o, active_->base_c.data() + o, cw, cdirty_);
+    cdirty_ = {};
     if (!pc.rows.empty()) {
-        const size_t n = size_t(pc.y1 - pc.y0) * cw;
-        std::memcpy(chroma_.data() + size_t(pc.y0) * cw, pc.rows.data(), n);
-        std::memcpy(chroma_.data() + plane + size_t(pc.y0) * cw, pc.rows.data() + n, n);
-        cdirty_y0_ = pc.y0;
-        cdirty_y1_ = pc.y1;
-    } else {
-        cdirty_y0_ = cdirty_y1_ = 0;
+        const Box cb{pc.x0, pc.x1, pc.y0, pc.y1};
+        const size_t n = size_t(pc.y1 - pc.y0) * (pc.x1 - pc.x0);
+        put_box(chroma_.data(), cw, cb, pc.rows.data());
+        put_box(chroma_.data() + plane, cw, cb, pc.rows.data() + n);
+        cdirty_ = cb;
     }
 }
 
@@ -327,8 +348,7 @@ source::Unit LoopbackSource::next() {
             active_ = std::move(e);
             frame_ = active_->base;
             chroma_ = active_->base_c;
-            dirty_y0_ = dirty_y1_ = 0;
-            cdirty_y0_ = cdirty_y1_ = 0;
+            dirty_ = cdirty_ = {};
             u.kind = source::Unit::Kind::Discontinuity;
             u.t_s = static_cast<double>(k_) / fps;
             u.text = "generator settings changed";
@@ -344,7 +364,7 @@ source::Unit LoopbackSource::next() {
             std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.05)));
         }
     }
-    paint(active_->gen.phase_of(k_));
+    paint(active_->gen.ring_phase_of(k_));
     ++k_;
     audio_pending_ = true;
     u.kind = source::Unit::Kind::Frame;

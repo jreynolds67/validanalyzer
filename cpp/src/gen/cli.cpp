@@ -42,10 +42,15 @@ void usage() {
         "  --mute CH              disable a channel (repeatable)\n"
         "  --dither               TPDF dither at the 24-bit LSB\n"
         "  --tones PRESET         valid (default) or blits: channels 1-6 carry the\n"
-        "                         EBU Tech 3304 BLITS 5.1 ident (L R C LFE Ls Rs),\n"
+        "                         BLITS 5.1 ident (L R C LFE Ls Rs; see --blits-variant),\n"
         "                         7-16 stay VALID. Experimental; BLITS is line-up,\n"
         "                         not lip-sync, so it reads as NO SIGNAL here\n"
         "  --channel-tone CH=ROLE tone for one channel: valid, L, R, C, LFE, Ls, Rs\n"
+        "  --blits-variant NAME   hitomi (default): the 12 s BLITS the MatchBox clock\n"
+        "                         ring maps, locked to three cycles; ebu: EBU Tech\n"
+        "                         3304 as published, 13.4 s\n"
+        "  --no-blits-ring        plain grey clock band instead of the ring's\n"
+        "                         three-turn BLITS colour map\n"
         "  --tail-deg DEG         length of the hand's fading tail (default 105)\n"
         "  --no-crosshair         omit the epoch crosshair (the clock then has no flash)\n"
         "\n"
@@ -117,6 +122,8 @@ int cli_main(int argc, char** argv) {
             } else if (a == "--mute") cfg.audio.enabled[channel(a.c_str(), next()) - 1] = false;
             else if (a == "--dither") cfg.audio.dither = true;
             else if (a == "--tones") cfg.audio.tone = tone_preset(next());
+            else if (a == "--blits-variant") cfg.audio.blits = parse_blits_variant(next());
+            else if (a == "--no-blits-ring") cfg.clock.blits_ring = false;
             else if (a == "--channel-tone") {
                 const std::string v = next();
                 const auto eq = v.find('=');
@@ -173,8 +180,10 @@ int cli_main(int argc, char** argv) {
                     gen.offsets_active() ? "  [OFFSETS ACTIVE]" : "");
         for (int ch = 0; ch < kChannels; ++ch)
             if (cfg.audio.tone[ch] != ToneRole::Valid)
-                std::printf("  ch%d BLITS %s (EBU Tech 3304, 13.4 s loop)\n", ch + 1,
-                            tone_role_name(cfg.audio.tone[ch]));
+                std::printf("  ch%d BLITS %s (%s)\n", ch + 1, tone_role_name(cfg.audio.tone[ch]),
+                            cfg.audio.blits == BlitsVariant::Hitomi12
+                                ? "Hitomi 12 s, three cycles"
+                                : "EBU Tech 3304, 13.4 s loop");
         if (!cfg.font_path.empty())
             std::printf("  font %s (%s)\n", cfg.font_path.c_str(), gen.font_family().c_str());
 

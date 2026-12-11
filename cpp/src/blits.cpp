@@ -21,7 +21,7 @@ constexpr double kMinRun = 0.05;        // shorter runs are edge flicker
 constexpr double kBurstMin = 0.3, kBurstMax = 1.0;   // section-1 burst (600 ms nominal)
 constexpr double kLeadMin = 2.0, kLeadMax = 12.5;    // burst start -> 2 kHz start
 constexpr double kRefRunMin = 0.15;     // section-2 pieces are 300 ms
-constexpr double kAnchorMin = 1.5;      // 2 kHz must last this long to count (3 s nominal)
+constexpr double kAnchorMin = 1.2;      // 2 kHz must last this long (3 s Tech 3304, 1.7 s Hitomi)
 constexpr double kSameSetS = 0.15;      // section-3 starts this close = one BLITS set
 constexpr double kDefaultSlotS = 0.8;   // Tech 3304 burst spacing, used only as a last resort
 constexpr double kHistoryS = 30.0;

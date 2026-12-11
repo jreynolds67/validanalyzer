@@ -1,5 +1,7 @@
 #include "valid/gen/clock.hpp"
 
+#include "valid/blits_ring.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -82,21 +84,29 @@ int ClockRenderer::frames_from_epoch(int phase) const {
     return dt;
 }
 
-Overlay ClockRenderer::render(int phase) const {
+int ClockRenderer::turns() const { return cfg_.blits_ring ? blits::kRingTurns : 1; }
+
+Overlay ClockRenderer::render(int phase, int turn) const {
     Overlay ov(x0_, y0_, w_, h_);
 
     const double hand = hand_deg(phase);
     const int ss2 = std::max(1, cfg_.supersample) * std::max(1, cfg_.supersample);
+    // Nominal BLITS-map time at the hand's leading edge.
+    const int T = turns();
+    const double s_hand = blits::kTurnNominalS * (((turn % T) + T) % T + hand / 360.0);
+    const double white10 = y10_from_full8(cfg_.white);
+    const double plain10 = y10_from_full8(cfg_.band_base);
+    const double ring_white10 = y10_from_full8(cfg_.ring_white);
 
     size_t n = 0;
     for (int i = 0; i < w_ * h_; ++i) {
-        double cover = 0.0, acc = 0.0;
+        double cover = 0.0, acc = 0.0, acb = 0.0, acr = 0.0;
         for (int j = 0; j < ss2; ++j, ++n) {
             const Sub& s = subs_[n];
             if (s.kind == kOutside) continue;
-            double v, a;
+            double v, cb = 512.0, cr = 512.0, a;
             if (s.kind == kStatic) {
-                v = s.value;
+                v = y10_from_full8(s.value);
                 a = s.alpha;
             } else {
                 // Degrees behind the hand, in [-30, 330): negative is just
@@ -105,17 +115,41 @@ Overlay ClockRenderer::render(int phase) const {
                 // distance to the edge) so it moves continuously; the tail
                 // dissolves linearly behind it.
                 const double behind = std::fmod(hand - s.angle + 30.0 + 720.0, 360.0) - 30.0;
-                const double lit = clamp01(0.5 + behind * s.k) *
-                                   std::max(0.0, 1.0 - behind / cfg_.tail_deg);
-                v = cfg_.band_base + (cfg_.white - cfg_.band_base) * lit;
+                const double edge = clamp01(0.5 + behind * s.k);
+                if (!cfg_.blits_ring) {
+                    const double lit = edge * std::max(0.0, 1.0 - behind / cfg_.tail_deg);
+                    v = plain10 + (white10 - plain10) * lit;
+                } else {
+                    // Behind the hand: this turn's block under the tail.
+                    // Ahead of it (and in the edge's anti-aliasing): the
+                    // block the last turn left, fully revealed.
+                    const double b = std::max(behind, 0.0);
+                    const auto now = blits::ring_ycc(
+                        blits::ring_colour(s_hand - blits::kTurnNominalS * b / 360.0));
+                    const auto old = blits::ring_ycc(
+                        blits::ring_colour(s_hand - blits::kTurnNominalS * (behind + 360.0) / 360.0));
+                    const double f = clamp01((b - cfg_.ring_reveal_from_deg) /
+                                             (cfg_.ring_reveal_to_deg - cfg_.ring_reveal_from_deg));
+                    const double ramp = ring_white10 + (64.0 - ring_white10) * std::min(1.0, b / cfg_.ring_fade_deg);
+                    const double ty = f * now.y + (1.0 - f) * ramp;
+                    const double tcb = f * now.cb + (1.0 - f) * 512.0;
+                    const double tcr = f * now.cr + (1.0 - f) * 512.0;
+                    v = edge * ty + (1.0 - edge) * old.y;
+                    cb = edge * tcb + (1.0 - edge) * old.cb;
+                    cr = edge * tcr + (1.0 - edge) * old.cr;
+                }
                 a = 1.0;
             }
             cover += a;
             acc += a * v;
+            acb += a * cb;
+            acr += a * cr;
         }
         if (cover <= 0.0) continue;
         ov.alpha[size_t(i)] = float(cover / ss2);
-        ov.y[size_t(i)] = float(y10_from_full8(acc / cover));
+        ov.y[size_t(i)] = float(acc / cover);
+        ov.cb[size_t(i)] = float(acb / cover);
+        ov.cr[size_t(i)] = float(acr / cover);
     }
     return ov;
 }

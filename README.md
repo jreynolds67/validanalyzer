@@ -178,12 +178,20 @@ until hardware arrives.
   banner is drawn whenever any offset is non-zero, even over custom text.
 - **BLITS tones (experimental):** `--tones blits` puts the EBU Tech 3304
   BLITS 5.1 ident on channels 1-6 (L R C LFE Ls Rs: 880/880/1320/82.5/660/660
-  Hz idents, 1 kHz stereo section, 2 kHz phase check 6 dB down, 13.4 s loop
-  from the first epoch); 7-16 stay VALID. `--channel-tone CH=ROLE` sets one
+  Hz idents, 1 kHz stereo section, 2 kHz phase check 6 dB down, looped
+  from the first epoch); 7-16 stay VALID. The default timing is Hitomi's
+  12 s variant as the MatchBox clock ring maps it (1.7 s of 2 kHz, exactly
+  three cycles long, so it stays locked to the ring); `--blits-variant ebu`
+  gives Tech 3304 as published (13.4 s). `--channel-tone CH=ROLE` sets one
   channel (`valid`, `L`, `R`, `C`, `LFE`, `Ls`, `Rs`); loopback config keys
   `tones` and `channel_tones`, live `set_tones`. BLITS is line-up, not
   lip-sync: our reader reports those channels `FAMILY_MISMATCH` (web UI
   "NOT VALID") and never a number. How a Hitomi analyser treats it is untested.
+- **Clock ring BLITS map:** like the MatchBox references, the ring band
+  under the hand's tail shows coloured blocks that map the 12 s BLITS
+  sequence over three turns (docs/FINDINGS.md §6.6), so the picture repeats
+  every three cycles. `--no-blits-ring` (config `blits_ring: false`) draws
+  the old plain band.
 - **Text:** `--font` with any TTF/OTF font draws default idents (title,
   format, `UNCAL SOURCE`); `--text "x,y,size,#RRGGBB,TEXT"` places lines
   (fractions of the picture). Text crossing the ring is warned about.
@@ -266,9 +274,11 @@ C/LFE, 990 Hz Ls/Rs, 436 Hz Lo/Ro) and the gap count picks the side; for
 BLITS, the ident burst frequency picks the family, L vs R comes from the
 1 kHz section (L is broken up, R is steady) and Ls vs Rs from the burst
 order within a set. The BLITS reader does not assume the cycle length
-(Tech 3304's 13.40 s and a shorter variant both read); it reports the
+(Tech 3304's 13.40 s and Hitomi's 12 s both read); it reports the
 measured period in the header and a set number (blue) per channel. BLITS
 channels show "BLITS · NO A/V": they are identified but not measured.
+From video alone, the header also shows where the clock ring's BLITS map
+is ("ring BLITS 6.0 s (turn 2/3)"), read from the ring's colour blocks.
 
 **Audio levels.** Under the video preview, 16 meters show the level of
 the audio the analyzer is reading: sample peak in dBFS on a −60…0 scale,

@@ -67,6 +67,8 @@ public:
     std::vector<std::string> warnings() const override;
     std::string live_name() const override { return "loopback input"; }
 
+    struct Box { int x0 = 0, x1 = 0, y0 = 0, y1 = 0; };  // [x0, x1) x [y0, y1)
+
 private:
     struct Engine;  // a built sequence: generator + pre-rendered luma (+ preview chroma)
     static std::shared_ptr<Engine> build(const GeneratorConfig& cfg);
@@ -83,12 +85,12 @@ private:
     std::shared_ptr<Engine> active_;
     std::vector<std::uint8_t> frame_;
     std::vector<std::uint8_t> chroma_;  // preview colour: 4:2:0 Cb then Cr, full-range 8-bit
-    int cdirty_y0_ = 0, cdirty_y1_ = 0; // chroma rows differing from the base
+    Box cdirty_;                        // chroma box differing from the base
     std::vector<double> audio_;
     std::vector<std::int32_t> audio_s32_;
     long long k_ = 0;
     bool audio_pending_ = false;
-    int dirty_y0_ = 0, dirty_y1_ = 0;  // rows differing from the base
+    Box dirty_;                        // luma box differing from the base
     double wall_t0_ = -1;
 
     // Shared with the setters and the worker.

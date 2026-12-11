@@ -76,6 +76,11 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
             }
         }
         g.audio.tone = gen::tone_preset(in.string("tones").value_or("valid"));
+        if (const auto bv = in.string("blits_variant")) g.audio.blits = gen::parse_blits_variant(*bv);
+        if (const auto* br = in.find("blits_ring")) {
+            if (br->type() != json::Value::Type::Bool) throw std::runtime_error("blits_ring must be true or false");
+            g.clock.blits_ring = br->as_bool();
+        }
         if (const auto* ct = in.find("channel_tones")) {
             if (!ct->is_object()) throw std::runtime_error("channel_tones must be an object");
             for (const auto& [k, v] : ct->as_object()) {
@@ -569,6 +574,9 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                                          .add("frame_width", fmt.width).add("frame_height", fmt.height).str());
         }
         if (s.glass_fade_peak) o.add("glass_fade_peak", *s.glass_fade_peak, 3);
+        // The clock ring's BLITS map, from video alone (display only).
+        if (s.ring_turn) o.add("ring_turn", *s.ring_turn);
+        o.add("ring_phase_s", s.ring_phase_s, 3).add("ring_score", s.ring_score, 3);
         o.add("event_angle_deg", s.event_angle_deg, 3);
         o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
             .add("discontinuities", s.discontinuities)

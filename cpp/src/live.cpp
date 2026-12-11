@@ -88,6 +88,7 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     video_.clear();
     video_epochs_.clear();
     flash_times_.clear();
+    ring_.reset();
     for (auto& c : ch_) c = Channel{};
     audio_t0_.reset();
     audio_next_ = 0;
@@ -326,6 +327,10 @@ void Analyzer::analyze_video() {
         }
     }
 
+    // The ring's BLITS map: keep the last good read through a window that
+    // has none (e.g. right after a re-lock), but not across a discontinuity.
+    if (auto r = video::read_ring_turn(polar)) ring_ = r;
+
     const auto hand = video::hand_epochs_from_polar(polar, fps_, event_angle_.value_or(-90.0), per);
     hand_rms_ = std::isfinite(hand.rms_deg) ? std::optional<double>(hand.rms_deg) : std::nullopt;
     video_epochs_.clear();
@@ -515,6 +520,11 @@ Snapshot Analyzer::snapshot() const {
     s.hand_fit_rms_deg = hand_rms_;
     s.geometry = geom_;
     s.band = band_;
+    if (ring_ && state_ == State::Running) {
+        s.ring_turn = ring_->turn + 1;
+        s.ring_phase_s = (ring_->turn + ring_->hand_deg / 360.0) * period();
+        s.ring_score = ring_->score;
+    }
     s.stream_time_s = now_;
     s.discontinuities = discontinuities_;
     const double half = period() / 2.0;

@@ -13,6 +13,7 @@
 #include "valid/profile.hpp"
 
 #include <cmath>
+#include <optional>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -32,6 +33,9 @@ struct Run {
     std::vector<double> headline;  // per channel, NaN if none
     std::vector<std::string> status;
     long long discontinuities = 0;
+    std::optional<int> ring_turn;          // the clock ring's BLITS map, from video
+    std::optional<double> ring_phase_s;
+    long long frames = 0;                  // frames delivered
 };
 
 // Feed `frames` frames from `src` into a fresh analyzer. `at_frame`, if
@@ -63,6 +67,9 @@ static Run run(gen::LoopbackSource& src, const std::string& profile_path, long l
     const auto s = an.snapshot();
     Run r;
     r.discontinuities = s.discontinuities;
+    r.ring_turn = s.ring_turn;
+    r.ring_phase_s = s.ring_phase_s;
+    r.frames = n;
     for (const auto& c : s.channels) {
         r.headline.push_back(c.headline_ms.value_or(NAN));
         r.status.push_back(analysis::status_name(c.status));
@@ -104,6 +111,27 @@ int main(int argc, char** argv) {
                     rb.headline[i], d, want, ra.status[i].c_str(), rb.status[i].c_str());
         CHECK(std::abs(d - want) < 0.1);
         CHECK(ra.status[i] == "LOCKED" && rb.status[i] == "LOCKED");
+    }
+
+    // The clock ring's BLITS map, read back from the picture alone: the
+    // generator's first epoch (frame 60) starts turn 1, so the last frame's
+    // place in the 720-frame map is known.
+    for (const Run* r : {&ra, &rb}) {
+        const double want = double((r->frames - 1 - 60) % 720) * 1001.0 / 60000.0;
+        const double got = r->ring_phase_s.value_or(NAN);
+        double d = std::fmod(got - want + 6.006 + 12.012, 12.012) - 6.006;
+        std::printf("  ring: turn %d, phase %.3f s (want %.3f s)\n", r->ring_turn.value_or(0), got, want);
+        CHECK(r->ring_turn && std::abs(d) < 0.1);
+        CHECK(r->ring_turn && *r->ring_turn == 1 + int(std::floor(got / 4.004)));
+    }
+
+    // A plain band (no map) reads as no ring, not as a wrong turn.
+    {
+        auto cfg = config(0.0);
+        cfg.clock.blits_ring = false;
+        gen::LoopbackSource p(cfg, opt);
+        const Run rp = run(p, prof, 60 + 4 * 240, -1, [] {});
+        CHECK(!rp.ring_turn);
     }
 
     // Live change: start at -7.3 ms, key in +15 ms after two cycles. The

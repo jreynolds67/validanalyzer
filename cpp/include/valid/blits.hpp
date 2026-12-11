@@ -13,7 +13,9 @@
 // (channels sharing a section-3 start), the earlier 660 Hz burst is Ls.
 //
 // Nothing assumes the cycle length. Tech 3304 says 13.40 s; Hitomi shows a
-// 12 s "tone length", and no recording of it exists yet. Every rule below
+// 12 s "tone length", which the MatchBox clock ring maps as Tech 3304 with
+// a 1.7 s 2 kHz section (valid/blits_ring.hpp; no audio recording of it
+// exists yet). Every rule below
 // is relative to the channel's own section-3 start, with wide windows, so
 // both variants (and others with the same section shapes) are read. The
 // period is measured from successive section-3 starts and reported.

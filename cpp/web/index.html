@@ -526,7 +526,9 @@ function render(s) {
   // Mode: VALID (clock + tones) or GLASS (a MatchBox Glass phone in shot).
   if (s.mode) { $("mode").textContent = s.mode; document.title = s.mode + " analyzer"; }
   $("period").textContent = (s.cycle_period_s ? s.cycle_period_s.toFixed(4) + " s" : "–")
-    + (s.blits_period_s ? ` · BLITS ${s.blits_period_s.toFixed(2)} s` : "");
+    + (s.blits_period_s ? ` · BLITS ${s.blits_period_s.toFixed(2)} s` : "")
+    // The clock ring's BLITS map, read from video alone.
+    + (s.ring_turn ? ` · ring BLITS ${s.ring_phase_s.toFixed(1)} s (turn ${s.ring_turn}/3)` : "");
   $("method").textContent = s.video_method ? s.video_method + (s.hand_fit_rms_deg != null && s.video_method === "hand"
                               ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "")
                               + (s.glass_fade_peak != null ? ` (peak ${s.glass_fade_peak.toFixed(2)})` : "") : "–";

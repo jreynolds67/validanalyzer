@@ -112,6 +112,12 @@ struct Snapshot {
     // {x, y, w, h} (absent: whole picture), and its fitted peak blend.
     std::optional<std::array<int, 4>> glass_roi;
     std::optional<double> glass_fade_peak;
+    // The clock ring's BLITS map (valid/blits_ring.hpp), read from video
+    // alone: the turn (1..3; 1 = the ident blocks) and the position in the
+    // 12 s BLITS sequence at the last analysed frame, real seconds. Absent
+    // when the ring carries no map. Display only.
+    std::optional<int> ring_turn;
+    std::optional<double> ring_phase_s, ring_score;
     double stream_time_s = 0;
     long long discontinuities = 0;
 };
@@ -233,6 +239,7 @@ private:
     std::optional<double> event_angle_, hand_rms_;
     std::string event_angle_source_ = "none";
     std::string video_method_;
+    std::optional<video::RingTurn> ring_;
 
     // Audio
     std::vector<Channel> ch_;

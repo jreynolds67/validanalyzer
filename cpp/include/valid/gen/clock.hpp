@@ -14,9 +14,13 @@
 //    the epoch frame, where (and one frame either side) a horizontal line
 //    also crosses the entire picture. Symmetric about the epoch frame, so the
 //    decoder's flash centroid lands on it.
+//  - Under the hand the band is not plain: each turn the hand repaints it
+//    with coloured blocks that map a 12 s BLITS sequence over three turns
+//    (valid/blits_ring.hpp). Ahead of the hand the band still shows the
+//    previous turn's blocks; the tail dissolves into this turn's.
 //
-// Luma only: rendered with neutral chroma, since every timing element
-// lives in luma (spec 3.6).
+// Every timing element lives in luma (spec 3.6). The ring's blocks are the
+// only chroma the clock writes; with blits_ring off it is neutral.
 #pragma once
 
 #include <cstdint>
@@ -44,10 +48,25 @@ struct ClockConfig {
     // Levels, 8-bit full-range luma (the unit the spec quotes).
     double white = 250.0;
     double keyline = 12.0;
-    double band_base = 40.0;       // band where the tail is not
-    // Hand: white at the leading edge, fading to band_base over tail_deg
-    // behind it (measured ~105 deg). Must be < 330.
+    double band_base = 40.0;       // band where the tail is not (blits_ring off)
+    // Paint the three-turn BLITS block map into the band (the reference
+    // does). Off: a plain band_base band that repeats every turn.
+    bool blits_ring = true;
+    // Hand, plain band: white at the leading edge, fading to band_base over
+    // tail_deg behind it (the luma-only fit, ~105 deg). Must be < 330.
     double tail_deg = 105.0;
+    // Hand over the BLITS map, measured on both references (black, grey
+    // and red blocks fit to a few codes): a neutral ramp from ring_white at
+    // the leading edge to black at ring_fade_deg behind it, and the block's
+    // colour mixed in linearly from ring_reveal_from_deg (none) to
+    // ring_reveal_to_deg (all) behind it:
+    //     band = f * block + (1 - f) * ramp
+    // So the first ~50 deg of the tail is colourless and the blocks emerge
+    // through the dimming grey, fully shown half a turn behind the hand.
+    double ring_white = 254.4;          // 8-bit full range (938 in 10-bit)
+    double ring_fade_deg = 180.0;
+    double ring_reveal_from_deg = 52.0;
+    double ring_reveal_to_deg = 182.0;
 
     // Epoch crosshair: a soft black four-point star at the clock centre
     // that grows over three frames, peaks on the epoch frame and shrinks
@@ -87,10 +106,13 @@ class ClockRenderer {
 public:
     ClockRenderer(const VideoFormat& fmt, const ClockConfig& cfg);
 
-    // Ring overlay for sequence frame `phase` in [0, frames_per_cycle);
-    // phase 0 is the epoch frame, with the hand's leading edge exactly at
-    // 12 o'clock.
-    Overlay render(int phase) const;
+    // Ring overlay for sequence frame `phase` in [0, frames_per_cycle) of
+    // turn `turn` (0..2) of the BLITS ring map; phase 0 is the epoch frame,
+    // with the hand's leading edge exactly at 12 o'clock. The turn only
+    // matters with blits_ring on.
+    Overlay render(int phase, int turn = 0) const;
+    // Turns in one full ring sequence: 3 with blits_ring on, else 1.
+    int turns() const;
 
     // Crosshair overlay for a phase, if that frame carries one (the seven
     // frames centred on the epoch).
