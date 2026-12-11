@@ -176,7 +176,6 @@ public:
     // Replaces the application's controls (the server's own -- the preview
     // rate -- are kept). Publishes a "controls" event.
     void set_controls(std::vector<Control> controls);
-    void set_control_value(const std::string& id, const std::string& value);
     // Accepted operations since the last call, oldest first.
     std::vector<Action> take_actions();
 

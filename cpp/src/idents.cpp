@@ -1,5 +1,7 @@
 #include "valid/idents.hpp"
 
+#include "valid/gen/generator.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -231,11 +233,18 @@ std::string to_json(const Tones& t) {
 }
 
 Text defaults() {
-    // Mirrors the static lines of va::gen::default_ident_lines(); the format
-    // line there is generated from the output settings, so it is left out.
+    // The generator's own default ident (gen::default_ident_lines), less
+    // the format line, which it builds from the output settings.
     Text t;
-    t.lines.push_back({"VALIDANALYZER GENERATOR", 0.05, 0.05, 0.055, "#FFFFFF"});
-    t.lines.push_back({"UNCAL SOURCE", 0.05, 0.88, 0.04, "#FFD933"});
+    const auto lines = gen::default_ident_lines(gen::GeneratorConfig{}, false);
+    auto hex = [](double v) { return static_cast<int>(std::lround(std::clamp(v, 0.0, 1.0) * 255.0)); };
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i == 1) continue;  // "<format>  <level> dBFS  <background>"
+        const auto& l = lines[i];
+        char col[8];
+        std::snprintf(col, sizeof col, "#%02X%02X%02X", hex(l.r), hex(l.g), hex(l.b));
+        t.lines.push_back({l.text, l.x, l.y, l.size, col});
+    }
     return t;
 }
 

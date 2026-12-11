@@ -122,7 +122,7 @@ std::string utc_now() {
 #else
     gmtime_r(&tt, &tm);
 #endif
-    char buf[40];
+    char buf[96];  // room for any int the compiler cannot bound
     std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1,
                   tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, static_cast<int>(ms));
     return buf;
@@ -514,7 +514,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         const auto broles = blits_det.results();
         std::optional<double> blits_period;
         const bool glass_shown = s.mode == "GLASS";
-        const auto kcal = kcal_for(s.mode);
+        const auto shown_kcal = kcal_for(s.mode);
         std::string chans = "[";
         for (const auto& c : s.channels) {
             if (chans.size() > 1) chans += ',';
@@ -552,8 +552,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
             .add("format", fmt.describe()).add("profile", glass_shown ? std::string() : prof.name)
             .add("profile_verified", prof.verified)
-            .add("profile_overridden", overridden).add("calibrated", kcal.has_value())
-            .add("k_cal_ms", kcal ? std::optional<double>(kcal->k_cal_ms) : std::nullopt, 4)
+            .add("profile_overridden", overridden).add("calibrated", shown_kcal.has_value())
+            .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
         if (s.video_method.empty()) o.add_null("video_method");
         else o.add("video_method", s.video_method);

@@ -1,8 +1,8 @@
 // VALID video decoder: clock acquisition, per-frame features, flash
 // vertices, hand tracking and hand epochs (spec 3.4, 6.6).
 //
-// C++ port of the frozen Python reference (tools/characterize/video.py and
-// the video half of tools/decode/pipeline.py at commit 61b5f13).
+// C++ port of the frozen Python reference (python_deprecated/tools/characterize/video.py and
+// the video half of python_deprecated/tools/decode/pipeline.py at commit 61b5f13).
 //
 // Input is full-range 8-bit luma on the coded raster, the same as the
 // reference. Conversion from the DeckLink's 10-bit v210 belongs to the

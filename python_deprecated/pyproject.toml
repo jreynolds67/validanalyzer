@@ -14,9 +14,11 @@ dependencies = [
     "scipy>=1.10",
 ]
 
-# No entry points yet: the product's front-end is the DeckLink live app,
-# which is not written. The offline file tools (GUI, analyze, characterize,
-# synth) are a separate, optional install -- see filemode/.
+# Frozen Python reference (retired Dec 2026): the product is the C++
+# `valid` program in cpp/. This package is kept as the acceptance oracle
+# (tests/export_vectors.py writes the C++ test vectors). The offline file
+# tools (GUI, analyze, characterize, synth) are a separate, optional
+# install -- see filemode/.
 
 [tool.setuptools]
 packages = [

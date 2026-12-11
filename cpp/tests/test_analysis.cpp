@@ -1,5 +1,5 @@
 // Acceptance test: C++ video decoder and full analysis against the frozen
-// Python reference (vectors from tests/export_vectors.py, spec 5.2c).
+// Python reference (vectors from python_deprecated/tests/export_vectors.py, spec 5.2c).
 //
 //   test_analysis <vectors-dir>
 //
@@ -238,7 +238,7 @@ int main(int argc, char** argv) {
             if (entry.is_directory() && fs::exists(entry.path() / "analysis.txt")) cases.push_back(entry.path());
     if (cases.empty()) {
         std::cout << "no analysis vectors under " << root.string()
-                  << " -- run: .venv/bin/python tests/export_vectors.py\n";
+                  << " -- run: .venv/bin/python python_deprecated/tests/export_vectors.py\n";
         return 77;
     }
     std::sort(cases.begin(), cases.end());

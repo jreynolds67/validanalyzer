@@ -139,7 +139,7 @@ add_test(NAME gap_edge COMMAND test_gap_edge)
 add_executable(test_vectors tests/test_vectors.cpp)
 target_link_libraries(test_vectors PRIVATE valid_core)
 set(VALID_VECTORS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../build/vectors" CACHE PATH
-    "Vectors exported by tests/export_vectors.py")
+    "Vectors exported by python_deprecated/tests/export_vectors.py")
 add_test(NAME reference_vectors COMMAND test_vectors "${VALID_VECTORS_DIR}")
 set_tests_properties(reference_vectors PROPERTIES SKIP_RETURN_CODE 77)
 
@@ -158,7 +158,7 @@ add_test(NAME live_replay COMMAND test_live_replay "${VALID_VECTORS_DIR}")
 set_tests_properties(live_replay PROPERTIES SKIP_RETURN_CODE 77)
 
 # The live loop driven from raw pixels: the 720p reference decoded by
-# ffmpeg (coded raster restored, as filemode does), natively and upscaled
+# ffmpeg (coded raster restored, as python_deprecated/filemode does), natively and upscaled
 # to 1080p. Needs ffmpeg, media/ and the exported vectors; skipped otherwise.
 find_program(FFMPEG ffmpeg)
 set(VALID_REF_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/../media/valid_ref_720p5994.mov")

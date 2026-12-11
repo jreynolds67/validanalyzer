@@ -65,9 +65,6 @@ public:
     // Return a popped unit's buffers for reuse (optional).
     void recycle(OwnedUnit&& u);
 
-    // Most bytes queued at once so far (health / tests).
-    std::size_t peak_bytes() const { return peak_.load(); }
-
 private:
     void run(source::Source& src, FrameHook on_frame);
     bool push(OwnedUnit&& u);
@@ -79,7 +76,6 @@ private:
     std::size_t bytes_ = 0;
     bool closed_ = false;
     std::vector<std::vector<std::uint8_t>> free_pixels_;
-    std::atomic<std::size_t> peak_{0};
     std::thread thread_;
 };
 

@@ -20,8 +20,8 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[3]  # repository: media/, docs/
+sys.path.insert(0, str(ROOT / "python_deprecated"))
 
 REFERENCE = ROOT / "media/valid_ref_720p5994.mov"
 PROFILE = ROOT / "docs/profiles/valid8_720p5994.json"

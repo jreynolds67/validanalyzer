@@ -2,7 +2,9 @@
 // produce the per-channel offset. + = audio late. No K_cal is applied:
 // these are raw readings (calibration is the timing engine's job, 8.1).
 //
-// Port of tools/decode/analysis.py:analyze_features (frozen reference).
+// Port of python_deprecated/tools/decode/analysis.py:analyze_features (frozen reference).
+// This batch path is the acceptance path against the Python oracle (the
+// vector tests); the product's live loop is valid::live::Analyzer.
 #pragma once
 
 #include "valid/audio.hpp"
