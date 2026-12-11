@@ -25,6 +25,7 @@
   .convention { margin-left: auto; font-weight: 700; color: var(--text); }
   .badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
            background: var(--amber); color: #000; margin-left: 6px; vertical-align: 1px; }
+  .rawmed b { font: 700 20px var(--mono); vertical-align: -2px; }
   .banner { padding: 9px 20px; font-weight: 600; display: none; }
   .banner.show { display: block; }
   .banner.uncal { background: #3d2e00; color: #f0c64a; }
@@ -281,6 +282,7 @@
   <span class="kv">Profile <b id="profile">–</b></span>
   <span class="kv">Cycle <b id="period">–</b></span>
   <span class="kv">Video event <b id="method">–</b></span>
+  <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
   <span class="convention">+ = Audio Late</span>
   <span class="hdr-btns">
     <button class="ctl" type="button" id="gen-open" hidden title="Generator settings: ident text, test offsets, channel tones, test file">Generator settings<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
@@ -292,8 +294,8 @@
 <div id="b-override" class="banner bad">Profile mismatch OVERRIDDEN by configuration — readings are not trustworthy.</div>
 <div id="b-uncal-glass" class="banner uncal">UNCAL — no Glass calibration for this phone, format and source. Raw readings include the
   camera path, the phone's own screen and speaker delay, and the sound's travel time (1 ms per 34 cm), not only the A/V offset.</div>
-<div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. Offsets are shown
-  relative to the median of the locked channels, not as absolute A/V offsets.</div>
+<div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. The header shows the
+  median raw reading (A/V, includes the capture path's own offset); the rows are relative to that median.</div>
 <main>
   <div class="left">
   <div class="tbl-tools">
@@ -550,6 +552,16 @@ function render(s) {
   avScale(th);
   const chans = s.channels || [];
   const ref = s.calibrated || glass ? 0 : median(chans.filter(c => c.status === "LOCKED" && c.raw_ms != null).map(c => c.raw_ms));
+  // UNCAL: the relative rows hide an offset common to every channel, so the
+  // median raw reading goes in the header, coloured like an offset.
+  const showRaw = s.calibrated === false && !glass && chans.length > 0;
+  $("rawmed-kv").hidden = !showRaw;
+  if (showRaw) {
+    const rm = $("rawmed");
+    rm.textContent = fmtOffset(ref);
+    rm.className = ref == null ? "c-gray" : Math.abs(ref) <= th.green_ms ? "c-green" : Math.abs(ref) <= th.amber_ms ? "c-amber" : "c-red";
+    rm.title = ref == null ? "no locked channel yet" : `${ref.toFixed(4)} ms raw (UNCAL)`;
+  }
   const body = $("rows");
   body.textContent = "";
   for (const c of chans) {
