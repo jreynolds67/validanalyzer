@@ -19,6 +19,9 @@
 //                                line: box size and glyph coverage (PNG), so the
 //                                placement preview matches the output exactly
 //   GET  /api/generator/fonts/<name>  a font file (fallback preview)
+//   GET  /api/ui             page layout defaults: {"columns": {"hidden": [...], "source"}}
+//   PUT  /api/ui             save the default hidden columns: {"columns": {"hidden": [...]}}
+//   DELETE /api/ui           forget the saved default (back to web.columns, else all shown)
 //
 // The measurement thread only calls set_status(), publish(), offer_frame()
 // and take_actions(), which copy under a mutex and return. A client that
@@ -93,6 +96,14 @@ struct Options {
     // is attached; fonts are listed from, and served out of, fonts_dir.
     bool generator = false;
     std::string fonts_dir;
+
+    // Readout table columns (page layout). default_hidden_columns comes from
+    // the config (web.columns.hidden); an operator can save another default
+    // from the page, kept in ui_file (empty: saving is refused) so it
+    // survives restarts and applies to every browser. Column keys are the
+    // page's own; the server only checks they are short identifiers.
+    std::vector<std::string> default_hidden_columns;
+    std::string ui_file;
 };
 
 struct WebError : std::runtime_error {
@@ -195,6 +206,10 @@ private:
                           const std::string& auth);
     // Access check shared by every request that changes something; on
     // refusal fills c.out and returns false.
+    void handle_ui(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                   const std::string& origin, const std::string& host, const std::string& auth);
+    std::string ui_json(const Client* c);
+    void load_ui();
     bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
                    const std::string& auth);
     std::string access_json(const Client* c) const;
@@ -220,6 +235,8 @@ private:
     bool gen_busy_ = false;
     std::vector<GeneratorAction> gen_actions_;
     LayoutFn gen_layout_;
+    bool ui_saved_ = false;                // ui_hidden_ came from ui_file
+    std::vector<std::string> ui_hidden_;   // the current default hidden columns
 
     // Preview handoff (measurement thread -> server thread).
     std::mutex pv_mu_;

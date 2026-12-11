@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VALID analyzer</title>
+<style id="col-style"></style>
 <style>
   :root {
     --bg: #0e1116; --panel: #161b22; --line: #262d36; --text: #e6edf3; --dim: #8b949e;
@@ -236,6 +237,34 @@
                  background: currentColor; }
   td.coh .cbox.off { background: none; border: 1px solid currentColor; }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
+  /* ---- settings window (generator) ---- */
+  .hdr-btns { display: flex; gap: 8px; align-items: center; }
+  .hdr-btns .badge { margin-left: 4px; }
+  button.ctl .off-badge { background: var(--red); color: #fff; }
+  dialog.dlg { padding: 0; width: min(820px, 96vw); max-height: 92vh; background: var(--panel); color: var(--text);
+               border: 1px solid #363b42; border-radius: 10px; box-shadow: 0 16px 48px rgba(0,0,0,.6); }
+  dialog.dlg::backdrop { background: rgba(1,4,9,.65); }
+  .dlg-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+              background: var(--panel); border-bottom: 1px solid var(--line); }
+  .dlg-head h2 { margin: 0; font-size: 14px; letter-spacing: .04em; }
+  .dlg-head .spacer { flex: 1; }
+  .dlg-head .meta { font-size: 12px; color: var(--amber); }
+  dialog.dlg > .card { border: none; border-radius: 0; padding: 12px 16px 16px; }
+  /* ---- readout columns ---- */
+  .tbl-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; position: relative; }
+  .tbl-tools .spacer { flex: 1; }
+  .tbl-tools .meta { font-size: 12px; color: var(--dim); }
+  .col-pop { position: absolute; top: 100%; right: 0; z-index: 20; margin-top: 4px; width: 360px; padding: 10px 12px;
+             background: var(--panel); border: 1px solid #363b42; border-radius: 8px; box-shadow: 0 10px 32px rgba(0,0,0,.55); }
+  .col-pop[hidden] { display: none; }
+  .col-pop h3 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+  .col-list { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; font-size: 13px; }
+  .col-list label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; white-space: nowrap; }
+  .col-list label.fixed { color: var(--dim); cursor: default; }
+  .col-pop .gen-actions { margin-top: 10px; }
+  .col-pop button.ctl { padding: 4px 9px; font-size: 12px; }
+  #col-msg { font-size: 12px; min-height: 16px; margin-top: 6px; color: var(--dim); }
+  #col-msg.err { color: var(--red); } #col-msg.ok { color: var(--green); }
 </style>
 </head>
 <body>
@@ -248,6 +277,9 @@
   <span class="kv">Cycle <b id="period">–</b></span>
   <span class="kv">Video event <b id="method">–</b></span>
   <span class="convention">+ = Audio Late</span>
+  <span class="hdr-btns">
+    <button class="ctl" type="button" id="gen-open" hidden title="Generator settings: ident text, test offsets, channel tones, test file">Generator settings<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
+  </span>
 </header>
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
 <div id="b-stale" class="banner bad"></div>
@@ -259,7 +291,24 @@
   relative to the median of the locked channels, not as absolute A/V offsets.</div>
 <main>
   <div class="left">
-  <div class="tbl-wrap"><table>
+  <div class="tbl-tools">
+    <span class="meta" id="col-meta"></span><span class="spacer"></span>
+    <button class="ctl" type="button" id="col-open" aria-expanded="false" aria-controls="col-pop">Columns</button>
+    <div class="col-pop" id="col-pop" hidden>
+      <h3>Show columns</h3>
+      <div class="col-list" id="col-list"></div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="col-all">Show all</button>
+        <button class="ctl" type="button" id="col-default" title="Go back to the default set (this browser follows it again)">Use default</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="col-save" title="Save these columns as the default for every browser; kept on the analyzer across restarts">Set as default</button>
+      </div>
+      <div class="gen-actions" style="margin-top:6px"><span class="spacer"></span>
+        <button class="ctl" type="button" id="col-clear" title="Forget the saved default">Clear saved default</button></div>
+      <div id="col-msg"></div>
+    </div>
+  </div>
+  <div class="tbl-wrap"><table id="readout">
     <thead><tr>
       <th>Ch</th><th>Label</th>
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs; 436 Hz shows Lo/Ro). Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
@@ -302,8 +351,10 @@
         <div class="ctl-note" id="mt-note" style="margin-top:4px">Click a channel to reset its peak hold and clip light.</div>
       </div>
     </section>
+    <dialog class="dlg" id="gen-dlg" aria-labelledby="gen-dlg-title">
+    <div class="dlg-head"><h2 id="gen-dlg-title">Generator settings</h2><span class="meta" id="gen-meta"></span><span class="spacer"></span>
+      <button class="ctl" type="button" id="gen-close" title="Close (Esc). Unsaved edits stay here as a draft.">Close</button></div>
     <section class="card" id="gen-card" hidden>
-      <h2>Generator <span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span><span class="meta" id="gen-meta"></span></h2>
       <h3 class="gen-sub">Ident text</h3>
       <div class="gen-canvas" id="gen-canvas">
         <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
@@ -348,6 +399,7 @@
       </div>
       <div id="gen-render"></div>
     </section>
+    </dialog>
     <section class="card">
       <h2>Controls</h2>
       <div id="controls"></div>
@@ -560,6 +612,7 @@ function render(s) {
     cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num");
     cell(tr, c.n != null ? String(c.n) : "–", "num");
     cell(tr, c.f0_hz != null ? c.f0_hz.toFixed(1) : "–", "num");
+    colTag(tr);
     body.appendChild(tr);
   }
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
@@ -1083,6 +1136,8 @@ async function loadGenerator() {
   let r;
   try { r = await fetch("api/generator", { cache: "no-store" }); } catch (e) { return; }
   $("gen-card").hidden = r.status !== 200;
+  $("gen-open").hidden = r.status !== 200;
+  if (r.status !== 200 && $("gen-dlg").open) $("gen-dlg").close();
   gen.enabled = r.status === 200;
   if (r.ok) genApplyServer(await r.json(), false);
 }
@@ -1367,13 +1422,176 @@ function mtTick() {
 }
 requestAnimationFrame(mtTick);
 
+// ---- settings window ------------------------------------------------------
+// The generator settings (ident text, test offsets, channel tones, test
+// file) live in a modal window opened from the header, so the analyzer page
+// stays a readout. Closing keeps any unsaved edits as a draft.
+const genDlg = $("gen-dlg");
+$("gen-open").addEventListener("click", () => { if (!genDlg.open) genDlg.showModal(); genDraw(); });
+$("gen-close").addEventListener("click", () => genDlg.close());
+genDlg.addEventListener("click", (e) => { if (e.target === genDlg) genDlg.close(); });  // click on the backdrop
+
+// ---- readout columns ------------------------------------------------------
+// Each column can be shown or hidden. This browser's choice is kept in
+// localStorage; with none, the analyzer's default applies (GET /api/ui:
+// saved from this page with "Set as default", else web.columns.hidden in the
+// config, else everything shown). The idents column is three parts (5.1
+// roles, leg, group) that can be hidden one by one; it goes when all three do.
+const COLS = [
+  { key: "ch", label: "Ch", fixed: true },
+  { key: "label", label: "Label" },
+  { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51, .dmx" },
+  { key: "leg", label: "Leg", part: "idents", sel: ".gl-leg, .h-leg" },
+  { key: "grp", label: "Group", part: "idents", sel: ".grp, .h-grp" },
+  { key: "av", label: "AV timing bar" },
+  { key: "offset", label: "Offset" },
+  { key: "status", label: "Status" },
+  { key: "coh", label: "Coherence" },
+  { key: "pol", label: "Polarity" },
+  { key: "std", label: "σ ms" },
+  { key: "cycles", label: "Cycles" },
+  { key: "tone", label: "Tone Hz" },
+];
+// Table cells in order (the idents cell holds roles, leg and group).
+const CELL_COLS = ["ch", "label", "idents", "av", "offset", "status", "coh", "pol", "std", "cycles", "tone"];
+const COL_LOCAL = "valid.columns.hidden";
+const col = { server: null, local: null, allowed: false };
+try { const v = JSON.parse(localStorage.getItem(COL_LOCAL)); if (Array.isArray(v)) col.local = v; } catch (e) { /* none */ }
+
+function colTag(tr) {
+  [...tr.children].forEach((td, i) => { if (CELL_COLS[i]) td.classList.add("col-" + CELL_COLS[i]); });
+}
+function colDefault() { return (col.server && col.server.columns && col.server.columns.hidden) || []; }
+function colHidden() { return col.local || colDefault(); }
+const sameSet = (a, b) => a.length === b.length && a.every((k) => b.includes(k));
+
+function colApply() {
+  const hidden = colHidden().filter((k) => COLS.some((c) => c.key === k && !c.fixed));
+  const rules = [];
+  for (const c of COLS) {
+    if (!hidden.includes(c.key)) continue;
+    const sels = c.sel ? c.sel.split(",").map((x) => "#readout " + x.trim()) : ["#readout .col-" + c.key];
+    rules.push(sels.join(", ") + " { display: none; }");
+  }
+  if (COLS.filter((c) => c.part === "idents").every((c) => hidden.includes(c.key)))
+    rules.push("#readout .col-idents { display: none; }");
+  $("col-style").textContent = rules.join("\n");
+  for (const box of $("col-list").querySelectorAll("input")) box.checked = !hidden.includes(box.value);
+  const n = COLS.length - hidden.length, def = sameSet(hidden, colDefault());
+  $("col-meta").textContent = hidden.length ? `${n} of ${COLS.length} columns` + (def ? "" : " · not the default") : "";
+  $("col-open").textContent = hidden.length ? `Columns (${n}/${COLS.length})` : "Columns";
+  $("col-default").disabled = !col.local;
+  const src = col.server && col.server.columns ? col.server.columns.source : null;
+  $("col-save").disabled = !col.allowed || !col.server || !col.server.can_save || def;
+  $("col-clear").disabled = !col.allowed || src !== "saved";
+  $("col-save").title = !col.server || !col.server.can_save ? "Saving defaults is turned off (web.ui_file)"
+    : !col.allowed ? "Only a browser allowed to operate controls can set the default"
+    : "Save these columns as the default for every browser; kept on the analyzer across restarts";
+}
+
+function colSetLocal(hidden) {
+  col.local = hidden;
+  if (hidden) localStorage.setItem(COL_LOCAL, JSON.stringify(hidden)); else localStorage.removeItem(COL_LOCAL);
+  colApply();
+}
+
+function colBuild() {
+  const head = $("readout").tHead.rows[0];
+  colTag(head);
+  // Split the idents heading so the leg and group labels go with their parts.
+  const lg = head.querySelector(".col-idents .idt-box > span:last-child");
+  if (lg && !lg.querySelector(".h-leg")) lg.innerHTML = '<span class="h-leg">Leg</span> <span class="h-grp">Grp</span>';
+  const list = $("col-list");
+  for (const c of COLS) {
+    const l = document.createElement("label"), b = document.createElement("input");
+    b.type = "checkbox"; b.value = c.key;
+    if (c.fixed) { b.checked = true; b.disabled = true; l.className = "fixed"; }
+    else b.addEventListener("change", () => {
+      const h = new Set(colHidden());
+      if (b.checked) h.delete(c.key); else h.add(c.key);
+      colSetLocal(COLS.map((x) => x.key).filter((k) => h.has(k)));
+      colMessage("");
+    });
+    l.append(b, c.label);
+    list.append(l);
+  }
+  colApply();
+}
+
+function colMessage(text, cls) { const m = $("col-msg"); m.textContent = text; m.className = cls || ""; }
+
+function colFromServer(d) {
+  col.server = d;
+  if (d.access) col.allowed = !!d.access.allowed;
+  colApply();
+}
+
+async function loadColumns() {
+  try {
+    const r = await fetch("api/ui", { cache: "no-store" });
+    if (r.ok) colFromServer(await r.json());
+  } catch (e) { /* the event stream retries */ }
+}
+
+async function colSend(method, body, retried) {
+  const headers = { "Content-Type": "application/json" };
+  const token = sessionStorage.getItem("valid.token");
+  if (token) headers.Authorization = "Bearer " + token;
+  let r;
+  try { r = await fetch("api/ui", { method, headers, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { colMessage("Not sent: no connection to the analyzer.", "err"); return null; }
+  if (r.status === 401 && !retried) {
+    const t = prompt("Control token for this analyzer:");
+    if (!t) { colMessage("Not sent: a control token is required.", "err"); return null; }
+    sessionStorage.setItem("valid.token", t);
+    return colSend(method, body, true);
+  }
+  if (r.status === 401) sessionStorage.removeItem("valid.token");
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { colMessage(`Refused: ${d.error || r.status}`, "err"); return null; }
+  return d;
+}
+
+$("col-open").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const pop = $("col-pop"); pop.hidden = !pop.hidden;
+  $("col-open").setAttribute("aria-expanded", String(!pop.hidden));
+  if (!pop.hidden) loadColumns();
+});
+document.addEventListener("click", (e) => {
+  if (!$("col-pop").hidden && !e.target.closest("#col-pop, #col-open")) { $("col-pop").hidden = true; $("col-open").setAttribute("aria-expanded", "false"); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("col-pop").hidden = true; });
+$("col-all").addEventListener("click", () => { colSetLocal([]); colMessage(""); });
+$("col-default").addEventListener("click", () => { colSetLocal(null); colMessage("Following the default.", "ok"); });
+$("col-save").addEventListener("click", async () => {
+  const hidden = colHidden();
+  const d = await colSend("PUT", { columns: { hidden } });
+  if (!d) return;
+  d.access = col.server && col.server.access;
+  colFromServer(d);
+  colSetLocal(null);  // this browser now follows the default it just set
+  colMessage("Saved as the default for every browser.", "ok");
+});
+$("col-clear").addEventListener("click", async () => {
+  if (!confirm("Forget the saved default columns? Browsers without their own choice go back to "
+               + (col.server && col.server.columns.config_hidden.length ? "the config's default." : "showing every column."))) return;
+  const d = await colSend("DELETE", null);
+  if (!d) return;
+  d.access = col.server && col.server.access;
+  colFromServer(d);
+  colMessage("Saved default cleared.", "ok");
+});
+colBuild();
+
 function connect() {
   const es = new EventSource("api/events");
-  es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); loadGenerator(); };
+  es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); loadGenerator(); loadColumns(); };
   es.onerror = () => { const was = connected; connected = false; tick(); if (was) startPreview(); };
   es.addEventListener("controls", (m) => renderControls(JSON.parse(m.data).controls || []));
   es.addEventListener("status", (m) => render(JSON.parse(m.data)));
   es.addEventListener("meters", (m) => mtUpdate(JSON.parse(m.data)));
+  es.addEventListener("ui", (m) => colFromServer(JSON.parse(m.data)));
   es.addEventListener("generator", (m) => {
     const st = JSON.parse(m.data);
     st.access = gen.server && gen.server.access;  // events carry no per-client access

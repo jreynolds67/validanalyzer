@@ -236,6 +236,7 @@ Config load_config(const std::string& path) {
         if (c.filter_window < 1 || c.analysis_interval_s <= 0 || c.video_window_cycles < 1)
             throw std::runtime_error(path + ": analyzer settings out of range");
     }
+    c.web.ui_file = resolve(base, "web_ui.json");  // web.ui_file: "" turns saving layout defaults off
     if (const auto* w = doc.find("web")) {
         if (!w->is_object()) throw std::runtime_error(path + ": \"web\" must be an object");
         c.web_enabled = get_bool(*w, "enabled", true, path);
@@ -258,6 +259,18 @@ Config load_config(const std::string& path) {
             if (!ct->is_object()) throw std::runtime_error(path + ": web.controls must be an object");
             c.web.controls = get_bool(*ct, "enabled", true, path);
             c.web.control_token = ct->string("token").value_or("");
+        }
+        // Readout table columns: a default set of hidden columns, and the
+        // file the page saves its own default to (next to the config).
+        if (const auto uf = w->string("ui_file")) c.web.ui_file = resolve(base, *uf);
+        if (const auto* cols = w->find("columns")) {
+            const auto* h = cols->is_object() ? cols->find("hidden") : nullptr;
+            if (!h || !h->is_array()) throw std::runtime_error(path + ": web.columns needs \"hidden\": [column keys]");
+            c.web.default_hidden_columns.clear();
+            for (const auto& v : h->as_array()) {
+                if (!v.is_string()) throw std::runtime_error(path + ": web.columns.hidden must hold strings");
+                c.web.default_hidden_columns.push_back(v.as_string());
+            }
         }
     }
     if (const auto* g = doc.find("generator")) {
