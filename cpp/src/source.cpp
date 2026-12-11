@@ -94,7 +94,7 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
         map = " -filter_complex " + shell_quote(g + "amerge=inputs=" + std::to_string(tracks_) + "[a]") +
               " -map " + shell_quote("[a]");
     }
-    std::FILE* p = popen(("ffmpeg -v error -i " + shell_quote(opt_.audio_path) + map +
+    std::FILE* p = popen(("ffmpeg -nostdin -v error -i " + shell_quote(opt_.audio_path) + map +
                           " -f f64le -acodec pcm_f64le -").c_str(), kReadMode);
     if (!p) throw SourceError("cannot start ffmpeg (is it on PATH?)");
     double buf[4096];
@@ -155,7 +155,7 @@ void FileSource::open_video() {
     // -v fatal: closing the pipe early (stop, or the end of a short audio
     // track) makes ffmpeg report a broken pipe, which is expected. A file
     // that fails to decode simply ends the stream.
-    video_ = popen(("ffmpeg -v fatal -i " + shell_quote(opt_.path) + " " + graph + " -pix_fmt gray -f rawvideo -").c_str(),
+    video_ = popen(("ffmpeg -nostdin -v fatal -i " + shell_quote(opt_.path) + " " + graph + " -pix_fmt gray -f rawvideo -").c_str(),
                    kReadMode);
     if (!video_) throw SourceError("cannot start ffmpeg (is it on PATH?)");
 }

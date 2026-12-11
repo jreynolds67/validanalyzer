@@ -59,3 +59,7 @@ jobs:
           ffmpeg -v verbose -i "$f" -map 0:a:0 -f f64le -acodec pcm_f64le - 2>&1 >/dev/null | tail -20 || true
           cmd //c "ffmpeg -v error -i build\\cpp\\gen_roundtrip\\a.mov -map 0:a:0 -f f64le -acodec pcm_f64le - > NUL" || true
           ffmpeg -v error -i "$f" -map 0:v:0 -frames:v 2 -pix_fmt gray -f rawvideo - 2>&1 >/dev/null | tail -5 || true
+          v=build/cpp/Release/valid.exe
+          echo "--- analyze (relative path)"; "$v" analyze "$f" | tail -5 || true
+          echo "--- analyze (absolute path, stdin closed)"; "$v" analyze "$(pwd -W)/$f" </dev/null | tail -5 || true
+          echo "--- a.txt"; cat build/cpp/gen_roundtrip/a.txt || true
