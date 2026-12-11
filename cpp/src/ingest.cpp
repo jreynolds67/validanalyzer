@@ -22,7 +22,7 @@ source::Unit OwnedUnit::view() const {
     return u;
 }
 
-Ingest::Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame) : max_bytes_(max_bytes) {
+Ingest::Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame) : src_(src), max_bytes_(max_bytes) {
     thread_ = std::thread([this, &src, hook = std::move(on_frame)] { run(src, hook); });
 }
 
@@ -31,6 +31,9 @@ Ingest::~Ingest() {
         std::lock_guard<std::mutex> lk(mu_);
         closed_ = true;
     }
+    // The thread may be blocked in next() on a source with no input (a
+    // capture card with no signal): wake it, or the join never returns.
+    src_.interrupt();
     not_full_.notify_all();
     if (thread_.joinable()) thread_.join();
 }

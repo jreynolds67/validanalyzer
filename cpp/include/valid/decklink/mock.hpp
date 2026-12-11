@@ -33,6 +33,9 @@ struct MockOptions {
     // positive = captured audio later than video by this many samples.
     long audio_skew_samples = 0;
     int max_audio_channels = 16;
+    // Every Nth captured frame (0: never) comes with no audio packet, as
+    // the SDK does at times; its samples arrive with the next frame's.
+    int late_audio_every = 0;
     std::string name = "Mock DeckLink (loopback)";
 };
 

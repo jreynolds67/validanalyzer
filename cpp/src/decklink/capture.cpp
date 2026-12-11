@@ -88,13 +88,20 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
             have_prev_ = false;
             return;
         }
+        // A frame can arrive without an audio packet (the SDK passes none at
+        // times). It moves no audio clock: the next packet is checked
+        // against the last one that came, so a lost packet is one gap,
+        // reported once, and a late-delivered one is no gap at all.
+        const bool has_audio = f.audio && f.audio_frames > 0;
+        if (!have_prev_) have_audio_prev_ = false;
         if (have_prev_) {
             if (f.time != next_time_ && f.duration > 0) {
                 const long long missing = (f.time - next_time_) / f.duration;
                 stats_.dropped_card += missing > 0 ? missing : 0;
                 push_discontinuity("card stream time jumped by " + std::to_string(missing) + " frame(s)", f.time,
                                    f.timescale);
-            } else if (f.audio_frames > 0 && f.audio_time != next_audio_) {
+                have_audio_prev_ = false;  // that discontinuity covers the audio too
+            } else if (has_audio && have_audio_prev_ && f.audio_time != next_audio_) {
                 ++stats_.audio_gaps;
                 push_discontinuity("audio packet time not contiguous (" + std::to_string(f.audio_time - next_audio_) +
                                        " samples)",
@@ -103,7 +110,10 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
         }
         have_prev_ = true;
         next_time_ = f.time + f.duration;
-        next_audio_ = f.audio_time + f.audio_frames;
+        if (has_audio) {
+            next_audio_ = f.audio_time + f.audio_frames;
+            have_audio_prev_ = true;
+        }
 
         if (frames_queued_ >= opt_.queue_frames) {
             if (opt_.block_when_full) {

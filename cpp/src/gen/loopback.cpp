@@ -172,7 +172,14 @@ void LoopbackSource::request(const GeneratorConfig& cfg) {
 }
 
 void LoopbackSource::set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms) {
-    set_offsets(global_ms, channel_ms, settings().audio.invert);
+    // Keep the requested inversion, not the one on air: a change still
+    // queued would be lost otherwise.
+    std::array<bool, kChannels> invert;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        invert = requested_.audio.invert;
+    }
+    set_offsets(global_ms, channel_ms, invert);
 }
 
 void LoopbackSource::set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,

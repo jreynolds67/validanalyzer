@@ -87,7 +87,7 @@ private:
     void on_format_change(const Mode* detected, const std::string& what) override;
     void on_status(const std::string& what) override;
     void push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale);  // holds m_
-    bool stopped() const { return opt_.stop && opt_.stop->load(); }
+    bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
     CaptureOptions opt_;
     Mode mode_;
@@ -104,6 +104,7 @@ private:
     std::size_t frames_queued_ = 0;
     bool in_no_signal_ = false;
     bool have_prev_ = false;
+    bool have_audio_prev_ = false;  // next_audio_ is from a packet since the last reset
     std::int64_t next_time_ = 0, next_audio_ = 0;
     long long pending_overflow_ = 0;
     Stats stats_;

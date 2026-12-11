@@ -74,7 +74,7 @@ private:
     static std::shared_ptr<Engine> build(const GeneratorConfig& cfg);
     void request(const GeneratorConfig& cfg);
     void worker();
-    bool stopped() const { return opt_.stop && opt_.stop->load(); }
+    bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
     void paint(int phase);
 
     LoopbackOptions opt_;
