@@ -1,6 +1,7 @@
 #include "valid/service.hpp"
 
 #include "valid/decklink/capture.hpp"
+#include "valid/blits.hpp"
 #include "valid/meter.hpp"
 
 #include "valid/gen/loopback.hpp"
@@ -398,6 +399,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         return raw - kcal->k_cal_ms;
     };
     const bool overridden = !check.ok;
+    // BLITS role detector (display only): reads 5.1 roles from the audio.
+    blits::Detector blits_det(fmt.sample_rate);
 
     auto drain = [&] {
         bool any = false;
@@ -423,6 +426,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // and the web UI's /api/status.
     auto status = [&](double t, bool with_events) {
         const auto s = an.snapshot();
+        const auto broles = blits_det.results();
+        std::optional<double> blits_period;
         std::string chans = "[";
         for (const auto& c : s.channels) {
             if (chans.size() > 1) chans += ',';
@@ -431,9 +436,18 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             if (const auto l = label(c.channel); !l.empty()) o.add("label", l);
             if (const auto g = prof.group_of.find(c.channel); g != prof.group_of.end())
                 o.add("group", std::string(1, g->second));
-            // VALID8 5.1 role from the measured tone and leg (never from config).
-            if (c.f0_hz && c.status != analysis::Status::FamilyMismatch)
-                if (const char* r = audio::valid8_role(*c.f0_hz, c.leg)) o.add("role", std::string(r));
+            // 5.1 role, read from the signal only (never from config): a
+            // BLITS ident if one is heard, else the VALID8 pair from the
+            // measured tone and leg.
+            const auto bi = static_cast<std::size_t>(c.channel - 1);
+            const blits::ChannelResult* br = bi < broles.size() ? &broles[bi] : nullptr;
+            if (br && br->role) o.add("role", *br->role).add("role_source", "blits");
+            else if (c.f0_hz && c.status != analysis::Status::FamilyMismatch)
+                if (const char* r = audio::valid8_role(*c.f0_hz, c.leg))
+                    o.add("role", std::string(r)).add("role_source", "valid8");
+            if (br && br->set) o.add("blits_set", br->set);
+            if (br && !br->family.empty()) o.add("blits_family", br->family);
+            if (br && br->period_s && !blits_period) blits_period = br->period_s;
             o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
                 .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms) : std::nullopt, 4)
                 .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
@@ -452,7 +466,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("format", fmt.describe()).add("profile", prof.name).add("profile_verified", prof.verified)
             .add("profile_overridden", overridden).add("calibrated", kcal.has_value())
             .add("k_cal_ms", kcal ? std::optional<double>(kcal->k_cal_ms) : std::nullopt, 4)
-            .add("cycle_period_s", s.cycle_period_s, 6);
+            .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
         if (s.video_method.empty()) o.add_null("video_method");
         else o.add("video_method", s.video_method);
         // Acquired geometry in source pixels, for the preview overlay.
@@ -550,8 +564,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 case source::Unit::Kind::Audio:
                     an.push_audio(u.audio, u.channels, u.t_s);
                     if (web) meters.push(u.audio, u.channels);
+                    blits_det.push(u.audio, u.channels);
                     break;
-                case source::Unit::Kind::Discontinuity: an.discontinuity(u.text, u.t_s); break;
+                case source::Unit::Kind::Discontinuity:
+                    an.discontinuity(u.text, u.t_s);
+                    blits_det.reset();
+                    break;
                 case source::Unit::Kind::End: break;
             }
             apply_controls();

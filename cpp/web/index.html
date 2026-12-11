@@ -199,6 +199,7 @@
             border: 1px solid #30363d; color: var(--gray); line-height: 16px; }
   .gl-leg.L { background: #b62324; border-color: #b62324; color: #fff; }
   .gl-leg.R { background: #1f7a35; border-color: #1f7a35; color: #fff; }
+  .grp.blits { background: var(--blue); }
   .grp.none { background: none; border: 1px solid #30363d; color: var(--gray); }
   td.av { width: 250px; min-width: 200px; }
   .avbar { position: relative; height: 16px; border-radius: 2px; overflow: hidden; background: #0d1117; }
@@ -243,7 +244,7 @@
   <div class="tbl-wrap"><table>
     <thead><tr>
       <th>Ch</th><th>Label</th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), lit from the measured tone and leg (VALID8: 980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs; 436 Hz shows Lo/Ro). Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile's group letter.">
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs; 436 Hz shows Lo/Ro). Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span>L</span><span>C</span><span>Ls</span><span>R</span><span>LFE</span><span>Rs</span></div><span>Leg Grp</span></div></th>
       <th id="av-head" title="AV timing bar. Green to the green threshold, amber to the amber threshold, red beyond. Full scale is a guess (see AVBAR in the page source). + = audio late.">
         AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></th>
@@ -447,7 +448,8 @@ function render(s) {
     const b = document.createElement("span"); b.className = "badge"; b.textContent = "UNVERIFIED";
     $("profile").append(b);
   }
-  $("period").textContent = s.cycle_period_s ? s.cycle_period_s.toFixed(4) + " s" : "–";
+  $("period").textContent = (s.cycle_period_s ? s.cycle_period_s.toFixed(4) + " s" : "–")
+    + (s.blits_period_s ? ` · BLITS ${s.blits_period_s.toFixed(2)} s` : "");
   $("method").textContent = s.video_method ? s.video_method + (s.hand_fit_rms_deg != null && s.video_method === "hand"
                               ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "") : "–";
   $("b-uncal").classList.toggle("show", s.calibrated === false && !!s.channels);
@@ -477,9 +479,17 @@ function render(s) {
     const leg = document.createElement("span"), lg = c.leg === "left" ? "L" : c.leg === "right" ? "R" : "";
     leg.className = "gl-leg " + lg; leg.textContent = lg || "–";
     leg.title = lg ? `${lg === "L" ? "Left" : "Right"} leg (${lg === "L" ? "one gap" : "two gaps"} per cycle)` : "Leg not identified yet";
-    const grp = document.createElement("span"); grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
-    grp.title = c.group ? `Group ${c.group} (from the profile)` : "No group";
-    r51.title = c.role ? `VALID8 role ${c.role} (from the measured tone and the leg)` : "No 5.1 role identified";
+    const grp = document.createElement("span");
+    if (c.blits_set) {  // BLITS set number, blue (from the signal: channels sharing one sequence)
+      grp.className = "grp blits"; grp.textContent = String(c.blits_set);
+      grp.title = `BLITS set ${c.blits_set}`;
+    } else {
+      grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
+      grp.title = c.group ? `Group ${c.group} (from the profile)` : "No group";
+    }
+    r51.title = !c.role ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
+      : c.role_source === "blits" ? `BLITS role ${c.role} (from the ident tones heard on this channel)`
+      : `VALID8 role ${c.role} (from the measured tone and the leg)`;
     box.append(r51);
     // VALID8 downmix pair (Lo/Ro) has no 5.1 slot: a small label instead.
     const dm = document.createElement("span"); dm.className = "dmx";
@@ -494,7 +504,11 @@ function render(s) {
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
     const stc = cell(tr, "", "status " + statusColour(c));
     const dot = document.createElement("span"); dot.className = "dot" + (c.status === "ACQUIRING" ? " ring" : "");
-    stc.append(dot, STATUS_TEXT[c.status] || c.status);
+    // A BLITS channel is not measured (no A/V timing from BLITS yet), but
+    // it is identified: say so rather than just "NOT VALID".
+    const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
+    stc.append(dot, isBlits ? "BLITS · NO A/V" : STATUS_TEXT[c.status] || c.status);
+    if (isBlits) stc.title = "BLITS ident tones identified. The analyzer measures A/V timing on VALID channels only.";
     // Coherence (samples, two decimals, dashes when unavailable) and polarity.
     const coh = c.coherence_samples;
     const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),

@@ -49,6 +49,7 @@ add_library(valid_core
   src/genbridge.cpp
   src/png.cpp
   src/meter.cpp
+  src/blits.cpp
   "${VALID_WEB_ASSETS}"
 )
 
@@ -212,6 +213,9 @@ add_test(NAME web COMMAND test_web)
 add_executable(test_meter tests/test_meter.cpp)
 target_link_libraries(test_meter PRIVATE valid_core)
 add_test(NAME meter COMMAND test_meter)
+add_executable(test_blits tests/test_blits.cpp)
+target_link_libraries(test_blits PRIVATE valid_core)
+add_test(NAME blits COMMAND test_blits)
 
 add_executable(test_idents tests/test_idents.cpp)
 target_link_libraries(test_idents PRIVATE valid_core)
