@@ -680,7 +680,7 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 
 - **Sequence buffer:** exactly **192,192 samples per cycle** at 48 kHz (4.00400 s × 48 000 = 192 192 exactly; equivalently 240 frames × 800.8 samples/frame, the standard NTSC 5-frame audio cadence of 801/801/800/801/801 = 4004 samples per 5 frames).
 - **Per-channel tone:** `s[n] = A · sin(2π · N_ch · n / 192192)` where `N_ch` is the integer cycles-per-sequence from §3.2 (3922, 1732, 3962, …). Because every frequency is an exact integer number of cycles per buffer, the loop is **bit-exact phase-continuous** — the same property measured in the reference file. Never synthesize with a free-running phase accumulator at a rounded frequency; use the rational `N/192192` increment.
-- **Level:** default −20 dBFS peak (configurable −30…−12), 24-bit output. Optional TPDF dither at the 24-bit LSB.
+- **Level:** default −18 dBFS peak (EBU R68 alignment level; changed from −20 on 2026-12-11) (configurable −30…−12), 24-bit output. Optional TPDF dither at the 24-bit LSB.
 - **Gate envelope, per §3.1/§3.3 geometry:**
   - Left legs: one gap, decay **starting** at cycle sample 0 (the epoch). Right legs: gaps starting at +750 ms (+36 000 samples) and +1500 ms (+72 000 samples).
   - Gap duration 375 ms (18 000 samples) measured decay-start to attack-start.

@@ -63,7 +63,7 @@ static void test_blits() {
             if ((b[n - 1] < 0) != (b[n] < 0)) ++z;
         return z;
     };
-    const double a = std::pow(10.0, -20.0 / 20.0) / std::sqrt(2.0);
+    const double a = std::pow(10.0, -18.0 / 20.0) / std::sqrt(2.0);
     const double hz[6] = {880, 880, 1320, 82.5, 660, 660};
     for (int i = 0; i < 6; ++i) {
         const int ch = i + 1;
@@ -101,7 +101,7 @@ static void test_audio_sequence() {
     const auto f = find_format("720p59.94");
     AudioConfig cfg;
     AudioSequence seq(f, cfg);
-    const double amp = std::pow(10.0, -20.0 / 20.0);
+    const double amp = std::pow(10.0, -18.0 / 20.0);
     const auto& ch1 = seq.raw_cycle(1);  // left leg, 3922 cycles
     const auto& ch2 = seq.raw_cycle(2);  // right leg
     CHECK(int64_t(ch1.size()) == 192192);

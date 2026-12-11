@@ -46,7 +46,7 @@ std::array<ToneRole, 16> tone_preset(const std::string& name);
 
 struct AudioConfig {
     int sample_rate = 48000;
-    double tone_dbfs = -20.0;        // peak level; spec range -30..-12
+    double tone_dbfs = -18.0;        // peak; EBU R68 alignment level (Jack, 2026-12-11); range -30..-12
     double gap_s = 0.375;            // decay start to attack start
     double right_leg_gap1_s = 0.750; // right legs' two gap starts
     double right_leg_gap2_s = 1.500;
