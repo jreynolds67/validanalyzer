@@ -39,6 +39,8 @@ void usage() {
         "  --channel-offset CH=MS additional offset for one channel (repeatable)\n"
         "  --mute CH              disable a channel (repeatable)\n"
         "  --dither               TPDF dither at the 24-bit LSB\n"
+        "  --tail-deg DEG         length of the hand's fading tail (default 105)\n"
+        "  --no-crosshair         omit the epoch crosshair (the clock then has no flash)\n"
         "\n"
         "Text:\n"
         "  --font PATH            TTF/OTF font for ident text. With no --text,\n"
@@ -105,6 +107,11 @@ int main(int argc, char** argv) {
             } else if (a == "--mute") cfg.audio.enabled[channel(a.c_str(), next()) - 1] = false;
             else if (a == "--dither") cfg.audio.dither = true;
             else if (a == "--font") cfg.font_path = next();
+            else if (a == "--tail-deg") {
+                cfg.clock.tail_deg = num(a.c_str(), next());
+                if (cfg.clock.tail_deg <= 0 || cfg.clock.tail_deg >= 330)
+                    throw std::invalid_argument("--tail-deg must be in (0, 330)");
+            } else if (a == "--no-crosshair") cfg.clock.crosshair = false;
             else if (a == "--text") cfg.text.push_back(parse_text_line(next()));
             else if (a == "--no-default-idents") cfg.default_idents = false;
             else if (a == "--cycles") cycles = int(num(a.c_str(), next()));

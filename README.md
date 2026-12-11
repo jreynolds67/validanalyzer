@@ -192,15 +192,20 @@ ctest --test-dir build            # C++ unit tests
   default idents (title, format and level, `UNCAL SOURCE`, and an
   `OFFSETS ACTIVE` banner when offsets are set); `--text
   "x,y,size,#RRGGBB,TEXT"` (repeatable) places lines explicitly, with x, y
-  and size as fractions of the picture. Lines that reach into the clock's
-  flash reference annulus produce a warning.
+  and size as fractions of the picture. Text may sit inside or outside the
+  ring; a line crossing the ring produces a warning.
 - **Audio:** one 192 192-sample cycle per channel (192 000 on integer
   rates), integer carrier cycles, hard-mute gates; `--offset-ms` and
   `--channel-offset CH=MS` apply exact fractional delays.
-- **Video:** 10-bit 4:2:2; clock at picture centre, R = 0.1896 H, 4×
-  supersampled with analytic edge anti-aliasing; pie sweep at
-  360°/cycle with the leading edge at 12 o'clock on the epoch frame;
-  raised-cosine inner-disc flash to Y ≈ 6 with its vertex on that frame.
+- **Video:** 10-bit 4:2:2, modelled on the 1080p59.94 reference. The
+  clock is a ring with an open centre, white borders with a soft glow on
+  both edges, and a white hand whose tail dissolves over ~105° behind it,
+  circling once per cycle with no reset (leading edge at 12 o'clock on the
+  epoch frame). The epoch is a black crosshair: a four-point star that
+  grows and shrinks over seven frames around the epoch, plus a horizontal
+  line across the whole picture on the epoch frame and one frame either
+  side. 4× supersampled with analytic edge anti-aliasing. The reference's
+  coloured ring segments (an opaque data channel, spec §3.4) are not drawn.
 - **Formats:** 720p59.94/50, 1080p59.94/50/29.97/25/23.98/24 progressive.
   50 Hz carrier counts are rescaled from the 59.94 integers and are
   unverified against a real 50 Hz source.

@@ -110,7 +110,7 @@ static void test_stream_alignment() {
 static void test_checkfield_exact() {
     GeneratorConfig cfg;  // pathological by default
     Generator gen(cfg);
-    const Frame f = gen.video_frame(60);  // epoch frame
+    const Frame f = gen.video_frame(60 + 120);  // half a cycle from the epoch
     // Corners and just outside the clock: untouched RP 198 words.
     CHECK(f.Y(0, 0) == 0x198 && f.Cb(0, 0) == 0x300 && f.Cr(0, 0) == 0x300);
     CHECK(f.Y(1279, 359) == 0x198);
@@ -129,39 +129,68 @@ static void test_checkfield_exact() {
             exact &= f.Y(x, y) == (y < 360 ? 0x198 : 0x110);
         }
     CHECK(exact);
+
+    // On the epoch frame the crosshair's horizontal line crosses the whole
+    // picture through the clock centre; elsewhere the checkfield is exact.
+    const Frame e = gen.video_frame(60);
+    CHECK(e.Y(0, 360) < 0x110 && e.Y(0, 359) < 0x198 && e.Y(1279, 360) < 0x110);
+    CHECK(e.Y(20, 20) == 0x198 && e.Y(20, 700) == 0x110);
+    CHECK(e.Y(640, 30) == 0x198);  // the vertical arm stays inside the ring
+    // The full-width line is on the epoch frame and one either side; two
+    // frames out only the star remains, which stays inside the ring.
+    CHECK(gen.video_frame(61).Y(0, 360) < 0x110 && gen.video_frame(59).Y(0, 360) < 0x110);
+    CHECK(gen.video_frame(62).Y(0, 360) == 0x110 && gen.video_frame(58).Y(0, 360) == 0x110);
+    CHECK(gen.video_frame(63).Y(640, 360) < 0x110 && gen.video_frame(57).Y(640, 360) < 0x110);
+    CHECK(gen.video_frame(64).Y(640, 360) == 0x110);
 }
 
 static void test_clock() {
     const auto fmt = find_format("720p59.94");
     ClockConfig cfg;
     ClockRenderer clk(fmt, cfg);
-    CHECK(clk.flash_dip(0) == 1.0);
-    CHECK(clk.flash_dip(4) == 0.0);
-    CHECK(std::abs(clk.flash_dip(1) - clk.flash_dip(239)) < 1e-15);
-    CHECK(clk.flash_dip(120) == 0.0);
-    CHECK(std::abs(clk.sweep_deg(60) - 90.0) < 1e-12);
+    CHECK(clk.frames_from_epoch(0) == 0 && clk.frames_from_epoch(239) == -1);
+    CHECK(clk.frames_from_epoch(1) == 1 && clk.frames_from_epoch(120) == 120);
+    CHECK(clk.crosshair(0) && clk.crosshair(3) && clk.crosshair(237));
+    CHECK(!clk.crosshair(4) && !clk.crosshair(236) && !clk.crosshair(120));
+    CHECK(std::abs(clk.hand_deg(60) - 90.0) < 1e-12);
 
     GeneratorConfig gcfg;
     gcfg.background = Background::Grey;
     Generator gen(gcfg);
-    const Frame epoch = gen.video_frame(60);
     const int cx = 640, cy = 360;
-    CHECK(epoch.Y(cx, cy) == uint16_t(std::lround(y10_from_full8(6.0))));
-    const Frame rest = gen.video_frame(60 + 120);
-    CHECK(rest.Y(cx, cy) == uint16_t(std::lround(y10_from_full8(133.0))));
+    const double R = clk.ring_radius();
+    const uint16_t grey = 502;
 
-    // Quarter turn: 3 o'clock edge. Just before it is lit, just after dark.
+    // Open interior: the background shows through the clock centre except
+    // on crosshair frames.
+    const Frame rest = gen.video_frame(60 + 120);
+    CHECK(rest.Y(cx + 30, cy + 30) == grey && rest.Y(cx, cy) == grey);
+    const Frame epoch = gen.video_frame(60);
+    const auto black = uint16_t(std::lround(y10_from_full8(0.0)));
+    CHECK(epoch.Y(cx, cy) == black);
+    CHECK(epoch.Y(cx, cy - int(0.3 * R)) == black);   // vertical arm
+    CHECK(epoch.Y(cx + 30, cy + 30) == grey);          // between the arms
+    CHECK(epoch.Y(cx, cy - int(0.9 * R)) != black);    // arm ends inside ring
+
+    // White borders either side of the band, keylines against it.
+    const auto white = uint16_t(std::lround(y10_from_full8(250.0)));
+    CHECK(rest.Y(cx, int(cy + 0.895 * R)) == white);
+    CHECK(rest.Y(cx, int(cy + 0.999 * R)) == white);
+    CHECK(rest.Y(cx, int(cy + 0.80 * R)) == grey);     // inside the glow
+    CHECK(rest.Y(cx, int(cy + 1.10 * R)) == grey);     // outside the glow
+
+    // Quarter turn: hand at 3 o'clock, tail dissolving behind it over
+    // ~105 degrees, band base ahead of it -- no fill left from the epoch.
     const Frame q = gen.video_frame(60 + 60);
-    const double R = clk.ring_radius() * 0.925;
+    const double rb = 0.948 * R;
     const auto at = [&](double deg) {
         const double t = (deg - 90.0) * std::numbers::pi / 180.0;
-        return q.Y(int(cx + R * std::cos(t)), int(cy + R * std::sin(t)));
+        return q.Y(int(cx + rb * std::cos(t)), int(cy + rb * std::sin(t)));
     };
-    const auto lit = uint16_t(std::lround(y10_from_full8(197.0)));
-    const auto dark = uint16_t(std::lround(y10_from_full8(71.0)));
-    CHECK(at(45.0) == lit);
-    CHECK(at(180.0) == dark);
-    CHECK(at(80.0) == lit && at(100.0) == dark);
+    const auto base = uint16_t(std::lround(y10_from_full8(40.0)));
+    CHECK(at(87.0) > at(60.0) && at(60.0) > at(30.0) && at(30.0) > at(0.0));
+    CHECK(at(87.0) > uint16_t(std::lround(y10_from_full8(220.0))));
+    CHECK(at(100.0) == base && at(180.0) == base && at(340.0) == base);
 }
 
 static std::string find_test_font() {

@@ -1,5 +1,6 @@
 #include "generator/generator.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -55,15 +56,20 @@ Generator::Generator(const GeneratorConfig& cfg)
         font_family_ = tr.family();
         if (lines.empty() && cfg_.default_idents)
             lines = default_ident_lines(cfg_, offsets_active());
-        // The decoder normalizes the flash against an annulus at
-        // 1.2-1.8 R. Static text there is harmless to the ratio but it is
-        // the wrong place for it.
-        const double keep_out = 1.8 * clock_.ring_radius();
+        // Text inside the ring or outside it is fine (the reference puts
+        // idents in both places); text crossing the ring is drawn over by
+        // it, so say so.
+        const double r_in = cfg_.clock.inner_glow * clock_.ring_radius();
+        const double r_out = clock_.outer_radius();
         for (const auto& line : lines) {
             Overlay ov = tr.render(line, f.width, f.height);
-            if (overlaps_disc(ov, clock_.center_x(), clock_.center_y(), keep_out))
-                warnings_.push_back("ident \"" + line.text +
-                                    "\" overlaps the clock's flash reference area");
+            const bool near = overlaps_disc(ov, clock_.center_x(), clock_.center_y(), r_out);
+            double far = 0.0;
+            for (double x : {double(ov.x0), double(ov.x0 + ov.width)})
+                for (double y : {double(ov.y0), double(ov.y0 + ov.height)})
+                    far = std::max(far, std::hypot(x - clock_.center_x(), y - clock_.center_y()));
+            if (near && far > r_in)
+                warnings_.push_back("ident \"" + line.text + "\" crosses the clock ring");
             if (ov.x0 + ov.width > f.width || ov.y0 + ov.height > f.height)
                 warnings_.push_back("ident \"" + line.text + "\" runs off the picture");
             composite(base_, ov);
@@ -71,7 +77,6 @@ Generator::Generator(const GeneratorConfig& cfg)
     } else if (!lines.empty()) {
         throw std::invalid_argument("text lines given but no font (--font)");
     }
-
 }
 
 int Generator::phase_of(int64_t k) const {
@@ -80,8 +85,12 @@ int Generator::phase_of(int64_t k) const {
 }
 
 Frame Generator::video_frame(int64_t k) const {
+    const int p = phase_of(k);
     Frame f = base_;
-    composite(f, clock_.render(phase_of(k)));
+    composite(f, clock_.render(p));
+    // The crosshair goes over the ring and idents: the reference draws it
+    // through everything.
+    if (auto cross = clock_.crosshair(p)) composite(f, *cross);
     return f;
 }
 

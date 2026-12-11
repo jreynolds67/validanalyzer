@@ -628,7 +628,7 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 - **Render quality matters for measurement:** supersample (4×) and downfilter so the hand edge is smoothly anti-aliased — the analyzer's sub-frame accuracy depends on reading hand angle to < 1°, and aliased edges degrade the tracker. Hand at 12 o'clock (−90°) exactly at the epoch frame.
 - Raster-specific geometry from the source profile (§14 JSONs): clock centered on picture center (fraction 0.500, 0.500 — §3.4 amended), ring radius ≈ 0.1896 × H.
 
-> **Amended 2026-12-11.** Default pattern base is the RP 198 SDI checkfield, not bars (operator requirement): top half Y 198h / Cb=Cr 300h, bottom half Y 110h / Cb=Cr 200h, bit-exact everywhere outside the clock and idents. Ident text is rendered with FreeType from a TTF/OTF font file. Implemented in `src/generator` (C++20), file output first; see README "C++ generator".
+> **Amended 2026-12-11.** Default pattern base is the RP 198 SDI checkfield, not bars (operator requirement): top half Y 198h / Cb=Cr 300h, bottom half Y 110h / Cb=Cr 200h, bit-exact everywhere outside the clock and idents. Ident text is rendered with FreeType from a TTF/OTF font file. Implemented in `src/generator` (C++20), file output first; see README "C++ generator". The clock rendering follows the 1080p59.94 reference rather than this section's pie/flash wording: open-centre ring with white glowing borders, a hand with a dissolving tail, and a seven-frame black crosshair (star + full-width line) as the epoch flash.
 
 ### 15.3 Output engine
 
