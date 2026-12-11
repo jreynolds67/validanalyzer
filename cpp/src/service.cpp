@@ -99,6 +99,17 @@ Config load_config(const std::string& path) {
                     g.audio.channel_offset_ms[static_cast<std::size_t>(ch - 1)] = v.as_number();
                 }
             }
+            g.audio.tone = gen::tone_preset(in->string("tones").value_or("valid"));
+            if (const auto* ct = in->find("channel_tones")) {
+                if (!ct->is_object()) throw std::runtime_error("channel_tones must be an object");
+                for (const auto& [k, v] : ct->as_object()) {
+                    char* end = nullptr;
+                    const long ch = std::strtol(k.c_str(), &end, 10);
+                    if (*end || ch < 1 || ch > gen::kChannels || !v.is_string())
+                        throw std::runtime_error("channel_tones keys are channels 1-16, values valid/L/R/C/LFE/Ls/Rs");
+                    g.audio.tone[static_cast<std::size_t>(ch - 1)] = gen::parse_tone_role(v.as_string());
+                }
+            }
             for (double v : g.audio.channel_offset_ms)
                 if (!(std::abs(v + g.audio.global_offset_ms) <= 2000.0))
                     throw std::runtime_error("total channel offset must be within +/-2000 ms");

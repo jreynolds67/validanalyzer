@@ -27,3 +27,17 @@ awk '
   }
   END { if (n != 16) print "expected 16 channels, got " n; exit (n == 16 && !bad) ? 0 : 1 }
 ' "$WORK/a.txt" "$WORK/b.txt"
+
+# Family gate: BLITS on channels 1-6 must read FAMILY_MISMATCH (never a
+# number), a muted channel NO_TONE, and the VALID channels still lock.
+"$VALID" generate --quiet --format 720p59.94 --cycles 6 --tones blits --mute 16 \
+    "$WORK/c.mov" >/dev/null 2>&1
+"$VALID" analyze "$WORK/c.mov" > "$WORK/c.txt"
+awk '
+  $1 ~ /^[0-9]+$/ && ($2 == "left" || $2 == "right" || $2 == "none") {
+    want = ($1 <= 6) ? "FAMILY_MISMATCH" : ($1 == 16) ? "NO_TONE" : "LOCKED"
+    printf "ch %2d  %s  want %s\n", $1, $NF, want
+    if ($NF != want) bad++; n++
+  }
+  END { if (n != 16) print "expected 16 channels, got " n; exit (n == 16 && !bad) ? 0 : 1 }
+' "$WORK/c.txt"

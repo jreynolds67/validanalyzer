@@ -41,6 +41,11 @@ void usage() {
         "  --channel-offset CH=MS additional offset for one channel (repeatable)\n"
         "  --mute CH              disable a channel (repeatable)\n"
         "  --dither               TPDF dither at the 24-bit LSB\n"
+        "  --tones PRESET         valid (default) or blits: channels 1-6 carry the\n"
+        "                         EBU Tech 3304 BLITS 5.1 ident (L R C LFE Ls Rs),\n"
+        "                         7-16 stay VALID. Experimental; BLITS is line-up,\n"
+        "                         not lip-sync, so it reads as NO SIGNAL here\n"
+        "  --channel-tone CH=ROLE tone for one channel: valid, L, R, C, LFE, Ls, Rs\n"
         "  --tail-deg DEG         length of the hand's fading tail (default 105)\n"
         "  --no-crosshair         omit the epoch crosshair (the clock then has no flash)\n"
         "\n"
@@ -111,6 +116,15 @@ int cli_main(int argc, char** argv) {
                     num(a.c_str(), v.substr(eq + 1).c_str());
             } else if (a == "--mute") cfg.audio.enabled[channel(a.c_str(), next()) - 1] = false;
             else if (a == "--dither") cfg.audio.dither = true;
+            else if (a == "--tones") cfg.audio.tone = tone_preset(next());
+            else if (a == "--channel-tone") {
+                const std::string v = next();
+                const auto eq = v.find('=');
+                if (eq == std::string::npos)
+                    throw std::invalid_argument("--channel-tone expects CH=ROLE");
+                cfg.audio.tone[channel(a.c_str(), v.substr(0, eq)) - 1] =
+                    parse_tone_role(v.substr(eq + 1));
+            }
             else if (a == "--font") cfg.font_path = next();
             else if (a == "--tail-deg") {
                 cfg.clock.tail_deg = num(a.c_str(), next());
@@ -157,6 +171,10 @@ int cli_main(int argc, char** argv) {
         std::printf("  A/V offset %+.4f ms (positive = audio late)%s\n",
                     cfg.audio.global_offset_ms,
                     gen.offsets_active() ? "  [OFFSETS ACTIVE]" : "");
+        for (int ch = 0; ch < kChannels; ++ch)
+            if (cfg.audio.tone[ch] != ToneRole::Valid)
+                std::printf("  ch%d BLITS %s (EBU Tech 3304, 13.4 s loop)\n", ch + 1,
+                            tone_role_name(cfg.audio.tone[ch]));
         if (!cfg.font_path.empty())
             std::printf("  font %s (%s)\n", cfg.font_path.c_str(), gen.font_family().c_str());
 

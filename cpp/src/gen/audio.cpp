@@ -1,5 +1,6 @@
 #include "valid/gen/audio.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -28,7 +29,76 @@ int64_t to_samples(double s, int fs) {
     return n;
 }
 
+// One BLITS loop for a role, per EBU Tech 3304 figure 2. Phase is taken
+// from each section's start, so every burst starts and ends on a zero
+// crossing and the 1 kHz and 2 kHz sections are coherent across channels.
+void render_blits(ToneRole role, double amp, int fs, std::vector<double>& buf) {
+    auto put = [&](double t0, double t1, double ref, double hz, double a) {
+        const int64_t n0 = to_samples(t0, fs), n1 = to_samples(t1, fs);
+        const int64_t r = to_samples(ref, fs);
+        for (int64_t n = n0; n < n1; ++n)
+            buf[n] = a * std::sin(2.0 * kPi * hz * double(n - r) / fs);
+    };
+    struct Ident { ToneRole role; double hz; };
+    static const Ident idents[] = {
+        {ToneRole::BlitsL, 880.0}, {ToneRole::BlitsR, 880.0}, {ToneRole::BlitsC, 1320.0},
+        {ToneRole::BlitsLFE, 82.5}, {ToneRole::BlitsLs, 660.0}, {ToneRole::BlitsRs, 660.0}};
+    // Section 1, 0-4.8 s: one 600 ms burst per channel, 800 ms apart.
+    for (int i = 0; i < 6; ++i)
+        if (idents[i].role == role) put(0.8 * i, 0.8 * i + 0.6, 0.8 * i, idents[i].hz, amp);
+    // Section 2, 4.8-10.2 s: 1 kHz on L and R only. R is steady for 5.1 s;
+    // L breaks at 1 s for 300 ms, then on/off 300 ms three more times,
+    // then 2 s steady. Then 300 ms silence.
+    if (role == ToneRole::BlitsR) put(4.8, 9.9, 4.8, 1000.0, amp);
+    if (role == ToneRole::BlitsL) {
+        put(4.8, 5.8, 4.8, 1000.0, amp);
+        for (int j = 0; j < 3; ++j) put(6.1 + 0.6 * j, 6.4 + 0.6 * j, 4.8, 1000.0, amp);
+        put(7.9, 9.9, 4.8, 1000.0, amp);
+    }
+    // Section 3, 10.2-13.4 s: 3 s in-phase 2 kHz on all channels at 6 dB
+    // below the ident level (-24 vs -18 dBFS in the standard), then 200 ms
+    // silence.
+    put(10.2, 13.2, 10.2, 2000.0, amp * std::pow(10.0, -6.0 / 20.0));
+}
+
 }  // namespace
+
+ToneRole parse_tone_role(const std::string& in) {
+    std::string s;
+    for (char c : in) s += char(std::tolower(static_cast<unsigned char>(c)));
+    if (s == "valid") return ToneRole::Valid;
+    if (s == "l") return ToneRole::BlitsL;
+    if (s == "r") return ToneRole::BlitsR;
+    if (s == "c") return ToneRole::BlitsC;
+    if (s == "lfe") return ToneRole::BlitsLFE;
+    if (s == "ls") return ToneRole::BlitsLs;
+    if (s == "rs") return ToneRole::BlitsRs;
+    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls or Rs: " + in);
+}
+
+const char* tone_role_name(ToneRole r) {
+    switch (r) {
+        case ToneRole::Valid: return "valid";
+        case ToneRole::BlitsL: return "L";
+        case ToneRole::BlitsR: return "R";
+        case ToneRole::BlitsC: return "C";
+        case ToneRole::BlitsLFE: return "LFE";
+        case ToneRole::BlitsLs: return "Ls";
+        case ToneRole::BlitsRs: return "Rs";
+    }
+    return "?";
+}
+
+std::array<ToneRole, 16> tone_preset(const std::string& name) {
+    std::array<ToneRole, 16> t{};
+    if (name == "valid") return t;
+    if (name == "blits") {
+        t[0] = ToneRole::BlitsL; t[1] = ToneRole::BlitsR; t[2] = ToneRole::BlitsC;
+        t[3] = ToneRole::BlitsLFE; t[4] = ToneRole::BlitsLs; t[5] = ToneRole::BlitsRs;
+        return t;
+    }
+    throw std::invalid_argument("tone preset must be valid or blits: " + name);
+}
 
 int carrier_cycles(const VideoFormat& fmt, int channel, int sample_rate) {
     const int group = (channel - 1) / 2;
@@ -89,12 +159,19 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
     const int64_t r1 = to_samples(cfg.right_leg_gap1_s, fs);
     const int64_t r2 = to_samples(cfg.right_leg_gap2_s, fs);
 
-    raw_.assign(kChannels, std::vector<double>(spc_, 0.0));
+    raw_.resize(kChannels);
+    period_.resize(kChannels);
     delayed_.resize(kChannels);
+    const int64_t blits_period = to_samples(kBlitsPeriodS, fs);
 
     for (int ch = 1; ch <= kChannels; ++ch) {
+        const ToneRole role = cfg.tone[ch - 1];
+        period_[ch - 1] = role == ToneRole::Valid ? spc_ : blits_period;
         auto& buf = raw_[ch - 1];
-        if (cfg.enabled[ch - 1]) {
+        buf.assign(size_t(period_[ch - 1]), 0.0);
+        if (cfg.enabled[ch - 1] && role != ToneRole::Valid) {
+            render_blits(role, amp, fs, buf);
+        } else if (cfg.enabled[ch - 1]) {
             const int64_t cycles = carrier_cycles(fmt, ch, fs);
             for (int64_t n = 0; n < spc_; ++n) {
                 // Rational increment N/spc, never a rounded frequency. The
@@ -123,8 +200,9 @@ void AudioSequence::render_s32(int64_t first, int64_t count, int64_t epoch_sampl
     constexpr double full = 8388607.0;  // 2^23 - 1
     for (int64_t i = 0; i < count; ++i) {
         const int64_t s = first + i;
-        const int64_t pos = (((s - epoch_sample) % spc_) + spc_) % spc_;
         for (int ch = 0; ch < kChannels; ++ch) {
+            const int64_t p = period_[ch];
+            const int64_t pos = (((s - epoch_sample) % p) + p) % p;
             double v = delayed_[ch][pos] * full;
             if (cfg_.dither) {
                 // TPDF: sum of two uniform [-0.5, 0.5) LSB variates.

@@ -8,7 +8,7 @@
 // rendered signal alone. Nothing about the generator's settings crosses
 // into the analyzer: blindness is structural, not a convention.
 //
-// Settings can change while running (set_offsets, set_text). A change is
+// Settings can change while running (set_offsets, set_tones, set_text). A change is
 // built on a worker thread, then applied at the next epoch frame, preceded
 // by a Discontinuity unit so the reader re-locks instead of blending across
 // the step.
@@ -50,6 +50,8 @@ public:
 
     // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.
     void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms);
+    // Thread-safe. Per-channel tone family (VALID or a BLITS role).
+    void set_tones(const std::array<ToneRole, kChannels>& tones);
     // Thread-safe. Empty font_path = no text.
     void set_text(const std::string& font_path, const std::vector<TextLine>& lines, bool default_idents);
     // The configuration currently on air, and whether a change is waiting

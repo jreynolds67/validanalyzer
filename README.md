@@ -156,6 +156,14 @@ until hardware arrives.
 - **Offsets:** `--offset-ms` and `--channel-offset CH=MS` (±2000 ms total,
   + = audio late), applied as exact fractional delays. An `OFFSETS ACTIVE`
   banner is drawn whenever any offset is non-zero, even over custom text.
+- **BLITS tones (experimental):** `--tones blits` puts the EBU Tech 3304
+  BLITS 5.1 ident on channels 1-6 (L R C LFE Ls Rs: 880/880/1320/82.5/660/660
+  Hz idents, 1 kHz stereo section, 2 kHz phase check 6 dB down, 13.4 s loop
+  from the first epoch); 7-16 stay VALID. `--channel-tone CH=ROLE` sets one
+  channel (`valid`, `L`, `R`, `C`, `LFE`, `Ls`, `Rs`); loopback config keys
+  `tones` and `channel_tones`, live `set_tones`. BLITS is line-up, not
+  lip-sync: our reader reports those channels `FAMILY_MISMATCH` (web UI
+  "NOT VALID") and never a number. How a Hitomi analyser treats it is untested.
 - **Text:** `--font` with any TTF/OTF font draws default idents (title,
   format, `UNCAL SOURCE`); `--text "x,y,size,#RRGGBB,TEXT"` places lines
   (fractions of the picture). Text crossing the ring is warned about.
