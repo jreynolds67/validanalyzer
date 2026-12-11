@@ -9,6 +9,8 @@
 //     applied by the panel (saved, published as a "generator" event); a
 //     PUT obeys the same access rules as the controls; fonts are served by
 //     name only (no path tricks)
+//   - offsets: validated (±2000 ms, 16 channels), applied to the live
+//     generator, shown as active, not saved
 //   - render: the renderer gets the saved text and the font's path on a
 //     worker thread; a second render while one runs is refused (409); a
 //     build with no renderer says so instead of hanging
@@ -163,12 +165,14 @@ int main() {
     idents::Text rendered;
     std::string rendered_font;
     std::atomic<bool> slow{false};
-    genpanel::Renderer fake = [&](const idents::Text& tx, const std::string& font, const std::string& out,
-                                  const std::atomic<bool>& stop) -> std::string {
+    idents::Offsets rendered_offsets;
+    genpanel::Renderer fake = [&](const idents::Text& tx, const std::string& font, const idents::Offsets& offs,
+                                  const std::string& out, const std::atomic<bool>& stop) -> std::string {
         for (int i = 0; slow.load() && i < 50 && !stop.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         std::lock_guard<std::mutex> lk(rmu);
         rendered = tx;
         rendered_font = font;
+        rendered_offsets = offs;
         std::ofstream(out) << "rendered";
         return tx.lines.empty() ? "nothing to draw" : "";
     };
@@ -185,7 +189,17 @@ int main() {
     go.text_file = (dir / "state" / "web.json").string();
     go.fonts_dir = wo.fonts_dir;
     go.output_dir = (dir / "renders").string();
-    genpanel::Panel panel(go, srv, fake);
+    // A stand-in live generator: records what the panel applies to it.
+    std::mutex lmu;
+    idents::Text live_text;
+    idents::Offsets live_offs;
+    int live_offs_calls = 0;
+    genpanel::Hooks hooks;
+    hooks.render = fake;
+    hooks.live_text = [&](const idents::Text& tx, const std::string&) { std::lock_guard<std::mutex> lk(lmu); live_text = tx; };
+    hooks.live_offsets = [&](const idents::Offsets& o) { std::lock_guard<std::mutex> lk(lmu); live_offs = o; ++live_offs_calls; };
+    hooks.live_name = "loopback input";
+    genpanel::Panel panel(go, srv, hooks);
     panel.start();
 
     auto st = json::parse(body_of(request(port, "GET", "/api/generator")));
@@ -201,6 +215,31 @@ int main() {
     st = json::parse(body_of(request(port, "GET", "/api/generator")));
     expect(st.find("font")->as_string() == "Test.ttf" && st.find("lines")->as_array().size() == 2,
            "GET reflects the change");
+    {
+        std::lock_guard<std::mutex> lk(lmu);
+        expect(live_text.lines.size() == 2, "saved text applied to the live generator");
+    }
+
+    std::printf("offsets\n");
+    expect(!st.find("offsets")->find("active")->as_bool() && st.find("live")->as_string() == "loopback input",
+           "offsets start at zero; live generator named");
+    const std::string offs = R"({"global_ms":12.5,"channel_ms":[0,0,0,0,20,0,0,0,0,0,0,0,0,0,0,-7.25]})";
+    expect(code_of(request(port, "PUT", "/api/generator/offsets", offs, jh)) == 202, "PUT offsets -> 202");
+    expect(wait_for([&] {
+               std::lock_guard<std::mutex> lk(lmu);
+               return live_offs_calls == 1 && live_offs.global_ms == 12.5 && live_offs.channel_ms[4] == 20 &&
+                      live_offs.channel_ms[15] == -7.25;
+           }),
+           "offsets applied to the live generator");
+    st = json::parse(body_of(request(port, "GET", "/api/generator")));
+    expect(st.find("offsets")->find("active")->as_bool() && st.find("offsets")->number("global_ms") == 12.5,
+           "GET shows the offsets as active");
+    expect(code_of(request(port, "PUT", "/api/generator/offsets", R"({"global_ms":2500,"channel_ms":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]})", jh)) == 400,
+           "offset beyond ±2000 ms -> 400");
+    expect(code_of(request(port, "PUT", "/api/generator/offsets", R"({"global_ms":0,"channel_ms":[0,0]})", jh)) == 400,
+           "wrong channel count -> 400");
+    expect(code_of(request(port, "PUT", "/api/generator/offsets", offs, "Host: evil.example\r\nContent-Type: application/json\r\n")) == 403,
+           "offsets obey the access rules");
 
     r = request(port, "PUT", "/api/generator", R"({"lines":[{"text":"x","x":2,"y":0,"size":0.05,"color":"#FFFFFF"}]})", jh);
     expect(code_of(r) == 400 && body_of(r).find("line 1") != std::string::npos, "PUT invalid -> 400 naming the line");
@@ -231,8 +270,9 @@ int main() {
     {
         std::lock_guard<std::mutex> lk(rmu);
         expect(idents::to_json(rendered) == idents::to_json(panel.text()) &&
-                   rendered_font == (dir / "fonts" / "Test.ttf").string() && slurp(out) == "rendered",
-               "renderer got the saved text and the font's path");
+                   rendered_font == (dir / "fonts" / "Test.ttf").string() && slurp(out) == "rendered" &&
+                   rendered_offsets.global_ms == 12.5,
+               "renderer got the saved text, the font's path and the offsets");
     }
     st = json::parse(body_of(request(port, "GET", "/api/generator")));
     expect(st.find("render")->string("state").value_or("") == "done" && st.find("can_render")->as_bool(),

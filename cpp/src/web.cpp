@@ -554,6 +554,26 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("text", norm).str());
         return;
     }
+    if (path == "/api/generator/offsets" && (method == "PUT" || method == "POST")) {
+        if (!authorize(c, content_type, origin, host, auth)) return;
+        idents::Offsets o;
+        try {
+            o = idents::parse_offsets(json::parse(body));
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+            return;
+        } catch (const idents::Invalid& e) {
+            c.out = json_response(400, "Bad Request", error_json(e.what()));
+            return;
+        }
+        const std::string norm = idents::to_json(o);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            gen_actions_.push_back({GeneratorAction::Kind::Offsets, norm, c.peer});
+        }
+        c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("offsets", norm).str());
+        return;
+    }
     if (path == "/api/generator/render" && method == "POST") {
         if (!authorize(c, content_type, origin, host, auth)) return;
         {

@@ -42,8 +42,8 @@ std::string json_list(const std::vector<std::string>& v) {
 
 }  // namespace
 
-Panel::Panel(Options opt, web::Server& web, Renderer render)
-    : opt_(std::move(opt)), web_(web), renderer_(std::move(render)) {}
+Panel::Panel(Options opt, web::Server& web, Hooks hooks)
+    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets) {}
 
 Panel::~Panel() { stop(); }
 
@@ -66,6 +66,11 @@ void Panel::stop() {
     if (render_.joinable()) render_.join();
 }
 
+idents::Offsets Panel::offsets() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return offsets_;
+}
+
 idents::Text Panel::text() const {
     std::lock_guard<std::mutex> lk(mu_);
     return text_;
@@ -84,7 +89,8 @@ std::string Panel::state_json() const {
         .add("min_size", idents::kMinSize, 3).add("max_size", idents::kMaxSize, 3).add("max_pos", idents::kMaxPos, 3);
     json::Object extra;
     extra.add_raw("fonts", json_list(fonts_)).add("warning", warning_).add_raw("render", render.str())
-        .add_raw("limits", limits.str()).add("can_render", static_cast<bool>(renderer_));
+        .add_raw("limits", limits.str()).add("can_render", static_cast<bool>(hooks_.render))
+        .add_raw("offsets", idents::to_json(offsets_)).add("live", hooks_.live_name);
     const std::string e = extra.str();
     return body + "," + e.substr(1);
 }
@@ -107,6 +113,8 @@ void Panel::loop() {
                     // the font list as it is now.
                     idents::Text t = idents::parse(json::parse(a.text_json), idents::font_list(opt_.fonts_dir));
                     idents::save(opt_.text_file, t);
+                    if (hooks_.live_text)
+                        hooks_.live_text(t, t.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / t.font).string());
                     {
                         std::lock_guard<std::mutex> lk(mu_);
                         text_ = std::move(t);
@@ -118,8 +126,22 @@ void Panel::loop() {
                     warning_ = std::string("generator text not saved: ") + e.what();
                 }
                 changed = true;
+            } else if (a.kind == web::GeneratorAction::Kind::Offsets) {
+                try {
+                    const idents::Offsets o = idents::parse_offsets(json::parse(a.text_json));
+                    if (hooks_.live_offsets) hooks_.live_offsets(o);
+                    {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        offsets_ = o;
+                    }
+                    event(std::string("generator offsets ") + (o.active() ? "set" : "cleared") + " (" + a.peer + ")");
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    warning_ = std::string("generator offsets not applied: ") + e.what();
+                }
+                changed = true;
             } else if (a.kind == web::GeneratorAction::Kind::Render) {
-                if (!renderer_) {
+                if (!hooks_.render) {
                     std::lock_guard<std::mutex> lk(mu_);
                     render_state_ = "failed";
                     render_message_ = "this build has no generator to render with";
@@ -152,9 +174,11 @@ void Panel::start_render(const std::string& peer) {
     for (int n = 2; fs::exists(out, ec); ++n)  // two renders in the same second
         out.replace_filename(out.stem().string().substr(0, 31) + "-" + std::to_string(n) + ".mov");
     idents::Text t;
+    idents::Offsets offs;
     {
         std::lock_guard<std::mutex> lk(mu_);
         t = text_;
+        offs = offsets_;
         render_state_ = "running";
         render_output_ = out.string();
         render_message_ = "";
@@ -164,10 +188,10 @@ void Panel::start_render(const std::string& peer) {
     const std::string font = t.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / t.font).string();
     rendering_ = true;
     event("generator render started: " + out.filename().string() + " (" + peer + ")");
-    render_ = std::thread([this, t, font, out] {
+    render_ = std::thread([this, t, offs, font, out] {
         std::string err;
         try {
-            err = renderer_(t, font, out.string(), stop_);
+            err = hooks_.render(t, font, offs, out.string(), stop_);
         } catch (const std::exception& e) {
             err = e.what();
         }

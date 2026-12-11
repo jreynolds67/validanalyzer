@@ -19,6 +19,7 @@
 
 #include "valid/json.hpp"
 
+#include <array>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -42,6 +43,18 @@ struct Text {
     std::vector<Line> lines;
 };
 
+// Audio offsets keyed into the generator for testing (spec 15.3): every
+// channel is delayed by global_ms + channel_ms[ch]; positive = audio late.
+// Known only to the generator and the operator -- never to the analyzer,
+// which must find them from the signal.
+inline constexpr int kChannels = 16;
+inline constexpr double kMaxOffsetMs = 2000.0;
+struct Offsets {
+    double global_ms = 0;
+    std::array<double, kChannels> channel_ms{};
+    bool active() const;
+};
+
 struct Invalid : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
@@ -52,6 +65,10 @@ struct Invalid : std::runtime_error {
 Text parse(const json::Value& v, const std::vector<std::string>& fonts);
 
 std::string to_json(const Text& t);
+
+// {"global_ms": 0, "channel_ms": [16 numbers]}; each within ±kMaxOffsetMs.
+Offsets parse_offsets(const json::Value& v);
+std::string to_json(const Offsets& o);
 
 // Starting point when nothing has been saved: the generator's own static
 // ident lines (title and the UNCAL marker; spec 15.4).

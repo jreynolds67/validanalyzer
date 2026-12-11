@@ -137,6 +137,42 @@ std::string to_json(const Text& t) {
     return json::Object().add("font", t.font).add_raw("lines", lines).str();
 }
 
+bool Offsets::active() const {
+    if (global_ms != 0) return true;
+    for (double c : channel_ms)
+        if (c != 0) return true;
+    return false;
+}
+
+Offsets parse_offsets(const json::Value& v) {
+    if (!v.is_object()) throw Invalid("the offsets must be a JSON object");
+    Offsets o;
+    o.global_ms = field(v, "global_ms", -kMaxOffsetMs, kMaxOffsetMs, "offsets");
+    const json::Value* ch = v.find("channel_ms");
+    if (!ch || !ch->is_array() || ch->as_array().size() != static_cast<std::size_t>(kChannels))
+        throw Invalid("offsets: \"channel_ms\" must be an array of " + std::to_string(kChannels) + " numbers");
+    for (int i = 0; i < kChannels; ++i) {
+        const auto& x = ch->as_array()[static_cast<std::size_t>(i)];
+        const double d = x.is_number() ? x.as_number() : NAN;
+        if (!std::isfinite(d) || d < -kMaxOffsetMs || d > kMaxOffsetMs)
+            throw Invalid("offsets: channel " + std::to_string(i + 1) + " must be a number between -2000 and 2000 ms");
+        o.channel_ms[static_cast<std::size_t>(i)] = d;
+    }
+    return o;
+}
+
+std::string to_json(const Offsets& o) {
+    std::string ch = "[";
+    for (double c : o.channel_ms) {
+        if (ch.size() > 1) ch += ',';
+        char b[32];
+        std::snprintf(b, sizeof b, "%.3f", c);
+        ch += b;
+    }
+    ch += "]";
+    return json::Object().add("global_ms", o.global_ms, 3).add_raw("channel_ms", ch).add("active", o.active()).str();
+}
+
 Text defaults() {
     // Mirrors the static lines of va::gen::default_ident_lines(); the format
     // line there is generated from the output settings, so it is left out.

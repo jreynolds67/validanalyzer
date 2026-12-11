@@ -4,6 +4,8 @@
 //   - loads the saved ident text at start (idents::load) and serves it
 //   - saves each accepted edit (atomically) and publishes the new state to
 //     every open page, so two browsers never disagree
+//   - keeps the keyed audio offsets (not saved: a restart is back to zero,
+//     so offsets are never active by surprise)
 //   - renders on request: calls the Renderer on a worker thread with the
 //     saved text and reports progress as "generator" and "event" messages
 //
@@ -33,14 +35,28 @@ struct Options {
 };
 
 // Writes a test-signal file at `output_path` with this text (font resolved
-// to a path in fonts_dir). Runs on the panel's worker thread; should return
-// promptly once `stop` is set. Returns "" on success, else the reason.
+// to a path in fonts_dir) and these offsets. Runs on the panel's worker
+// thread; should return promptly once `stop` is set. Returns "" on
+// success, else the reason.
 using Renderer = std::function<std::string(const idents::Text& text, const std::string& font_path,
-                                           const std::string& output_path, const std::atomic<bool>& stop)>;
+                                           const idents::Offsets& offsets, const std::string& output_path,
+                                           const std::atomic<bool>& stop)>;
+
+// What the application connects the panel to. Every member is optional.
+struct Hooks {
+    Renderer render;
+    // A running generator whose output the analyzer is reading (in-app
+    // loopback, spec 15): saved text and keyed offsets are applied to it
+    // live. The analyzer is never told -- it sees only the new signal.
+    std::function<void(const idents::Text&, const std::string& font_path)> live_text;
+    std::function<void(const idents::Offsets&)> live_offsets;
+    idents::Offsets initial_offsets;  // what the live generator starts with
+    std::string live_name;            // shown on the page, e.g. "loopback input"
+};
 
 class Panel {
 public:
-    Panel(Options opt, web::Server& web, Renderer render = nullptr);
+    Panel(Options opt, web::Server& web, Hooks hooks = {});
     ~Panel();
     Panel(const Panel&) = delete;
     Panel& operator=(const Panel&) = delete;
@@ -50,6 +66,7 @@ public:
 
     // For tests and the log: the current text.
     idents::Text text() const;
+    idents::Offsets offsets() const;
     std::string state_json() const;
 
 private:
@@ -60,12 +77,13 @@ private:
 
     Options opt_;
     web::Server& web_;
-    Renderer renderer_;
+    Hooks hooks_;
     std::thread thread_, render_;
     std::atomic<bool> stop_{false};
 
     mutable std::mutex mu_;
     idents::Text text_;
+    idents::Offsets offsets_;
     std::vector<std::string> fonts_;
     std::string warning_;  // shown on the page, e.g. an unreadable saved file
     // Render state, guarded by mu_.

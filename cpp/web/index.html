@@ -127,6 +127,20 @@
   #gen-msg.err { color: var(--red); } #gen-msg.ok { color: var(--green); } #gen-msg.warn { color: var(--amber); }
   #gen-render { font-size: 12px; color: var(--dim); margin-top: 6px; word-break: break-all; }
   #gen-render.failed { color: var(--red); } #gen-render.done { color: var(--green); }
+  .gen-sub { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase;
+             letter-spacing: .06em; display: flex; gap: 8px; }
+  .gen-sub .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .card h2 .off-badge { background: var(--red); color: #fff; margin-left: 0; }
+  .off-badge[hidden] { display: none; }
+  .off-global { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; margin-bottom: 6px; }
+  .off-global input, .off-grid input { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
+             font: 12px var(--mono); padding: 4px 3px; text-align: right; width: 72px; }
+  .off-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+  .off-grid label { display: flex; flex-direction: column; font-size: 10px; color: var(--dim); gap: 2px; }
+  .off-grid input { width: 100%; min-width: 0; }
+  .off-grid input.nz, .off-global input.nz { border-color: var(--red); color: #ffb3ad; }
+  .off-grid input.bad, .off-global input.bad { border-color: var(--red); background: #3a1210; }
+  #off-msg.err { color: var(--red); } #off-msg.ok { color: var(--green); }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
 </style>
 </head>
@@ -171,7 +185,8 @@
       </div>
     </section>
     <section class="card" id="gen-card" hidden>
-      <h2>Generator text <span class="meta" id="gen-meta"></span></h2>
+      <h2>Generator <span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span><span class="meta" id="gen-meta"></span></h2>
+      <h3 class="gen-sub">Ident text</h3>
       <div class="gen-canvas" id="gen-canvas">
         <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
       </div>
@@ -183,9 +198,24 @@
         <span class="spacer"></span>
         <button class="ctl" type="button" id="gen-revert" disabled>Revert</button>
         <button class="ctl" type="button" id="gen-save" disabled>Save</button>
-        <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text">Render file</button>
       </div>
       <div id="gen-msg"></div>
+      <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
+      <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1" min="-2000" max="2000"> ms</label>
+        <span class="ctl-note">+ = audio late. Each channel gets all + its own.</span></div>
+      <div class="off-grid" id="off-grid"></div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="off-zero">Zero all</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="off-revert" disabled>Revert</button>
+        <button class="ctl" type="button" id="off-apply" disabled>Apply offsets</button>
+      </div>
+      <div id="off-msg" class="ctl-note"></div>
+      <h3 class="gen-sub">Test file</h3>
+      <div class="gen-actions" style="margin-top:0">
+        <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
+        <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets.</span>
+      </div>
       <div id="gen-render"></div>
     </section>
     <section class="card">
@@ -607,7 +637,7 @@ function genStatus() {
   }
   if (gen.server && gen.server.warning) warns.unshift(gen.server.warning);
   if (!gen.allowed && gen.server) warns.unshift((gen.server.access && gen.server.access.reason) || "Editing is not available.");
-  $("gen-meta").textContent = gen.dirty ? "unsaved changes" : "saved";
+  $("gen-meta").textContent = gen.dirty ? "text not saved" : "";
   $("gen-save").disabled = !gen.allowed || !gen.dirty;
   $("gen-revert").disabled = !gen.dirty;
   if (!$("gen-msg").classList.contains("err")) genMessage(warns.join(" "), warns.length ? "warn" : "");
@@ -615,7 +645,9 @@ function genStatus() {
   const canRender = !!(gen.server && gen.server.can_render);
   rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
   rb.title = !canRender ? "Rendering is not available in this build yet"
-           : gen.dirty ? "Save first: a render uses the saved text" : "Write a test-signal file with the saved text";
+           : gen.dirty ? "Save first: a render uses the saved text" : "Write a test-signal file with the saved text and the applied offsets";
+  $("gen-rendernote").textContent = canRender ? "Uses the saved text and the applied offsets."
+                                             : "Not available yet: this build has no generator in it.";
   rs.className = r ? r.state : "";
   rs.textContent = !r || r.state === "idle" ? "" : r.state === "running" ? `Rendering ${r.output}…`
                  : r.state === "done" ? `Rendered ${r.output}` : `Render failed: ${r.message}`;
@@ -642,7 +674,7 @@ function genApplyServer(st, force) {
   }
   gen.lastSaved = { font: st.font, lines: st.lines };
   genEnsureFont(gen.draft.font);
-  genFonts(); genDraw(); genStatus();
+  genFonts(); genDraw(); genStatus(); offFromServer(false);
 }
 
 async function loadGenerator() {
@@ -720,6 +752,66 @@ $("gen-renderbtn").addEventListener("click", async () => {
   if (await genSend("POST", "api/generator/render", {})) genMessage("Render started.", "ok");
 });
 document.fonts && document.fonts.addEventListener && document.fonts.addEventListener("loadingdone", () => gen.draft && genDraw());
+
+
+// Keyed audio offsets (spec 15.3), for testing the reader: the generator
+// delays each channel by all + its own. The analyzer is never told; it has
+// to find these numbers from the signal. Not saved: a restart is back to 0.
+const off = { draft: null, dirty: false };
+function offInputs() { return [$("off-global"), ...$("off-grid").querySelectorAll("input")]; }
+function offBuild() {
+  const grid = $("off-grid");
+  if (grid.children.length) return;
+  for (let i = 0; i < 16; i++) {
+    const lab = document.createElement("label");
+    lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
+    const inp = document.createElement("input");
+    inp.type = "number"; inp.step = "0.1"; inp.min = "-2000"; inp.max = "2000"; inp.dataset.ch = i;
+    lab.append(inp); grid.append(lab);
+  }
+  for (const inp of offInputs()) inp.addEventListener("input", () => {
+    const v = parseFloat(inp.value === "" ? "0" : inp.value), ok = isFinite(v) && Math.abs(v) <= 2000;
+    inp.classList.toggle("bad", !ok);
+    if (!ok) return;
+    if (inp.dataset.ch === undefined) off.draft.global_ms = v; else off.draft.channel_ms[+inp.dataset.ch] = v;
+    off.dirty = true; offShow(false);
+  });
+}
+function offShow(fill) {
+  offBuild();
+  const d = off.draft, srv = gen.server && gen.server.offsets;
+  if (!d) return;
+  const ins = offInputs();
+  ins.forEach((inp, k) => {
+    const v = k === 0 ? d.global_ms : d.channel_ms[k - 1];
+    if (fill) { inp.value = String(+v.toFixed(3)); inp.classList.remove("bad"); }
+    inp.classList.toggle("nz", v !== 0);
+    inp.disabled = !gen.allowed;
+  });
+  const active = !!(srv && srv.active);
+  $("gen-offbadge").hidden = !active;
+  $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("off-apply").disabled = !gen.allowed || !off.dirty || ins.some((i) => i.classList.contains("bad"));
+  $("off-revert").disabled = !off.dirty;
+  $("off-zero").disabled = !gen.allowed;
+}
+function offFromServer(force) {
+  const o = gen.server && gen.server.offsets;
+  if (!o) return;
+  if (force || !off.dirty) { off.draft = { global_ms: o.global_ms, channel_ms: [...o.channel_ms] }; off.dirty = false; offShow(true); }
+  else offShow(false);
+}
+function offMessage(t, ok) { const m = $("off-msg"); m.textContent = t; m.className = "ctl-note " + (ok ? "ok" : t ? "err" : ""); }
+$("off-apply").addEventListener("click", async () => {
+  const d = await genSend("PUT", "api/generator/offsets", off.draft);
+  if (!d) { offMessage($("gen-msg").textContent, false); return; }
+  off.dirty = false; offMessage(off.draft.global_ms || off.draft.channel_ms.some((x) => x) ? "Offsets applied." : "Offsets cleared.", true);
+  offShow(false);
+});
+$("off-zero").addEventListener("click", () => {
+  off.draft = { global_ms: 0, channel_ms: new Array(16).fill(0) }; off.dirty = true; offShow(true);
+});
+$("off-revert").addEventListener("click", () => { offMessage(""); offFromServer(true); });
 
 function connect() {
   const es = new EventSource("api/events");
