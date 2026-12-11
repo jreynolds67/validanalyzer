@@ -16,6 +16,7 @@ const char* status_name(Status s) {
         case Status::NoVideoEvent: return "NO_VIDEO_EVENT";
         case Status::RangeWarning: return "RANGE_WARNING";
         case Status::FamilyMismatch: return "FAMILY_MISMATCH";
+        case Status::MonoSumSuspect: return "MONO_SUM_SUSPECT";
     }
     return "?";
 }

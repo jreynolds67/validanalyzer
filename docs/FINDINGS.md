@@ -464,8 +464,9 @@ polarity-blind). Never used for lip sync.
   right audio epochs agree exactly, yet the headline medians differed by
   0.0115 ms because the two legs' first cycle was paired against video
   epochs from different refits of the sliding video window (ch1 0.4982 ms,
-  ch2 0.5212 ms for the same cycle). Fix candidate: pair each cycle once
-  for all channels.
+  ch2 0.5212 ms for the same cycle). Fixed (Dec 2026): each cycle's video
+  epoch is frozen the first time it is settled in the window and every
+  channel pairs with that one value.
 - **Generator bug found:** it muted left legs *on* the carrier's zero, not
   one sample before (spec §3.3, §15). Muting a sample that is already 0
   leaves the edge fit free within that sample, so loopback left legs read
@@ -567,7 +568,10 @@ truth at every status line.
 - **Gap depth / mono-sum diagnostic (§6.3).** The gap floor is not
   perfectly silent — low-level carrier leakage around −60 dBFS is present
   near the end of some gaps, far below the −20 dB full-break threshold, so
-  the diagnostic is unaffected. Worth confirming on plant signals.
+  the diagnostic is unaffected. Worth confirming on plant signals. The
+  diagnostic is built (Dec 2026, `MONO_SUM_SUSPECT`): a loopback pair
+  summed to mono dips by −6.7 dB and is flagged within 8 s; no real
+  mono-summed capture has been checked yet.
 
 ## 8. Method notes
 

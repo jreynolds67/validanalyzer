@@ -42,6 +42,17 @@ std::vector<double> narrowband_envelope(std::span<const double> x, int fs, doubl
                                         double bw_hz = 100.0);
 
 struct Gap { double start_s, end_s; };
+
+// Gap depth (spec 6.3). A VALID gap is a full break (below -20 dB); with
+// the two legs of a pair summed to mono each gap is only a dip (one leg
+// still sounding, about -6 dB). Counts gap-length (0.25-0.5 s) drops below
+// -2 dB in the narrowband envelope at f0, split by their floor.
+struct GapDepths {
+    int breaks = 0;        // floor below -20 dB
+    int dips = 0;          // floor between -20 and -4.4 dB
+    double dip_db = 0;     // median dip floor, dB re tone level
+};
+GapDepths gap_depths(std::span<const double> x, int fs, double f0);
 std::vector<Gap> find_gaps(std::span<const double> envelope, int fs);
 
 // Stage 1: centred-power 50 % crossing. Phase-dependent bias up to ~5
