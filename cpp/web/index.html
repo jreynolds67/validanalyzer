@@ -223,7 +223,7 @@
 </head>
 <body>
 <header>
-  <h1>VALID</h1>
+  <h1 id="mode">VALID</h1>
   <span id="state" class="pill">CONNECTING</span>
   <span class="kv">Input <b id="format">–</b></span>
   <span class="kv">Source <b id="source">–</b></span>
@@ -236,6 +236,8 @@
 <div id="b-stale" class="banner bad"></div>
 <div id="b-refused" class="banner bad"></div>
 <div id="b-override" class="banner bad">Profile mismatch OVERRIDDEN by configuration — readings are not trustworthy.</div>
+<div id="b-uncal-glass" class="banner uncal">UNCAL — no Glass calibration for this phone, format and source. Raw readings include the
+  camera path, the phone's own screen and speaker delay, and the sound's travel time (1 ms per 34 cm), not only the A/V offset.</div>
 <div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. Offsets are shown
   relative to the median of the locked channels, not as absolute A/V offsets.</div>
 <main>
@@ -447,17 +449,25 @@ function render(s) {
     const b = document.createElement("span"); b.className = "badge"; b.textContent = "UNVERIFIED";
     $("profile").append(b);
   }
+  // Mode: VALID (clock + tones) or GLASS (a MatchBox Glass phone in shot).
+  if (s.mode) { $("mode").textContent = s.mode; document.title = s.mode + " analyzer"; }
   $("period").textContent = s.cycle_period_s ? s.cycle_period_s.toFixed(4) + " s" : "–";
   $("method").textContent = s.video_method ? s.video_method + (s.hand_fit_rms_deg != null && s.video_method === "hand"
-                              ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "") : "–";
+                              ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "")
+                              + (s.glass_fade_peak != null ? ` (peak ${s.glass_fade_peak.toFixed(2)})` : "") : "–";
   $("b-uncal").classList.toggle("show", s.calibrated === false && !!s.channels);
   $("b-override").classList.toggle("show", !!s.profile_overridden);
-  $("offset-head").textContent = s.calibrated ? "Offset" : "Relative";
+  // Glass reads one phone, usually on one channel: a median-relative
+  // reading would always be 0, so UNCAL Glass shows the raw reading.
+  const glass = s.mode === "GLASS";
+  $("offset-head").textContent = s.calibrated ? "Offset" : glass ? "Raw" : "Relative";
+  $("b-uncal-glass").classList.toggle("show", glass && s.calibrated === false && !!s.channels);
+  if (glass) $("b-uncal").classList.remove("show");
 
   const th = s.thresholds || { green_ms: 5, amber_ms: 15 };
   avScale(th);
   const chans = s.channels || [];
-  const ref = s.calibrated ? 0 : median(chans.filter(c => c.status === "LOCKED" && c.raw_ms != null).map(c => c.raw_ms));
+  const ref = s.calibrated || glass ? 0 : median(chans.filter(c => c.status === "LOCKED" && c.raw_ms != null).map(c => c.raw_ms));
   const body = $("rows");
   body.textContent = "";
   for (const c of chans) {
@@ -590,6 +600,16 @@ function drawOverlay(s) {
   ov.textContent = "";
   $("pv-meta").textContent = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + "luma"
       + (g ? ` · ${g.width}×${g.height}` : "");
+  const q = s.glass_roi;
+  if (q && pvOverlay.checked && previewWanted) {
+    // Glass: the region the last fade was timed in (the phone).
+    ov.setAttribute("viewBox", `0 0 ${q.frame_width} ${q.frame_height}`);
+    ov.append(svg("rect", { class: "ring", x: q.x, y: q.y, width: q.w, height: q.h, fill: "none" }));
+    const t = svg("text", { x: q.x, y: Math.max(12, q.y - 6), "text-anchor": "start" });
+    t.textContent = "phone";
+    ov.append(t);
+    return;
+  }
   if (!g || !pvOverlay.checked || !previewWanted) return;
   ov.setAttribute("viewBox", `0 0 ${g.width} ${g.height}`);
   const { center_x: cx, center_y: cy, ring_radius: r } = g;

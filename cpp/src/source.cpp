@@ -61,8 +61,8 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     for (const auto* f : {&opt_.path, &opt_.audio_path})
         if (!std::filesystem::exists(*f)) throw SourceError("file not found: '" + *f + "'");
     const std::string v = run("ffprobe -v error -select_streams v:0 -show_entries "
-                              "stream=width,height,r_frame_rate,field_order -of default=nw=1 " + shell_quote(opt_.path));
-    const std::string a = run("ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate "
+                              "stream=width,height,r_frame_rate,field_order,start_time -of default=nw=1 " + shell_quote(opt_.path));
+    const std::string a = run("ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,start_time "
                               "-of default=nw=1 " + shell_quote(opt_.audio_path));
     const std::string tracks = run("ffprobe -v error -select_streams a -show_entries stream=channels -of csv=p=0 " +
                                    shell_quote(opt_.audio_path));
@@ -101,6 +101,26 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     std::size_t n;
     while ((n = std::fread(buf, sizeof(double), 4096, p)) > 0) audio_.insert(audio_.end(), buf, buf + n);
     pclose(p);
+    // Put audio on the video's timeline: a recorder may start the audio
+    // track later (or earlier) than the first frame, recorded as the
+    // streams' start times. Frame 0 is t = 0, so audio is padded with
+    // silence or trimmed by the difference. Only within one file; separate
+    // files share no timeline.
+    if (opt_.audio_path == opt_.path) {
+        double vs = 0, as = 0;
+        if (std::sscanf(value(v, "start_time").c_str(), "%lf", &vs) == 1 &&
+            std::sscanf(value(a, "start_time").c_str(), "%lf", &as) == 1) {
+            const long long shift = std::llround((as - vs) * fmt_.sample_rate);
+            const auto nch = static_cast<std::size_t>(fmt_.audio_channels);
+            if (shift > 0)
+                audio_.insert(audio_.begin(), static_cast<std::size_t>(shift) * nch, 0.0);
+            else if (shift < 0)
+                audio_.erase(audio_.begin(),
+                             audio_.begin() + static_cast<std::ptrdiff_t>(
+                                                  std::min(audio_.size(), static_cast<std::size_t>(-shift) * nch)));
+            audio_shift_s_ = static_cast<double>(shift) / fmt_.sample_rate;
+        }
+    }
     n_samples_ = audio_.size() / static_cast<std::size_t>(fmt_.audio_channels);
     if (n_samples_ == 0) throw SourceError("audio of '" + opt_.audio_path + "' decoded to nothing");
 
@@ -111,8 +131,12 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
 FileSource::~FileSource() { close_video(); }
 
 void FileSource::open_video() {
-    const std::string vf = "scale=in_range=tv:out_range=pc,pad=" + std::to_string(fmt_.width) + ":" +
-                           std::to_string(fmt_.height) + ":(ow-iw)/2:(oh-ih)/2";
+    // crop: some decoders (HEVC from iOS) hand over the coded raster, a few
+    // pixels larger than the display size; pad: a QuickTime clean-aperture
+    // crop is undone. Each is a no-op when sizes already match.
+    const std::string W = std::to_string(fmt_.width), H = std::to_string(fmt_.height);
+    const std::string vf = "scale=in_range=tv:out_range=pc,crop='min(iw," + W + ")':'min(ih," + H + ")',pad=" + W +
+                           ":" + H + ":(ow-iw)/2:(oh-ih)/2";
     // -v fatal: closing the pipe early (stop, or the end of a short audio
     // track) makes ffmpeg report a broken pipe, which is expected. A file
     // that fails to decode simply ends the stream.
@@ -132,6 +156,11 @@ std::string FileSource::describe() const {
     if (tracks_ > 1) d += " (" + std::to_string(tracks_) + " audio tracks merged in order)";
     if (opt_.realtime) d += ", realtime";
     if (opt_.loop) d += ", looping";
+    if (audio_shift_s_ != 0) {
+        char b[64];
+        std::snprintf(b, sizeof b, ", audio track offset %+.6f s", audio_shift_s_);
+        d += b;
+    }
     return d;
 }
 

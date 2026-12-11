@@ -14,6 +14,9 @@
 //     // or { "type": "generator", ...generator settings... } (in-app loopback)
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
 //                 "format": "1080p59.94", "level_dbfs": -18, "offset_ms": 0, ... },
+//     "mode": "VALID",                                // or "GLASS" (spec 4, 6.7-6.8)
+//     "glass": { "distance_m": 0, "shutter_fraction": 0.5,
+//                "roi": [x, y, w, h], "phone_model": "iPhone 15" },
 //     "profile": "profiles/valid8_1080p5994.json",   // or "profile_dir": "profiles"
 //     "allow_profile_mismatch": false,
 //     "calibration": "calibration.json",
@@ -30,6 +33,14 @@
 //     "generator": { "enabled": true, "text_file": "generator_text.json",
 //                    "fonts_dir": "fonts", "output_dir": "renders" }
 //   }
+//
+// "mode" GLASS reads a Hitomi MatchBox Glass phone held in front of a camera
+// (glass.hpp) instead of the VALID clock; no profile is needed. "glass":
+// distance_m removes the phone-to-mic acoustic delay (default 0: reported
+// in the offset); shutter_fraction is the camera shutter as a fraction of
+// the frame period; roi pins the phone region in source pixels (default:
+// found from the picture); phone_model keys K_cal ("GLASS:<model>"), since
+// each phone's screen and speaker latency differ (spec 8.3).
 //
 // "generator" adds the ident text editor to the web UI (spec 15.6; needs
 // "web"). Text is saved to text_file; fonts are the .ttf/.otf files in
@@ -57,9 +68,11 @@
 #include "valid/source.hpp"
 #include "valid/web.hpp"
 
+#include <array>
 #include <atomic>
 #include <map>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -85,7 +98,12 @@ struct Config {
     int output_preroll_frames = 60;
     gen::GeneratorConfig output_generator;
 
-    std::string profile_path, profile_dir;  // exactly one
+    std::string mode = "VALID";  // "VALID" | "GLASS"
+    double glass_distance_m = 0, glass_shutter_fraction = 0.5;
+    std::optional<std::array<int, 4>> glass_roi;
+    std::string glass_phone_model;
+
+    std::string profile_path, profile_dir;  // exactly one (VALID mode)
     bool allow_profile_mismatch = false;
     std::string calibration_path;
     std::map<int, std::string> channel_labels;

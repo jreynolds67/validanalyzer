@@ -26,6 +26,7 @@
 #include "valid/profile.hpp"
 #include "valid/video.hpp"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -96,6 +97,7 @@ inline constexpr std::size_t kCoherenceCycles = 5;
 // The display model (spec 7 step 6): what Monitor out and the log show.
 struct Snapshot {
     State state = State::Acquiring;
+    std::string mode = "VALID";  // "VALID" | "GLASS"
     std::string format, profile_name;
     std::vector<std::string> profile_problems;
     bool profile_overridden = false;
@@ -105,6 +107,10 @@ struct Snapshot {
     std::optional<video::ClockGeometry> geometry;
     std::optional<video::PolarBand> band;
     std::vector<ChannelView> channels;
+    // Glass mode: the region the last fade was timed in, source pixels
+    // {x, y, w, h} (absent: whole picture), and its fitted peak blend.
+    std::optional<std::array<int, 4>> glass_roi;
+    std::optional<double> glass_fade_peak;
     double stream_time_s = 0;
     long long discontinuities = 0;
 };
@@ -114,37 +120,51 @@ struct Event {
     std::string text;
 };
 
-class Analyzer {
+// What the service drives: one reader per measurement mode (VALID, Glass).
+class Reader {
+public:
+    virtual ~Reader() = default;
+    virtual void push_frame(const video::Frame& f, double t_s) = 0;
+    virtual void push_audio(std::span<const double> interleaved, int channels, double t_s) = 0;
+    virtual void discontinuity(const std::string& why, double t_s) = 0;
+    virtual void restart(const std::string& why, double t_s) = 0;
+    virtual void flush() = 0;
+    virtual Snapshot snapshot() const = 0;
+    virtual std::vector<Measurement> take_measurements() = 0;
+    virtual std::vector<Event> take_events() = 0;
+};
+
+class Analyzer final : public Reader {
 public:
     explicit Analyzer(Config cfg);
 
     // A luma frame and its hardware timestamp.
-    void push_frame(const video::Frame& f, double t_s);
+    void push_frame(const video::Frame& f, double t_s) override;
     // Pre-extracted features for one frame (sources that compute features
     // themselves, and replay tests). Requires set_clock() first.
     void push_features(double flash_metric, std::span<const float> polar, double t_s);
     // Interleaved audio, `frames` samples per channel, first sample at t_s.
-    void push_audio(std::span<const double> interleaved, int channels, double t_s);
+    void push_audio(std::span<const double> interleaved, int channels, double t_s) override;
 
     // Skip acquisition with known clock geometry.
     void set_clock(const video::ClockGeometry& g, video::PolarBand band);
 
     // A discontinuity the source knows about (input lost, format change,
     // file looped): resets measurement state exactly as a detected one.
-    void discontinuity(const std::string& why, double t_s) { reset_measurement(why, t_s); }
+    void discontinuity(const std::string& why, double t_s) override { reset_measurement(why, t_s); }
 
     // Operator restart: a discontinuity that also discards the acquired
     // clock geometry and hand band, so both are found again from the
     // picture (a set_clock() geometry is discarded too).
-    void restart(const std::string& why, double t_s);
+    void restart(const std::string& why, double t_s) override;
 
     // End of stream: process everything still pending with whatever video
     // coverage exists.
-    void flush();
+    void flush() override;
 
-    Snapshot snapshot() const;
-    std::vector<Measurement> take_measurements();
-    std::vector<Event> take_events();
+    Snapshot snapshot() const override;
+    std::vector<Measurement> take_measurements() override;
+    std::vector<Event> take_events() override;
 
 private:
     struct VideoSample {

@@ -1,0 +1,34 @@
+{
+  "mode": "GLASS",
+  "glass": {
+    "distance_m": 0,
+    "shutter_fraction": 0.5,
+    "phone_model": ""
+  },
+  "input": {
+    "type": "file",
+    "path": "../media/Glass through camera.mov",
+    "realtime": true,
+    "loop": true
+  },
+  "calibration": "calibration.json",
+  "log": {
+    "stdout": true,
+    "file": "../logs/valid-glass.jsonl"
+  },
+  "status_interval_s": 10,
+  "analyzer": {
+    "filter_window": 3
+  },
+  "web": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 8080,
+    "preview": { "enabled": true, "fps": 30, "width": 640, "quality": 70 },
+    "controls": { "enabled": true, "token": "" }
+  },
+  "display": {
+    "green_ms": 5,
+    "amber_ms": 15
+  }
+}

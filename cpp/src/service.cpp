@@ -1,6 +1,7 @@
 #include "valid/service.hpp"
 
 #include "valid/decklink/capture.hpp"
+#include "valid/glass.hpp"
 #include "valid/meter.hpp"
 
 #include "valid/gen/loopback.hpp"
@@ -178,10 +179,34 @@ Config load_config(const std::string& path) {
                                      "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
 
+    c.mode = doc.string("mode").value_or("VALID");
+    if (c.mode != "VALID" && c.mode != "GLASS") throw std::runtime_error(path + ": mode must be \"VALID\" or \"GLASS\"");
+    if (const auto* g = doc.find("glass")) {
+        if (!g->is_object()) throw std::runtime_error(path + ": \"glass\" must be an object");
+        c.glass_distance_m = g->number("distance_m").value_or(0.0);
+        c.glass_shutter_fraction = g->number("shutter_fraction").value_or(0.5);
+        c.glass_phone_model = g->string("phone_model").value_or("");
+        if (c.glass_distance_m < 0 || c.glass_distance_m > 50 || c.glass_shutter_fraction < 0 || c.glass_shutter_fraction > 1)
+            throw std::runtime_error(path + ": glass needs 0 <= distance_m <= 50 and 0 <= shutter_fraction <= 1");
+        if (const auto* r = g->find("roi")) {
+            if (!r->is_array() || r->as_array().size() != 4)
+                throw std::runtime_error(path + ": glass.roi must be [x, y, w, h]");
+            std::array<int, 4> v{};
+            for (std::size_t i = 0; i < 4; ++i) {
+                if (!r->as_array()[i].is_number()) throw std::runtime_error(path + ": glass.roi must be numbers");
+                v[i] = static_cast<int>(r->as_array()[i].as_number());
+            }
+            if (v[0] < 0 || v[1] < 0 || v[2] < 8 || v[3] < 8)
+                throw std::runtime_error(path + ": glass.roi needs x, y >= 0 and w, h >= 8");
+            c.glass_roi = v;
+        }
+    }
     c.profile_path = resolve(base, doc.string("profile").value_or(""));
     c.profile_dir = resolve(base, doc.string("profile_dir").value_or(""));
-    if (c.profile_path.empty() == c.profile_dir.empty())
+    if (c.mode == "VALID" && c.profile_path.empty() == c.profile_dir.empty())
         throw std::runtime_error(path + ": give exactly one of \"profile\" or \"profile_dir\"");
+    if (!c.profile_path.empty() && !c.profile_dir.empty())
+        throw std::runtime_error(path + ": give only one of \"profile\" or \"profile_dir\"");
     c.allow_profile_mismatch = get_bool(doc, "allow_profile_mismatch", false, path);
     c.calibration_path = resolve(base, doc.string("calibration").value_or(""));
 
@@ -337,8 +362,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
 
     // Profile: explicit, or selected from a directory by the input format.
     profile::SourceProfile prof;
+    const bool glass_mode = cfg.mode == "GLASS";
+    if (glass_mode) prof.name = "glass";
     try {
-        if (!cfg.profile_path.empty()) {
+        if (glass_mode) {
+            // No clock to profile: the Glass reader measures everything it needs.
+        } else if (!cfg.profile_path.empty()) {
             prof = profile::load(cfg.profile_path);
         } else {
             std::vector<std::string> report;
@@ -360,25 +389,29 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     } catch (const std::exception& e) {
         return fail(kError, std::string("calibration: ") + e.what());
     }
-    const auto kcal = cal.find("VALID", fmt.video_key(), src_class);
+    // K_cal key: Glass calibrates per phone model (spec 8.3).
+    const std::string cal_mode =
+        glass_mode ? (cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model) : "VALID";
+    const auto kcal = cal.find(cal_mode, fmt.video_key(), src_class);
 
     {
         auto s = line("start");
         s.add("version", kVersion).add("config", cfg.config_path).add("source", src_class)
-            .add("input", src.describe()).add("format", fmt.describe()).add("profile", prof.name)
+            .add("input", src.describe()).add("format", fmt.describe()).add("mode", cfg.mode).add("profile", prof.name)
             .add("profile_path", prof.path).add("profile_verified", prof.verified);
         if (kcal) s.add("k_cal_ms", kcal->k_cal_ms, 4).add("calibration", cal.path);
         else s.add_null("k_cal_ms").add("calibration", cal.path.empty() ? "none" : cal.path);
         write(s, "start");
     }
-    const auto check = profile::check(prof, fmt);
+    auto check = glass_mode ? profile::FormatCheck{} : profile::check(prof, fmt);
+    if (glass_mode) check.ok = true;
     if (!check.ok && !cfg.allow_profile_mismatch) {
         std::string why = "profile '" + prof.name + "' does not match input " + fmt.describe();
         for (const auto& p : check.problems) why += "; " + p;
         return fail(kRefused, why);
     }
     if (!kcal)
-        event(0.0, "no K_cal for VALID " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
+        event(0.0, "no K_cal for " + cal_mode + " " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
 
     live::Config lc;
     lc.profile = prof;
@@ -387,7 +420,19 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     lc.filter_window = cfg.filter_window;
     lc.analysis_interval_s = cfg.analysis_interval_s;
     lc.video_window_cycles = cfg.video_window_cycles;
-    live::Analyzer an(lc);
+    std::unique_ptr<live::Reader> reader;
+    if (glass_mode) {
+        glass::Config gc;
+        gc.format = fmt;
+        gc.distance_m = cfg.glass_distance_m;
+        gc.shutter_fraction = cfg.glass_shutter_fraction;
+        gc.roi = cfg.glass_roi;
+        gc.filter_window = std::min(cfg.filter_window, 3);  // Glass sessions are short: 3 cycles = 12 s
+        reader = std::make_unique<glass::Analyzer>(gc);
+    } else {
+        reader = std::make_unique<live::Analyzer>(lc);
+    }
+    live::Reader& an = *reader;
 
     auto label = [&](int ch) {
         const auto it = cfg.channel_labels.find(ch);
@@ -448,7 +493,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         }
         chans += "]";
         auto o = line("status");
-        o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", "VALID").add("source", src_class)
+        o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
             .add("format", fmt.describe()).add("profile", prof.name).add("profile_verified", prof.verified)
             .add("profile_overridden", overridden).add("calibrated", kcal.has_value())
             .add("k_cal_ms", kcal ? std::optional<double>(kcal->k_cal_ms) : std::nullopt, 4)
@@ -466,6 +511,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         } else {
             o.add_null("geometry");
         }
+        if (s.glass_roi) {
+            const auto& r = *s.glass_roi;
+            o.add_raw("glass_roi", json::Object().add("x", r[0]).add("y", r[1]).add("w", r[2]).add("h", r[3])
+                                         .add("frame_width", fmt.width).add("frame_height", fmt.height).str());
+        }
+        if (s.glass_fade_peak) o.add("glass_fade_peak", *s.glass_fade_peak, 3);
         o.add("event_angle_deg", s.event_angle_deg, 3);
         o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
             .add("discontinuities", s.discontinuities)
