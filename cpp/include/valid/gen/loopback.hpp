@@ -50,6 +50,9 @@ public:
 
     // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.
     void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms);
+    // Thread-safe. Same, plus per-channel polarity inversion.
+    void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
+                     const std::array<bool, kChannels>& invert);
     // Thread-safe. Per-channel tone family (VALID or a BLITS role).
     void set_tones(const std::array<ToneRole, kChannels>& tones);
     // Thread-safe. Empty font_path = no text.

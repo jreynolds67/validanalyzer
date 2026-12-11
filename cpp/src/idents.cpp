@@ -141,6 +141,8 @@ bool Offsets::active() const {
     if (global_ms != 0) return true;
     for (double c : channel_ms)
         if (c != 0) return true;
+    for (bool b : invert)
+        if (b) return true;
     return false;
 }
 
@@ -162,6 +164,16 @@ Offsets parse_offsets(const json::Value& v) {
             throw Invalid("offsets: channel " + std::to_string(i + 1) + " totals " + std::to_string(d + o.global_ms) +
                           " ms with the global offset; the limit is ±2000 ms");
     }
+    // Optional: polarity inversion per channel.
+    if (const json::Value* inv = v.find("invert")) {
+        if (!inv->is_array() || inv->as_array().size() != static_cast<std::size_t>(kChannels))
+            throw Invalid("offsets: \"invert\" must be an array of " + std::to_string(kChannels) + " booleans");
+        for (int i = 0; i < kChannels; ++i) {
+            const auto& x = inv->as_array()[static_cast<std::size_t>(i)];
+            if (x.type() != json::Value::Type::Bool) throw Invalid("offsets: invert[" + std::to_string(i) + "] must be true or false");
+            o.invert[static_cast<std::size_t>(i)] = x.as_bool();
+        }
+    }
     return o;
 }
 
@@ -170,11 +182,17 @@ std::string to_json(const Offsets& o) {
     for (double c : o.channel_ms) {
         if (ch.size() > 1) ch += ',';
         char b[32];
-        std::snprintf(b, sizeof b, "%.3f", c);
+        // Microsecond resolution and below: coherence tests key offsets of
+        // 0.01 samples (0.2 us).
+        std::snprintf(b, sizeof b, "%.7f", c);
         ch += b;
     }
     ch += "]";
-    return json::Object().add("global_ms", o.global_ms, 3).add_raw("channel_ms", ch).add("active", o.active()).str();
+    std::string inv = "[";
+    for (bool b : o.invert) inv += std::string(inv.size() > 1 ? "," : "") + (b ? "true" : "false");
+    inv += "]";
+    return json::Object().add("global_ms", o.global_ms, 7).add_raw("channel_ms", ch).add_raw("invert", inv)
+        .add("active", o.active()).str();
 }
 
 Tones default_tones() {

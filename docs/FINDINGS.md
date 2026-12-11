@@ -440,6 +440,38 @@ channels as 16 mono tracks. Run through the C++ live loop with
   generator capture is needed for that, and before the 1080p profile is
   marked verified.
 
+## 6.4 Coherence and polarity (2026-12-11)
+
+Carrier-phase coherence (spec §3.6, §6.5) is in `valid`: per channel, a
+least-squares sine fit over ±1.5 s of clean tone about each edge-derived
+epoch locates the carrier's zero; the gate edge picks the carrier cycle,
+the phase the position within it. Coherence = that time minus the median
+over all channels, in samples (median of the last 5 cycles). Polarity: a
+carrier ~180° from where the edge puts it is inverted (the edge fit is
+polarity-blind). Never used for lip sync.
+
+- **Blind loopback** (`ctest -R coherence`): keyed skews of 0.01, 0.03,
+  0.1, 0.5, −0.25 and 47.3 samples and two inverted legs, with and without
+  TPDF dither, read back to **0.0004 samples** worst case; every inversion
+  flagged, no false ones.
+- **Real recording** ("VALID 1080P 16 channels.mov"): all 16 legs coherent
+  to **0.0003 samples**, all polarity normal. Carrier minus gate edge is
+  **+0.500 samples on every leg, left and right alike** — the edge fit's
+  `t0` is half a sample before the first muted sample by construction (a
+  constant that K_cal absorbs), and with `left_gate_lead_samples` = 1 the
+  two legs' audio epochs are identical (ch1/ch2 epochs equal to 1 µs).
+- **§4.4's left/right spread is not audio.** On that recording left and
+  right audio epochs agree exactly, yet the headline medians differed by
+  0.0115 ms because the two legs' first cycle was paired against video
+  epochs from different refits of the sliding video window (ch1 0.4982 ms,
+  ch2 0.5212 ms for the same cycle). Fix candidate: pair each cycle once
+  for all channels.
+- **Generator bug found:** it muted left legs *on* the carrier's zero, not
+  one sample before (spec §3.3, §15). Muting a sample that is already 0
+  leaves the edge fit free within that sample, so loopback left legs read
+  1–2 samples off right legs. Fixed; loopback legs now agree as on the
+  real recording.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder

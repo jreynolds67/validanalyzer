@@ -215,12 +215,17 @@ int cmd_analyze(int argc, char** argv) {
     if (s.band) std::printf("; band %.0f-%.0f px", s.band->lo, s.band->hi);
     std::printf("; event angle %.4f (%s); hand rms %.3f deg; %lld discontinuities\n", s.event_angle_deg.value_or(NAN),
                 s.event_angle_source.c_str(), s.hand_fit_rms_deg.value_or(NAN), s.discontinuities);
-    std::printf("%-4s %-6s %9s %10s %10s %10s %8s %4s  %s\n", "ch", "leg", "f0 Hz", "median ms", "min ms", "max ms",
-                "std ms", "n", "status");
-    for (const auto& c : s.channels)
-        std::printf("%-4d %-6s %9.3f %+10.4f %+10.4f %+10.4f %8.4f %4lld  %s\n", c.channel, audio::leg_name(c.leg),
-                    c.f0_hz.value_or(NAN), c.headline_ms.value_or(NAN), c.min_ms.value_or(NAN), c.max_ms.value_or(NAN),
-                    c.std_ms.value_or(NAN), c.n_total, analysis::status_name(c.status));
+    std::printf("%-4s %-6s %9s %10s %10s %10s %8s %4s  %-9s %8s %4s %9s %8s\n", "ch", "leg", "f0 Hz", "median ms",
+                "min ms", "max ms", "std ms", "n", "status", "coh smp", "pol", "car-edge", "phase");
+    for (const auto& c : s.channels) {
+        char coh[16] = "------";
+        if (c.coherence_samples) std::snprintf(coh, sizeof coh, "%+.4f", *c.coherence_samples);
+        std::printf("%-4d %-6s %9.3f %+10.4f %+10.4f %+10.4f %8.4f %4lld  %-9s %8s %4s %+9.3f %+8.2f\n", c.channel,
+                    audio::leg_name(c.leg), c.f0_hz.value_or(NAN), c.headline_ms.value_or(NAN), c.min_ms.value_or(NAN),
+                    c.max_ms.value_or(NAN), c.std_ms.value_or(NAN), c.n_total, analysis::status_name(c.status), coh,
+                    c.inverted ? (*c.inverted ? "INV" : "ok") : "--", c.carrier_minus_edge_samples.value_or(NAN),
+                    c.carrier_residual_deg.value_or(NAN));
+    }
     return service::kOk;
 }
 

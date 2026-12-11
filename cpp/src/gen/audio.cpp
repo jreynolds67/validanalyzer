@@ -181,11 +181,18 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
                 buf[n] = amp * std::sin(2.0 * kPi * double(m) / double(spc_));
             }
             std::vector<int64_t> starts;
-            if (is_left_leg(ch)) starts = {0};
+            // Spec 3.3 / 15: the reference mutes left legs one sample
+            // *before* the epoch-locked carrier's zero (the decoder's
+            // left_gate_lead_samples = 1 assumes it). Muting on the zero
+            // itself silences a sample that is already 0, which leaves the
+            // edge fit free to read anywhere within that sample.
+            if (is_left_leg(ch)) starts = {spc_ - 1};
             else starts = {r1, r2};
             for (int64_t s : starts)
-                for (int64_t n = s; n < s + gap; ++n) buf[n % spc_] = 0.0;
+                for (int64_t n = s; n < s + gap; ++n) buf[n % spc_] = 0.0;  // wraps for s = spc - 1
         }
+        if (cfg.invert[ch - 1])
+            for (auto& v : buf) v = -v;  // polarity inversion, any tone family
         delayed_[ch - 1] = circular_delay(buf, delay_samples(ch));
     }
 }

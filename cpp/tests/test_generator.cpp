@@ -106,12 +106,13 @@ static void test_audio_sequence() {
     const auto& ch2 = seq.raw_cycle(2);  // right leg
     CHECK(int64_t(ch1.size()) == 192192);
 
-    // Hard gate: the epoch sample is the first muted sample, 18 000 long.
-    bool muted = true;
-    for (int n = 0; n < 18000; ++n) muted &= (ch1[n] == 0.0);
+    // Hard gate, 18 000 samples, starting one sample before the epoch's
+    // carrier zero as the reference does (spec 3.3); wraps the loop point.
+    bool muted = ch1[192191] == 0.0;
+    for (int n = 0; n < 17999; ++n) muted &= (ch1[n] == 0.0);
     CHECK(muted);
-    CHECK(ch1[18000] != 0.0 || ch1[18001] != 0.0);
-    CHECK(ch1[192191] != 0.0);
+    CHECK(ch1[17999] != 0.0);
+    CHECK(ch1[192190] != 0.0);
     // Right legs: gaps at +750 ms and +1500 ms, none at the epoch.
     CHECK(ch2[0] == 0.0);  // sin(0) -- carrier zero crossing at the epoch
     CHECK(ch2[1] != 0.0);
@@ -124,9 +125,10 @@ static void test_audio_sequence() {
     // Carrier from the rational increment, exact integer cycles.
     const double expect = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 50000.0 / 192192.0);
     CHECK(std::abs(ch1[50000] - expect) < 1e-12);
-    // Loop continuity: the sample before the wrap continues the carrier.
-    const double last = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 192191.0 / 192192.0);
-    CHECK(std::abs(ch1[192191] - last) < 1e-12);
+    // Loop continuity: the last sounding sample before the wrap (ch1 mutes
+    // from 192191) continues the carrier.
+    const double last = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 192190.0 / 192192.0);
+    CHECK(std::abs(ch1[192190] - last) < 1e-12);
 
     // No offset -> delayed == raw, bit for bit.
     CHECK(seq.delayed_cycle(1) == ch1);
@@ -162,9 +164,9 @@ static void test_stream_alignment() {
     CHECK(gen.samples_before_frame(5) == 4004);
 
     std::vector<int32_t> buf(2 * kChannels);
-    gen.audio_s32(48048 + 479, 2, buf.data());
-    CHECK(buf[0] != 0);              // ch1 still sounding one sample before
-    CHECK(buf[kChannels + 0] == 0);  // ch1 gap starts 480 samples late
+    gen.audio_s32(48048 + 478, 2, buf.data());
+    CHECK(buf[0] != 0);              // ch1 still sounding just before
+    CHECK(buf[kChannels + 0] == 0);  // ch1 gap starts 480 samples late (one before the zero)
 }
 
 static void test_checkfield_exact() {

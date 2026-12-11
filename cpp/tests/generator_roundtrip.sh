@@ -36,8 +36,8 @@ awk '
 awk '
   $1 ~ /^[0-9]+$/ && ($2 == "left" || $2 == "right" || $2 == "none") {
     want = ($1 <= 6) ? "FAMILY_MISMATCH" : ($1 == 16) ? "NO_TONE" : "LOCKED"
-    printf "ch %2d  %s  want %s\n", $1, $NF, want
-    if ($NF != want) bad++; n++
+    printf "ch %2d  %s  want %s\n", $1, $9, want   # $9: status column
+    if ($9 != want) bad++; n++
   }
   END { if (n != 16) print "expected 16 channels, got " n; exit (n == 16 && !bad) ? 0 : 1 }
 ' "$WORK/c.txt"

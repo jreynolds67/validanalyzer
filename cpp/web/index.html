@@ -151,6 +151,12 @@
   .off-grid input { width: 100%; min-width: 0; }
   .off-grid input.nz, .off-global input.nz { border-color: var(--red); color: #ffb3ad; }
   .off-grid input.bad, .off-global input.bad { border-color: var(--red); background: #3a1210; }
+  .off-grid .inv { flex-direction: row; align-items: center; gap: 3px; font-size: 10px; }
+  .off-grid .inv input { width: auto; margin: 0; }
+  .off-grid .inv.on { color: #ffb3ad; }
+  .off-global select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; }
+  td.coh { font-family: var(--mono); text-align: right; }
+  .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
   .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
                      font: 11px var(--mono); padding: 4px 2px; width: 100%; min-width: 0; appearance: none;
@@ -180,7 +186,9 @@
   <table>
     <thead><tr>
       <th>Ch</th><th>Label</th><th>Grp</th><th>Leg</th><th class="num" id="offset-head">Offset</th>
-      <th>Status</th><th class="num" style="text-transform:none">σ ms</th><th class="num">Cycles</th><th class="num">Tone Hz</th>
+      <th>Status</th><th class="num" title="Coherence: this leg's carrier delay relative to the median of all legs, in audio samples. Amber above 0.10 (comb filtering when legs are mixed).">Coh smp</th>
+      <th title="Polarity: INV when the leg's carrier is inverted">Pol</th>
+      <th class="num" style="text-transform:none">σ ms</th><th class="num">Cycles</th><th class="num">Tone Hz</th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
@@ -216,8 +224,9 @@
       </div>
       <div id="gen-msg"></div>
       <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
-      <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1" min="-2000" max="2000"> ms</label>
-        <span class="ctl-note">+ = audio late. Each channel gets all + its own.</span></div>
+      <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
+        <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label>
+        <span class="ctl-note">+ = audio late. Each channel gets all + its own. Inv flips a channel's polarity.</span></div>
       <div class="off-grid" id="off-grid"></div>
       <div class="gen-actions">
         <button class="ctl" type="button" id="off-zero">Zero all</button>
@@ -338,6 +347,22 @@ function render(s) {
     const stc = cell(tr, "", "status " + col);
     const dot = document.createElement("span"); dot.className = "dot" + (c.status === "ACQUIRING" ? " ring" : "");
     stc.append(dot, STATUS_TEXT[c.status] || c.status);
+    // Coherence (samples, two decimals, dashes when unavailable) and polarity.
+    const coh = c.coherence_samples;
+    const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
+                    "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-green"));
+    cc.title = coh == null ? "No carrier reading yet"
+      : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg`
+        + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
+    const pc = cell(tr, "", "");
+    if (c.inverted === true) {
+      const b = document.createElement("span"); b.className = "inv-badge"; b.textContent = "INV"; pc.appendChild(b);
+      pc.title = "This leg's polarity is inverted";
+    } else pc.textContent = c.inverted === false ? "ok" : "–";
+    if (c.inverted != null && c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45) {
+      pc.textContent = "?"; pc.className = "c-amber";
+      pc.title = `Carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge: phase shifted in the plant, polarity uncertain`;
+    }
     cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num");
     cell(tr, c.n != null ? String(c.n) : "–", "num");
     cell(tr, c.f0_hz != null ? c.f0_hz.toFixed(1) : "–", "num");
@@ -887,7 +912,12 @@ document.fonts && document.fonts.addEventListener && document.fonts.addEventList
 // delays each channel by all + its own. The analyzer is never told; it has
 // to find these numbers from the signal. Not saved: a restart is back to 0.
 const off = { draft: null, dirty: false };
-function offInputs() { return [$("off-global"), ...$("off-grid").querySelectorAll("input")]; }
+// Offsets travel in ms; the samples view is 48 kHz (the generator's rate),
+// for coherence tests where 0.01 samples is 0.0002 ms.
+const SMP_PER_MS = 48;
+function offScale() { return $("off-unit").value === "smp" ? SMP_PER_MS : 1; }
+function offInputs() { return [$("off-global"), ...$("off-grid").querySelectorAll("input[type=number]")]; }
+function offInv() { return [...$("off-grid").querySelectorAll("input[type=checkbox]")]; }
 function offBuild() {
   const grid = $("off-grid");
   if (grid.children.length) return;
@@ -895,11 +925,15 @@ function offBuild() {
     const lab = document.createElement("label");
     lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
     const inp = document.createElement("input");
-    inp.type = "number"; inp.step = "0.1"; inp.min = "-2000"; inp.max = "2000"; inp.dataset.ch = i;
-    lab.append(inp); grid.append(lab);
+    inp.type = "number"; inp.step = "any"; inp.dataset.ch = i;
+    const inv = document.createElement("label"); inv.className = "inv";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.dataset.ch = i;
+    inv.append(cb, "Inv");
+    cb.addEventListener("change", () => { off.draft.invert[i] = cb.checked; off.dirty = true; offShow(false); });
+    lab.append(inp, inv); grid.append(lab);
   }
   for (const inp of offInputs()) inp.addEventListener("input", () => {
-    const v = parseFloat(inp.value === "" ? "0" : inp.value), ok = isFinite(v) && Math.abs(v) <= 2000;
+    const v = parseFloat(inp.value === "" ? "0" : inp.value) / offScale(), ok = isFinite(v) && Math.abs(v) <= 2000;
     inp.classList.toggle("bad", !ok);
     if (!ok) return;
     if (inp.dataset.ch === undefined) off.draft.global_ms = v; else off.draft.channel_ms[+inp.dataset.ch] = v;
@@ -913,10 +947,15 @@ function offShow(fill) {
   const ins = offInputs();
   ins.forEach((inp, k) => {
     const v = k === 0 ? d.global_ms : d.channel_ms[k - 1];
-    if (fill) { inp.value = String(+v.toFixed(3)); inp.classList.remove("bad"); }
+    if (fill) { inp.value = String(+(v * offScale()).toFixed(offScale() === 1 ? 7 : 4)); inp.classList.remove("bad"); }
     inp.classList.toggle("nz", v !== 0);
     inp.disabled = !gen.allowed;
   });
+  offInv().forEach((cb, i) => {
+    cb.checked = !!d.invert[i]; cb.disabled = !gen.allowed;
+    cb.parentElement.classList.toggle("on", cb.checked);
+  });
+  for (const u of document.querySelectorAll(".off-unit")) u.textContent = offScale() === 1 ? "ms" : "samples";
   const active = !!(srv && srv.active);
   $("gen-offbadge").hidden = !active;
   $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
@@ -927,19 +966,26 @@ function offShow(fill) {
 function offFromServer(force) {
   const o = gen.server && gen.server.offsets;
   if (!o) return;
-  if (force || !off.dirty) { off.draft = { global_ms: o.global_ms, channel_ms: [...o.channel_ms] }; off.dirty = false; offShow(true); }
+  if (force || !off.dirty) {
+    off.draft = { global_ms: o.global_ms, channel_ms: [...o.channel_ms], invert: o.invert ? [...o.invert] : new Array(16).fill(false) };
+    off.dirty = false; offShow(true);
+  }
   else offShow(false);
 }
 function offMessage(t, ok) { const m = $("off-msg"); m.textContent = t; m.className = "ctl-note " + (ok ? "ok" : t ? "err" : ""); }
 $("off-apply").addEventListener("click", async () => {
   const d = await genSend("PUT", "api/generator/offsets", off.draft);
   if (!d) { offMessage($("gen-msg").textContent, false); return; }
-  off.dirty = false; offMessage(off.draft.global_ms || off.draft.channel_ms.some((x) => x) ? "Offsets applied." : "Offsets cleared.", true);
+  off.dirty = false;
+  offMessage(off.draft.global_ms || off.draft.channel_ms.some((x) => x) || off.draft.invert.some((x) => x)
+             ? "Offsets applied." : "Offsets cleared.", true);
   offShow(false);
 });
 $("off-zero").addEventListener("click", () => {
-  off.draft = { global_ms: 0, channel_ms: new Array(16).fill(0) }; off.dirty = true; offShow(true);
+  off.draft = { global_ms: 0, channel_ms: new Array(16).fill(0), invert: new Array(16).fill(false) }; off.dirty = true; offShow(true);
 });
+$("off-unit").addEventListener("change", () => { localStorage.setItem("valid.offunit", $("off-unit").value); offShow(true); });
+$("off-unit").value = localStorage.getItem("valid.offunit") === "smp" ? "smp" : "ms";
 $("off-revert").addEventListener("click", () => { offMessage(""); offFromServer(true); });
 
 

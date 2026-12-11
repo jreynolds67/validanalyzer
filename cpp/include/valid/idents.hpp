@@ -52,6 +52,7 @@ inline constexpr double kMaxOffsetMs = 2000.0;
 struct Offsets {
     double global_ms = 0;
     std::array<double, kChannels> channel_ms{};
+    std::array<bool, kChannels> invert{};  // polarity inversion (test impairment)
     bool active() const;
 };
 
