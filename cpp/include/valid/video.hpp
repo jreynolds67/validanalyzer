@@ -164,4 +164,22 @@ HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angl
                                std::optional<double> cycle_period_s,
                                HandModel model = HandModel::Eccentric);
 
+// Which turn of the clock ring's three-turn BLITS map (valid/blits_ring.hpp)
+// the picture is on, read from the ring band's luma alone. Each frame, the
+// band well behind the hand's tail shows this turn's blocks and the band
+// ahead of the hand shows the previous turn's; the three hypotheses for the
+// first frame's turn are scored by correlation against the map's luma, so
+// plant gain and lift cancel.
+struct RingTurn {
+    int turn = 0;            // 0..2 for the last frame; 0 = the ident blocks (BLITS 0-4 s)
+    double hand_deg = 0;     // last frame's hand, clockwise from 12 o'clock
+    double score = 0;        // correlation of the winning hypothesis
+    double margin = 0;       // winning minus runner-up correlation
+    std::size_t samples = 0; // band samples compared
+};
+
+// nullopt when the hand is not tracked, too few samples, or no hypothesis
+// wins clearly (a ring without the map: plain band, or another pattern).
+std::optional<RingTurn> read_ring_turn(const Polar& polar);
+
 }  // namespace valid::video

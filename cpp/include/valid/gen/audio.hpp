@@ -26,13 +26,26 @@ constexpr std::array<int, 8> kCyclesPerSeq5994 = {
 // Per-channel tone family. Valid is the VALID/GLITS lip-sync sequence that
 // the reader measures. The Blits* roles carry the EBU Tech 3304 BLITS 5.1
 // line-up ident instead (L/R 880 Hz, C 1320, LFE 82.5, Ls/Rs 660; then a
-// 1 kHz stereo section and a 2 kHz phase check; 13.40 s period). BLITS is
-// an experimental option: it is line-up, not lip-sync, so our reader does
-// not measure A/V offset on those channels, and how a Hitomi analyser
-// treats it is untested.
+// 1 kHz stereo section and a 2 kHz phase check). BLITS is an experimental
+// option: it is line-up, not lip-sync, so our reader does not measure A/V
+// offset on those channels, and how a Hitomi analyser treats it is
+// untested.
 enum class ToneRole { Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs };
 
-constexpr double kBlitsPeriodS = 13.4;
+// Which BLITS timing the BLITS channels follow.
+//   Hitomi12 -- the 12 s sequence the MatchBox clock ring paints
+//               (valid/blits_ring.hpp): Tech 3304 with a 1.7 s 2 kHz
+//               section and 0.2 s silences. Its loop is exactly three
+//               VALID cycles (12.012 s at 59.94), so it stays locked to the
+//               ring. Default. Read from video only; unconfirmed in audio.
+//   Ebu13_4  -- EBU Tech 3304 as published: 13.40 s loop, 3 s of 2 kHz.
+enum class BlitsVariant { Hitomi12, Ebu13_4 };
+
+constexpr double kBlitsPeriodS = 13.4;  // Tech 3304
+
+// "hitomi" or "ebu" (case-insensitive); throws std::invalid_argument.
+BlitsVariant parse_blits_variant(const std::string& s);
+const char* blits_variant_name(BlitsVariant v);
 
 // "valid", "L", "R", "C", "LFE", "Ls", "Rs" (case-insensitive). Throws
 // std::invalid_argument on anything else.
@@ -63,6 +76,7 @@ struct AudioConfig {
         return a;
     }();
     std::array<ToneRole, kChannels> tone{};  // default: all Valid
+    BlitsVariant blits = BlitsVariant::Hitomi12;
     bool dither = false;             // TPDF at the 24-bit LSB
     uint32_t dither_seed = 1;
 };
@@ -83,7 +97,8 @@ public:
     const AudioConfig& config() const { return cfg_; }
 
     // Loop length of one channel's buffer: samples_per_cycle() for VALID
-    // channels, 13.40 s for BLITS channels. Both loops start at the epoch.
+    // channels, three cycles (Hitomi12) or 13.40 s (Ebu13_4) for BLITS
+    // channels. Every loop starts at the epoch.
     int64_t period(int channel) const { return period_[channel - 1]; }
 
     // Undelayed one-cycle sequence for a 1-based channel, as floats in

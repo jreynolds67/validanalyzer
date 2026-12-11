@@ -19,16 +19,21 @@ struct Variant {
     double period;    // cycle length
     double sec2_end;  // end of the 1 kHz section (L/R)
     double sec3;      // 2 kHz start
+    double sec3_len;  // 2 kHz length
+    double k = 1.0;   // stretch of every gate (1.001: three 4.004 s cycles)
 };
 // Tech 3304: section 2 4.8-9.9 s (+0.3 s silence), section 3 10.2-13.2 s.
-constexpr Variant kStd{"Tech 3304 13.40 s", 13.4, 9.9, 10.2};
-// A guessed shorter variant (Hitomi shows 12 s): section 2 cut by 1.4 s.
-constexpr Variant kShort{"12.0 s variant", 12.0, 8.5, 8.8};
+constexpr Variant kStd{"Tech 3304 13.40 s", 13.4, 9.9, 10.2, 3.0};
+// Hitomi's 12 s, as the MatchBox clock ring maps it (valid/blits_ring.hpp):
+// sections 1-2 as Tech 3304, 0.2 s silence, 2 kHz 10.1-11.8 s, 0.2 s
+// silence; three VALID cycles long, so x1.001 at 59.94.
+constexpr Variant kHitomi{"Hitomi 12.012 s (ring map)", 12.012, 9.9, 10.1, 1.7, 1.001};
 
 // One sample of BLITS role `role` (0..5 = L R C LFE Ls Rs) at time t.
 double blits(const Variant& v, int role, double t, double amp) {
     t = std::fmod(t, v.period);
     if (t < 0) t += v.period;
+    t /= v.k;  // gates in nominal seconds
     static const double hz[] = {880, 880, 1320, 82.5, 660, 660};
     const double b0 = 0.8 * role;
     if (t >= b0 && t < b0 + 0.6) return amp * std::sin(2 * std::numbers::pi * hz[role] * (t - b0));
@@ -38,7 +43,7 @@ double blits(const Variant& v, int role, double t, double amp) {
         const bool on = u < 1.0 || (u >= 1.3 && u < 1.6) || (u >= 1.9 && u < 2.2) || (u >= 2.5 && u < 2.8) || u >= 3.1;
         return on ? amp * std::sin(2 * std::numbers::pi * 1000 * t) : 0.0;
     }
-    if (t >= v.sec3 && t < v.sec3 + 3.0) return amp * 0.5 * std::sin(2 * std::numbers::pi * 2000 * (t - v.sec3));
+    if (t >= v.sec3 && t < v.sec3 + v.sec3_len) return amp * 0.5 * std::sin(2 * std::numbers::pi * 2000 * (t - v.sec3));
     return 0.0;
 }
 
@@ -92,7 +97,7 @@ bool run(const Variant& v, const std::vector<Route>& routes, const std::vector<s
 
 int main() {
     bool ok = true;
-    for (const Variant* v : {&kStd, &kShort}) {
+    for (const Variant* v : {&kStd, &kHitomi}) {
         std::printf("%s, standard routing on 1-6, VALID on 7-8:\n", v->name);
         ok &= run(*v,
                   {{0, 0, 0}, {0, 1, 0}, {0, 2, 0}, {0, 3, 0}, {0, 4, 0}, {0, 5, 0}, {1, 0, 0}, {1, 1, 0}},

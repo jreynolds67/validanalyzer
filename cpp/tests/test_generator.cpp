@@ -7,6 +7,7 @@
 #include <numbers>
 #include <string>
 
+#include "valid/blits_ring.hpp"
 #include "valid/gen/audio.hpp"
 #include "valid/gen/background.hpp"
 #include "valid/gen/clock.hpp"
@@ -44,6 +45,7 @@ static void test_blits() {
     const auto fmt = find_format("1080p59.94");
     AudioConfig cfg;
     cfg.tone = tone_preset("blits");
+    cfg.blits = BlitsVariant::Ebu13_4;
     CHECK(cfg.tone[6] == ToneRole::Valid);
     AudioSequence seq(fmt, cfg);
     const int fs = 48000;
@@ -95,6 +97,59 @@ static void test_blits() {
     bool threw = false;
     try { parse_tone_role("X"); } catch (const std::invalid_argument&) { threw = true; }
     CHECK(threw);
+}
+
+// The Hitomi 12 s BLITS the clock ring maps: exactly three VALID cycles,
+// Tech 3304 sections 1 and 2 stretched by the cycle (x1.001 at 59.94), a
+// 1.7 s 2 kHz section 10.1-11.8 s and 0.2 s silences either side.
+static void test_blits_hitomi() {
+    for (const char* name : {"1080p59.94", "1080p50"}) {
+        const auto fmt = find_format(name);
+        AudioConfig cfg;
+        cfg.tone = tone_preset("blits");
+        CHECK(cfg.blits == BlitsVariant::Hitomi12);  // the default
+        AudioSequence seq(fmt, cfg);
+        const int fs = 48000;
+        const double k = double(fmt.samples_per_cycle(fs)) / (4.0 * fs);  // 1.001 or 1
+        CHECK(seq.period(1) == 3 * fmt.samples_per_cycle(fs));
+        CHECK(seq.period(7) == fmt.samples_per_cycle(fs));
+        auto rms = [&](int ch, double t0, double t1) {
+            const auto& b = seq.raw_cycle(ch);
+            double acc = 0;
+            const int64_t n0 = int64_t(t0 * k * fs), n1 = int64_t(t1 * k * fs);
+            for (int64_t n = n0; n < n1; ++n) acc += b[n] * b[n];
+            return std::sqrt(acc / double(n1 - n0));
+        };
+        const double a = std::pow(10.0, -18.0 / 20.0) / std::sqrt(2.0);
+        for (int ch = 1; ch <= 6; ++ch) {
+            const int i = ch - 1;
+            CHECK(std::abs(rms(ch, 0.8 * i + 0.01, 0.8 * i + 0.59) - a) < 0.02 * a);
+            CHECK(rms(ch, 0.8 * i + 0.61, 0.8 * i + 0.79) == 0.0);
+            CHECK(rms(ch, 9.91, 10.09) == 0.0);
+            CHECK(std::abs(rms(ch, 10.11, 11.79) - a / 2) < 0.03 * a);
+            CHECK(rms(ch, 11.81, 11.99) == 0.0);
+        }
+        CHECK(rms(2, 4.81, 9.89) > 0.98 * a);
+        for (double t0 : {5.8, 6.4, 7.0, 7.6}) {
+            CHECK(rms(1, t0 + 0.01, t0 + 0.29) == 0.0);
+            CHECK(rms(1, t0 + 0.31, t0 + 0.59) > 0.95 * a);
+        }
+    }
+    CHECK(parse_blits_variant("EBU") == BlitsVariant::Ebu13_4);
+    CHECK(parse_blits_variant("hitomi") == BlitsVariant::Hitomi12);
+}
+
+// The ring's block map: the turn order and sections of valid/blits_ring.hpp.
+static void test_ring_map() {
+    using valid::blits::RingColour;
+    using valid::blits::ring_colour;
+    CHECK(ring_colour(0.3) == RingColour::L && ring_colour(0.7) == RingColour::Black);
+    CHECK(ring_colour(1.1) == RingColour::R && ring_colour(4.3) == RingColour::Rs);
+    CHECK(ring_colour(5.5) == RingColour::Both && ring_colour(5.95) == RingColour::Break);
+    CHECK(ring_colour(6.25) == RingColour::Both && ring_colour(7.75) == RingColour::Break);
+    CHECK(ring_colour(8.0) == RingColour::Both && ring_colour(9.95) == RingColour::Black);
+    CHECK(ring_colour(11.0) == RingColour::Ref2k && ring_colour(11.9) == RingColour::Black);
+    CHECK(ring_colour(12.3) == RingColour::L);
 }
 
 static void test_audio_sequence() {
@@ -249,10 +304,43 @@ static void test_clock() {
         const double t = (deg - 90.0) * std::numbers::pi / 180.0;
         return q.Y(int(cx + rb * std::cos(t)), int(cy + rb * std::sin(t)));
     };
-    const auto base = uint16_t(std::lround(y10_from_full8(40.0)));
     CHECK(at(87.0) > at(60.0) && at(60.0) > at(30.0) && at(30.0) > at(0.0));
     CHECK(at(87.0) > uint16_t(std::lround(y10_from_full8(220.0))));
-    CHECK(at(100.0) == base && at(180.0) == base && at(340.0) == base);
+    // Ahead of the hand: the previous turn's blocks (turn 3 of the BLITS
+    // map, nominal 8-12 s), fully revealed: 100 deg = 9.1 s red (1 kHz on
+    // both), 180 deg = 10 s black, 250 deg = 10.8 s grey (2 kHz).
+    CHECK(at(100.0) == 185 && at(180.0) == 64 && at(250.0) == 520);
+    const auto cb_at = [&](double deg) {
+        const double t = (deg - 90.0) * std::numbers::pi / 180.0;
+        return q.Cb(int(cx + rb * std::cos(t)) / 2, int(cy + rb * std::sin(t)));
+    };
+    CHECK(cb_at(100.0) == 445 && cb_at(250.0) == 512);
+    // The tail is colourless for its first ~50 deg, then the block shows
+    // through: at 30 deg behind the hand (60 deg) chroma is still neutral.
+    CHECK(cb_at(60.0) == 512);
+    // Past the tail, this turn's blocks: hand at 300 deg, 90 deg (1.0 s) is
+    // R's green ident, 210 deg behind the hand.
+    const Frame h = gen.video_frame(60 + 200);
+    CHECK(h.Y(int(cx + rb), cy) == 463);
+
+    // Three turns repeat exactly; one turn later only the ring differs.
+    CHECK(gen.frames_per_sequence() == 720 && gen.ring_phase_of(60 + 725) == 5);
+    const Frame a0 = gen.video_frame(60 + 100), a1 = gen.video_frame(60 + 340),
+                a3 = gen.video_frame(60 + 820);
+    CHECK(a0.y == a3.y && a0.cb == a3.cb && a0.cr == a3.cr);
+    CHECK(a0.y != a1.y);
+
+    // Ring map off: the plain band, the same every turn.
+    gcfg.clock.blits_ring = false;
+    Generator plain(gcfg);
+    CHECK(plain.frames_per_sequence() == 240);
+    const Frame p = plain.video_frame(60 + 60);
+    const auto base = uint16_t(std::lround(y10_from_full8(40.0)));
+    const auto pat = [&](double deg) {
+        const double t = (deg - 90.0) * std::numbers::pi / 180.0;
+        return p.Y(int(cx + rb * std::cos(t)), int(cy + rb * std::sin(t)));
+    };
+    CHECK(pat(100.0) == base && pat(180.0) == base && pat(340.0) == base);
 }
 
 static std::string find_test_font() {
@@ -299,6 +387,8 @@ int main() {
     test_formats();
     test_audio_sequence();
     test_blits();
+    test_blits_hitomi();
+    test_ring_map();
     test_fractional_delay();
     test_stream_alignment();
     test_checkfield_exact();

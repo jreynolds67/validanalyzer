@@ -65,6 +65,9 @@ Generator::Generator(const GeneratorConfig& cfg)
         warnings_.push_back("channels " + blits +
                             " carry BLITS line-up tones (experimental): the reader "
                             "measures no A/V offset on them");
+    if (!blits.empty() && cfg_.audio.blits == BlitsVariant::Ebu13_4 && cfg_.clock.blits_ring)
+        warnings_.push_back("BLITS uses the 13.4 s EBU loop, which drifts against the clock "
+                            "ring's 12 s BLITS map");
 
     std::vector<TextLine> lines = cfg_.text;
     if (!cfg_.font_path.empty()) {
@@ -106,10 +109,20 @@ int Generator::phase_of(int64_t k) const {
     return int((((k - cfg_.lead_in_frames) % F) + F) % F);
 }
 
+int Generator::frames_per_sequence() const {
+    return cfg_.format.frames_per_cycle * clock_.turns();
+}
+
+int Generator::ring_phase_of(int64_t k) const {
+    const int64_t S = frames_per_sequence();
+    return int((((k - cfg_.lead_in_frames) % S) + S) % S);
+}
+
 Frame Generator::video_frame(int64_t k) const {
     const int p = phase_of(k);
+    const int turn = ring_phase_of(k) / cfg_.format.frames_per_cycle;
     Frame f = base_;
-    composite(f, clock_.render(p));
+    composite(f, clock_.render(p, turn));
     // The crosshair goes over the ring and idents: the reference draws it
     // through everything.
     if (auto cross = clock_.crosshair(p)) composite(f, *cross);

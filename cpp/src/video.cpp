@@ -1,5 +1,6 @@
 #include "valid/video.hpp"
 
+#include "valid/blits_ring.hpp"
 #include "valid/dsp.hpp"
 
 #include <algorithm>
@@ -544,6 +545,92 @@ HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angl
     }
     std::sort(out.epochs_s.begin(), out.epochs_s.end());
     out.ok = true;
+    return out;
+}
+
+std::optional<RingTurn> read_ring_turn(const Polar& polar) {
+    constexpr double kTailExclDeg = 185.0;  // blocks are fully shown ~182 deg behind the hand
+    constexpr double kAheadExclDeg = 10.0;  // the leading edge's anti-aliasing
+    constexpr std::size_t kMaxFrames = 720; // one full map is enough
+    constexpr int kFrameStep = 2, kBinStep = 4;
+    constexpr double kMinScore = 0.6, kMinMargin = 0.25;
+    constexpr double kMinStd = 10.0;        // 8-bit luma; the map's blocks spread ~45
+    const int n_bins = polar.bins;
+    if (polar.frames < 30 || n_bins <= 0) return std::nullopt;
+    const auto angles = hand_angles_from_polar(polar);
+    const std::size_t first = polar.frames > kMaxFrames ? polar.frames - kMaxFrames : 0;
+
+    // Observed band luma, and for each sample its map time under hypothesis
+    // 0 (the first tracked frame is in turn 0); hypothesis h adds 4 h s.
+    std::vector<double> obs, s0;
+    int turn = 0;
+    double prev = kNaN, last_hand = kNaN;
+    int last_turn = 0;
+    for (std::size_t i = first; i < polar.frames; ++i) {
+        if (!std::isfinite(angles[i])) continue;
+        const double hand = pymod(angles[i] + 90.0, 360.0);  // clockwise from 12
+        if (std::isfinite(prev) && hand < prev - 180.0) ++turn;
+        prev = hand;
+        last_hand = hand;
+        last_turn = turn;
+        if ((i - first) % kFrameStep) continue;
+        const auto row = polar.row(i);
+        for (int b = 0; b < n_bins; b += kBinStep) {
+            // Bin b is theta = -180 + b * 360 / bins; 12 o'clock is theta -90.
+            const double a = pymod(-180.0 + b * 360.0 / n_bins + 90.0, 360.0);
+            const double behind = pymod(hand - a, 360.0);
+            if (behind < kTailExclDeg || behind > 360.0 - kAheadExclDeg) continue;
+            const int tb = a <= hand ? turn : turn - 1;
+            obs.push_back(row[static_cast<std::size_t>(b)]);
+            s0.push_back(blits::kTurnNominalS * (tb + a / 360.0));
+        }
+    }
+    if (!std::isfinite(last_hand) || obs.size() < 200) return std::nullopt;
+
+    auto corr = [&](int h) {
+        const std::size_t n = obs.size();
+        double mx = 0, my = 0;
+        std::vector<double> y(n);
+        for (std::size_t k = 0; k < n; ++k) {
+            y[k] = blits::ring_luma8(blits::ring_colour(s0[k] + blits::kTurnNominalS * h));
+            mx += obs[k];
+            my += y[k];
+        }
+        mx /= n;
+        my /= n;
+        double sxy = 0, sxx = 0, syy = 0;
+        for (std::size_t k = 0; k < n; ++k) {
+            sxy += (obs[k] - mx) * (y[k] - my);
+            sxx += (obs[k] - mx) * (obs[k] - mx);
+            syy += (y[k] - my) * (y[k] - my);
+        }
+        return sxx > 0 && syy > 0 ? sxy / std::sqrt(sxx * syy) : 0.0;
+    };
+    {
+        // A plain band (no map) has nothing to correlate: noise and
+        // anti-aliasing alone must not pick a turn.
+        double m = 0, v = 0;
+        for (double x : obs) m += x;
+        m /= obs.size();
+        for (double x : obs) v += (x - m) * (x - m);
+        if (std::sqrt(v / obs.size()) < kMinStd) return std::nullopt;
+    }
+    double r[blits::kRingTurns];
+    int best = 0;
+    for (int h = 0; h < blits::kRingTurns; ++h) {
+        r[h] = corr(h);
+        if (r[h] > r[best]) best = h;
+    }
+    double second = -1.0;
+    for (int h = 0; h < blits::kRingTurns; ++h)
+        if (h != best) second = std::max(second, r[h]);
+    if (r[best] < kMinScore || r[best] - second < kMinMargin) return std::nullopt;
+    RingTurn out;
+    out.turn = (last_turn + best) % blits::kRingTurns;
+    out.hand_deg = last_hand;
+    out.score = r[best];
+    out.margin = r[best] - second;
+    out.samples = obs.size();
     return out;
 }
 

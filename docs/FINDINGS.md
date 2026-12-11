@@ -514,6 +514,39 @@ Two recordings, in Jack's `media/` folder (not in git):
 - **Audio start time:** a recorder's audio start is now applied (padded or trimmed) when audio and video come from one file. Without it, the camera file read −77 ms.
 - **Oversized frames:** HEVC from iOS decodes to the coded raster (1216×2624), larger than the display size, which broke the pad filter. Frames are now cropped to the display size before padding.
 
+## 6.6 The clock ring's BLITS map (2026-12-11)
+
+Both reference recordings (720p ProRes and the 1080p ProRes) carry coloured
+blocks in the clock's ring band, revealed under the hand's dissolving tail.
+Measured per frame and angle:
+
+- The whole picture repeats bit-exactly every 720 frames (12.012 s); between
+  turns **only** the ring band (1080p radius ~185-203 px) differs. The audio
+  (VALID tones) repeats bit-exactly every 4.004 s and has no 12 s content.
+- The blocks are a timeline of a 12 s BLITS sequence over three turns
+  (nominal seconds, x1.001 at 59.94; t = 0 is a VALID epoch):
+  - 0-4.8 s: six 0.6 s blocks with 0.2 s black after each, in Tech 3304
+    order L R C LFE Ls Rs = red, green, yellow, purple, lavender, blue;
+  - 4.8-9.9 s: red (L and R 1 kHz) 1 s, then 4 x (0.3 s green = L break,
+    0.3 s red), then red steady;
+  - 9.9-10.1 s black, 10.1-11.8 s grey (2 kHz), 11.8-12.0 s black.
+- So Hitomi's "12 s" BLITS is most likely Tech 3304 with a 1.7 s 2 kHz
+  section and 0.2 s silences. The earlier guess (section 2 cut short) was
+  wrong. **Unconfirmed in audio**: no MatchBox BLITS recording exists yet.
+- The hand still turns once per 4 s cycle; the BLITS phase is painted into
+  the ring over three turns rather than slowing the hand (corrects the guess
+  in spec §3.7).
+- Both files start 2.33 frames into the ident turn; their timecodes differ
+  (00:00:00;00 vs 01:00:00;00), so the map is not tied to timecode.
+
+Implemented: block codes and the map in `cpp/include/valid/blits_ring.hpp`;
+the generator paints it (`ClockConfig::blits_ring`, default on) and its BLITS
+tones default to this 12 s variant locked to three cycles
+(`--blits-variant hitomi|ebu`); the reader reports the turn and BLITS phase
+from the ring luma alone (`video::read_ring_turn`, status `ring_turn`,
+`ring_phase_s`). On both references the read phase is within 15 ms of the
+truth at every status line.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder

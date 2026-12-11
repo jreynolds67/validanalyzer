@@ -44,6 +44,13 @@ public:
     Frame video_frame(int64_t k) const;
     // Sequence phase of stream frame k; 0 is an epoch frame.
     int phase_of(int64_t k) const;
+    // Frames before the picture repeats exactly: one cycle, or three with
+    // the clock's BLITS ring map (720 at 59.94). Frame caches key on
+    // ring_phase_of(), never phase_of().
+    int frames_per_sequence() const;
+    // Stream frame k's place in that repeat, [0, frames_per_sequence());
+    // its phase_of() is this modulo frames_per_cycle.
+    int ring_phase_of(int64_t k) const;
 
     // Audio for stream samples [first, first+count), interleaved 16 ch.
     void audio_s32(int64_t first, int64_t count, int32_t* out);

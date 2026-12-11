@@ -24,13 +24,15 @@ struct GeneratorOutput::Program {
 std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::GeneratorConfig& cfg) {
     auto p = std::make_shared<Program>(cfg);
     const gen::Generator& g = p->gen;
-    const int W = g.format().width, H = g.format().height, F = g.format().frames_per_cycle;
+    const int W = g.format().width, H = g.format().height, F = g.frames_per_sequence();
     p->row_bytes = v210_row_bytes(W);
     const int groups = int(p->row_bytes / 16);
     p->base.resize(std::size_t(p->row_bytes) * H);
     pack_rows(g.base(), 0, H, p->base.data(), p->row_bytes);
 
-    // The clock's box (every phase) and the crosshair's (seven phases).
+    // The clock's box (every phase) and the crosshair's (seven phases per
+    // cycle). One patch per frame of the repeat (three turns with the BLITS
+    // ring map).
     const auto& clk = g.clock();
     const double r = clk.outer_radius() + 2;
     const int ry0 = std::max(0, int(std::floor(clk.center_y() - r)));
@@ -47,7 +49,7 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
             for (int ph; (ph = next.fetch_add(1)) < F;) {
                 const gen::Frame f = g.video_frame(cfg.lead_in_frames + ph);
                 int y0 = ry0, y1 = ry1, x0 = rx0, x1 = rx1;
-                if (auto cross = clk.crosshair(ph)) {
+                if (auto cross = clk.crosshair(g.phase_of(cfg.lead_in_frames + ph))) {
                     y0 = std::min(y0, std::max(0, cross->y0));
                     y1 = std::max(y1, std::min(H, cross->y0 + cross->height));
                     x0 = std::min(x0, std::max(0, cross->x0));
@@ -69,7 +71,7 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
 
 void GeneratorOutput::frame_bytes(Program& p, std::int64_t k, std::vector<std::uint8_t>& out) {
     out = p.base;
-    const auto& patch = p.phases[std::size_t(p.gen.phase_of(k))];
+    const auto& patch = p.phases[std::size_t(p.gen.ring_phase_of(k))];
     const long pb = long(patch.g1 - patch.g0) * 16;
     for (int y = patch.y0; y < patch.y1; ++y)
         std::memcpy(out.data() + std::size_t(p.row_bytes) * y + std::size_t(patch.g0) * 16,
@@ -157,7 +159,7 @@ void GeneratorOutput::schedule(std::int64_t k) {
     out_->schedule_audio(audio_.data(), long(s1 - s0), s0);
 
     const long rb = active_->row_bytes;
-    const auto& patch = active_->phases[std::size_t(gg.phase_of(k))];
+    const auto& patch = active_->phases[std::size_t(gg.ring_phase_of(k))];
     // Restore what the previous patch changed outside this one, then patch.
     for (int y = dirty_y0_; y < dirty_y1_; ++y) {
         const std::size_t at = std::size_t(rb) * y + std::size_t(dirty_g0_) * 16;
