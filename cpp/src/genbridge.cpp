@@ -1,6 +1,13 @@
 #include "valid/genbridge.hpp"
 
 #include "valid/gen/file_output.hpp"
+#include "valid/gen/text.hpp"
+#include "valid/json.hpp"
+#include "valid/png.hpp"
+
+#include <map>
+#include <memory>
+#include <mutex>
 
 #include <cmath>
 #include <cstdio>
@@ -50,6 +57,18 @@ idents::Offsets offsets_of(const gen::AudioConfig& a) {
     return o;
 }
 
+std::array<gen::ToneRole, gen::kChannels> to_gen(const idents::Tones& t) {
+    std::array<gen::ToneRole, gen::kChannels> out{};
+    for (int i = 0; i < gen::kChannels; ++i) out[static_cast<std::size_t>(i)] = gen::parse_tone_role(t[static_cast<std::size_t>(i)]);
+    return out;
+}
+
+idents::Tones tones_of(const gen::AudioConfig& a) {
+    idents::Tones t;
+    for (int i = 0; i < gen::kChannels; ++i) t[static_cast<std::size_t>(i)] = gen::tone_role_name(a.tone[static_cast<std::size_t>(i)]);
+    return t;
+}
+
 idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_dir) {
     idents::Text t;
     if (!cfg.font_path.empty() && !fonts_dir.empty()) {
@@ -74,7 +93,8 @@ idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_d
 genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* live, const std::string& fonts_dir) {
     genpanel::Hooks h;
     h.render = [base, live](const idents::Text& text, const std::string& font_path, const idents::Offsets& offs,
-                            const std::string& output_path, const std::atomic<bool>& stop) -> std::string {
+                            const idents::Tones& tones, const std::string& output_path,
+                            const std::atomic<bool>& stop) -> std::string {
         gen::GeneratorConfig cfg = live ? live->settings() : base;
         cfg.font_path = font_path;
         cfg.text = to_gen(text);
@@ -84,6 +104,7 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
             cfg.audio.channel_offset_ms[static_cast<std::size_t>(i)] = offs.channel_ms[static_cast<std::size_t>(i)];
         for (int i = 0; i < idents::kChannels; ++i)
             cfg.audio.invert[static_cast<std::size_t>(i)] = offs.invert[static_cast<std::size_t>(i)];
+        cfg.audio.tone = to_gen(tones);
         gen::FileOutputOptions o;
         o.path = output_path;
         o.progress = false;
@@ -97,6 +118,35 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
         }
         return {};
     };
+    // Placement preview: the same TextRenderer the generator composites
+    // with, at the output raster, so box and glyphs match pixel for pixel.
+    // One renderer per font file, kept (a font is a few MB at most).
+    auto cache = std::make_shared<std::pair<std::mutex, std::map<std::string, std::shared_ptr<gen::TextRenderer>>>>();
+    h.layout = [base, live, cache](const idents::Text& text, const std::string& font_path) -> std::string {
+        const gen::VideoFormat fmt = (live ? live->settings() : base).format;
+        std::string lines = "[";
+        std::shared_ptr<gen::TextRenderer> tr;
+        if (!font_path.empty()) {
+            std::lock_guard<std::mutex> lk(cache->first);
+            auto& slot = cache->second[font_path];
+            if (!slot) slot = std::make_shared<gen::TextRenderer>(font_path);
+            tr = slot;
+        }
+        for (const auto& g : to_gen(text)) {
+            if (lines.size() > 1) lines += ',';
+            if (!tr) { lines += "null"; continue; }
+            const gen::Overlay ov = tr->render(g, fmt.width, fmt.height);
+            std::vector<std::uint8_t> a(ov.alpha.size());
+            for (std::size_t i = 0; i < a.size(); ++i)
+                a[i] = static_cast<std::uint8_t>(std::lround(std::fmin(1.0f, std::fmax(0.0f, ov.alpha[i])) * 255.0f));
+            json::Object o;
+            o.add("x0", ov.x0).add("y0", ov.y0).add("w", ov.width).add("h", ov.height);
+            if (ov.width > 0 && ov.height > 0) o.add("png", png::base64(png::encode_gray(a.data(), ov.width, ov.height, ov.width)));
+            lines += o.str();
+        }
+        lines += "]";
+        return json::Object().add("width", fmt.width).add("height", fmt.height).add_raw("lines", lines).str();
+    };
     if (live) {
         h.live_text = [live](const idents::Text& text, const std::string& font_path) {
             live->set_text(font_path, to_gen(text), false);
@@ -108,7 +158,9 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
             for (int i = 0; i < gen::kChannels; ++i) inv[static_cast<std::size_t>(i)] = o.invert[static_cast<std::size_t>(i)];
             live->set_offsets(o.global_ms, ch, inv);
         };
+        h.live_tones = [live](const idents::Tones& t) { live->set_tones(to_gen(t)); };
         const gen::GeneratorConfig on_air = live->settings();
+        h.initial_tones = tones_of(on_air.audio);
         h.initial_offsets = offsets_of(on_air.audio);
         h.initial_text = text_of(on_air, fonts_dir);
         h.live_name = "loopback input";

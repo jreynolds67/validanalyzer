@@ -139,6 +139,16 @@ void LoopbackSource::set_offsets(double global_ms, const std::array<double, kCha
     request(c);
 }
 
+void LoopbackSource::set_tones(const std::array<ToneRole, kChannels>& tones) {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.audio.tone = tones;
+    request(c);
+}
+
 void LoopbackSource::set_text(const std::string& font_path, const std::vector<TextLine>& lines,
                               bool default_idents) {
     GeneratorConfig c;

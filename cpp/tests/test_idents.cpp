@@ -19,6 +19,7 @@
 #include "valid/genpanel.hpp"
 #include "valid/idents.hpp"
 #include "valid/json.hpp"
+#include "valid/png.hpp"
 #include "valid/web.hpp"
 
 #include <atomic>
@@ -179,12 +180,26 @@ int main() {
         ac.channel_offset_ms[4] = 20;
         const auto o = genbridge::offsets_of(ac);
         expect(o.global_ms == 3 && o.channel_ms[4] == 20 && o.active(), "offsets_of");
+        idents::Tones tn = idents::default_tones();
+        tn[0] = "L"; tn[3] = "LFE"; tn[5] = "Rs";
+        ac.tone = genbridge::to_gen(tn);
+        expect(ac.tone[0] == gen::ToneRole::BlitsL && ac.tone[3] == gen::ToneRole::BlitsLFE &&
+                   genbridge::tones_of(ac) == tn,
+               "tones: names <-> gen::ToneRole round trip");
     }
     try {
         idents::parse_offsets(json::parse(R"({"global_ms":1500,"channel_ms":[0,0,0,0,800,0,0,0,0,0,0,0,0,0,0,0]})"));
         expect(false, "channel total beyond ±2000 ms refused");
     } catch (const idents::Invalid& e) {
         expect(std::string(e.what()).find("channel 5 totals") != std::string::npos, "channel total beyond ±2000 ms refused");
+    }
+
+    {
+        const std::uint8_t px[6] = {0, 128, 255, 1, 2, 3};
+        const std::string p = png::encode_gray(px, 3, 2, 3);
+        expect(p.rfind("\x89PNG\r\n\x1a\n", 0) == 0 && p.find("IHDR") == 12 && p.find("IEND") != std::string::npos,
+               "png: signature, IHDR first, IEND");
+        expect(png::base64("Man") == "TWFu" && png::base64("Ma") == "TWE=" && png::base64("M") == "TQ==", "base64");
     }
 
     std::printf("http\n");
@@ -194,13 +209,16 @@ int main() {
     std::string rendered_font;
     std::atomic<bool> slow{false};
     idents::Offsets rendered_offsets;
+    idents::Tones rendered_tones;
     genpanel::Renderer fake = [&](const idents::Text& tx, const std::string& font, const idents::Offsets& offs,
-                                  const std::string& out, const std::atomic<bool>& stop) -> std::string {
+                                  const idents::Tones& tones, const std::string& out,
+                                  const std::atomic<bool>& stop) -> std::string {
         for (int i = 0; slow.load() && i < 50 && !stop.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         std::lock_guard<std::mutex> lk(rmu);
         rendered = tx;
         rendered_font = font;
         rendered_offsets = offs;
+        rendered_tones = tones;
         std::ofstream(out) << "rendered";
         return tx.lines.empty() ? "nothing to draw" : "";
     };
@@ -226,7 +244,12 @@ int main() {
     hooks.render = fake;
     hooks.live_text = [&](const idents::Text& tx, const std::string&) { std::lock_guard<std::mutex> lk(lmu); live_text = tx; };
     hooks.live_offsets = [&](const idents::Offsets& o) { std::lock_guard<std::mutex> lk(lmu); live_offs = o; ++live_offs_calls; };
+    idents::Tones live_tones = idents::default_tones();
+    hooks.live_tones = [&](const idents::Tones& t) { std::lock_guard<std::mutex> lk(lmu); live_tones = t; };
     hooks.live_name = "loopback input";
+    hooks.layout = [](const idents::Text& tx, const std::string& font) {
+        return "{\"width\":1920,\"height\":1080,\"n\":" + std::to_string(tx.lines.size()) + ",\"font\":" + json::quote(font) + "}";
+    };
     genpanel::Panel panel(go, srv, hooks);
     panel.start();
 
@@ -248,6 +271,15 @@ int main() {
         expect(live_text.lines.size() == 2, "saved text applied to the live generator");
     }
 
+    r = request(port, "POST", "/api/generator/layout", kGood, jh);
+    expect(code_of(r) == 200 && body_of(r).find("\"n\":2") != std::string::npos &&
+               body_of(r).find((dir / "fonts" / "Test.ttf").string()) != std::string::npos,
+           "POST layout: draft text laid out by the hook, font resolved to its path");
+    expect(code_of(request(port, "POST", "/api/generator/layout", kGood, "Host: 127.0.0.1\r\nContent-Type: text/plain\r\n")) == 415,
+           "layout needs JSON");
+    expect(code_of(request(port, "POST", "/api/generator/layout", R"({"font":"Nope.ttf","lines":[]})", jh)) == 400,
+           "layout validates like a save");
+
     std::printf("offsets\n");
     expect(!st.find("offsets")->find("active")->as_bool() && st.find("live")->as_string() == "loopback input",
            "offsets start at zero; live generator named");
@@ -268,6 +300,18 @@ int main() {
            "wrong channel count -> 400");
     expect(code_of(request(port, "PUT", "/api/generator/offsets", offs, "Host: evil.example\r\nContent-Type: application/json\r\n")) == 403,
            "offsets obey the access rules");
+
+    std::printf("tones\n");
+    const std::string tones = R"({"tones":["L","R","C","LFE","Ls","Rs","valid","valid","valid","valid","valid","valid","valid","valid","valid","valid"]})";
+    expect(code_of(request(port, "PUT", "/api/generator/tones", tones, jh)) == 202, "PUT tones -> 202");
+    expect(wait_for([&] {
+               std::lock_guard<std::mutex> lk(lmu);
+               return live_tones[0] == "L" && live_tones[3] == "LFE" && live_tones[6] == "valid";
+           }),
+           "tones applied to the live generator");
+    expect(code_of(request(port, "PUT", "/api/generator/tones", R"({"tones":["X","R","C","LFE","Ls","Rs","valid","valid","valid","valid","valid","valid","valid","valid","valid","valid"]})", jh)) == 400,
+           "unknown tone name -> 400");
+    expect(code_of(request(port, "PUT", "/api/generator/tones", R"({"tones":["L"]})", jh)) == 400, "wrong tone count -> 400");
 
     r = request(port, "PUT", "/api/generator", R"({"lines":[{"text":"x","x":2,"y":0,"size":0.05,"color":"#FFFFFF"}]})", jh);
     expect(code_of(r) == 400 && body_of(r).find("line 1") != std::string::npos, "PUT invalid -> 400 naming the line");
@@ -299,7 +343,7 @@ int main() {
         std::lock_guard<std::mutex> lk(rmu);
         expect(idents::to_json(rendered) == idents::to_json(panel.text()) &&
                    rendered_font == (dir / "fonts" / "Test.ttf").string() && slurp(out) == "rendered" &&
-                   rendered_offsets.global_ms == 12.5,
+                   rendered_offsets.global_ms == 12.5 && rendered_tones[5] == "Rs",
                "renderer got the saved text, the font's path and the offsets");
     }
     st = json::parse(body_of(request(port, "GET", "/api/generator")));

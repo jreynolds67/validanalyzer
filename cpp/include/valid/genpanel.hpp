@@ -40,7 +40,8 @@ struct Options {
 // thread; should return promptly once `stop` is set. Returns "" on
 // success, else the reason.
 using Renderer = std::function<std::string(const idents::Text& text, const std::string& font_path,
-                                           const idents::Offsets& offsets, const std::string& output_path,
+                                           const idents::Offsets& offsets, const idents::Tones& tones,
+                                           const std::string& output_path,
                                            const std::atomic<bool>& stop)>;
 
 // What the application connects the panel to. Every member is optional.
@@ -51,11 +52,17 @@ struct Hooks {
     // live. The analyzer is never told -- it sees only the new signal.
     std::function<void(const idents::Text&, const std::string& font_path)> live_text;
     std::function<void(const idents::Offsets&)> live_offsets;
+    std::function<void(const idents::Tones&)> live_tones;
+    idents::Tones initial_tones = idents::default_tones();
     idents::Offsets initial_offsets;  // what the live generator starts with
     // Text to start from when nothing has been saved yet (e.g. what the live
     // generator is showing); idents::defaults() if unset.
     std::optional<idents::Text> initial_text;
     std::string live_name;            // shown on the page, e.g. "loopback input"
+    // The generator's own rendering of draft text (font resolved to a path):
+    // {"width": W, "height": H, "lines": [{"w","h","png"}]}, png = base64 of
+    // the line box's glyph coverage. Thread-safe; called per preview update.
+    std::function<std::string(const idents::Text&, const std::string& font_path)> layout;
 };
 
 class Panel {
@@ -71,6 +78,7 @@ public:
     // For tests and the log: the current text.
     idents::Text text() const;
     idents::Offsets offsets() const;
+    idents::Tones tones() const;
     std::string state_json() const;
 
 private:
@@ -88,6 +96,7 @@ private:
     mutable std::mutex mu_;
     idents::Text text_;
     idents::Offsets offsets_;
+    idents::Tones tones_;
     std::vector<std::string> fonts_;
     std::string warning_;  // shown on the page, e.g. an unreadable saved file
     // Render state, guarded by mu_.

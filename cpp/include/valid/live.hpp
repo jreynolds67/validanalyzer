@@ -168,6 +168,12 @@ private:
         struct Carrier { double t, edge; bool inverted; double residual_deg; };
         std::deque<Carrier> carriers;   // most recent cycles, absolute seconds
         double last_carrier = -1e300;   // edge epoch of the last carrier fit
+        // Family gate (spec 7.1). These survive the silence reset, because
+        // a non-VALID signal such as BLITS has silences longer than 1 s.
+        bool family_mismatch = false;   // gaps seen, not VALID-shaped
+        std::optional<double> tone_since;  // tone present, no VALID measurement since
+        double last_tone = -1e300;      // last time tone was present
+        std::int64_t presence_checked = 0;  // absolute index scanned for tone
     };
 
     void reset_measurement(const std::string& why, double t_s);

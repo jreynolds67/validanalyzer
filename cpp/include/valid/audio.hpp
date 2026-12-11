@@ -56,6 +56,9 @@ struct ChannelEpochs {
     std::vector<double> epochs_s;
     Leg leg = Leg::None;
     std::optional<double> f0_hz;
+    // Tone is present but its gaps do not have the VALID shape (spec 7.1
+    // family gate): e.g. BLITS line-up or programme. No epochs are given.
+    bool family_mismatch = false;
 };
 
 // Cycle-epoch times for one channel. Right-leg epochs are referred back by
@@ -96,6 +99,10 @@ std::optional<CarrierEpoch> carrier_epoch(std::span<const double> x, int fs, dou
 std::vector<double> gap_starts(std::span<const double> x, int fs, double f0);
 
 // Leg classification and epochs from a run of consecutive gap starts.
+// The family gate checks the VALID shape on the medians: left legs repeat
+// every 3.9-4.1 s; right legs alternate a 0.70-0.80 s intra spacing with
+// a remainder that sums to a 3.9-4.1 s cycle. Anything else is
+// family_mismatch, never a number.
 // Fewer than three starts always classifies as a left leg (as the
 // reference does), so callers must supply enough history.
 ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int left_gate_lead_samples);

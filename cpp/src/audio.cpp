@@ -339,6 +339,19 @@ ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int lef
         right = std::sqrt(var / diffs.size()) > 0.05 * mean;
     }
 
+    auto in_cycle = [](double d) { return d >= 3.9 && d <= 4.1; };
+    if (diffs.size() == 1) {
+        const double d = diffs[0];
+        const bool plausible = in_cycle(d) || (d >= 0.70 && d <= 0.80) || (d >= 3.1 && d <= 3.4);
+        if (!plausible) {
+            out.family_mismatch = true;
+            return out;
+        }
+    }
+    if (diffs.size() >= 2 && !right && !in_cycle(dsp::median(diffs))) {
+        out.family_mismatch = true;
+        return out;
+    }
     if (right) {
         out.leg = Leg::Right;
         // Two gaps per cycle. Which parity of diffs holds the short
@@ -350,6 +363,11 @@ ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int lef
         const double d1 = odd.empty() ? kInf : dsp::median(odd);
         const std::size_t first = d0 <= d1 ? 0 : 1;
         const double intra = d0 <= d1 ? d0 : d1;
+        if (!(intra >= 0.70 && intra <= 0.80) || !in_cycle(d0 + d1)) {
+            out = {};
+            out.family_mismatch = true;
+            return out;
+        }
         for (std::size_t i = first; i < starts.size(); i += 2) out.epochs_s.push_back(starts[i] - intra);
     } else {
         out.leg = Leg::Left;

@@ -195,6 +195,41 @@ std::string to_json(const Offsets& o) {
         .add("active", o.active()).str();
 }
 
+Tones default_tones() {
+    Tones t;
+    t.fill("valid");
+    return t;
+}
+
+const std::vector<std::string>& tone_names() {
+    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs"};
+    return n;
+}
+
+Tones parse_tones(const json::Value& v) {
+    const json::Value* a = v.is_object() ? v.find("tones") : nullptr;
+    if (!a || !a->is_array() || a->as_array().size() != static_cast<std::size_t>(kChannels))
+        throw Invalid("\"tones\" must be an array of " + std::to_string(kChannels) + " tone names");
+    Tones t;
+    const auto& names = tone_names();
+    for (int i = 0; i < kChannels; ++i) {
+        const auto& x = a->as_array()[static_cast<std::size_t>(i)];
+        if (!x.is_string() || std::find(names.begin(), names.end(), x.as_string()) == names.end())
+            throw Invalid("tones: channel " + std::to_string(i + 1) + " must be one of valid, L, R, C, LFE, Ls, Rs");
+        t[static_cast<std::size_t>(i)] = x.as_string();
+    }
+    return t;
+}
+
+std::string to_json(const Tones& t) {
+    std::string a = "[";
+    for (const auto& x : t) {
+        if (a.size() > 1) a += ',';
+        a += json::quote(x);
+    }
+    return a + "]";
+}
+
 Text defaults() {
     // Mirrors the static lines of va::gen::default_ident_lines(); the format
     // line there is generated from the output settings, so it is left out.
