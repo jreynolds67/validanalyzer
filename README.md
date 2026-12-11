@@ -244,7 +244,21 @@ session). Every request must be JSON and same-origin, so another web site
 open in an operator's browser cannot press the buttons. `"enabled": false`
 turns controls off entirely.
 
-**Audio levels.** Below the channel table, 16 meters show the level of
+**Channel table.** Each row has the 5.1 role slots (L C Ls over R LFE Rs),
+the leg (L red, R green) and group letter, an AV timing bar (green in the
+middle, then amber, then red; full scale ±30 ms is a guess, `AVBAR` in the
+page), the offset, and the status. LOCKED stays green when a channel is out
+of spec; only the offset number changes colour. Roles come from the signal
+only: for VALID8, the measured tone picks the pair (980 Hz L/R, 432 Hz
+C/LFE, 990 Hz Ls/Rs, 436 Hz Lo/Ro) and the gap count picks the side; for
+BLITS, the ident burst frequency picks the family, L vs R comes from the
+1 kHz section (L is broken up, R is steady) and Ls vs Rs from the burst
+order within a set. The BLITS reader does not assume the cycle length
+(Tech 3304's 13.40 s and a shorter variant both read); it reports the
+measured period in the header and a set number (blue) per channel. BLITS
+channels show "BLITS · NO A/V": they are identified but not measured.
+
+**Audio levels.** Under the video preview, 16 meters show the level of
 the audio the analyzer is reading: sample peak in dBFS on a −60…0 scale,
 with the RMS as a thin tick, a peak hold (held 2 s, then falling at
 20 dB/s, value printed under each bar) and a clip light that latches at
