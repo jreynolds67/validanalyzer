@@ -50,6 +50,7 @@ add_library(valid_core
   src/png.cpp
   src/meter.cpp
   src/glass.cpp
+  src/auto_reader.cpp
   "${VALID_WEB_ASSETS}"
 )
 
@@ -185,8 +186,8 @@ add_test(NAME generator COMMAND test_generator)
 # Glass mode: synthetic camera scenes read blind; and a real recording of
 # the app through a camera when media/ has it (skipped otherwise).
 add_executable(test_glass tests/test_glass.cpp)
-target_link_libraries(test_glass PRIVATE valid_core)
-add_test(NAME glass COMMAND test_glass)
+target_link_libraries(test_glass PRIVATE valid_core valid_gen)
+add_test(NAME glass COMMAND test_glass --profiles "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 set(VALID_GLASS_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/../media/Glass through camera.mov")
 add_test(NAME glass_camera COMMAND sh -c
   "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 80 4"

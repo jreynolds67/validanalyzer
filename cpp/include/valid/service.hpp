@@ -14,7 +14,7 @@
 //     // or { "type": "generator", ...generator settings... } (in-app loopback)
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
 //                 "format": "1080p59.94", "level_dbfs": -18, "offset_ms": 0, ... },
-//     "mode": "VALID",                                // or "GLASS" (spec 4, 6.7-6.8)
+//     "mode": "AUTO",                                 // or "VALID" / "GLASS" (spec 4, 6.7-6.8)
 //     "glass": { "distance_m": 0, "shutter_fraction": 0.5,
 //                "roi": [x, y, w, h], "phone_model": "iPhone 15" },
 //     "profile": "profiles/valid8_1080p5994.json",   // or "profile_dir": "profiles"
@@ -34,8 +34,11 @@
 //                    "fonts_dir": "fonts", "output_dir": "renders" }
 //   }
 //
-// "mode" GLASS reads a Hitomi MatchBox Glass phone held in front of a camera
-// (glass.hpp) instead of the VALID clock; no profile is needed. "glass":
+// "mode" AUTO (default) runs the VALID reader and the MatchBox Glass reader
+// (glass.hpp: a phone held in front of a camera) on the same input and
+// shows whichever signal is present (auto_reader.hpp). VALID or GLASS pins
+// one. The VALID reader needs a profile; in AUTO an input no profile covers
+// is read as Glass only, and "profile"/"profile_dir" may be omitted. "glass":
 // distance_m removes the phone-to-mic acoustic delay (default 0: reported
 // in the offset); shutter_fraction is the camera shutter as a fraction of
 // the frame period; roi pins the phone region in source pixels (default:
@@ -98,12 +101,12 @@ struct Config {
     int output_preroll_frames = 60;
     gen::GeneratorConfig output_generator;
 
-    std::string mode = "VALID";  // "VALID" | "GLASS"
+    std::string mode = "AUTO";  // "AUTO" | "VALID" | "GLASS"
     double glass_distance_m = 0, glass_shutter_fraction = 0.5;
     std::optional<std::array<int, 4>> glass_roi;
     std::string glass_phone_model;
 
-    std::string profile_path, profile_dir;  // exactly one (VALID mode)
+    std::string profile_path, profile_dir;  // at most one (exactly one in VALID mode)
     bool allow_profile_mismatch = false;
     std::string calibration_path;
     std::map<int, std::string> channel_labels;

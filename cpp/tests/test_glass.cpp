@@ -6,11 +6,20 @@
 //                              a click train + burst on one audio channel in
 //                              room noise and reverb, at a keyed A/V offset.
 //                              The reader must recover the offset blind.
+//   test_glass --profiles <dir>
+//                              the above, plus auto-detection: the same
+//                              Glass scene at 720p59.94 with 16 channels,
+//                              read with the VALID reader alongside, must
+//                              switch the display to Glass; the VALID
+//                              generator loopback must stay VALID and never
+//                              produce a Glass click train.
 //   test_glass <file> [expect_ms tol_ms]
 //                              replay a recording through FileSource and
 //                              print every fade, train and measurement; with
 //                              expect/tol, fail unless the median reading of
 //                              the paired cycles is within tol of expect.
+#include "valid/auto_reader.hpp"
+#include "valid/gen/loopback.hpp"
 #include "valid/glass.hpp"
 #include "valid/source.hpp"
 
@@ -53,6 +62,8 @@ struct Scene {
     bool reverb = true;
     int phone_w = 160, phone_h = 90;
     unsigned seed = 1;
+    int W = 640, H = 360, nch = 2;
+    std::string valid_profile;  // set: read with AutoReader (VALID + Glass)
 };
 
 struct Outcome {
@@ -60,10 +71,11 @@ struct Outcome {
     std::optional<double> headline;
     std::string status;
     int fades = 0;
+    std::string shown;  // AutoReader's displayed mode
 };
 
 Outcome run_scene(const Scene& sc) {
-    const int W = 640, H = 360, fs = 48000, nch = 2;
+    const int W = sc.W, H = sc.H, fs = 48000, nch = sc.nch;
     std::mt19937 rng(sc.seed);
     std::normal_distribution<double> gn(0.0, 1.0);
     std::uniform_int_distribution<int> bit(0, 1);
@@ -142,7 +154,16 @@ Outcome run_scene(const Scene& sc) {
     glass::Config gc;
     gc.format = fmt;
     gc.shutter_fraction = sc.shutter_fraction;
-    glass::Analyzer an(gc);
+    auto owned = std::make_unique<glass::Analyzer>(gc);
+    glass::Analyzer* gl = owned.get();
+    std::unique_ptr<live::AutoReader> autor;
+    if (!sc.valid_profile.empty()) {
+        live::Config lc;
+        lc.format = fmt;
+        lc.profile = profile::load(sc.valid_profile);
+        autor = std::make_unique<live::AutoReader>(std::make_unique<live::Analyzer>(lc), std::move(owned));
+    }
+    live::Reader& an = autor ? static_cast<live::Reader&>(*autor) : static_cast<live::Reader&>(*owned);
 
     const double fps = fmt.fps();
     const double S = sc.shutter_fraction / fps;
@@ -181,13 +202,16 @@ Outcome run_scene(const Scene& sc) {
     }
     an.flush();
     for (const auto& m : an.take_measurements())
-        if (m.channel == 1) out.readings.push_back(m.delta_ms);
+        if (m.channel == 1 && std::string(m.mode) == "GLASS") out.readings.push_back(m.delta_ms);
+    if (autor) out.shown = autor->active();
     const auto snap = an.snapshot();
     out.headline = snap.channels[0].headline_ms;
     out.status = analysis::status_name(snap.channels[0].status);
-    out.fades = static_cast<int>(an.fades().size());
-    // Channel 2 is noise only: it must never produce a train.
-    for (const auto& tr : an.trains()) check(tr.channel == 1, "no click train on the noise-only channel");
+    out.fades = static_cast<int>(gl->fades().size());
+    // The other channels are noise only: they must never produce a train.
+    bool clean = true;
+    for (const auto& tr : gl->trains()) clean = clean && tr.channel == 1;
+    check(clean, "no click train on the noise-only channels");
     return out;
 }
 
@@ -235,8 +259,47 @@ int replay(const char* path, int argc, char** argv) {
 
 }  // namespace
 
+// VALID generator loopback through AutoReader: must stay VALID.
+void valid_stays_valid(const std::string& profile_path) {
+    gen::GeneratorConfig c;
+    c.format = gen::find_format("720p59.94");
+    c.audio.global_offset_ms = 6.0;
+    gen::LoopbackOptions opt;
+    opt.realtime = false;
+    gen::LoopbackSource src(c, opt);
+    live::Config lc;
+    lc.format = src.format();
+    lc.profile = profile::load(profile_path);
+    glass::Config gc;
+    gc.format = src.format();
+    auto g = std::make_unique<glass::Analyzer>(gc);
+    const glass::Analyzer* gl = g.get();
+    live::AutoReader an(std::make_unique<live::Analyzer>(lc), std::move(g));
+    bool ever_glass = false;
+    for (long long k = 0; k < 60 + 6 * 240;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) { an.push_frame(u.frame, u.t_s); ++k; }
+        else if (u.kind == source::Unit::Kind::Audio) an.push_audio(u.audio, u.channels, u.t_s);
+        else if (u.kind == source::Unit::Kind::Discontinuity) an.discontinuity(u.text, u.t_s);
+        ever_glass = ever_glass || an.active() == "GLASS";
+    }
+    an.flush();
+    int locked = 0;
+    for (const auto& ch : an.snapshot().channels) locked += ch.status == analysis::Status::Locked;
+    int glass_meas = 0;
+    for (const auto& m : an.take_measurements()) glass_meas += std::string(m.mode) == "GLASS";
+    std::printf("     VALID loopback: shown %s, %d/16 locked, %zu Glass trains, %zu Glass fades\n", an.active().c_str(),
+                locked, gl->trains().size(), gl->fades().size());
+    check(!ever_glass && an.active() == "VALID", "VALID loopback is shown as VALID throughout");
+    check(locked == 16, "VALID loopback: all 16 channels LOCKED alongside the Glass reader");
+    check(gl->trains().empty() && glass_meas == 0, "VALID loopback: no Glass click train, no Glass reading");
+}
+
 int main(int argc, char** argv) {
-    if (argc >= 2) return replay(argv[1], argc, argv);
+    std::string profiles;
+    if (argc >= 3 && std::string(argv[1]) == "--profiles") profiles = argv[2];
+    else if (argc >= 2) return replay(argv[1], argc, argv);
 
     struct Case { double fps, offset, shutter, noise; bool reverb; const char* name; };
     const Case cases[] = {
@@ -272,6 +335,18 @@ int main(int argc, char** argv) {
         check(o.headline && std::abs(*o.headline - c.offset) <= 1.0,
               std::string(c.name) + ": headline within 1 ms");
         check(o.status == "LOCKED", std::string(c.name) + ": LOCKED (" + o.status + ")");
+    }
+    if (!profiles.empty() && !only) {
+        Scene sc;
+        sc.W = 1280; sc.H = 720; sc.nch = 16; sc.fps = 59.94; sc.offset_ms = 23.0;
+        sc.phone_w = 320; sc.phone_h = 180;
+        sc.valid_profile = profiles + "/valid8_720p5994.json";
+        const auto o = run_scene(sc);
+        std::printf("     Glass at 720p59.94, 16 ch, VALID reader alongside: shown %s, headline %s\n", o.shown.c_str(),
+                    o.headline ? std::to_string(*o.headline).c_str() : "none");
+        check(o.shown == "GLASS", "Glass scene is shown as Glass");
+        check(o.headline && std::abs(*o.headline - 23.0) <= 1.0, "Glass scene read within 1 ms with both readers");
+        valid_stays_valid(profiles + "/valid8_720p5994.json");
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

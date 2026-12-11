@@ -58,6 +58,7 @@ const char* state_name(State s);
 
 // One paired audio/video epoch on one channel.
 struct Measurement {
+    const char* mode = "VALID";  // "VALID" | "GLASS": the reader that made it
     int channel = 0;
     double audio_epoch_s = 0, video_epoch_s = 0;
     double delta_ms = 0;     // this cycle's raw offset, + = audio late

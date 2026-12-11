@@ -568,6 +568,7 @@ void Analyzer::pair(bool final) {
             ch.instant = delta;
             ++ch.n_total;
             live::Measurement m;
+            m.mode = "GLASS";
             m.channel = static_cast<int>(ci) + 1;
             m.audio_epoch_s = t_audio;
             m.video_epoch_s = best->centre_s;

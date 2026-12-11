@@ -452,6 +452,7 @@ Per frame:
 - **Filtering:** a 3-cycle rolling median (12 s). The step reset uses a 10 ms floor, because hand-held cycles scatter by several ms and a real retiming is at least a frame.
 - **Status:** LOCKED after 3 cycles, NO_VIDEO_EVENT after 2 unpaired trains, NO_TONE after 9 s without a train.
 - **K_cal key:** `GLASS:<phone_model>` (`glass.phone_model`), or `GLASS`.
+- **Auto-detection (`mode` AUTO, the default; `cpp/src/auto_reader.cpp`):** the VALID and Glass readers both read every input, and the display, status and readings follow whichever signal is present. VALID wins when any channel has a VALID tone. Glass is chosen when any channel has had a Glass click train in the last 9 s and none has a VALID tone. A fade alone never counts, because the VALID flash is a similar pulse. Switches are logged as events, and measurement lines carry `mode`. An input that no VALID profile covers, such as a 720p30 camera, is read as Glass only. `mode` VALID or GLASS pins one reader. Tested: a Glass scene at 720p59.94 with the VALID reader alongside shows Glass, and the VALID loopback stays VALID with no Glass train.
 - **Out of scope:** the QR payload and the burst's content. QR *change timing* is a candidate phase reference for sequential camera-to-camera latency (FINDINGS §6.5); it is not implemented.
 
 ---

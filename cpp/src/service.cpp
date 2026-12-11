@@ -1,6 +1,7 @@
 #include "valid/service.hpp"
 
 #include "valid/decklink/capture.hpp"
+#include "valid/auto_reader.hpp"
 #include "valid/glass.hpp"
 #include "valid/meter.hpp"
 
@@ -179,8 +180,9 @@ Config load_config(const std::string& path) {
                                      "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
 
-    c.mode = doc.string("mode").value_or("VALID");
-    if (c.mode != "VALID" && c.mode != "GLASS") throw std::runtime_error(path + ": mode must be \"VALID\" or \"GLASS\"");
+    c.mode = doc.string("mode").value_or("AUTO");
+    if (c.mode != "AUTO" && c.mode != "VALID" && c.mode != "GLASS")
+        throw std::runtime_error(path + ": mode must be \"AUTO\", \"VALID\" or \"GLASS\"");
     if (const auto* g = doc.find("glass")) {
         if (!g->is_object()) throw std::runtime_error(path + ": \"glass\" must be an object");
         c.glass_distance_m = g->number("distance_m").value_or(0.0);
@@ -361,23 +363,33 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     const std::string src_class = src.source_class();
 
     // Profile: explicit, or selected from a directory by the input format.
+    // Readers: AUTO runs both and shows whichever signal is present;
+    // VALID or GLASS pins one. The VALID reader needs a source profile;
+    // in AUTO, an input no profile covers (a 720p30 camera) reads Glass only.
     profile::SourceProfile prof;
-    const bool glass_mode = cfg.mode == "GLASS";
-    if (glass_mode) prof.name = "glass";
+    bool use_valid = cfg.mode != "GLASS";
+    const bool use_glass = cfg.mode != "VALID";
+    std::string no_valid_why;
     try {
-        if (glass_mode) {
-            // No clock to profile: the Glass reader measures everything it needs.
+        if (!use_valid) {
+            // Glass only: no clock to profile.
         } else if (!cfg.profile_path.empty()) {
             prof = profile::load(cfg.profile_path);
-        } else {
+        } else if (!cfg.profile_dir.empty()) {
             std::vector<std::string> report;
             auto sel = profile::select(cfg.profile_dir, fmt, &report);
             if (!sel) {
                 std::string why = "no profile in '" + cfg.profile_dir + "' matches input " + fmt.describe();
                 for (const auto& r : report) why += "; " + r;
-                return fail(kRefused, why);
+                if (!use_glass) return fail(kRefused, why);
+                use_valid = false;
+                no_valid_why = why;
+            } else {
+                prof = *sel;
             }
-            prof = *sel;
+        } else {
+            use_valid = false;
+            no_valid_why = "no profile configured";
         }
     } catch (const std::exception& e) {
         return fail(kError, std::string("profile: ") + e.what());
@@ -389,29 +401,37 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     } catch (const std::exception& e) {
         return fail(kError, std::string("calibration: ") + e.what());
     }
-    // K_cal key: Glass calibrates per phone model (spec 8.3).
-    const std::string cal_mode =
-        glass_mode ? (cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model) : "VALID";
-    const auto kcal = cal.find(cal_mode, fmt.video_key(), src_class);
+    // K_cal keys: Glass calibrates per phone model (spec 8.3).
+    const std::string glass_cal_mode =
+        cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
+    const auto kcal_valid = use_valid ? cal.find("VALID", fmt.video_key(), src_class) : std::nullopt;
+    const auto kcal_glass = use_glass ? cal.find(glass_cal_mode, fmt.video_key(), src_class) : std::nullopt;
+    auto kcal_for = [&](std::string_view mode) { return mode == "GLASS" ? kcal_glass : kcal_valid; };
+    const auto& kcal = use_valid ? kcal_valid : kcal_glass;  // the start line's
 
     {
         auto s = line("start");
         s.add("version", kVersion).add("config", cfg.config_path).add("source", src_class)
-            .add("input", src.describe()).add("format", fmt.describe()).add("mode", cfg.mode).add("profile", prof.name)
+            .add("input", src.describe()).add("format", fmt.describe()).add("mode", cfg.mode).add("valid_reader", use_valid)
+            .add("glass_reader", use_glass).add("profile", prof.name)
             .add("profile_path", prof.path).add("profile_verified", prof.verified);
         if (kcal) s.add("k_cal_ms", kcal->k_cal_ms, 4).add("calibration", cal.path);
         else s.add_null("k_cal_ms").add("calibration", cal.path.empty() ? "none" : cal.path);
         write(s, "start");
     }
-    auto check = glass_mode ? profile::FormatCheck{} : profile::check(prof, fmt);
-    if (glass_mode) check.ok = true;
+    auto check = use_valid ? profile::check(prof, fmt) : profile::FormatCheck{};
+    if (!use_valid) check.ok = true;
     if (!check.ok && !cfg.allow_profile_mismatch) {
         std::string why = "profile '" + prof.name + "' does not match input " + fmt.describe();
         for (const auto& p : check.problems) why += "; " + p;
         return fail(kRefused, why);
     }
-    if (!kcal)
-        event(0.0, "no K_cal for " + cal_mode + " " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
+    if (!no_valid_why.empty()) event(0.0, "VALID reader off (" + no_valid_why + "); reading MatchBox Glass only");
+    if (use_valid && !kcal_valid)
+        event(0.0, "no K_cal for VALID " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
+    if (use_glass && !kcal_glass)
+        event(0.0, "no K_cal for " + glass_cal_mode + " " + fmt.video_key() + " from a " + src_class +
+                       " source: Glass readings are UNCAL");
 
     live::Config lc;
     lc.profile = prof;
@@ -420,27 +440,28 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     lc.filter_window = cfg.filter_window;
     lc.analysis_interval_s = cfg.analysis_interval_s;
     lc.video_window_cycles = cfg.video_window_cycles;
-    std::unique_ptr<live::Reader> reader;
-    if (glass_mode) {
+    std::unique_ptr<live::Analyzer> valid_reader;
+    std::unique_ptr<glass::Analyzer> glass_reader;
+    if (use_glass) {
         glass::Config gc;
         gc.format = fmt;
         gc.distance_m = cfg.glass_distance_m;
         gc.shutter_fraction = cfg.glass_shutter_fraction;
         gc.roi = cfg.glass_roi;
         gc.filter_window = std::min(cfg.filter_window, 3);  // Glass sessions are short: 3 cycles = 12 s
-        reader = std::make_unique<glass::Analyzer>(gc);
-    } else {
-        reader = std::make_unique<live::Analyzer>(lc);
+        glass_reader = std::make_unique<glass::Analyzer>(gc);
     }
-    live::Reader& an = *reader;
+    if (use_valid) valid_reader = std::make_unique<live::Analyzer>(lc);
+    live::AutoReader an(std::move(valid_reader), std::move(glass_reader));
 
     auto label = [&](int ch) {
         const auto it = cfg.channel_labels.find(ch);
         return it == cfg.channel_labels.end() ? std::string() : it->second;
     };
-    auto corrected = [&](double raw) -> std::optional<double> {
-        if (!kcal) return std::nullopt;
-        return raw - kcal->k_cal_ms;
+    auto corrected = [&](double raw, std::string_view mode) -> std::optional<double> {
+        const auto k = kcal_for(mode);
+        if (!k) return std::nullopt;
+        return raw - k->k_cal_ms;
     };
     const bool overridden = !check.ok;
 
@@ -451,11 +472,11 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             ++sum.measurements;
             any = true;
             auto o = line("measurement");
-            o.add("stream_t", m.audio_epoch_s).add("source", src_class).add("format", fmt.video_key())
-                .add("channel", m.channel);
+            o.add("stream_t", m.audio_epoch_s).add("mode", m.mode).add("source", src_class)
+                .add("format", fmt.video_key()).add("channel", m.channel);
             if (const auto l = label(m.channel); !l.empty()) o.add("label", l);
-            o.add("status", analysis::status_name(m.status)).add("calibrated", kcal.has_value())
-                .add("offset_ms", corrected(m.headline_ms), 4).add("raw_ms", m.headline_ms, 4)
+            o.add("status", analysis::status_name(m.status)).add("calibrated", kcal_for(m.mode).has_value())
+                .add("offset_ms", corrected(m.headline_ms, m.mode), 4).add("raw_ms", m.headline_ms, 4)
                 .add("cycle_raw_ms", m.delta_ms, 4).add("audio_epoch_s", m.audio_epoch_s, 6)
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (overridden) o.add("profile_overridden", true);
@@ -468,19 +489,21 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // and the web UI's /api/status.
     auto status = [&](double t, bool with_events) {
         const auto s = an.snapshot();
+        const bool glass_shown = s.mode == "GLASS";
+        const auto kcal = kcal_for(s.mode);
         std::string chans = "[";
         for (const auto& c : s.channels) {
             if (chans.size() > 1) chans += ',';
             json::Object o;
             o.add("channel", c.channel);
             if (const auto l = label(c.channel); !l.empty()) o.add("label", l);
-            if (const auto g = prof.group_of.find(c.channel); g != prof.group_of.end())
+            if (const auto g = prof.group_of.find(c.channel); !glass_shown && g != prof.group_of.end())
                 o.add("group", std::string(1, g->second));
             // VALID8 5.1 role from the measured tone and leg (never from config).
             if (c.f0_hz && c.status != analysis::Status::FamilyMismatch)
                 if (const char* r = audio::valid8_role(*c.f0_hz, c.leg)) o.add("role", std::string(r));
             o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
-                .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms) : std::nullopt, 4)
+                .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms, s.mode) : std::nullopt, 4)
                 .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
                 .add("min_raw_ms", c.min_ms, 4).add("max_raw_ms", c.max_ms, 4).add("std_ms", c.std_ms, 4)
                 .add("n", c.n_total).add("f0_hz", c.f0_hz, 3)
@@ -494,7 +517,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         chans += "]";
         auto o = line("status");
         o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
-            .add("format", fmt.describe()).add("profile", prof.name).add("profile_verified", prof.verified)
+            .add("format", fmt.describe()).add("profile", glass_shown ? std::string() : prof.name)
+            .add("profile_verified", prof.verified)
             .add("profile_overridden", overridden).add("calibrated", kcal.has_value())
             .add("k_cal_ms", kcal ? std::optional<double>(kcal->k_cal_ms) : std::nullopt, 4)
             .add("cycle_period_s", s.cycle_period_s, 6);
