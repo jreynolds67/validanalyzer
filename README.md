@@ -272,11 +272,11 @@ channels show "BLITS · NO A/V": they are identified but not measured.
 
 **Audio levels.** Under the video preview, 16 meters show the level of
 the audio the analyzer is reading: sample peak in dBFS on a −60…0 scale,
-with the RMS as a thin tick, a peak hold (held 2 s, then falling at
-20 dB/s, value printed under each bar) and a clip light that latches at
-full scale. The −18 dBFS alignment level is marked; bars are green up to
+a peak hold (held 2 s, then falling at 20 dB/s, value printed under
+each bar) and a clip light at full scale that clears 5 s after the last
+clip. The −20 dBFS alignment level is marked; bars are green up to
 it, amber to −9 dBFS and red above. Click a channel to reset its hold and
-clip light. Levels are sent ~15 times a second over the event stream
+clip light at once. Levels are sent ~15 times a second over the event stream
 (`meters` events) and are display only: nothing in the measurement uses
 them. Sample peak, not true-peak or PPM ballistics.
 

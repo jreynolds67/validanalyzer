@@ -348,7 +348,7 @@
           <i style="color:#ff7b72"></i>event angle</span>
       </div>
       <div id="meters">
-        <h3 class="mt-head">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −18</span></h3>
+        <h3 class="mt-head">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></h3>
         <div class="mt-wrap">
           <div class="mt-scale" id="mt-scale"></div>
           <div class="mt-bars" id="mt-bars"></div>
@@ -1344,11 +1344,11 @@ $("tone-apply").addEventListener("click", async () => {
 
 // ---- audio meters -------------------------------------------------------
 // The reader's input levels ("meters" events, ~15/s): sample peak per
-// channel in dBFS, with the RMS as a thin tick. Peak hold is kept here:
-// held 2 s, then falls at 20 dB/s. Bar colours: green to the -18 dBFS
+// channel in dBFS. Peak hold is kept here:
+// held 2 s, then falls at 20 dB/s. Bar colours: green to the -20 dBFS
 // alignment level, amber to -9, red above. Display only -- nothing here
 // feeds the measurement.
-const MT = { lo: -60, hi: 0, align: -18, amber: -9, holdS: 2, fallDbS: 20, clipS: 5 };
+const MT = { lo: -60, hi: 0, align: -20, amber: -9, holdS: 2, fallDbS: 20, clipS: 5 };
 const mt = { ch: [], last: 0 };
 function mtFrac(db) { return db == null ? 0 : Math.min(1, Math.max(0, (db - MT.lo) / (MT.hi - MT.lo))); }
 function mtBuild(n) {
@@ -1356,7 +1356,7 @@ function mtBuild(n) {
   if (mt.ch.length === n) return;
   bars.textContent = ""; scale.textContent = ""; mt.ch = [];
   bars.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-  const ticks = [0, -9, -18, -30, -45, -60];
+  const ticks = [0, -9, -20, -30, -45, -60];
   // Scale labels sit alongside the bar area (below the clip light, above the numbers).
   const top = 4 + 2, bottom = 12 + 12 + 4;
   for (const t of ticks) {
