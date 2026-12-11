@@ -51,9 +51,16 @@ public:
     // from any thread; takes effect from a following frame.
     void set_want_color(bool on) { want_color_.store(on, std::memory_order_relaxed); }
     bool want_color() const { return want_color_.load(std::memory_order_relaxed); }
+    // Ends the source from another thread: a next() blocked waiting for
+    // input returns End within ~50 ms, and so does every later call. For
+    // shutdown on an error path, where the stop flag is not set and a
+    // capture with no input signal would otherwise block forever.
+    void interrupt() { interrupted_.store(true, std::memory_order_relaxed); }
+    bool interrupted() const { return interrupted_.load(std::memory_order_relaxed); }
 
 private:
     std::atomic<bool> want_color_{false};
+    std::atomic<bool> interrupted_{false};
 };
 
 struct SourceError : std::runtime_error {
@@ -95,7 +102,7 @@ private:
     double audio_shift_s_ = 0;  // audio start minus video start, applied
     void open_video();
     void close_video();
-    bool stopped() const { return opt_.stop && opt_.stop->load(); }
+    bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
     FileOptions opt_;
     profile::InputFormat fmt_;

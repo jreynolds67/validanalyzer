@@ -55,7 +55,7 @@ public:
     // Starts the capture thread. `max_bytes` bounds the queued frame and
     // audio data (at least two units are always allowed).
     Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame = {});
-    ~Ingest();  // stops the capture thread (it may finish its current next())
+    ~Ingest();  // interrupts the source and joins the capture thread
     Ingest(const Ingest&) = delete;
     Ingest& operator=(const Ingest&) = delete;
 
@@ -72,6 +72,7 @@ private:
     void run(source::Source& src, FrameHook on_frame);
     bool push(OwnedUnit&& u);
 
+    source::Source& src_;
     const std::size_t max_bytes_;
     std::mutex mu_;
     std::condition_variable not_empty_, not_full_;

@@ -15,6 +15,7 @@
 //
 //   test_decklink <docs/profiles dir>
 #include "valid/decklink/capture.hpp"
+#include "valid/ingest.hpp"
 #include "valid/decklink/mock.hpp"
 #include "valid/decklink/playout.hpp"
 #include "valid/decklink/v210.hpp"
@@ -138,10 +139,12 @@ static void test_program(const std::string& fmt, int step) {
 }
 
 // Generator config -> mock card (lockstep) -> DeckLinkSource -> reader.
-static Run card_run(const gen::GeneratorConfig& cfg, const std::string& prof, long long frames, long skew = 0) {
+static Run card_run(const gen::GeneratorConfig& cfg, const std::string& prof, long long frames, long skew = 0,
+                    int late_audio_every = 0) {
     decklink::MockOptions mo;
     mo.realtime = false;
     mo.audio_skew_samples = skew;
+    mo.late_audio_every = late_audio_every;
     auto card = std::make_shared<decklink::MockCard>(mo);
 
     decklink::CaptureOptions co;
@@ -202,6 +205,29 @@ int main(int argc, char** argv) {
         CHECK(std::abs(d - 1.0) < 0.01);
     }
 
+    // 4b. Frames that come without an audio packet, their samples with the
+    // next frame's: no discontinuity, same readings (each one used to raise
+    // a false "audio packet time not contiguous" and reset every channel).
+    {
+        const Run la = card_run(config(-7.3), prof, frames, 0, 97);
+        int audio_notes = 0;
+        for (const auto& n : la.notes)
+            if (n.find("audio") != std::string::npos) {
+                std::printf("  late audio: unexpected \"%s\"\n", n.c_str());
+                ++audio_notes;
+            }
+        CHECK(audio_notes == 0);
+        for (size_t i = 0; i < la.headline.size() && i < ca.headline.size(); ++i) {
+            // Audio now reaches the reader a frame later on some cycles, so
+            // analysis passes see slightly different windows: same reading
+            // to well within the per-cycle scatter, not bit-identical.
+            if (std::abs(la.headline[i] - ca.headline[i]) >= 0.001)
+                std::printf("  late audio ch %2zu: %+8.4f vs %+8.4f\n", i + 1, la.headline[i], ca.headline[i]);
+            CHECK(std::abs(la.headline[i] - ca.headline[i]) < 0.01);
+            CHECK(la.status[i] == "LOCKED");
+        }
+    }
+
     // 5a. Cable pull: no signal, then restored, each a discontinuity.
     {
         decklink::MockOptions mo;
@@ -233,6 +259,28 @@ int main(int argc, char** argv) {
             restored += s == "input signal restored";
         }
         CHECK(lost >= 1 && restored >= 1 && n == 200);
+    }
+
+    // 5c. Shutdown with no input signal and no stop flag (an error exit):
+    // the capture thread is blocked in next() and must be woken, or the
+    // service hangs instead of exiting.
+    {
+        decklink::MockOptions mo;
+        mo.realtime = true;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        decklink::DeckLinkSource src(co);
+        const auto t0 = std::chrono::steady_clock::now();
+        {
+            ingest::Ingest capture(src, 1u << 20);
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("  shutdown without signal: %.2f s\n", s);
+        CHECK(s < 2.0);
+        CHECK(src.next().kind == source::Unit::Kind::End);
     }
 
     // 5b. Reader behind a realtime card: frames dropped, never blocking the

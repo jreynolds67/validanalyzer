@@ -33,6 +33,7 @@ constexpr double kMeterIntervalS = 1.0 / 15;  // audio meters to the web UI (wal
 // a discontinuity, ~0.6 s on 8 cores (16 channels' first f0 estimates);
 // steady-state bursts are ~0.05 s.
 constexpr std::size_t kIngestBufferBytes = 128u << 20;
+constexpr std::size_t kMaxAnalysisErrors = 5;  // within 60 s of stream time
 
 std::string resolve(const fs::path& base, const std::string& p) {
     if (p.empty()) return p;
@@ -343,7 +344,7 @@ std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
 }
 
 Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
-            const std::atomic<bool>& stop, web::Server* web) {
+            const std::atomic<bool>& stop, web::Server* web, const decklink::GeneratorOutput* output) {
     Summary sum;
     // Recent events, for clients that connect later.
     std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
@@ -641,6 +642,38 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // the browser.
     meter::Meter meters;
     auto next_meter = std::chrono::steady_clock::now();
+    // Generator out health (spec 15.3: an underrun is a fault), polled on
+    // the wall clock.
+    decklink::GeneratorOutput::Stats out_seen;
+    auto next_out_check = std::chrono::steady_clock::now();
+    auto check_output = [&] {
+        if (!output) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_out_check) return;
+        next_out_check = now + std::chrono::seconds(1);
+        const auto st = output->stats();
+        const long long late = st.late - out_seen.late, dropped = st.dropped - out_seen.dropped;
+        if (late > 0 || dropped > 0)
+            event(stream_t, "generator out: " + std::to_string(late) + " late, " + std::to_string(dropped) +
+                                " dropped frame(s) (" + std::to_string(st.late) + " / " + std::to_string(st.dropped) +
+                                " in total)");
+        if (!st.error.empty() && out_seen.error.empty()) event(stream_t, "generator out stopped: " + st.error);
+        out_seen = st;
+    };
+    // An exception inside the analysis restarts the measurement instead of
+    // ending the service (an appliance must keep running). Repeated
+    // failures within a minute of stream time still end it.
+    std::deque<double> analysis_errors;
+    auto analysis_failed = [&](const char* what) {
+        event(stream_t, std::string("analysis error: ") + what + "; measurement restarted");
+        analysis_errors.push_back(stream_t);
+        while (!analysis_errors.empty() && analysis_errors.front() < stream_t - 60.0) analysis_errors.pop_front();
+        if (analysis_errors.size() >= kMaxAnalysisErrors)
+            throw std::runtime_error(std::string("analysis failed ") + std::to_string(kMaxAnalysisErrors) +
+                                     " times within 60 s; last: " + what);
+        an.restart("analysis error", stream_t);
+        blits_det.reset();
+    };
     publish_status(0);
     try {
         // Capture thread (spec 5.3): reads the source and feeds the preview;
@@ -661,22 +694,27 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 break;
             }
             stream_t = std::max(stream_t, u.t_s);
-            switch (u.kind) {
-                case source::Unit::Kind::Frame:
-                    ++sum.frames;
-                    an.push_frame(u.frame, u.t_s);
-                    break;
-                case source::Unit::Kind::Audio:
-                    an.push_audio(u.audio, u.channels, u.t_s);
-                    if (web) meters.push(u.audio, u.channels);
-                    blits_det.push(u.audio, u.channels);
-                    break;
-                case source::Unit::Kind::Discontinuity:
-                    an.discontinuity(u.text, u.t_s);
-                    blits_det.reset();
-                    break;
-                case source::Unit::Kind::End: break;
+            try {
+                switch (u.kind) {
+                    case source::Unit::Kind::Frame:
+                        ++sum.frames;
+                        an.push_frame(u.frame, u.t_s);
+                        break;
+                    case source::Unit::Kind::Audio:
+                        an.push_audio(u.audio, u.channels, u.t_s);
+                        if (web) meters.push(u.audio, u.channels);
+                        blits_det.push(u.audio, u.channels);
+                        break;
+                    case source::Unit::Kind::Discontinuity:
+                        an.discontinuity(u.text, u.t_s);
+                        blits_det.reset();
+                        break;
+                    case source::Unit::Kind::End: break;
+                }
+            } catch (const std::exception& e) {
+                analysis_failed(e.what());
             }
+            check_output();
             apply_controls();
             if (web && !meters.empty()) {
                 const auto now = std::chrono::steady_clock::now();

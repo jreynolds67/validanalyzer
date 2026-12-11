@@ -39,6 +39,7 @@ struct MockCard::State {
     int in_channels = 0;
     CaptureHandler* handler = nullptr;
     long long in_c0 = 0;           // first tick delivered to capture
+    long long audio_from = -1;     // tick whose samples were held back (late_audio_every)
     bool in_format_reported = false;
     std::vector<std::uint8_t> last_frame;  // what the wire carried last
     bool have_last = false;
@@ -169,16 +170,24 @@ struct MockCard::State {
                 f.v210 = last_frame.data();
                 f.audio_channels = in_channels;
                 f.sample_rate = rate;
-                f.audio_time = S(c) - S(in_c0);
-                f.audio_frames = long(S(c + 1) - S(c));
+                const long long a0 = audio_from >= 0 ? audio_from : c;
+                f.audio_time = S(a0) - S(in_c0);
+                f.audio_frames = long(S(c + 1) - S(a0));
                 in_audio.resize(std::size_t(f.audio_frames) * in_channels);
                 if (signal && !cable_pulled && !mismatch) {
-                    read_audio(S(c) - S(i0) - opt.audio_skew_samples, S(c + 1) - S(i0) - opt.audio_skew_samples,
+                    read_audio(S(a0) - S(i0) - opt.audio_skew_samples, S(c + 1) - S(i0) - opt.audio_skew_samples,
                                in_channels, in_audio.data());
                 } else {
                     std::fill(in_audio.begin(), in_audio.end(), 0);
                 }
                 f.audio = in_audio.data();
+                audio_from = -1;
+                if (opt.late_audio_every > 0 && (c - in_c0) % opt.late_audio_every == opt.late_audio_every - 1) {
+                    audio_from = a0;  // as the SDK: no packet, and no packet time
+                    f.audio = nullptr;
+                    f.audio_frames = 0;
+                    f.audio_time = 0;
+                }
                 CaptureHandler* h = handler;
                 const bool report = mismatch && !in_format_reported;
                 if (mismatch) in_format_reported = true;
@@ -229,6 +238,7 @@ public:
         s_->in_channels = channels;
         s_->handler = &handler;
         s_->in_c0 = s_->align_up(s_->tick + 1);
+        s_->audio_from = -1;
         s_->in_format_reported = false;
         s_->in_active = true;
         s_->cv.notify_all();

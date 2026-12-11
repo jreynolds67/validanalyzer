@@ -147,7 +147,7 @@ int cmd_run(int argc, char** argv) {
         panel = std::make_unique<genpanel::Panel>(cfg.panel, *web, genbridge::hooks(base, live, cfg.panel.fonts_dir));
         panel->start();
     }
-    const auto sum = service::run(cfg, *src, out, g_stop, web.get());
+    const auto sum = service::run(cfg, *src, out, g_stop, web.get(), output.get());
     if (sum.exit_code != service::kOk) std::fprintf(stderr, "valid run: %s\n", sum.reason.c_str());
     return sum.exit_code;
 }

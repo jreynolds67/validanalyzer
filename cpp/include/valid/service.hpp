@@ -147,8 +147,12 @@ struct Summary {
 
 // Runs until the source ends or `stop` is set. Every line is written to
 // each stream in `out` and flushed, and published to `web` if given.
+// `output`, when given, is the generator out (spec 15.3) running beside
+// the reader: its late and dropped frames and a feeder failure are logged
+// as events (the reader carries on).
 Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
-            const std::atomic<bool>& stop, web::Server* web = nullptr);
+            const std::atomic<bool>& stop, web::Server* web = nullptr,
+            const decklink::GeneratorOutput* output = nullptr);
 
 // "2026-12-06T14:22:01.123Z"
 std::string utc_now();
