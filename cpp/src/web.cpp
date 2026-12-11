@@ -340,7 +340,13 @@ void Server::offer_frame(const video::Frame& f, double stream_t) {
     }
     pv_chroma_skips_ = 0;
     pv_color_seen_ = f.has_color();
-    const double next_due = due + period < now ? now + period : due + period;
+    // The schedule follows the arrival phase a little (a quarter of each
+    // taken frame's lateness, within the slack), so the chroma prediction
+    // above stays right when frames arrive consistently late against where
+    // the schedule was first anchored (timer jitter on a busy host).
+    const double next_due = due + period < now
+                                ? now + period
+                                : due + period + 0.25 * std::clamp(now - due, -0.25 * period, 0.25 * period);
     pv_next_due_ = next_due;
     want_next(next_due);
     std::lock_guard<std::mutex> lk(pv_mu_);

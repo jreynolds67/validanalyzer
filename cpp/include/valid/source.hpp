@@ -69,8 +69,8 @@ struct FileOptions {
 };
 
 // Decodes through ffmpeg/ffprobe on PATH, as filemode does: full-range
-// 8-bit luma on the coded raster (decoded as yuv420p, whose luma plane is
-// what -pix_fmt gray gives; the chroma rides along for the preview) (a QuickTime clean-aperture crop is
+// 8-bit luma on the coded raster (with 4:2:0 chroma decoded alongside for
+// the preview) (a QuickTime clean-aperture crop is
 // undone), audio as f64. Audio may be one multichannel track or several
 // (e.g. 16 mono tracks), concatenated in track order into one channel list
 // as a 2110-30 flow delivers them. Frame k is stamped k/fps; each frame's
@@ -103,7 +103,8 @@ private:
     std::vector<double> audio_;      // whole file, interleaved
     std::size_t n_samples_ = 0;      // per channel
     std::FILE* video_ = nullptr;
-    std::vector<std::uint8_t> frame_;  // yuv420p: Y, then Cb, then Cr
+    std::vector<std::uint8_t> frame_;  // Y rows, then chroma_rows_ rows of Cb|Cr
+    int chroma_rows_ = 0;              // 0: no preview chroma (odd size)
     long long k_ = 0;                // frame index within this pass
     int pass_ = 0;
     double pass_t0_ = 0;             // stream time of this pass's frame 0

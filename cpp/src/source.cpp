@@ -124,8 +124,9 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     n_samples_ = audio_.size() / static_cast<std::size_t>(fmt_.audio_channels);
     if (n_samples_ == 0) throw SourceError("audio of '" + opt_.audio_path + "' decoded to nothing");
 
-    const std::size_t cw = static_cast<std::size_t>(fmt_.width + 1) / 2, ch = static_cast<std::size_t>(fmt_.height + 1) / 2;
-    frame_.resize(static_cast<std::size_t>(fmt_.width) * fmt_.height + 2 * cw * ch);
+    // Preview chroma (4:2:0, stacked under the luma) needs even sizes.
+    chroma_rows_ = fmt_.width % 2 == 0 && fmt_.height % 2 == 0 ? fmt_.height / 2 : 0;
+    frame_.resize(static_cast<std::size_t>(fmt_.width) * (fmt_.height + chroma_rows_));
     open_video();
 }
 
@@ -138,11 +139,24 @@ void FileSource::open_video() {
     const std::string W = std::to_string(fmt_.width), H = std::to_string(fmt_.height);
     const std::string vf = "scale=in_range=tv:out_range=pc,crop='min(iw," + W + ")':'min(ih," + H + ")',pad=" + W +
                            ":" + H + ":(ow-iw)/2:(oh-ih)/2";
+    // The luma the analysis reads is the -pix_fmt gray conversion, exactly
+    // as filemode decodes it: the yuv420p luma plane is not bit-identical on
+    // every ffmpeg build (it moved the 720p reference reading by 0.05 ms on
+    // the Mac). The preview's chroma is converted separately and stacked
+    // under the luma as one gray picture: Y rows, then rows of Cb|Cr.
+    std::string graph;
+    if (chroma_rows_ > 0)
+        graph = "-filter_complex " +
+                shell_quote("[0:v:0]split[a][b];[a]" + vf + ",format=gray[y];[b]" + vf +
+                            ",format=yuv420p,extractplanes=u+v[u][v];[u][v]hstack[c];[y][c]vstack,format=gray[out]") +
+                " -map '[out]'";
+    else
+        graph = "-map 0:v:0 -vf " + shell_quote(vf);
     // -v fatal: closing the pipe early (stop, or the end of a short audio
     // track) makes ffmpeg report a broken pipe, which is expected. A file
     // that fails to decode simply ends the stream.
-    video_ = popen(("ffmpeg -v fatal -i " + shell_quote(opt_.path) + " -map 0:v:0 -vf " + shell_quote(vf) +
-                    " -pix_fmt yuv420p -f rawvideo -").c_str(), kReadMode);
+    video_ = popen(("ffmpeg -v fatal -i " + shell_quote(opt_.path) + " " + graph + " -pix_fmt gray -f rawvideo -").c_str(),
+                   kReadMode);
     if (!video_) throw SourceError("cannot start ffmpeg (is it on PATH?)");
 }
 
@@ -219,14 +233,13 @@ Unit FileSource::next() {
     u.kind = Unit::Kind::Frame;
     u.t_s = t;
     u.frame = {frame_.data(), fmt_.width, fmt_.height, fmt_.width};
-    if (want_color()) {
-        const int cw = (fmt_.width + 1) / 2, ch = (fmt_.height + 1) / 2;
-        const std::size_t y_bytes = static_cast<std::size_t>(fmt_.width) * fmt_.height;
-        u.frame.cb = frame_.data() + y_bytes;
-        u.frame.cr = u.frame.cb + static_cast<std::size_t>(cw) * ch;
-        u.frame.chroma_width = cw;
-        u.frame.chroma_height = ch;
-        u.frame.chroma_stride = cw;
+    if (want_color() && chroma_rows_ > 0) {
+        // Each chroma row is Cb (width/2) then Cr (width/2).
+        u.frame.cb = frame_.data() + static_cast<std::size_t>(fmt_.width) * fmt_.height;
+        u.frame.cr = u.frame.cb + fmt_.width / 2;
+        u.frame.chroma_width = fmt_.width / 2;
+        u.frame.chroma_height = chroma_rows_;
+        u.frame.chroma_stride = fmt_.width;
     }
     return u;
 }
