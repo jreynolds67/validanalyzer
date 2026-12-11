@@ -71,7 +71,8 @@ struct Options {
     std::string static_dir;           // serve the page from here (development)
     int max_clients = 32;
     // An event-stream client is disconnected when its unsent backlog has not
-    // moved for stall_s, or exceeds max_backlog_bytes.
+    // moved for stall_s, or exceeds max_backlog_bytes. Its kernel send
+    // buffer is capped (128 kB) so the cap is reached at about that size.
     std::size_t max_backlog_bytes = 8u << 20;
     double stall_s = 5.0;
 

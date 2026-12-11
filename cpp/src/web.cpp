@@ -70,6 +70,11 @@ constexpr std::uintmax_t kMaxFontBytes = 32u << 20;
 constexpr double kPingS = 15.0;
 constexpr double kShutdownGraceS = 0.3;
 constexpr double kSnapshotWaitS = 3.0;
+// Kernel send buffer of an event-stream socket. Left alone, the OS grows it
+// (to 4 MB on Linux), so a browser that stopped reading could swallow that
+// much before the server's own backlog even starts to count. Events are a
+// few kB/s; this is plenty for any link, and keeps max_backlog_bytes honest.
+constexpr int kEventSndBuf = 128 * 1024;
 constexpr const char* kBoundary = "validframe";
 constexpr const char* kPreviewControl = "preview_fps";
 
@@ -727,6 +732,7 @@ void Server::handle_request(Client& c) {
             c.kind = Client::Kind::Events;
             c.closing = false;
             ++n_clients_;
+            setsockopt(c.fd, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&kEventSndBuf), sizeof kEventSndBuf);
             c.out = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n"
                     "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 2000\n\n"
                     "event: status\ndata: " + st + "\n\n";
