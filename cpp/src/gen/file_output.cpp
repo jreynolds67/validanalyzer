@@ -1,4 +1,5 @@
 #include "valid/gen/file_output.hpp"
+#include "valid/subprocess.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -7,13 +8,6 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#define popen _popen
-#define pclose _pclose
-static constexpr const char* kWriteMode = "wb";
-#else
-static constexpr const char* kWriteMode = "w";
-#endif
 
 namespace valid::gen {
 
@@ -84,12 +78,7 @@ void write_file(Generator& gen, const FileOutputOptions& opt) {
     }
     cmd += " -c:a pcm_s24le " + quote(opt.path);
 
-#ifdef _WIN32
-    // _popen runs `cmd /c <cmd>`, which strips the first and last quote when
-    // the line starts with one ("ffmpeg" ... "out.mov"): wrap it once more.
-    cmd = "\"" + cmd + "\"";
-#endif
-    std::FILE* p = popen(cmd.c_str(), kWriteMode);
+    std::FILE* p = proc::open(cmd, true);
     if (!p) throw std::runtime_error("cannot run ffmpeg (is it on PATH?)");
 
     std::vector<uint8_t> bytes;
@@ -105,7 +94,7 @@ void write_file(Generator& gen, const FileOutputOptions& opt) {
         if (opt.on_progress) opt.on_progress(k + 1, opt.frames);
     }
     if (opt.progress) std::fprintf(stderr, "\n");
-    const int rc = pclose(p);
+    const int rc = proc::close(p);
     if (stopped) throw std::runtime_error("render stopped: " + opt.path);
     if (!ok || rc != 0) throw std::runtime_error("ffmpeg failed writing " + opt.path);
 }
