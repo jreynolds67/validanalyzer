@@ -24,6 +24,7 @@ constexpr double kDedupS = 0.05;          // two gap starts closer are one gap
 constexpr std::size_t kKeepStarts = 8;    // ~3-4 cycles of starts per channel
 constexpr double kSilenceLevel = 1e-6;
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
+constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the epoch
 
 std::string fmt(const char* f, double a, double b = 0, double c = 0) {
     char buf[256];
@@ -378,6 +379,21 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
 
     const double per = period();
     const double half = per / 2.0;
+
+    // Carrier phase at each new epoch (coherence and polarity). Needs only
+    // audio: the fit window must be buffered on both sides of the epoch.
+    const double ring_t0 = audio_time(c.ring_base);
+    const double ring_t1 = audio_time(audio_next_);
+    for (double a : ep.epochs_s) {
+        if (a <= c.last_carrier + half) continue;
+        if (a + kCarrierHalfWindowS > ring_t1) break;
+        c.last_carrier = a;
+        if (a - kCarrierHalfWindowS < ring_t0) continue;
+        const auto ce = audio::carrier_epoch(c.ring, fs_, *c.f0, a - ring_t0, kCarrierHalfWindowS);
+        if (!ce || ce->fit_rms > 0.1 * ce->amplitude) continue;
+        c.carriers.push_back({ring_t0 + ce->t_s, a, ce->inverted, ce->residual_deg});
+        while (c.carriers.size() > kCoherenceCycles) c.carriers.pop_front();
+    }
     const double video_latest = video_.empty() ? -1e300 : video_.back().t;
     for (double a : ep.epochs_s) {
         if (a <= c.last_reported + half) continue;
@@ -468,7 +484,49 @@ Snapshot Analyzer::snapshot() const {
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
         s.channels.push_back(v);
     }
+    coherence(s);
     return s;
+}
+
+void Analyzer::coherence(Snapshot& s) const {
+    // Pair every channel's carrier zeros with an anchor channel's by cycle
+    // (nearest within half a period), giving each channel one delay
+    // relative to the anchor; the reported value is relative to the median
+    // of those, so one wrong leg stands out and no channel is privileged.
+    const double half = period() / 2.0;
+    const Channel* anchor = nullptr;
+    for (const auto& c : ch_)
+        if (!c.silent && !c.carriers.empty() && (!anchor || c.carriers.size() > anchor->carriers.size())) anchor = &c;
+    if (!anchor) return;
+
+    std::vector<std::optional<double>> rel(ch_.size());
+    std::vector<double> all;
+    for (std::size_t i = 0; i < ch_.size(); ++i) {
+        const Channel& c = ch_[i];
+        if (c.silent || c.carriers.empty()) continue;
+        std::vector<double> d, edge, res;
+        int inv = 0;
+        for (const auto& k : c.carriers) {
+            edge.push_back((k.t - k.edge) * fs_);
+            res.push_back(k.residual_deg);
+            inv += k.inverted ? 1 : -1;
+            double best = 1e300;
+            for (const auto& r : anchor->carriers)
+                if (std::abs(k.t - r.t) < std::abs(best)) best = k.t - r.t;
+            if (std::abs(best) < half) d.push_back(best);
+        }
+        auto& v = s.channels[i];
+        v.inverted = inv > 0;
+        v.carrier_minus_edge_samples = dsp::median(edge);
+        v.carrier_residual_deg = dsp::median(res);
+        if (d.empty()) continue;
+        rel[i] = dsp::median(d) * fs_;
+        all.push_back(*rel[i]);
+    }
+    if (all.empty()) return;
+    const double ref = dsp::median(all);
+    for (std::size_t i = 0; i < ch_.size(); ++i)
+        if (rel[i]) s.channels[i].coherence_samples = *rel[i] - ref;
 }
 
 std::vector<Measurement> Analyzer::take_measurements() {

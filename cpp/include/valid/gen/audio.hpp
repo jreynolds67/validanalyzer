@@ -32,6 +32,9 @@ struct AudioConfig {
     // first-party sign convention. Per-channel values add to the global.
     double global_offset_ms = 0.0;
     std::array<double, kChannels> channel_offset_ms{};
+    // Polarity inversion per channel, a test impairment for the reader's
+    // polarity readout.
+    std::array<bool, kChannels> invert{};
     std::array<bool, kChannels> enabled = [] {
         std::array<bool, kChannels> a{};
         a.fill(true);

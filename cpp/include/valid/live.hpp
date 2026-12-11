@@ -72,7 +72,26 @@ struct ChannelView {
     std::optional<double> headline_ms, instant_ms, min_ms, max_ms, std_ms;
     int n_window = 0;
     long long n_total = 0;
+
+    // Coherence (spec 3.6, 6.5): this channel's carrier delay relative to
+    // the median of all channels with a carrier reading, in samples; + =
+    // later. Median over the last kCoherenceCycles cycles. Absent when the
+    // channel has no carrier reading yet.
+    std::optional<double> coherence_samples;
+    // Polarity: true if most recent cycles read the carrier inverted.
+    std::optional<bool> inverted;
+    // Carrier zero minus gate-edge epoch, samples (median). A diagnostic:
+    // ~0 when gate and carrier agree; a steady non-zero value is a gate
+    // placement or edge-estimator bias, not a path delay.
+    std::optional<double> carrier_minus_edge_samples;
+    // Carrier phase at the edge epoch after the polarity flip, degrees
+    // (median). Beyond +/-45 the polarity call is unreliable (heavy phase
+    // shift in the plant) and is reported as such.
+    std::optional<double> carrier_residual_deg;
 };
+
+// Cycles each channel's coherence and polarity readings are taken over.
+inline constexpr std::size_t kCoherenceCycles = 5;
 
 // The display model (spec 7 step 6): what Monitor out and the log show.
 struct Snapshot {
@@ -146,6 +165,9 @@ private:
         std::optional<double> instant;
         long long n_total = 0;
         bool silent = false;            // true once the last second measured silent
+        struct Carrier { double t, edge; bool inverted; double residual_deg; };
+        std::deque<Carrier> carriers;   // most recent cycles, absolute seconds
+        double last_carrier = -1e300;   // edge epoch of the last carrier fit
     };
 
     void reset_measurement(const std::string& why, double t_s);
@@ -160,6 +182,7 @@ private:
     double audio_time(std::int64_t abs_index) const;
     double period() const;
     void emit(double t, std::string text);
+    void coherence(Snapshot& s) const;
 
     Config cfg_;
     State state_ = State::Acquiring;

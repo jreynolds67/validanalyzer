@@ -120,6 +120,11 @@ void LoopbackSource::request(const GeneratorConfig& cfg) {
 }
 
 void LoopbackSource::set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms) {
+    set_offsets(global_ms, channel_ms, settings().audio.invert);
+}
+
+void LoopbackSource::set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
+                                 const std::array<bool, kChannels>& invert) {
     for (double v : channel_ms)
         if (!(std::abs(global_ms + v) <= 2000.0))
             throw std::invalid_argument("total channel offset must be within +/-2000 ms");
@@ -130,6 +135,7 @@ void LoopbackSource::set_offsets(double global_ms, const std::array<double, kCha
     }
     c.audio.global_offset_ms = global_ms;
     c.audio.channel_offset_ms = channel_ms;
+    c.audio.invert = invert;
     request(c);
 }
 

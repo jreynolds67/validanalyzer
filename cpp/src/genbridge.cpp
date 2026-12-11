@@ -46,6 +46,7 @@ idents::Offsets offsets_of(const gen::AudioConfig& a) {
     idents::Offsets o;
     o.global_ms = a.global_offset_ms;
     for (int i = 0; i < idents::kChannels; ++i) o.channel_ms[static_cast<std::size_t>(i)] = a.channel_offset_ms[static_cast<std::size_t>(i)];
+    for (int i = 0; i < idents::kChannels; ++i) o.invert[static_cast<std::size_t>(i)] = a.invert[static_cast<std::size_t>(i)];
     return o;
 }
 
@@ -81,6 +82,8 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
         cfg.audio.global_offset_ms = offs.global_ms;
         for (int i = 0; i < idents::kChannels; ++i)
             cfg.audio.channel_offset_ms[static_cast<std::size_t>(i)] = offs.channel_ms[static_cast<std::size_t>(i)];
+        for (int i = 0; i < idents::kChannels; ++i)
+            cfg.audio.invert[static_cast<std::size_t>(i)] = offs.invert[static_cast<std::size_t>(i)];
         gen::FileOutputOptions o;
         o.path = output_path;
         o.progress = false;
@@ -101,7 +104,9 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LoopbackSource* liv
         h.live_offsets = [live](const idents::Offsets& o) {
             std::array<double, gen::kChannels> ch{};
             for (int i = 0; i < gen::kChannels; ++i) ch[static_cast<std::size_t>(i)] = o.channel_ms[static_cast<std::size_t>(i)];
-            live->set_offsets(o.global_ms, ch);
+            std::array<bool, gen::kChannels> inv{};
+            for (int i = 0; i < gen::kChannels; ++i) inv[static_cast<std::size_t>(i)] = o.invert[static_cast<std::size_t>(i)];
+            live->set_offsets(o.global_ms, ch, inv);
         };
         const gen::GeneratorConfig on_air = live->settings();
         h.initial_offsets = offsets_of(on_air.audio);

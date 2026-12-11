@@ -130,6 +130,12 @@ add_executable(test_loopback tests/test_loopback.cpp)
 target_link_libraries(test_loopback PRIVATE valid_core valid_gen)
 add_test(NAME loopback COMMAND test_loopback "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 
+# Coherence (sub-sample inter-channel delay) and polarity, read blind
+# through the loopback.
+add_executable(test_coherence tests/test_coherence.cpp)
+target_link_libraries(test_coherence PRIVATE valid_core valid_gen)
+add_test(NAME coherence COMMAND test_coherence "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
 # Generator -> file -> `valid analyze`, differential to 0.1 ms on all 16
 # channels. Needs ffmpeg; skipped otherwise.
 add_test(NAME generator_roundtrip COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/generator_roundtrip.sh"
