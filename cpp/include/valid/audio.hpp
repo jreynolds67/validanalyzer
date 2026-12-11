@@ -52,6 +52,15 @@ double fit_gap_start(std::span<const double> x, int fs, double t_init_s, double 
 enum class Leg { None, Left, Right };
 const char* leg_name(Leg leg);
 
+// VALID8 channel role, read from the signal alone: the measured carrier
+// frequency picks the pair and the leg (gap count) picks the side. The
+// Snell & Wilcox VALID8 assignment is 980 Hz = L/R, 432 Hz = C/LFE,
+// 990 Hz = Ls/Rs, 436 Hz = Lo/Ro (our references: 979.520, 432.567,
+// 989.510, 436.563 Hz). A 1.001 rate scale stays inside the tolerance.
+// Returns "L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", or nullptr when
+// the frequency is not one of these pairs or the leg is unknown.
+const char* valid8_role(double f0_hz, Leg leg);
+
 struct ChannelEpochs {
     std::vector<double> epochs_s;
     Leg leg = Leg::None;

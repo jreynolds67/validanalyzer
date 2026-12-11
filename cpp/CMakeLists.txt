@@ -48,6 +48,7 @@ add_library(valid_core
   src/genpanel.cpp
   src/genbridge.cpp
   src/png.cpp
+  src/meter.cpp
   "${VALID_WEB_ASSETS}"
 )
 
@@ -207,6 +208,10 @@ add_test(NAME service COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/..")
 add_executable(test_web tests/test_web.cpp)
 target_link_libraries(test_web PRIVATE valid_core)
 add_test(NAME web COMMAND test_web)
+
+add_executable(test_meter tests/test_meter.cpp)
+target_link_libraries(test_meter PRIVATE valid_core)
+add_test(NAME meter COMMAND test_meter)
 
 add_executable(test_idents tests/test_idents.cpp)
 target_link_libraries(test_idents PRIVATE valid_core)

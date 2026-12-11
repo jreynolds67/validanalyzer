@@ -317,6 +317,17 @@ const char* leg_name(Leg leg) {
     }
 }
 
+const char* valid8_role(double f0_hz, Leg leg) {
+    if (leg == Leg::None || !(f0_hz > 0)) return nullptr;
+    struct Pair { double hz; const char* left; const char* right; };
+    static constexpr Pair pairs[] = {
+        {979.520, "L", "R"}, {432.567, "C", "LFE"}, {989.510, "Ls", "Rs"}, {436.563, "Lo", "Ro"}};
+    constexpr double tol_hz = 1.5;  // nearest other pair is 4 Hz away; 1.001 scale moves <= 1 Hz
+    for (const auto& p : pairs)
+        if (std::abs(f0_hz - p.hz) <= tol_hz) return leg == Leg::Left ? p.left : p.right;
+    return nullptr;
+}
+
 std::vector<double> gap_starts(std::span<const double> x, int fs, double f0) {
     const auto env = narrowband_envelope(x, fs, f0);
     std::vector<double> starts;

@@ -244,6 +244,16 @@ session). Every request must be JSON and same-origin, so another web site
 open in an operator's browser cannot press the buttons. `"enabled": false`
 turns controls off entirely.
 
+**Audio levels.** Below the channel table, 16 meters show the level of
+the audio the analyzer is reading: sample peak in dBFS on a −60…0 scale,
+with the RMS as a thin tick, a peak hold (held 2 s, then falling at
+20 dB/s, value printed under each bar) and a clip light that latches at
+full scale. The −18 dBFS alignment level is marked; bars are green up to
+it, amber to −9 dBFS and red above. Click a channel to reset its hold and
+clip light. Levels are sent ~15 times a second over the event stream
+(`meters` events) and are display only: nothing in the measurement uses
+them. Sample peak, not true-peak or PPM ballistics.
+
 **Generator text** (spec §15.6). With a `"generator"` block in the config,
 the page has a *Generator text* card for the generator's ident lines: what
 each line says, its colour, size and position, and the font. Lines can be
