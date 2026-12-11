@@ -1,5 +1,7 @@
 #include "valid/service.hpp"
 
+#include "valid/meter.hpp"
+
 #include "valid/gen/loopback.hpp"
 
 #include "valid/ingest.hpp"
@@ -21,6 +23,7 @@ namespace valid::service {
 namespace {
 
 constexpr double kWebStatusIntervalS = 0.5;  // display model refresh to the web UI
+constexpr double kMeterIntervalS = 1.0 / 15;  // audio meters to the web UI (wall clock: display only)
 // Capture queue between the source and the analyzer: about 1 s of 1080p
 // luma. The longest analysis burst measured is the tone re-acquisition after
 // a discontinuity, ~0.6 s on 8 cores (16 channels' first f0 estimates);
@@ -459,6 +462,11 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     };
 
     double next_status = cfg.status_interval_s, next_web = 0;
+    // Audio meters (display only): the reader's input levels, published
+    // on the wall clock so a faster-than-real-time file does not flood
+    // the browser.
+    meter::Meter meters;
+    auto next_meter = std::chrono::steady_clock::now();
     publish_status(0);
     try {
         // Capture thread (spec 5.3): reads the source and feeds the preview;
@@ -480,11 +488,22 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                     ++sum.frames;
                     an.push_frame(u.frame, u.t_s);
                     break;
-                case source::Unit::Kind::Audio: an.push_audio(u.audio, u.channels, u.t_s); break;
+                case source::Unit::Kind::Audio:
+                    an.push_audio(u.audio, u.channels, u.t_s);
+                    if (web) meters.push(u.audio, u.channels);
+                    break;
                 case source::Unit::Kind::Discontinuity: an.discontinuity(u.text, u.t_s); break;
                 case source::Unit::Kind::End: break;
             }
             apply_controls();
+            if (web && !meters.empty()) {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= next_meter) {
+                    web->publish("meters", meters.take_json());
+                    next_meter = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                           std::chrono::duration<double>(kMeterIntervalS));
+                }
+            }
             const bool measured = drain();
             if (stream_t >= next_status) {
                 write(status(stream_t, false), "status_log");

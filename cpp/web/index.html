@@ -30,7 +30,28 @@
   .banner.bad { background: #4a1715; color: #ffb3ad; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 18px; padding: 18px 20px; }
   @media (max-width: 1200px) { main { grid-template-columns: 1fr; } }
-  main > table { align-self: start; }  /* rows keep their height however tall the side column is */
+  main > .left { align-self: start; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+  /* ---- audio meters ---- */
+  .mt-wrap { display: flex; gap: 6px; height: 220px; padding-top: 6px; }
+  .mt-scale { position: relative; width: 30px; font: 10px var(--mono); color: var(--dim); }
+  .mt-scale span { position: absolute; right: 2px; transform: translateY(-50%); }
+  .mt-scale span.align { color: var(--text); font-weight: 700; }
+  .mt-bars { flex: 1; display: grid; grid-template-columns: repeat(16, 1fr); gap: 5px; min-width: 0; }
+  .mt-ch { display: flex; flex-direction: column; align-items: stretch; gap: 3px; cursor: pointer; min-width: 0; }
+  .mt-clip { height: 6px; border-radius: 2px; background: #2a1414; }
+  .mt-clip.on { background: var(--red); box-shadow: 0 0 6px var(--red); }
+  .mt-bar { position: relative; flex: 1; background: #0d1117; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+  .mt-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0;
+             background: linear-gradient(to top, var(--green) 0%, var(--green) var(--g), var(--amber) var(--g),
+                                         var(--amber) var(--a), var(--red) var(--a), var(--red) 100%);
+             background-size: 100% var(--h); background-position: bottom; }
+  .mt-rms { position: absolute; left: 25%; right: 25%; height: 2px; background: rgba(255,255,255,.55); bottom: 0; display: none; }
+  .mt-hold { position: absolute; left: 0; right: 0; height: 2px; background: #fff; bottom: 0; display: none; }
+  .mt-line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed rgba(255,255,255,.18); }
+  .mt-line.align { border-top: 1px solid rgba(255,255,255,.75); }
+  .mt-val { font: 10px var(--mono); text-align: center; color: var(--dim); white-space: nowrap; overflow: hidden; }
+  .mt-val.hot { color: var(--red); }
+  .mt-num { font: 10px var(--mono); text-align: center; color: var(--dim); }
   table { width: 100%; border-collapse: collapse; background: var(--panel);
           border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   th { text-align: left; font-size: 12px; font-weight: 600; color: var(--dim);
@@ -183,6 +204,7 @@
 <div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. Offsets are shown
   relative to the median of the locked channels, not as absolute A/V offsets.</div>
 <main>
+  <div class="left">
   <table>
     <thead><tr>
       <th>Ch</th><th>Label</th><th>Grp</th><th>Leg</th><th class="num" id="offset-head">Offset</th>
@@ -192,6 +214,15 @@
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
+  <section class="card meters" id="meters">
+    <h2>Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −18 dBFS</span></h2>
+    <div class="mt-wrap">
+      <div class="mt-scale" id="mt-scale"></div>
+      <div class="mt-bars" id="mt-bars"></div>
+    </div>
+    <div class="ctl-note" id="mt-note">Click a channel to reset its peak hold and clip light.</div>
+  </section>
+  </div>
   <aside>
     <section class="card">
       <h2>Preview <span class="meta" id="pv-meta"></span></h2>
@@ -1034,12 +1065,97 @@ $("tone-apply").addEventListener("click", async () => {
   tone.dirty = false; m.textContent = "Tones applied."; m.className = "ctl-note ok"; toneShow(false);
 });
 
+
+// ---- audio meters -------------------------------------------------------
+// The reader's input levels ("meters" events, ~15/s): sample peak per
+// channel in dBFS, with the RMS as a thin tick. Peak hold is kept here:
+// held 2 s, then falls at 20 dB/s. Bar colours: green to the -18 dBFS
+// alignment level, amber to -9, red above. Display only -- nothing here
+// feeds the measurement.
+const MT = { lo: -60, hi: 0, align: -18, amber: -9, holdS: 2, fallDbS: 20 };
+const mt = { ch: [], last: 0 };
+function mtFrac(db) { return db == null ? 0 : Math.min(1, Math.max(0, (db - MT.lo) / (MT.hi - MT.lo))); }
+function mtBuild(n) {
+  const bars = $("mt-bars"), scale = $("mt-scale");
+  if (mt.ch.length === n) return;
+  bars.textContent = ""; scale.textContent = ""; mt.ch = [];
+  bars.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+  const ticks = [0, -6, -12, -18, -24, -30, -40, -50, -60];
+  // Scale labels sit alongside the bar area (below the clip light, above the numbers).
+  const top = 6 + 3, bottom = 14 + 14 + 6;
+  for (const t of ticks) {
+    const sp = document.createElement("span");
+    sp.textContent = t; if (t === MT.align) sp.className = "align";
+    sp.style.top = `calc(${top}px + (100% - ${top + bottom}px) * ${1 - mtFrac(t)})`;
+    scale.append(sp);
+  }
+  for (let c = 0; c < n; c++) {
+    const col = document.createElement("div"); col.className = "mt-ch"; col.title = `Channel ${c + 1}: click to reset peak hold and clip`;
+    const clip = document.createElement("div"); clip.className = "mt-clip";
+    const bar = document.createElement("div"); bar.className = "mt-bar";
+    const fill = document.createElement("div"); fill.className = "mt-fill";
+    fill.style.setProperty("--g", `${mtFrac(MT.align) * 100}%`); fill.style.setProperty("--a", `${mtFrac(MT.amber) * 100}%`);
+    for (const t of ticks.slice(1, -1)) {
+      const ln = document.createElement("div"); ln.className = "mt-line" + (t === MT.align ? " align" : "");
+      ln.style.bottom = `${mtFrac(t) * 100}%`; bar.append(ln);
+    }
+    const rms = document.createElement("div"); rms.className = "mt-rms";
+    const hold = document.createElement("div"); hold.className = "mt-hold";
+    bar.append(fill, rms, hold);
+    const val = document.createElement("div"); val.className = "mt-val"; val.textContent = "–";
+    const num = document.createElement("div"); num.className = "mt-num"; num.textContent = String(c + 1).padStart(2, "0");
+    col.append(clip, bar, val, num);
+    const st = { fill, rms, hold, val, clipEl: clip, bar, peak: null, holdDb: null, holdT: 0, clip: false };
+    col.addEventListener("click", () => { st.holdDb = null; st.clip = false; clip.classList.remove("on"); mtPaint(st); });
+    bars.append(col); mt.ch.push(st);
+  }
+}
+function mtPaint(st) {
+  const f = mtFrac(st.peak), h = st.bar.clientHeight || 1;
+  st.fill.style.height = `${f * 100}%`;
+  st.fill.style.setProperty("--h", `${h}px`);  // gradient spans the whole bar, revealed from the bottom
+  st.rms.style.display = st.rmsDb == null ? "none" : "block";
+  if (st.rmsDb != null) st.rms.style.bottom = `${mtFrac(st.rmsDb) * 100}%`;
+  st.hold.style.display = st.holdDb == null || st.holdDb < MT.lo ? "none" : "block";
+  if (st.holdDb != null) st.hold.style.bottom = `calc(${mtFrac(st.holdDb) * 100}% - 1px)`;
+  st.val.textContent = st.holdDb == null || st.holdDb < MT.lo - 0.05 ? "–" : st.holdDb.toFixed(1);
+  st.val.classList.toggle("hot", st.holdDb != null && st.holdDb > MT.amber);
+}
+function mtUpdate(d) {
+  mtBuild(d.channels || 0);
+  const now = performance.now() / 1000;
+  mt.last = now;
+  mt.ch.forEach((st, c) => {
+    st.peak = d.peak_dbfs[c]; st.rmsDb = d.rms_dbfs[c];
+    if (st.peak != null && (st.holdDb == null || st.peak >= st.holdDb)) { st.holdDb = st.peak; st.holdT = now; }
+    if (d.clip[c]) { st.clip = true; st.clipEl.classList.add("on"); }
+    mtPaint(st);
+  });
+}
+function mtTick() {
+  const now = performance.now() / 1000, dt = Math.min(0.25, now - (mt.tick || now));
+  mt.tick = now;
+  for (const st of mt.ch) {
+    if (st.holdDb != null && now - st.holdT > MT.holdS) {
+      st.holdDb -= MT.fallDbS * dt;
+      if (st.peak != null && st.holdDb < st.peak) st.holdDb = st.peak;
+      if (st.holdDb < MT.lo - 1) st.holdDb = null;
+      mtPaint(st);
+    }
+  }
+  // No meter data for 2 s (input stopped, connection lost): bars drop.
+  if (mt.last && now - mt.last > 2) { for (const st of mt.ch) { st.peak = null; st.rmsDb = null; mtPaint(st); } mt.last = 0; }
+  requestAnimationFrame(mtTick);
+}
+requestAnimationFrame(mtTick);
+
 function connect() {
   const es = new EventSource("api/events");
   es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); loadGenerator(); };
   es.onerror = () => { const was = connected; connected = false; tick(); if (was) startPreview(); };
   es.addEventListener("controls", (m) => renderControls(JSON.parse(m.data).controls || []));
   es.addEventListener("status", (m) => render(JSON.parse(m.data)));
+  es.addEventListener("meters", (m) => mtUpdate(JSON.parse(m.data)));
   es.addEventListener("generator", (m) => {
     const st = JSON.parse(m.data);
     st.access = gen.server && gen.server.access;  // events carry no per-client access
