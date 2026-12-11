@@ -18,6 +18,9 @@
 #ifndef FD_SETSIZE
 #define FD_SETSIZE 256
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX  // windows.h min/max macros break std::max
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #pragma comment(lib, "ws2_32.lib")
@@ -293,8 +296,9 @@ void Server::encode_preview(std::vector<Client>& clients, double now) {
         t = pv_t_;
     }
     int ow = 0, oh = 0;
-    const auto small = jpeg::downscale(raw.data(), w, h, w, opt_.preview_width, ow, oh);
-    const std::string jpg = jpeg::encode_gray(small.data(), ow, oh, ow, opt_.preview_quality);
+    // Not "small": rpcndr.h (via winsock2.h) defines it as a macro.
+    const auto scaled = jpeg::downscale(raw.data(), w, h, w, opt_.preview_width, ow, oh);
+    const std::string jpg = jpeg::encode_gray(scaled.data(), ow, oh, ow, opt_.preview_quality);
     ++encoded_;
     char meta[160];
     std::snprintf(meta, sizeof meta, "X-Stream-Time: %.3f\r\nX-Source-Size: %dx%d\r\n", t, w, h);

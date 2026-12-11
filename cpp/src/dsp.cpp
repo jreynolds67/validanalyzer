@@ -135,14 +135,14 @@ void fft_pow2(std::vector<cplx>& a, bool inverse) {
     constexpr std::size_t kBlock = std::size_t(1) << 12;  // 64 KB of samples
     const std::size_t block = std::min(n, kBlock);
     // Stages up to `block`, one block at a time.
-    std::vector<std::vector<cplx>> small;
+    std::vector<std::vector<cplx>> early;
     for (std::size_t len = 2; len <= block; len <<= 1) {
-        small.emplace_back();
-        stage_twiddles(len, small.back());
+        early.emplace_back();
+        stage_twiddles(len, early.back());
     }
     for (std::size_t b = 0; b < n; b += block) {
         std::size_t s = 0;
-        for (std::size_t len = 2; len <= block; len <<= 1, ++s) run_stage(len, b, b + block, small[s].data());
+        for (std::size_t len = 2; len <= block; len <<= 1, ++s) run_stage(len, b, b + block, early[s].data());
     }
     // The remaining stages over the whole array.
     for (std::size_t len = block << 1; len <= n; len <<= 1) {
