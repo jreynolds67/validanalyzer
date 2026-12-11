@@ -69,7 +69,7 @@ Derived from empirical analysis of the facility's known-good production referenc
 
 ### 3.1 Audio: sequence geometry
 
-- **Cycle period: 4.00400 s = exactly 240 frames at 59.94 (60000/1001) fps.** The signal is frame-locked. (A Glass source measures 4.000 s — the period is source-dependent; the timing engine must *measure* the period, not assume it.)
+- **Cycle period: 4.00400 s = exactly 240 frames at 59.94 (60000/1001) fps.** The signal is frame-locked. (A Glass source measures about 4.0008 s in a screen recording and about 4.009 s through a camera, §4.2. The period is source-dependent; the timing engine must *measure* it, not assume it.)
 - **Gap duration: 375 ms nominal** (measured 374.5–375.8 ms at the −6 dB envelope threshold). This is classic GLITS geometry scaled ×1.5 (250 ms → 375 ms).
 - **Structure per cycle** (times relative to cycle epoch = left-gap start):
   - Left legs (odd channels): one 375 ms gap starting at epoch **t = 0**.
@@ -121,6 +121,7 @@ Reference file layout (720p, 1280×720):
   - A **radial hand rotating exactly one revolution per cycle** (measured 1.499°/frame = 360°/240 frames), driving a pie fill.
   - **Interior fill/segment colors encode audio-pattern identity** (operator-researched): the wheel's colors indicate which tone family/pattern the circle is serving — a human-readable legend, not a timing element. Reinforces the luma-only decode rule (§3.6): chroma carries identity metadata, luminance carries all timing. Optional future use: chroma as a redundant cross-check of the §7 family gate — never as a requirement, since color does not survive all processing paths.
   - A **flash: symmetric darkening pulse in the pie region, ~8 frames (~133 ms) wide, centered exactly on the epoch.** Measured p10 luma through the event: 73 → 29 → 20 → **6 at the epoch frame** → 20 → 29 → 45 → 73 (8-bit full-range Y), i.e., a V-shaped dip to near-black whose vertex marks the instant. Cross-confirmed by an independent waveform-scope screen recording showing paired transitions 133–142 ms apart (the pulse's onset/offset edges) each cycle. **The epoch is the pulse vertex, not an edge** — and because the pulse is symmetric and spans ~8 frames, the vertex can be interpolated to sub-frame precision (§6.6), making the flash itself a sub-frame timing method that works even at 50 Hz.
+  - > **Superseded 2026-12-11 (FINDINGS §6.6):** the ring band is not opaque per-revolution data. It is the 12 s BLITS timeline, painted over three turns of the hand (repeating every 720 frames at 59.94). The generator draws it, and `video::read_ring_turn` reads it for display only. The text below is kept for history; rules (b)–(d) about the hand band and the flash metric still apply.
   - A **segmented outer ring band** (radii ≈ 0.93–1.06 × nominal ring radius at 720p: px 133–150). **This band is an opaque data channel, not a timing element.** Measured: in the looped reference render the segment layout repeats each cycle (≤5% variation); on live generators the layout differs radically per revolution (operator-observed: 2 segments one pass, half-solid + 7 the next, 5 even segments another). Interpretation: arc-length-coded per-revolution data — almost certainly part of Hitomi's proprietary signature (conversion-robust angular encoding; plausibly a rolling counter / source identity). **Decoder rules: (a) treat as opaque — do NOT decode (licensed-feature posture, same as the QR); (b) the hand-tracking polar band (§6.6) should avoid the ring band where possible, but **see the caution below — the measured hand signal partly overlaps it**; (c) the flash metric MUST exclude the ring band (pie region only), or live per-revolution ring rewrites will false-trigger it; (d) never assume segment count, length, or layout.** > **Caution added 2026-07-19 — unresolved.** The hand-tracking band derived by measurement on the 720p reference is **124–136 px**, while this ring band is stated as **133–150 px**. They overlap at 133–136 px, so the instruction to exclude the ring band and the requirement to track the hand are in partial conflict: the hand's outer extent appears to reach into the ring band. On this reference the conflict is harmless — the looped render repeats its ring layout every cycle, so the ring contributes almost nothing to frame-to-frame differences, and tracking measures a clean 1.5000°/frame. **On a live generator the ring is rewritten every revolution and could corrupt the tracker.** Mitigations already in place: band selection uses a median across frames (rejecting once-per-revolution changes) and the angle fit rejects outliers against a rate constraint. Resolve with an M2 characterization recording of a live generator before production; if the conflict is real, prefer the inner portion of the measured band and accept lower SNR. See `FINDINGS.md` §3.3. One permitted use: a decode-free **liveness diagnostic** — ring content varying cycle-to-cycle = live generator; ring content repeating = canned recording / frozen loop. Expose as a status flag.
 - **Secondary blinking block** up-right of the clock (~60 frames on / ~180 off, same 240-frame period, transitions offset +24 frames from the epoch). **Not a timing element — ignore for measurement.** May be characterized later.
 
@@ -237,6 +238,7 @@ Times are from the first click `C`:
 - 1 Hz update (exactly 1.000 s cadence), QR Code byte-mode, **62-byte payload**: ASCII magic `GL` + 60 scrambled bytes (whitened; observed invariant: byte[3] = byte[2] ⊕ 0x2F; shift-register-style motifs).
 - Purpose: NTP-derived wall-clock timestamp for Hitomi's **licensed** latency (time-of-flight) feature. Glass devices sync via NTP; MatchBox Analysers via PTP/NTP to the same grandmaster; measurements are relative so absolute time-source accuracy is unimportant.
 - **Do not decode.** The analyzer detects QR *presence and change instants* only (optional diagnostic). Lip-sync needs neither the payload nor NTP.
+- *Checked 2026-12-11 at the operator's request:* a standard QR reader returns `GL` + 60 bytes that change completely every second, with no counter or timestamp field visible. It is not a usable plain timestamp, and it was not analysed further.
 
 ### 4.4 Glass-mode measurement rules
 
@@ -379,6 +381,7 @@ Requirements specific to the Windows appliance:
 
 ### 6.1 Tone identification (per channel)
 
+- *As built (C++, Dec 2026):* f₀ is estimated once per channel from 6 s of audio (FFT peak refined by phase slope) rather than from a fixed filter bank, so any tone family is measured. The silence floor is −60 dBFS. A locked channel whose energy at f₀ collapses re-acquires (a router take without a silence). The original design follows.
 - Goertzel filter bank at the 8 profile frequencies (plus optional BLITS set later), 100 ms sliding windows, 50% overlap.
 - Channel status = frequency with max energy if it exceeds the runner-up by ≥ 10 dB and exceeds a floor (default −60 dBFS); else "no tone."
 - Output drives the per-channel signal-present indicator and selects f₀ for demodulation.
@@ -396,8 +399,8 @@ Requirements specific to the Windows appliance:
   - Left template: gate low for 375 ms at t=0.
   - Right template: gate low 375 ms at t=+750 ms and t=+1500 ms.
 - Peak correlation identifies leg (L/R) and gives the coarse cycle epoch (±1 ms class).
-- Validation gates: gap duration within 375 ± 40 ms; gap depth below −20 dB (full break) — depth between −6 and −20 dB flags **"mono-summed"** diagnostic (two legs mixed: dips, not breaks); reject candidates failing structure.
-- Track the measured cycle period continuously (PLL-lite: exponential average of epoch deltas); expected 4.004 s (SDI VALID @ 59.94) or 4.000 s (Glass) but always measured.
+- Validation gates: gap duration within 375 ± 40 ms; gap depth below −20 dB (full break) — depth between −6 and −20 dB flags **"mono-summed"** diagnostic (two legs mixed: dips, not breaks); reject candidates failing structure. *Implemented Dec 2026 as `MONO_SUM_SUSPECT`:* a channel with tone at f₀ and no VALID leg whose gap-length drops are all −4.4 to −20 dB dips (a summed loopback pair dips −6.7 dB).
+- Track the measured cycle period continuously (PLL-lite: exponential average of epoch deltas); expected 4.004 s (SDI VALID @ 59.94) or about 4.0 s (Glass, §4.2) but always measured.
 
 ### 6.4 Fine edge timing (per gap-start)
 
@@ -461,9 +464,9 @@ Per frame:
 
 1. **Pairing:** for each AudioEvent, find the VideoEvent whose epoch is nearest, within ± half the measured cycle period. For right legs, first subtract the known intra-sequence offset (+750 ms / +1500 ms) to refer the event to the cycle epoch. Unpaired events after 1.5 cycles → per-side signal-loss state. **Family gate:** the video epoch is phase-locked to one tone family (§3.7); pair audio events to it only for channels of the matching family, or for other families only after cross-family epoch alignment has been verified for that generator (per-generator profile flag). Non-matching channels without verified alignment display audio-only diagnostics with a `FAMILY_MISMATCH` state, never a number built on an unproven alignment assumption. *Implemented 2026-12-11 (cpp/src/audio.cpp, live.cpp):* a channel is `FAMILY_MISMATCH` when its gap starts lack the VALID shape (left legs 3.9–4.1 s apart; right legs 0.70–0.80 s intra spacing within a 3.9–4.1 s cycle), or when tone has been present for 16 s with no VALID measurement. Silences under 15 s keep the verdict, since BLITS has long silences.
 2. **Raw offset:** `offset = t_audio_epoch − t_video_epoch − K_cal(mode, format)`. Positive = audio late.
-3. **Filtering:** per channel, rolling median over the last 5 valid measurements (≈ 20 s) for the headline number; also retain instantaneous value, min/max, and standard deviation over the window. A step change > 3× the window σ resets the window (so frame-sync retimings show immediately rather than being median-smeared).
+3. **Filtering:** per channel, rolling median over the last 5 valid measurements (≈ 20 s) for the headline number; also retain instantaneous value, min/max, and standard deviation over the window. A step change > 3× the window σ resets the window (so frame-sync retimings show immediately rather than being median-smeared). *As built:* the limit is max(3σ, 0.5 ms), and the reset needs two consecutive cycles that agree on the new level; a single outlier cycle is left out of the window, and the channel stays LOCKED either way.
 4. **Confidence:** per channel: `LOCKED` (≥ 3 consistent cycles), `ACQUIRING`, `NO_TONE`, `NO_VIDEO_EVENT`, `MONO_SUM_SUSPECT`, `RANGE_WARNING` (|offset| near ± half cycle — ambiguity edge).
-5. **Health metrics** (logged + diagnostics page): measured cycle period per side, audio sample-rate ratio, video frame cadence jitter, per-channel SNR, hand-fit RMS.
+5. **Health metrics** (logged + diagnostics page): measured cycle period per side, audio sample-rate ratio, video frame cadence jitter, per-channel SNR, hand-fit RMS. *Status Dec 2026:* cycle period and hand-fit RMS are in the status line; the others are not implemented.
 6. **Output:** display model snapshot (16 × {offset, confidence, group, leg, stats}) + optional CSV/JSON log per measurement + optional REST endpoint (future).
 
 ---
@@ -485,7 +488,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 ### 8.3 Glass absolute offset
 
-- The 250 ms flash→click design constant + phone emission latency cannot be separated from a screen recording. Two options:
+- The flash→click design constant (about 0 ms: the first click is at the fade centre, +0.6 ms, §4.2) + phone emission latency cannot be separated from a screen recording. Two options:
   - **Reference reconciliation (preferred):** run the phone in front of a camera into both this analyzer and a borrowed/rented Hitomi Analyser; set `K_cal(GLASS)` so readings match.
   - **Physical rig:** photodiode on the phone screen + measurement mic at fixed distance, both into one audio interface; measure flash-to-click directly (correct for acoustic path: 343 m/s ⇒ 0.34 m ≈ 1 ms).
 - Note Hitomi calibrates per phone model; record the phone model with the constant and allow multiple stored profiles.
@@ -512,8 +515,8 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 - **Header:** input format, source class, profile (and whether verified), mode (VALID / GLASS), measured cycle period, video event method (hand / flash), global state (acquiring / running / no input / profile mismatch), calibration state. **"+ = Audio Late"** (first-party convention, §3.6). A prominent **UNCAL** banner when no K_cal applies: readings are then shown relative to the median of the locked channels, with raw values available on hover/detail, never as absolute offsets.
 - **16 rows**, one per channel: `CH nn | label | GRP A-H | L/R | ±xx.x ms | status`.
-  - Optional 5.1 role labels and per-channel signal-family badge (GLITS letter = green, BLITS number = future, surround role = blue), per §3.6.
-  - **Coherence column (future feature): displayed in samples, 2 decimals; `------` when unavailable** for the channel's signal family.
+  - Optional 5.1 role labels and per-channel signal-family badge (GLITS letter = green, BLITS set number = blue, surround role coloured as the clock ring block; implemented Dec 2026), per §3.6.
+  - **Coherence column (implemented Dec 2026, FINDINGS §6.4): displayed in samples, 2 decimals; `------` when unavailable** for the channel's signal family.
   - Colour: green = |offset| ≤ 5 ms & LOCKED; amber = 5–15 ms; red = > 15 ms; gray = not locked; blue = acquiring. (Thresholds configurable.)
   - Status: lock, no-tone, mono-sum warning, range warning, polarity (future).
 - **No input / service stopped:** the page says so plainly (last format, time since last update) instead of showing stale numbers; it reconnects by itself.
@@ -528,7 +531,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 ### 9.3 Command line
 
-- One long-running service command (`valid run --config …`) owns the appliance; suitable for a Windows service. Subcommands for one-shot work: device/format listing, calibration (§8), generator offset changes (§15.3), status query.
+- One long-running service command (`valid run --config …`) owns the appliance; suitable for a Windows service. Subcommands for one-shot work: device/format listing, calibration (§8), generator offset changes (§15.3), status query. *Status Dec 2026:* `run`, `analyze`, `profiles`, `generate`, `devices` and `version` exist. Calibration is not built yet; generator offsets and status go through the web UI and its HTTP API.
 - **Logging:** one JSON line per channel per measurement interval (timestamp, format, channel, offset, status, source class) plus discontinuity/PTP events — the machine-readable record and the feed for any future UI. *Implemented 2026-12-06 (`valid run`, `cpp/include/valid/service.hpp`):* line types `start`, `event`, `measurement` (per channel per cycle), `status` (all channels, periodic), `control` (an operator control operation), `stop`, `error`; each carries UTC `t` and `type`. Measurement lines carry `stream_t`, `source`, `format`, `channel`, `label`, `status`, `calibrated`, `offset_ms` (null when UNCAL), `raw_ms`, `cycle_raw_ms`, and the paired epochs. K_cal comes from a store keyed by (mode, format, source class); with no matching entry the reading is UNCAL. Exit codes 0 ok, 1 error, 2 usage, 3 refused.
 - Runtime changes (generator offsets, later web UI controls) go through a local control channel to the running service, not by restarting it.
 
@@ -576,7 +579,7 @@ Must pass before production use:
 - **M6 — Glass mode:** §6.7–6.8, Glass calibration. *Exit: item 7.*
 - **M7 — Hardening:** soak, degradation, discontinuity handling. *Exit: full matrix green.*
 - **M8 — Generator subsystem (§15):** audio/video synthesis, scheduled output, genlock, deliberate-offset feature, loopback calibration. *Exit: closed-loop soak (validation item 9) green; §8.2 linearity re-run using the internal offset feature.*
-- **Future:** carrier-phase coherence readout (display in samples per §3.6); BLITS profile; camera-to-camera / multi-input relative latency with content-match metric, per-input format ID, and a 5-point per-measurement confidence tag (first-party precedent, §3.6/§3.8); web UI (§9.4) / REST API; SDI-vs-reference transport timing in lines+pixels (§3.8 — feasibility uncertain on DeckLink).
+- **Done since (Dec 2026):** carrier-phase coherence readout (display in samples per §3.6); BLITS role reader (`cpp/src/blits.cpp`). **Future:** camera-to-camera / multi-input relative latency with content-match metric, per-input format ID, and a 5-point per-measurement confidence tag (first-party precedent, §3.6/§3.8); web UI (§9.4) / REST API; SDI-vs-reference transport timing in lines+pixels (§3.8 — feasibility uncertain on DeckLink).
 
 ---
 
@@ -600,6 +603,8 @@ Must pass before production use:
 ---
 
 ## 14. Suggested Repository Layout
+
+> *As built (Dec 2026):* the product is one C++20 program in `cpp/` (`cpp/src` for the core, `cpp/src/gen` for the generator, `cpp/src/decklink` for capture and playout, `cpp/web` for the page, `cpp/tests`). The retired Python reference and file tools are in `python_deprecated/` (`tools/`, `filemode/`, `tests/`). The layout below was the original suggestion.
 
 ```
 valid-analyzer/
@@ -726,7 +731,7 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 
 - `IDeckLinkOutput` **scheduled playback**: `EnableVideoOutput` + `EnableAudioOutput` (16 ch, 24-bit), ~1 s pre-roll, then `ScheduleVideoFrame` / `ScheduleAudioSamples` against the same stream clock, refilled from `ScheduledFrameCompleted` / render-audio callbacks.
 - Video (240 frames) and audio (192 192 samples) advance in exact integer lockstep on one clock — **drift between them is structurally impossible.** Assert the sample/frame ratio continuously anyway and log any scheduler underrun as a critical fault (an underrun invalidates the A/V contract until sequence restart).
-- **Genlock:** lock output timing to the DeckLink reference input; surface genlock status (locked / free-run) in the UI and refuse "calibrated source" status while free-running if house-locked operation is configured.
+- **Genlock:** lock output timing to the DeckLink reference input; surface genlock status (locked / free-run) in the UI and refuse "calibrated source" status while free-running if house-locked operation is configured. *Pending (Dec 2026): not implemented; needs the card.*
 - **Deliberate-offset feature:** user-settable audio delay/advance, global and per-channel, ±2 000 ms in 0.1 ms steps, implemented as a sample-offset (+ fractional-delay filter for sub-sample steps) applied to the audio schedule. This turns the generator into the **known-delay rig required by §8.2 linearity verification** — no external delay line needed — and into a test source for downstream lip-sync correctors.
 
 - **In-app loopback (bench testing without hardware).** The generator can feed the reader inside the appliance (`input.type = "generator"`). It is an ordinary `Source` of class `generator`: the reader receives only frames, audio and index-derived timestamps, never the generator's settings, so every deliberate offset must be recovered from the signal. Settings changes apply at an epoch and are announced as a discontinuity. This exercises everything except the card; it does not replace the §15.4 hardware loopback.

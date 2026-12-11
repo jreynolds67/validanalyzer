@@ -1,4 +1,5 @@
 #include "valid/source.hpp"
+#include "valid/subprocess.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -7,13 +8,6 @@
 #include <filesystem>
 #include <thread>
 
-#ifdef _WIN32
-#define popen _popen
-#define pclose _pclose
-static constexpr const char* kReadMode = "rb";
-#else
-static constexpr const char* kReadMode = "r";
-#endif
 
 namespace valid::source {
 
@@ -26,11 +20,11 @@ double wall_now() {
 
 std::string run(const std::string& cmd) {
     std::string out;
-    std::FILE* p = popen(cmd.c_str(), kReadMode);
+    std::FILE* p = proc::open(cmd, false);
     if (!p) return out;
     char buf[512];
     while (std::fgets(buf, sizeof buf, p)) out += buf;
-    pclose(p);
+    proc::close(p);
     return out;
 }
 
@@ -94,13 +88,13 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
         map = " -filter_complex " + shell_quote(g + "amerge=inputs=" + std::to_string(tracks_) + "[a]") +
               " -map " + shell_quote("[a]");
     }
-    std::FILE* p = popen(("ffmpeg -v error -i " + shell_quote(opt_.audio_path) + map +
-                          " -f f64le -acodec pcm_f64le -").c_str(), kReadMode);
+    std::FILE* p = proc::open("ffmpeg -nostdin -v error -i " + shell_quote(opt_.audio_path) + map +
+                              " -f f64le -acodec pcm_f64le -", false);
     if (!p) throw SourceError("cannot start ffmpeg (is it on PATH?)");
     double buf[4096];
     std::size_t n;
     while ((n = std::fread(buf, sizeof(double), 4096, p)) > 0) audio_.insert(audio_.end(), buf, buf + n);
-    pclose(p);
+    proc::close(p);
     // Put audio on the video's timeline: a recorder may start the audio
     // track later (or earlier) than the first frame, recorded as the
     // streams' start times. Frame 0 is t = 0, so audio is padded with
@@ -149,19 +143,19 @@ void FileSource::open_video() {
         graph = "-filter_complex " +
                 shell_quote("[0:v:0]split[a][b];[a]" + vf + ",format=gray[y];[b]" + vf +
                             ",format=yuv420p,extractplanes=u+v[u][v];[u][v]hstack[c];[y][c]vstack,format=gray[out]") +
-                " -map '[out]'";
+                " -map " + shell_quote("[out]");
     else
         graph = "-map 0:v:0 -vf " + shell_quote(vf);
     // -v fatal: closing the pipe early (stop, or the end of a short audio
     // track) makes ffmpeg report a broken pipe, which is expected. A file
     // that fails to decode simply ends the stream.
-    video_ = popen(("ffmpeg -v fatal -i " + shell_quote(opt_.path) + " " + graph + " -pix_fmt gray -f rawvideo -").c_str(),
-                   kReadMode);
+    video_ = proc::open("ffmpeg -nostdin -v fatal -i " + shell_quote(opt_.path) + " " + graph +
+                        " -pix_fmt gray -f rawvideo -", false);
     if (!video_) throw SourceError("cannot start ffmpeg (is it on PATH?)");
 }
 
 void FileSource::close_video() {
-    if (video_) pclose(video_);
+    if (video_) proc::close(video_);
     video_ = nullptr;
 }
 
