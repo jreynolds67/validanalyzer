@@ -32,13 +32,16 @@
   @media (max-width: 1200px) { main { grid-template-columns: 1fr; } }
   main > .left { align-self: start; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
   /* ---- audio meters ---- */
-  .mt-wrap { display: flex; gap: 6px; height: 220px; padding-top: 6px; }
-  .mt-scale { position: relative; width: 30px; font: 10px var(--mono); color: var(--dim); }
+  .mt-wrap { display: flex; gap: 4px; height: 128px; }
+  .mt-head { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 4px; font-size: 11px; color: var(--dim);
+             text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .mt-head .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .mt-scale { position: relative; width: 24px; font: 10px var(--mono); color: var(--dim); }
   .mt-scale span { position: absolute; right: 2px; transform: translateY(-50%); }
   .mt-scale span.align { color: var(--text); font-weight: 700; }
-  .mt-bars { flex: 1; display: grid; grid-template-columns: repeat(16, 1fr); gap: 5px; min-width: 0; }
-  .mt-ch { display: flex; flex-direction: column; align-items: stretch; gap: 3px; cursor: pointer; min-width: 0; }
-  .mt-clip { height: 6px; border-radius: 2px; background: #2a1414; }
+  .mt-bars { flex: 1; display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; min-width: 0; }
+  .mt-ch { display: flex; flex-direction: column; align-items: stretch; gap: 2px; cursor: pointer; min-width: 0; }
+  .mt-clip { height: 4px; border-radius: 2px; background: #2a1414; }
   .mt-clip.on { background: var(--red); box-shadow: 0 0 6px var(--red); }
   .mt-bar { position: relative; flex: 1; background: #0d1117; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
   .mt-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0;
@@ -49,9 +52,9 @@
   .mt-hold { position: absolute; left: 0; right: 0; height: 2px; background: #fff; bottom: 0; display: none; }
   .mt-line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed rgba(255,255,255,.18); }
   .mt-line.align { border-top: 1px solid rgba(255,255,255,.75); }
-  .mt-val { font: 10px var(--mono); text-align: center; color: var(--dim); white-space: nowrap; overflow: hidden; }
+  .mt-val { font: 9px/12px var(--mono); letter-spacing: -.03em; text-align: center; color: var(--dim); white-space: nowrap; overflow: hidden; }
   .mt-val.hot { color: var(--red); }
-  .mt-num { font: 10px var(--mono); text-align: center; color: var(--dim); }
+  .mt-num { font: 9px/12px var(--mono); text-align: center; color: var(--dim); }
   table { width: 100%; border-collapse: collapse; background: var(--panel);
           border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   th { text-align: left; font-size: 12px; font-weight: 600; color: var(--dim);
@@ -63,7 +66,7 @@
   td.label { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
   .grp { display: inline-block; min-width: 22px; text-align: center; font-weight: 700; font-size: 12px;
          border-radius: 4px; background: #1f6f3b; color: #fff; padding: 1px 5px; }
-  td.offset { font-family: var(--mono); font-size: 24px; font-weight: 700; text-align: right; width: 150px; }
+  td.offset { font-family: var(--mono); font-size: 22px; font-weight: 700; text-align: right; width: 130px; }
   td.offset .unit { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
   .c-green { color: var(--green); } .c-amber { color: var(--amber); } .c-red { color: var(--red); }
   .c-gray { color: var(--gray); } .c-blue { color: var(--blue); }
@@ -183,6 +186,37 @@
                      font: 11px var(--mono); padding: 4px 2px; width: 100%; min-width: 0; appearance: none;
                      text-align: center; text-align-last: center; cursor: pointer; }
   .off-grid select.blits { border-color: var(--blue); color: #a5c8ff; }
+  /* ---- idents, AV timing bar, coherence box ---- */
+  .tbl-wrap { overflow-x: auto; border-radius: 8px; }
+  td.idt { padding-top: 4px; padding-bottom: 4px; }
+  .idt-box { display: flex; align-items: center; gap: 8px; }
+  .r51 { display: grid; grid-template-columns: repeat(3, 22px); gap: 2px; }
+  .r51 span { height: 9px; border-radius: 2px; border: 1px solid #30363d; }
+  .r51 span.on { background: var(--blue); border-color: var(--blue); }
+  th .r51 span { height: auto; border: none; font-size: 9px; line-height: 10px; text-align: center; letter-spacing: 0; }
+  .gl-leg { display: inline-block; width: 18px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 3px;
+            border: 1px solid #30363d; color: var(--gray); line-height: 16px; }
+  .gl-leg.L { background: #b62324; border-color: #b62324; color: #fff; }
+  .gl-leg.R { background: #1f7a35; border-color: #1f7a35; color: #fff; }
+  .grp.none { background: none; border: 1px solid #30363d; color: var(--gray); }
+  td.av { width: 250px; min-width: 200px; }
+  .avbar { position: relative; height: 16px; border-radius: 2px; overflow: hidden; background: #0d1117; }
+  .avbar .zones { position: absolute; inset: 0; }
+  .avbar .zones.dim { opacity: .22; }
+  .avbar .seg { position: absolute; inset: 0;
+                background: repeating-linear-gradient(to right, transparent 0 calc(var(--sw) - 1.5px), var(--panel) calc(var(--sw) - 1.5px) var(--sw));
+                background-position: 50% 0; }
+  .avbar .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.6); }
+  .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
+  .avbar .mk.over { width: 0; margin: 0; background: none; box-shadow: none; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }
+  .avbar .mk.over.hi { border-left: 8px solid #fff; margin-left: -8px; }
+  .avbar .mk.over.lo { border-right: 8px solid #fff; }
+  .avbar .mk.acq { background: var(--blue); }
+  .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
+  .avscale span { position: absolute; transform: translateX(-50%); }
+  td.coh .cbox { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 6px; vertical-align: -1px;
+                 background: currentColor; }
+  td.coh .cbox.off { background: none; border: 1px solid currentColor; }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
 </style>
 </head>
@@ -205,23 +239,20 @@
   relative to the median of the locked channels, not as absolute A/V offsets.</div>
 <main>
   <div class="left">
-  <table>
+  <div class="tbl-wrap"><table>
     <thead><tr>
-      <th>Ch</th><th>Label</th><th>Grp</th><th>Leg</th><th class="num" id="offset-head">Offset</th>
-      <th>Status</th><th class="num" title="Coherence: this leg's carrier delay relative to the median of all legs, in audio samples. Amber above 0.10 (comb filtering when legs are mixed).">Coh smp</th>
+      <th>Ch</th><th>Label</th>
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), lit when the reader identifies a BLITS role. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile's group letter.">
+        <div class="idt-box"><div class="r51"><span>L</span><span>C</span><span>Ls</span><span>R</span><span>LFE</span><span>Rs</span></div><span>Leg Grp</span></div></th>
+      <th id="av-head" title="AV timing bar. Green to the green threshold, amber to the amber threshold, red beyond. Full scale is a guess (see AVBAR in the page source). + = audio late.">
+        AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></th>
+      <th class="num" id="offset-head">Offset</th>
+      <th>Status</th><th class="num" title="Coherence: this leg's carrier delay relative to the median of all legs, in audio samples. Amber above 0.10 (comb filtering when legs are mixed).">Coherence smp</th>
       <th title="Polarity: INV when the leg's carrier is inverted">Pol</th>
       <th class="num" style="text-transform:none">σ ms</th><th class="num">Cycles</th><th class="num">Tone Hz</th>
     </tr></thead>
     <tbody id="rows"></tbody>
-  </table>
-  <section class="card meters" id="meters">
-    <h2>Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −18 dBFS</span></h2>
-    <div class="mt-wrap">
-      <div class="mt-scale" id="mt-scale"></div>
-      <div class="mt-bars" id="mt-bars"></div>
-    </div>
-    <div class="ctl-note" id="mt-note">Click a channel to reset its peak hold and clip light.</div>
-  </section>
+  </table></div>
   </div>
   <aside>
     <section class="card">
@@ -236,6 +267,14 @@
         <label><input type="checkbox" id="pv-overlay"> Overlay</label>
         <span class="legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band
           <i style="color:#ff7b72"></i>event angle</span>
+      </div>
+      <div id="meters">
+        <h3 class="mt-head">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −18</span></h3>
+        <div class="mt-wrap">
+          <div class="mt-scale" id="mt-scale"></div>
+          <div class="mt-bars" id="mt-bars"></div>
+        </div>
+        <div class="ctl-note" id="mt-note" style="margin-top:4px">Click a channel to reset its peak hold and clip light.</div>
       </div>
     </section>
     <section class="card" id="gen-card" hidden>
@@ -320,6 +359,64 @@ function colour(ch, value, th) {
   return a <= th.amber_ms ? "c-amber" : "c-red";
 }
 
+// The status cell says whether the lock is valid; only the offset number
+// carries in/out of spec. LOCKED stays green whatever the offset.
+function statusColour(ch) {
+  switch (ch.status) {
+    case "LOCKED": return "c-green";
+    case "ACQUIRING": return "c-blue";
+    case "RANGE_WARNING": return "c-amber";
+    default: return "c-gray";
+  }
+}
+
+// AV timing bar. GUESS: the reference display's full scale is unknown, so
+// the bar spans +/-range_ms and the zone edges are the display thresholds
+// (green/amber). Change range_ms here once the real scale is known.
+const AVBAR = { range_ms: 30, segments: 30 };
+function avZones(th) {
+  const R = AVBAR.range_ms, p = (ms) => `${(50 + 50 * Math.max(-R, Math.min(R, ms)) / R).toFixed(2)}%`;
+  const g = th.green_ms, a = th.amber_ms;
+  return `linear-gradient(to right, var(--red) 0 ${p(-a)}, var(--amber) ${p(-a)} ${p(-g)}, var(--green) ${p(-g)} ${p(g)},`
+       + ` var(--amber) ${p(g)} ${p(a)}, var(--red) ${p(a)} 100%)`;
+}
+function avScale(th) {
+  const el = $("av-scale"), R = AVBAR.range_ms, key = `${R}/${th.green_ms}/${th.amber_ms}`;
+  if (el.dataset.key === key) return;
+  el.dataset.key = key; el.textContent = "";
+  for (const v of [-R, -th.amber_ms, 0, th.amber_ms, R]) {
+    const sp = document.createElement("span");
+    sp.style.left = `${50 + 50 * v / R}%`;
+    sp.textContent = v > 0 ? "+" + v : v < 0 ? "−" + -v : "0";
+    el.append(sp);
+  }
+}
+function avBar(td, value, status, th) {
+  const bar = document.createElement("div"); bar.className = "avbar";
+  bar.style.setProperty("--sw", `${100 / AVBAR.segments}%`);
+  const zones = avZones(th), R = AVBAR.range_ms;
+  const dim = document.createElement("div"); dim.className = "zones dim"; dim.style.background = zones;
+  bar.append(dim);
+  const live = value != null && (status === "LOCKED" || status === "RANGE_WARNING");
+  if (value != null && (live || status === "ACQUIRING")) {
+    const pos = 50 + 50 * Math.max(-R, Math.min(R, value)) / R;
+    if (live) {  // light the segments from the centre to the reading
+      const lit = document.createElement("div"); lit.className = "zones"; lit.style.background = zones;
+      const l = Math.min(50, pos), r = Math.max(50, pos);
+      lit.style.clipPath = `inset(0 ${(100 - r).toFixed(2)}% 0 ${l.toFixed(2)}%)`;
+      bar.append(lit);
+    }
+    const seg = document.createElement("div"); seg.className = "seg"; bar.append(seg);
+    const mk = document.createElement("div");
+    mk.className = "mk" + (Math.abs(value) > R ? " over " + (value > 0 ? "hi" : "lo") : "") + (live ? "" : " acq");
+    mk.style.left = `${pos}%`;
+    bar.append(mk);
+  } else { const seg = document.createElement("div"); seg.className = "seg"; bar.append(seg); }
+  const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
+  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond the ±${R} ms bar)` : "");
+  td.append(bar);
+}
+
 function fmtOffset(v) {
   if (v === null || v === undefined) return "––.–";
   const r = Math.round(v * 10) / 10;
@@ -357,6 +454,7 @@ function render(s) {
   $("offset-head").textContent = s.calibrated ? "Offset" : "Relative";
 
   const th = s.thresholds || { green_ms: 5, amber_ms: 15 };
+  avScale(th);
   const chans = s.channels || [];
   const ref = s.calibrated ? 0 : median(chans.filter(c => c.status === "LOCKED" && c.raw_ms != null).map(c => c.raw_ms));
   const body = $("rows");
@@ -367,21 +465,34 @@ function render(s) {
     tr.id = "ch" + c.channel;
     cell(tr, String(c.channel).padStart(2, "0"), "ch");
     cell(tr, c.label || "", "label");
-    const g = cell(tr, "", "");
-    if (c.group) { const b = document.createElement("span"); b.className = "grp"; b.textContent = c.group; g.appendChild(b); }
-    cell(tr, c.leg === "left" ? "L" : c.leg === "right" ? "R" : "–", "");
+    // Idents: 5.1 role slots (lit only when the reader reports a role from
+    // the signal; the current reader has no BLITS decoder, so none light
+    // yet), then the leg box and the group letter.
+    const it = cell(tr, "", "idt"), box = document.createElement("div"); box.className = "idt-box";
+    const r51 = document.createElement("div"); r51.className = "r51";
+    for (const role of ["L", "C", "Ls", "R", "LFE", "Rs"]) {
+      const sp = document.createElement("span"); if (c.role === role) sp.className = "on"; sp.title = role; r51.append(sp);
+    }
+    const leg = document.createElement("span"), lg = c.leg === "left" ? "L" : c.leg === "right" ? "R" : "";
+    leg.className = "gl-leg " + lg; leg.textContent = lg || "–";
+    leg.title = lg ? `${lg === "L" ? "Left" : "Right"} leg (${lg === "L" ? "one gap" : "two gaps"} per cycle)` : "Leg not identified yet";
+    const grp = document.createElement("span"); grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
+    grp.title = c.group ? `Group ${c.group} (from the profile)` : "No group";
+    box.append(r51, leg, grp); it.append(box);
+    avBar(cell(tr, "", "av"), value, c.status, th);
     const col = colour(c, value, th);
     const o = cell(tr, fmtOffset(value), "offset " + col);
     const unit = document.createElement("span"); unit.className = "unit"; unit.textContent = "ms"; o.appendChild(unit);
     o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
-    const stc = cell(tr, "", "status " + col);
+    const stc = cell(tr, "", "status " + statusColour(c));
     const dot = document.createElement("span"); dot.className = "dot" + (c.status === "ACQUIRING" ? " ring" : "");
     stc.append(dot, STATUS_TEXT[c.status] || c.status);
     // Coherence (samples, two decimals, dashes when unavailable) and polarity.
     const coh = c.coherence_samples;
     const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
                     "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-green"));
+    const cb = document.createElement("span"); cb.className = "cbox" + (coh == null ? " off" : ""); cc.append(cb);
     cc.title = coh == null ? "No carrier reading yet"
       : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg`
         + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
@@ -1080,9 +1191,9 @@ function mtBuild(n) {
   if (mt.ch.length === n) return;
   bars.textContent = ""; scale.textContent = ""; mt.ch = [];
   bars.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
-  const ticks = [0, -6, -12, -18, -24, -30, -40, -50, -60];
+  const ticks = [0, -9, -18, -30, -45, -60];
   // Scale labels sit alongside the bar area (below the clip light, above the numbers).
-  const top = 6 + 3, bottom = 14 + 14 + 6;
+  const top = 4 + 2, bottom = 12 + 12 + 4;
   for (const t of ticks) {
     const sp = document.createElement("span");
     sp.textContent = t; if (t === MT.align) sp.className = "align";
@@ -1118,7 +1229,8 @@ function mtPaint(st) {
   if (st.rmsDb != null) st.rms.style.bottom = `${mtFrac(st.rmsDb) * 100}%`;
   st.hold.style.display = st.holdDb == null || st.holdDb < MT.lo ? "none" : "block";
   if (st.holdDb != null) st.hold.style.bottom = `calc(${mtFrac(st.holdDb) * 100}% - 1px)`;
-  st.val.textContent = st.holdDb == null || st.holdDb < MT.lo - 0.05 ? "–" : st.holdDb.toFixed(1);
+  st.val.textContent = st.holdDb == null || st.holdDb < MT.lo - 0.05 ? "–" : st.holdDb.toFixed(0);
+  st.val.title = st.holdDb == null ? "" : `peak hold ${st.holdDb.toFixed(1)} dBFS`;
   st.val.classList.toggle("hot", st.holdDb != null && st.holdDb > MT.amber);
 }
 function mtUpdate(d) {
