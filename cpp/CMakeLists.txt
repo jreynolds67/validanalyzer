@@ -58,11 +58,13 @@ add_library(valid_gen
   src/gen/generator.cpp
   src/gen/file_output.cpp
   src/gen/cli.cpp
+  src/gen/loopback.cpp
 )
 target_include_directories(valid_gen PUBLIC include PRIVATE third_party)
+target_link_libraries(valid_gen PUBLIC Threads::Threads)
 target_include_directories(valid_core PUBLIC include)
 find_package(Threads REQUIRED)
-target_link_libraries(valid_core PUBLIC Threads::Threads)
+target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen)
 if(WIN32)
   target_link_libraries(valid_core PUBLIC ws2_32)
 endif()
@@ -120,6 +122,10 @@ target_link_libraries(valid PRIVATE valid_core valid_gen)
 add_executable(test_generator tests/test_generator.cpp)
 target_link_libraries(test_generator PRIVATE valid_gen)
 add_test(NAME generator COMMAND test_generator)
+
+add_executable(test_loopback tests/test_loopback.cpp)
+target_link_libraries(test_loopback PRIVATE valid_core valid_gen)
+add_test(NAME loopback COMMAND test_loopback "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 
 # Generator -> file -> `valid analyze`, differential to 0.1 ms on all 16
 # channels. Needs ffmpeg; skipped otherwise.

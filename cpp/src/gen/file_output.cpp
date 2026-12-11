@@ -89,16 +89,30 @@ void write_file(Generator& gen, const FileOutputOptions& opt) {
 
     std::vector<uint8_t> bytes;
     bool ok = true;
+    bool stopped = false;
     for (int64_t k = 0; k < opt.frames && ok; ++k) {
+        if (opt.stop && opt.stop->load()) { stopped = true; break; }
         bytes.clear();
         gen.video_frame(k).append_planar_le(bytes);
         ok = std::fwrite(bytes.data(), 1, bytes.size(), p) == bytes.size();
         if (opt.progress && (k % 60 == 59 || k + 1 == opt.frames))
             std::fprintf(stderr, "\r  frame %lld / %lld", (long long)(k + 1), (long long)opt.frames);
+        if (opt.on_progress) opt.on_progress(k + 1, opt.frames);
     }
     if (opt.progress) std::fprintf(stderr, "\n");
     const int rc = pclose(p);
+    if (stopped) throw std::runtime_error("render stopped: " + opt.path);
     if (!ok || rc != 0) throw std::runtime_error("ffmpeg failed writing " + opt.path);
+}
+
+void render_file(const GeneratorConfig& cfg, FileOutputOptions opt, int cycles,
+                 std::vector<std::string>* warnings) {
+    Generator gen(cfg);
+    if (warnings) *warnings = gen.warnings();
+    const auto& f = gen.format();
+    if (opt.frames <= 0)
+        opt.frames = cfg.lead_in_frames + int64_t(cycles) * f.frames_per_cycle + int64_t(f.fps() / 2);
+    write_file(gen, opt);
 }
 
 }  // namespace valid::gen

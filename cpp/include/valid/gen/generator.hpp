@@ -36,6 +36,9 @@ public:
 
     const GeneratorConfig& config() const { return cfg_; }
     const VideoFormat& format() const { return cfg_.format; }
+    const ClockRenderer& clock() const { return clock_; }
+    // Background plus idents, before the clock and crosshair.
+    const Frame& base() const { return base_; }
 
     // Video frame for stream frame index k (k >= 0).
     Frame video_frame(int64_t k) const;

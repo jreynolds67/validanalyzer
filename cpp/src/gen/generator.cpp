@@ -54,8 +54,14 @@ Generator::Generator(const GeneratorConfig& cfg)
     if (!cfg_.font_path.empty()) {
         TextRenderer tr(cfg_.font_path);
         font_family_ = tr.family();
-        if (lines.empty() && cfg_.default_idents)
+        if (lines.empty() && cfg_.default_idents) {
             lines = default_ident_lines(cfg_, offsets_active());
+        } else if (offsets_active()) {
+            // Operator text must never hide that the signal carries
+            // deliberate offsets (spec 15.6): the banner is always drawn.
+            auto defaults = default_ident_lines(cfg_, true);
+            lines.push_back(defaults.back());
+        }
         // Text inside the ring or outside it is fine (the reference puts
         // idents in both places); text crossing the ring is drawn over by
         // it, so say so.
