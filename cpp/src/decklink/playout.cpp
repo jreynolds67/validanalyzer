@@ -206,6 +206,21 @@ void GeneratorOutput::request(const gen::GeneratorConfig& cfg) {
 }
 
 void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms) {
+    set_offsets(global_ms, channel_ms, settings().audio.invert);
+}
+
+void GeneratorOutput::set_tones(const std::array<gen::ToneRole, gen::kChannels>& tones) {
+    gen::GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.audio.tone = tones;
+    request(c);
+}
+
+void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms,
+                                  const std::array<bool, gen::kChannels>& invert) {
     for (double v : channel_ms)
         if (!(std::abs(global_ms + v) <= 2000.0))
             throw std::invalid_argument("total channel offset must be within +/-2000 ms");
@@ -216,6 +231,7 @@ void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen
     }
     c.audio.global_offset_ms = global_ms;
     c.audio.channel_offset_ms = channel_ms;
+    c.audio.invert = invert;
     request(c);
 }
 

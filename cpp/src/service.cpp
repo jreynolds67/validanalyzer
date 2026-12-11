@@ -60,6 +60,26 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
                 g.audio.channel_offset_ms[static_cast<std::size_t>(ch - 1)] = v.as_number();
             }
         }
+        if (const auto* inv = in.find("invert_channels")) {
+            if (!inv->is_array()) throw std::runtime_error("invert_channels must be an array of channels 1-16");
+            for (const auto& v : inv->as_array()) {
+                const double ch = v.is_number() ? v.as_number() : 0;
+                if (ch < 1 || ch > gen::kChannels || ch != std::floor(ch))
+                    throw std::runtime_error("invert_channels must be an array of channels 1-16");
+                g.audio.invert[static_cast<std::size_t>(ch - 1)] = true;
+            }
+        }
+        g.audio.tone = gen::tone_preset(in.string("tones").value_or("valid"));
+        if (const auto* ct = in.find("channel_tones")) {
+            if (!ct->is_object()) throw std::runtime_error("channel_tones must be an object");
+            for (const auto& [k, v] : ct->as_object()) {
+                char* end = nullptr;
+                const long ch = std::strtol(k.c_str(), &end, 10);
+                if (*end || ch < 1 || ch > gen::kChannels || !v.is_string())
+                    throw std::runtime_error("channel_tones keys are channels 1-16, values valid/L/R/C/LFE/Ls/Rs");
+                g.audio.tone[static_cast<std::size_t>(ch - 1)] = gen::parse_tone_role(v.as_string());
+            }
+        }
         for (double v : g.audio.channel_offset_ms)
             if (!(std::abs(v + g.audio.global_offset_ms) <= 2000.0))
                 throw std::runtime_error("total channel offset must be within +/-2000 ms");
@@ -412,7 +432,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms) : std::nullopt, 4)
                 .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
                 .add("min_raw_ms", c.min_ms, 4).add("max_raw_ms", c.max_ms, 4).add("std_ms", c.std_ms, 4)
-                .add("n", c.n_total).add("f0_hz", c.f0_hz, 3);
+                .add("n", c.n_total).add("f0_hz", c.f0_hz, 3)
+                .add("coherence_samples", c.coherence_samples, 4)
+                .add("carrier_minus_edge_samples", c.carrier_minus_edge_samples, 4)
+                .add("carrier_residual_deg", c.carrier_residual_deg, 2);
+            if (c.inverted) o.add("inverted", *c.inverted);
+            else o.add_null("inverted");
             chans += o.str();
         }
         chans += "]";

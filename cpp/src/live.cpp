@@ -23,7 +23,13 @@ constexpr double kMinSearchS = 1.0;
 constexpr double kDedupS = 0.05;          // two gap starts closer are one gap
 constexpr std::size_t kKeepStarts = 8;    // ~3-4 cycles of starts per channel
 constexpr double kSilenceLevel = 1e-6;
+// Family gate timers. A VALID channel classifies within ~3 cycles of tone
+// appearing; tone for longer with no VALID leg is another signal. Silences
+// shorter than kToneMemoryS (> one 13.4 s BLITS loop) keep that verdict.
+constexpr double kNoValidS = 16.0;
+constexpr double kToneMemoryS = 15.0;
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
+constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the epoch
 
 std::string fmt(const char* f, double a, double b = 0, double c = 0) {
     char buf[256];
@@ -320,6 +326,19 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
                                        static_cast<std::size_t>(to_abs - from_abs));
     };
 
+    // Family-gate timers watch for tone anywhere since the last call, so a
+    // short burst between calls (BLITS idents are 600 ms) is not missed.
+    {
+        const std::int64_t from = std::max(c.ring_base, c.presence_checked);
+        double p = 0;
+        for (double v : span_of(from, audio_next_)) p = std::max(p, std::abs(v));
+        if (p >= kSilenceLevel) {
+            if (!c.tone_since) c.tone_since = audio_time(from);
+            c.last_tone = now_;
+        }
+        c.presence_checked = audio_next_;
+    }
+
     // Signal presence over the last second.
     const std::int64_t recent = std::max(c.ring_base, audio_next_ - fs_);
     double peak = 0;
@@ -328,9 +347,18 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
         if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
         const auto ring = std::move(c.ring);
         const auto base = c.ring_base;
+        const bool mismatch = c.family_mismatch;
+        const auto since = c.tone_since;
+        const double last = c.last_tone;
         c = Channel{};
         c.ring = ring;
         c.ring_base = base;
+        c.presence_checked = audio_next_;
+        if (now_ - last <= kToneMemoryS) {
+            c.family_mismatch = mismatch;
+            c.tone_since = since;
+            c.last_tone = last;
+        }
         c.searched_until = audio_next_;
         c.silent = true;
         return;
@@ -367,6 +395,18 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
     if (c.starts.size() < 3) return;
     const std::vector<double> starts(c.starts.begin(), c.starts.end());
     const auto ep = audio::epochs_from_starts(starts, fs_, cfg_.profile.left_gate_lead_samples);
+    if (ep.family_mismatch) {
+        if (!c.family_mismatch)
+            out.events.push_back(Event{now_, fmt("ch%.0f: tone is not VALID-shaped (family mismatch)", ci + 1)});
+        c.family_mismatch = true;
+        c.window.clear();
+        c.leg.reset();
+        return;
+    }
+    if (c.family_mismatch) {
+        out.events.push_back(Event{now_, fmt("ch%.0f: VALID tone found; acquiring", ci + 1)});
+        c.family_mismatch = false;
+    }
     if (c.leg && *c.leg != ep.leg) {
         out.events.push_back(Event{now_, fmt("ch%.0f: leg changed; re-acquiring", ci + 1)});
         c.starts.clear();
@@ -378,6 +418,21 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
 
     const double per = period();
     const double half = per / 2.0;
+
+    // Carrier phase at each new epoch (coherence and polarity). Needs only
+    // audio: the fit window must be buffered on both sides of the epoch.
+    const double ring_t0 = audio_time(c.ring_base);
+    const double ring_t1 = audio_time(audio_next_);
+    for (double a : ep.epochs_s) {
+        if (a <= c.last_carrier + half) continue;
+        if (a + kCarrierHalfWindowS > ring_t1) break;
+        c.last_carrier = a;
+        if (a - kCarrierHalfWindowS < ring_t0) continue;
+        const auto ce = audio::carrier_epoch(c.ring, fs_, *c.f0, a - ring_t0, kCarrierHalfWindowS);
+        if (!ce || ce->fit_rms > 0.1 * ce->amplitude) continue;
+        c.carriers.push_back({ring_t0 + ce->t_s, a, ce->inverted, ce->residual_deg});
+        while (c.carriers.size() > kCoherenceCycles) c.carriers.pop_front();
+    }
     const double video_latest = video_.empty() ? -1e300 : video_.back().t;
     for (double a : ep.epochs_s) {
         if (a <= c.last_reported + half) continue;
@@ -407,6 +462,7 @@ void Analyzer::analyze_channel(int ci, bool final, ChannelOutput& out) {
             }
         }
         c.window.push_back(delta);
+        c.tone_since = now_;  // a VALID measurement: restart the no-VALID timer
         while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
         c.instant = delta;
         ++c.n_total;
@@ -461,6 +517,9 @@ Snapshot Analyzer::snapshot() const {
             v.std_ms = std::sqrt(var / w.size());
         }
         if (state_ != State::Running) v.status = analysis::Status::Acquiring;
+        else if (c.family_mismatch ||
+                 (c.tone_since && now_ - *c.tone_since > kNoValidS))
+            v.status = analysis::Status::FamilyMismatch;
         else if (c.silent) v.status = analysis::Status::NoTone;
         else if (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) v.status = analysis::Status::NoVideoEvent;
         else if (c.window.size() >= 3) v.status = analysis::Status::Locked;
@@ -468,7 +527,49 @@ Snapshot Analyzer::snapshot() const {
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
         s.channels.push_back(v);
     }
+    coherence(s);
     return s;
+}
+
+void Analyzer::coherence(Snapshot& s) const {
+    // Pair every channel's carrier zeros with an anchor channel's by cycle
+    // (nearest within half a period), giving each channel one delay
+    // relative to the anchor; the reported value is relative to the median
+    // of those, so one wrong leg stands out and no channel is privileged.
+    const double half = period() / 2.0;
+    const Channel* anchor = nullptr;
+    for (const auto& c : ch_)
+        if (!c.silent && !c.carriers.empty() && (!anchor || c.carriers.size() > anchor->carriers.size())) anchor = &c;
+    if (!anchor) return;
+
+    std::vector<std::optional<double>> rel(ch_.size());
+    std::vector<double> all;
+    for (std::size_t i = 0; i < ch_.size(); ++i) {
+        const Channel& c = ch_[i];
+        if (c.silent || c.carriers.empty()) continue;
+        std::vector<double> d, edge, res;
+        int inv = 0;
+        for (const auto& k : c.carriers) {
+            edge.push_back((k.t - k.edge) * fs_);
+            res.push_back(k.residual_deg);
+            inv += k.inverted ? 1 : -1;
+            double best = 1e300;
+            for (const auto& r : anchor->carriers)
+                if (std::abs(k.t - r.t) < std::abs(best)) best = k.t - r.t;
+            if (std::abs(best) < half) d.push_back(best);
+        }
+        auto& v = s.channels[i];
+        v.inverted = inv > 0;
+        v.carrier_minus_edge_samples = dsp::median(edge);
+        v.carrier_residual_deg = dsp::median(res);
+        if (d.empty()) continue;
+        rel[i] = dsp::median(d) * fs_;
+        all.push_back(*rel[i]);
+    }
+    if (all.empty()) return;
+    const double ref = dsp::median(all);
+    for (std::size_t i = 0; i < ch_.size(); ++i)
+        if (rel[i]) s.channels[i].coherence_samples = *rel[i] - ref;
 }
 
 std::vector<Measurement> Analyzer::take_measurements() {

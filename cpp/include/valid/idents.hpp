@@ -52,8 +52,16 @@ inline constexpr double kMaxOffsetMs = 2000.0;
 struct Offsets {
     double global_ms = 0;
     std::array<double, kChannels> channel_ms{};
+    std::array<bool, kChannels> invert{};  // polarity inversion (test impairment)
     bool active() const;
 };
+
+// Tone assigned to each channel (spec 3.7): "valid" (the VALID8 group for
+// that channel) or a BLITS role, "L", "R", "C", "LFE", "Ls", "Rs"
+// (experimental, EBU Tech 3304). Names match valid::gen::tone_role_name().
+using Tones = std::array<std::string, kChannels>;
+Tones default_tones();  // all "valid"
+const std::vector<std::string>& tone_names();
 
 struct Invalid : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -70,6 +78,10 @@ std::string to_json(const Text& t);
 // channel's total (global + own), within ±kMaxOffsetMs.
 Offsets parse_offsets(const json::Value& v);
 std::string to_json(const Offsets& o);
+
+// {"tones": [16 names]}.
+Tones parse_tones(const json::Value& v);
+std::string to_json(const Tones& t);
 
 // Starting point when nothing has been saved: the generator's own static
 // ident lines (title and the UNCAL marker; spec 15.4).

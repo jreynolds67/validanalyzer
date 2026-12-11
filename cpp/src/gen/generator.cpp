@@ -21,7 +21,14 @@ std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offse
     lines.push_back({"VALIDANALYZER GENERATOR", 0.05, 0.05, 0.055, 1, 1, 1});
     std::snprintf(buf, sizeof buf, "%s  %.0f dBFS  %s", cfg.format.name.c_str(),
                   cfg.audio.tone_dbfs, background_name(cfg.background));
-    lines.push_back({buf, 0.05, 0.11, 0.035, 0.85, 0.85, 0.85});
+    std::string line2 = buf;
+    std::string blits;
+    for (int ch = 0; ch < kChannels; ++ch)
+        if (cfg.audio.tone[ch] != ToneRole::Valid)
+            blits += (blits.empty() ? "" : " ") + std::to_string(ch + 1) + "=" +
+                     tone_role_name(cfg.audio.tone[ch]);
+    if (!blits.empty()) line2 += "  BLITS " + blits;
+    lines.push_back({line2, 0.05, 0.11, 0.035, 0.85, 0.85, 0.85});
     // Spec 15.4: an uncalibrated generator says so on its ident.
     lines.push_back({"UNCAL SOURCE", 0.05, 0.88, 0.04, 1, 0.85, 0.2});
     if (offsets) {
@@ -49,6 +56,15 @@ Generator::Generator(const GeneratorConfig& cfg)
     epoch_sample_ = num / f.fps_num;
 
     base_ = render_background(cfg_.background, f.width, f.height);
+
+    std::string blits;
+    for (int ch = 0; ch < kChannels; ++ch)
+        if (cfg_.audio.tone[ch] != ToneRole::Valid)
+            blits += (blits.empty() ? "" : ",") + std::to_string(ch + 1);
+    if (!blits.empty())
+        warnings_.push_back("channels " + blits +
+                            " carry BLITS line-up tones (experimental): the reader "
+                            "measures no A/V offset on them");
 
     std::vector<TextLine> lines = cfg_.text;
     if (!cfg_.font_path.empty()) {

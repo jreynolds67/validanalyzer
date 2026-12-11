@@ -19,6 +19,8 @@ namespace valid::genbridge {
 
 std::vector<gen::TextLine> to_gen(const idents::Text& t);
 idents::Offsets offsets_of(const gen::AudioConfig& a);
+std::array<gen::ToneRole, gen::kChannels> to_gen(const idents::Tones& t);
+idents::Tones tones_of(const gen::AudioConfig& a);
 
 // The editor's view of a generator config: lines as they are, colour as
 // #RRGGBB, and the font by name if it is a file directly in fonts_dir

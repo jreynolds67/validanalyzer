@@ -339,6 +339,19 @@ ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int lef
         right = std::sqrt(var / diffs.size()) > 0.05 * mean;
     }
 
+    auto in_cycle = [](double d) { return d >= 3.9 && d <= 4.1; };
+    if (diffs.size() == 1) {
+        const double d = diffs[0];
+        const bool plausible = in_cycle(d) || (d >= 0.70 && d <= 0.80) || (d >= 3.1 && d <= 3.4);
+        if (!plausible) {
+            out.family_mismatch = true;
+            return out;
+        }
+    }
+    if (diffs.size() >= 2 && !right && !in_cycle(dsp::median(diffs))) {
+        out.family_mismatch = true;
+        return out;
+    }
     if (right) {
         out.leg = Leg::Right;
         // Two gaps per cycle. Which parity of diffs holds the short
@@ -350,6 +363,11 @@ ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int lef
         const double d1 = odd.empty() ? kInf : dsp::median(odd);
         const std::size_t first = d0 <= d1 ? 0 : 1;
         const double intra = d0 <= d1 ? d0 : d1;
+        if (!(intra >= 0.70 && intra <= 0.80) || !in_cycle(d0 + d1)) {
+            out = {};
+            out.family_mismatch = true;
+            return out;
+        }
         for (std::size_t i = first; i < starts.size(); i += 2) out.epochs_s.push_back(starts[i] - intra);
     } else {
         out.leg = Leg::Left;
@@ -370,6 +388,92 @@ ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead
     const auto starts = gap_starts(x, fs, f0);
     ChannelEpochs out = epochs_from_starts(starts, fs, left_gate_lead_samples);
     out.f0_hz = f0;
+    return out;
+}
+
+std::optional<CarrierEpoch> carrier_epoch(std::span<const double> x, int fs, double f0, double epoch_s,
+                                          double half_window_s) {
+    if (!(f0 > 0) || !std::isfinite(epoch_s)) return std::nullopt;
+    const double n_e = epoch_s * fs;
+    const long long half = static_cast<long long>(std::ceil(half_window_s * fs));
+    const long long lo = std::max(0LL, static_cast<long long>(std::floor(n_e)) - half);
+    const long long hi = std::min(static_cast<long long>(x.size()), static_cast<long long>(std::ceil(n_e)) + half + 1);
+    if (hi - lo < fs / 4) return std::nullopt;
+    const auto win = x.subspan(static_cast<std::size_t>(lo), static_cast<std::size_t>(hi - lo));
+
+    // Clean tone only: the narrowband envelope within 10 % of tone level,
+    // then 5 ms more trimmed from every excluded run (gate edges, a
+    // fractionally delayed mute's ringing, the filter's warm-up).
+    const auto env = narrowband_envelope(win, fs, f0);
+    const std::size_t m = env.size();
+    std::vector<char> keep(m);
+    for (std::size_t i = 0; i < m; ++i) keep[i] = env[i] > 0.9 && env[i] < 1.1;
+    const std::size_t guard = static_cast<std::size_t>(0.005 * fs);
+    std::vector<char> clean(keep);
+    for (std::size_t i = 0; i < m; ++i) {
+        if (keep[i]) continue;
+        const std::size_t a = i > guard ? i - guard : 0;
+        const std::size_t b = std::min(m, i + guard + 1);
+        for (std::size_t j = a; j < b; ++j) clean[j] = 0;
+    }
+
+    // Normal equations for sin, cos, 1 accumulated directly (the window is
+    // up to ~150 k samples). Phase is referred to the epoch itself, so a
+    // small f0 error barely moves it.
+    const double w = 2.0 * kPi * f0 / fs;
+    double S[3][3] = {}, r[3] = {};
+    std::size_t used = 0;
+    for (std::size_t i = 0; i < m; ++i) {
+        if (!clean[i]) continue;
+        const double th = w * (static_cast<double>(lo + static_cast<long long>(i)) - n_e);
+        const double v[3] = {std::sin(th), std::cos(th), 1.0};
+        for (int p = 0; p < 3; ++p) {
+            r[p] += v[p] * win[i];
+            for (int q = 0; q < 3; ++q) S[p][q] += v[p] * v[q];
+        }
+        ++used;
+    }
+    if (static_cast<long long>(used) < fs / 10) return std::nullopt;
+
+    // 3x3 solve by Cramer's rule (well conditioned over many periods).
+    auto det3 = [](const double A[3][3]) {
+        return A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) -
+               A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) +
+               A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+    };
+    const double d = det3(S);
+    if (!(std::abs(d) > 0)) return std::nullopt;
+    double coef[3];
+    for (int k = 0; k < 3; ++k) {
+        double T[3][3];
+        for (int p = 0; p < 3; ++p)
+            for (int q = 0; q < 3; ++q) T[p][q] = q == k ? r[p] : S[p][q];
+        coef[k] = det3(T) / d;
+    }
+    const double a = coef[0], b = coef[1], dc = coef[2];
+    const double amp = std::hypot(a, b);
+    if (!(amp > 0)) return std::nullopt;
+
+    double ss = 0;
+    for (std::size_t i = 0; i < m; ++i) {
+        if (!clean[i]) continue;
+        const double th = w * (static_cast<double>(lo + static_cast<long long>(i)) - n_e);
+        const double e = win[i] - (a * std::sin(th) + b * std::cos(th) + dc);
+        ss += e * e;
+    }
+
+    // a sin(th) + b cos(th) = amp sin(th + phi).
+    double phi = std::atan2(b, a);
+    CarrierEpoch out;
+    if (std::abs(phi) > kPi / 2) {
+        out.inverted = true;
+        phi = phi > 0 ? phi - kPi : phi + kPi;
+    }
+    out.residual_deg = phi * 180.0 / kPi;
+    out.t_s = (n_e - phi / w) / fs;
+    out.amplitude = amp;
+    out.fit_rms = std::sqrt(ss / static_cast<double>(used));
+    out.samples = used;
     return out;
 }
 

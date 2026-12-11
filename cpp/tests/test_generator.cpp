@@ -37,21 +37,82 @@ static void test_formats() {
     CHECK(find_format("1080p23.98").samples_per_cycle() == 192192);
 }
 
+// BLITS per EBU Tech 3304: 13.4 s loop, idents L R C LFE Ls Rs at 0.8 s
+// steps, a 1 kHz stereo section with four breaks on L, a 2 kHz phase check
+// 6 dB down. VALID channels are untouched by a BLITS neighbour.
+static void test_blits() {
+    const auto fmt = find_format("1080p59.94");
+    AudioConfig cfg;
+    cfg.tone = tone_preset("blits");
+    CHECK(cfg.tone[6] == ToneRole::Valid);
+    AudioSequence seq(fmt, cfg);
+    const int fs = 48000;
+    CHECK(seq.period(1) == 643200);
+    CHECK(seq.period(7) == 192192);
+    auto rms = [&](int ch, double t0, double t1) {
+        const auto& b = seq.raw_cycle(ch);
+        double acc = 0;
+        const int64_t n0 = int64_t(t0 * fs), n1 = int64_t(t1 * fs);
+        for (int64_t n = n0; n < n1; ++n) acc += b[n] * b[n];
+        return std::sqrt(acc / double(n1 - n0));
+    };
+    auto crossings = [&](int ch, double t0, double t1) {
+        const auto& b = seq.raw_cycle(ch);
+        int z = 0;
+        for (int64_t n = int64_t(t0 * fs) + 1; n < int64_t(t1 * fs); ++n)
+            if ((b[n - 1] < 0) != (b[n] < 0)) ++z;
+        return z;
+    };
+    const double a = std::pow(10.0, -18.0 / 20.0) / std::sqrt(2.0);
+    const double hz[6] = {880, 880, 1320, 82.5, 660, 660};
+    for (int i = 0; i < 6; ++i) {
+        const int ch = i + 1;
+        CHECK(std::abs(rms(ch, 0.8 * i + 0.01, 0.8 * i + 0.59) - a) < 0.02 * a);
+        CHECK(rms(ch, 0.8 * i + 0.61, 0.8 * i + 0.79) == 0.0);
+        // ~2 crossings per cycle over the middle 0.5 s.
+        const double f = crossings(ch, 0.8 * i + 0.05, 0.8 * i + 0.55) / (2 * 0.5);
+        CHECK(std::abs(f - hz[i]) < 3.0);
+        // Section 3 on every channel: 2 kHz, 6 dB down; then silence.
+        CHECK(std::abs(rms(ch, 10.3, 13.1) - a / 2) < 0.03 * a);
+        CHECK(std::abs(crossings(ch, 10.5, 11.5) / 2.0 - 2000) < 3);
+        CHECK(rms(ch, 13.21, 13.39) == 0.0);
+    }
+    // Section 2: R steady 4.8-9.9; L breaks 5.8-6.1, 6.4-6.7, 7.0-7.3,
+    // 7.6-7.9; both silent 9.9-10.2; C..Rs silent throughout.
+    CHECK(rms(2, 4.81, 9.89) > 0.98 * a);
+    for (double t0 : {5.8, 6.4, 7.0, 7.6}) {
+        CHECK(rms(1, t0 + 0.01, t0 + 0.29) == 0.0);
+        CHECK(rms(1, t0 + 0.31, t0 + 0.59) > 0.95 * a);
+    }
+    CHECK(rms(1, 9.91, 10.19) == 0.0 && rms(2, 9.91, 10.19) == 0.0);
+    for (int ch = 3; ch <= 6; ++ch) CHECK(rms(ch, 4.8, 10.2) == 0.0);
+    // L and R 1 kHz are coherent (identical samples where both are on).
+    CHECK(seq.raw_cycle(1)[int(5.5 * fs)] == seq.raw_cycle(2)[int(5.5 * fs)]);
+    // Neighbouring VALID channel unchanged.
+    AudioSequence plain(fmt, AudioConfig{});
+    CHECK(seq.raw_cycle(7) == plain.raw_cycle(7));
+    CHECK(parse_tone_role("lfe") == ToneRole::BlitsLFE);
+    bool threw = false;
+    try { parse_tone_role("X"); } catch (const std::invalid_argument&) { threw = true; }
+    CHECK(threw);
+}
+
 static void test_audio_sequence() {
     const auto f = find_format("720p59.94");
     AudioConfig cfg;
     AudioSequence seq(f, cfg);
-    const double amp = std::pow(10.0, -20.0 / 20.0);
+    const double amp = std::pow(10.0, -18.0 / 20.0);
     const auto& ch1 = seq.raw_cycle(1);  // left leg, 3922 cycles
     const auto& ch2 = seq.raw_cycle(2);  // right leg
     CHECK(int64_t(ch1.size()) == 192192);
 
-    // Hard gate: the epoch sample is the first muted sample, 18 000 long.
-    bool muted = true;
-    for (int n = 0; n < 18000; ++n) muted &= (ch1[n] == 0.0);
+    // Hard gate, 18 000 samples, starting one sample before the epoch's
+    // carrier zero as the reference does (spec 3.3); wraps the loop point.
+    bool muted = ch1[192191] == 0.0;
+    for (int n = 0; n < 17999; ++n) muted &= (ch1[n] == 0.0);
     CHECK(muted);
-    CHECK(ch1[18000] != 0.0 || ch1[18001] != 0.0);
-    CHECK(ch1[192191] != 0.0);
+    CHECK(ch1[17999] != 0.0);
+    CHECK(ch1[192190] != 0.0);
     // Right legs: gaps at +750 ms and +1500 ms, none at the epoch.
     CHECK(ch2[0] == 0.0);  // sin(0) -- carrier zero crossing at the epoch
     CHECK(ch2[1] != 0.0);
@@ -64,9 +125,10 @@ static void test_audio_sequence() {
     // Carrier from the rational increment, exact integer cycles.
     const double expect = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 50000.0 / 192192.0);
     CHECK(std::abs(ch1[50000] - expect) < 1e-12);
-    // Loop continuity: the sample before the wrap continues the carrier.
-    const double last = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 192191.0 / 192192.0);
-    CHECK(std::abs(ch1[192191] - last) < 1e-12);
+    // Loop continuity: the last sounding sample before the wrap (ch1 mutes
+    // from 192191) continues the carrier.
+    const double last = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 192190.0 / 192192.0);
+    CHECK(std::abs(ch1[192190] - last) < 1e-12);
 
     // No offset -> delayed == raw, bit for bit.
     CHECK(seq.delayed_cycle(1) == ch1);
@@ -102,9 +164,9 @@ static void test_stream_alignment() {
     CHECK(gen.samples_before_frame(5) == 4004);
 
     std::vector<int32_t> buf(2 * kChannels);
-    gen.audio_s32(48048 + 479, 2, buf.data());
-    CHECK(buf[0] != 0);              // ch1 still sounding one sample before
-    CHECK(buf[kChannels + 0] == 0);  // ch1 gap starts 480 samples late
+    gen.audio_s32(48048 + 478, 2, buf.data());
+    CHECK(buf[0] != 0);              // ch1 still sounding just before
+    CHECK(buf[kChannels + 0] == 0);  // ch1 gap starts 480 samples late (one before the zero)
 }
 
 static void test_checkfield_exact() {
@@ -236,6 +298,7 @@ static void test_text() {
 int main() {
     test_formats();
     test_audio_sequence();
+    test_blits();
     test_fractional_delay();
     test_stream_alignment();
     test_checkfield_exact();

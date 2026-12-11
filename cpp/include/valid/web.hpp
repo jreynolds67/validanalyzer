@@ -13,8 +13,12 @@
 //   GET  /api/generator      generator ident text, fonts, render state (spec 15.6)
 //   PUT  /api/generator      replace the ident text: {"font": ..., "lines": [...]}
 //   PUT  /api/generator/offsets  keyed audio offsets: {"global_ms", "channel_ms": [16]}
-//   POST /api/generator/render   render a file with the current text and offsets
-//   GET  /api/generator/fonts/<name>  a font file, so the page previews with it
+//   PUT  /api/generator/tones    tone per channel: {"tones": ["valid"|"L"|"R"|"C"|"LFE"|"Ls"|"Rs", x16]}
+//   POST /api/generator/render   render a file with the current settings
+//   POST /api/generator/layout   the generator's own rendering of draft text, per
+//                                line: box size and glyph coverage (PNG), so the
+//                                placement preview matches the output exactly
+//   GET  /api/generator/fonts/<name>  a font file (fallback preview)
 //
 // The measurement thread only calls set_status(), publish(), offer_frame()
 // and take_actions(), which copy under a mutex and return. A client that
@@ -44,12 +48,14 @@
 // anything follow exactly the same access rules as the controls.
 #pragma once
 
+#include "valid/idents.hpp"
 #include "valid/video.hpp"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -107,7 +113,7 @@ struct Control {
 
 // One accepted generator request, for the generator panel to apply.
 struct GeneratorAction {
-    enum class Kind { Text, Offsets, Render };
+    enum class Kind { Text, Offsets, Tones, Render };
     Kind kind = Kind::Text;
     std::string text_json;  // Text / Offsets: validated, normalized idents::to_json()
     std::string peer;
@@ -158,6 +164,11 @@ public:
     // refuses render requests while one is running.
     void set_generator_state(std::string json, bool busy);
     std::vector<GeneratorAction> take_generator_actions();
+    // Renders draft text for the placement preview (JSON, see genpanel).
+    // Called on the server thread: it must be thread-safe and quick (it is
+    // a pure text rasterization of at most idents::kMaxLines short lines).
+    using LayoutFn = std::function<std::string(const idents::Text&)>;
+    void set_generator_layout(LayoutFn fn);
 
     int clients() const { return n_clients_.load(); }
     int preview_clients() const { return n_preview_.load(); }
@@ -198,6 +209,7 @@ private:
     std::string gen_state_ = "{}";
     bool gen_busy_ = false;
     std::vector<GeneratorAction> gen_actions_;
+    LayoutFn gen_layout_;
 
     // Preview handoff (measurement thread -> server thread).
     std::mutex pv_mu_;

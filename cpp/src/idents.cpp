@@ -141,6 +141,8 @@ bool Offsets::active() const {
     if (global_ms != 0) return true;
     for (double c : channel_ms)
         if (c != 0) return true;
+    for (bool b : invert)
+        if (b) return true;
     return false;
 }
 
@@ -162,6 +164,16 @@ Offsets parse_offsets(const json::Value& v) {
             throw Invalid("offsets: channel " + std::to_string(i + 1) + " totals " + std::to_string(d + o.global_ms) +
                           " ms with the global offset; the limit is ±2000 ms");
     }
+    // Optional: polarity inversion per channel.
+    if (const json::Value* inv = v.find("invert")) {
+        if (!inv->is_array() || inv->as_array().size() != static_cast<std::size_t>(kChannels))
+            throw Invalid("offsets: \"invert\" must be an array of " + std::to_string(kChannels) + " booleans");
+        for (int i = 0; i < kChannels; ++i) {
+            const auto& x = inv->as_array()[static_cast<std::size_t>(i)];
+            if (x.type() != json::Value::Type::Bool) throw Invalid("offsets: invert[" + std::to_string(i) + "] must be true or false");
+            o.invert[static_cast<std::size_t>(i)] = x.as_bool();
+        }
+    }
     return o;
 }
 
@@ -170,11 +182,52 @@ std::string to_json(const Offsets& o) {
     for (double c : o.channel_ms) {
         if (ch.size() > 1) ch += ',';
         char b[32];
-        std::snprintf(b, sizeof b, "%.3f", c);
+        // Microsecond resolution and below: coherence tests key offsets of
+        // 0.01 samples (0.2 us).
+        std::snprintf(b, sizeof b, "%.7f", c);
         ch += b;
     }
     ch += "]";
-    return json::Object().add("global_ms", o.global_ms, 3).add_raw("channel_ms", ch).add("active", o.active()).str();
+    std::string inv = "[";
+    for (bool b : o.invert) inv += std::string(inv.size() > 1 ? "," : "") + (b ? "true" : "false");
+    inv += "]";
+    return json::Object().add("global_ms", o.global_ms, 7).add_raw("channel_ms", ch).add_raw("invert", inv)
+        .add("active", o.active()).str();
+}
+
+Tones default_tones() {
+    Tones t;
+    t.fill("valid");
+    return t;
+}
+
+const std::vector<std::string>& tone_names() {
+    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs"};
+    return n;
+}
+
+Tones parse_tones(const json::Value& v) {
+    const json::Value* a = v.is_object() ? v.find("tones") : nullptr;
+    if (!a || !a->is_array() || a->as_array().size() != static_cast<std::size_t>(kChannels))
+        throw Invalid("\"tones\" must be an array of " + std::to_string(kChannels) + " tone names");
+    Tones t;
+    const auto& names = tone_names();
+    for (int i = 0; i < kChannels; ++i) {
+        const auto& x = a->as_array()[static_cast<std::size_t>(i)];
+        if (!x.is_string() || std::find(names.begin(), names.end(), x.as_string()) == names.end())
+            throw Invalid("tones: channel " + std::to_string(i + 1) + " must be one of valid, L, R, C, LFE, Ls, Rs");
+        t[static_cast<std::size_t>(i)] = x.as_string();
+    }
+    return t;
+}
+
+std::string to_json(const Tones& t) {
+    std::string a = "[";
+    for (const auto& x : t) {
+        if (a.size() > 1) a += ',';
+        a += json::quote(x);
+    }
+    return a + "]";
 }
 
 Text defaults() {

@@ -15,6 +15,7 @@ const char* status_name(Status s) {
         case Status::NoTone: return "NO_TONE";
         case Status::NoVideoEvent: return "NO_VIDEO_EVENT";
         case Status::RangeWarning: return "RANGE_WARNING";
+        case Status::FamilyMismatch: return "FAMILY_MISMATCH";
     }
     return "?";
 }
@@ -90,6 +91,21 @@ Result analyze(const Features& feats, const Profile& profile, Method method) {
         const auto ae = audio::audio_epochs(x, feats.sample_rate, profile.left_gate_lead_samples);
         cr.leg = ae.leg;
         cr.freq_hz = ae.f0_hz;
+        if (ae.family_mismatch) {
+            // Tone is there but it is not VALID: audio-only diagnostics.
+            cr.status = Status::FamilyMismatch;
+            res.channels.push_back(cr);
+            continue;
+        }
+        // A tone with no VALID gap in more than two cycles is some other
+        // signal, not silence.
+        const double dur_s = static_cast<double>(x.size()) / feats.sample_rate;
+        if (ae.epochs_s.empty() && peak > 1e-3 && dur_s > 2 * 4.1) {
+            cr.status = Status::FamilyMismatch;
+            cr.leg = audio::Leg::None;
+            res.channels.push_back(cr);
+            continue;
+        }
         if (ae.epochs_s.empty()) {
             cr.status = Status::NoTone;
             cr.leg = audio::Leg::None;

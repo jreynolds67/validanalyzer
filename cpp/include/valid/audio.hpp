@@ -56,12 +56,41 @@ struct ChannelEpochs {
     std::vector<double> epochs_s;
     Leg leg = Leg::None;
     std::optional<double> f0_hz;
+    // Tone is present but its gaps do not have the VALID shape (spec 7.1
+    // family gate): e.g. BLITS line-up or programme. No epochs are given.
+    bool family_mismatch = false;
 };
 
 // Cycle-epoch times for one channel. Right-leg epochs are referred back by
 // the measured intra-cycle spacing; left-leg epochs are moved later by the
 // profile's left_gate_lead_samples (spec 3.3).
 ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead_samples = 0);
+
+// Carrier phase at a cycle epoch (spec 6.5), for the coherence and
+// polarity readouts. VALID carriers have a whole number of cycles per
+// sequence and rise through zero at the epoch on every channel, so each
+// channel's carrier is a clock far finer than its gate edge.
+//
+// Fits A*sin(w(n - n_e) + phi) + dc by least squares over the clean tone
+// within +/-half_window_s of the edge-derived epoch (gaps and 5 ms either
+// side of them are excluded). phi near 0: carrier and edge agree. phi
+// near +/-180 deg: the leg is inverted (the edge fit is polarity-blind).
+// The result is the time of the carrier's rising zero (falling, for an
+// inverted leg) nearest the epoch: the edge picks the carrier cycle, the
+// phase locates the zero within it.
+//
+// Never a lip-sync measurement: plant EQ and filters move phase delay
+// independently of group delay (spec 6.5).
+struct CarrierEpoch {
+    double t_s = 0;           // seconds from x[0]
+    bool inverted = false;
+    double residual_deg = 0;  // phi after the polarity flip, (-90, 90]
+    double amplitude = 0;
+    double fit_rms = 0;       // residual rms, same units as x
+    std::size_t samples = 0;  // samples used by the fit
+};
+std::optional<CarrierEpoch> carrier_epoch(std::span<const double> x, int fs, double f0, double epoch_s,
+                                          double half_window_s = 1.5);
 
 // The two halves of audio_epochs, for callers that process audio
 // incrementally (the live loop fits only newly arrived gaps).
@@ -70,6 +99,10 @@ ChannelEpochs audio_epochs(std::span<const double> x, int fs, int left_gate_lead
 std::vector<double> gap_starts(std::span<const double> x, int fs, double f0);
 
 // Leg classification and epochs from a run of consecutive gap starts.
+// The family gate checks the VALID shape on the medians: left legs repeat
+// every 3.9-4.1 s; right legs alternate a 0.70-0.80 s intra spacing with
+// a remainder that sums to a 3.9-4.1 s cycle. Anything else is
+// family_mismatch, never a number.
 // Fewer than three starts always classifies as a left leg (as the
 // reference does), so callers must supply enough history.
 ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int left_gate_lead_samples);

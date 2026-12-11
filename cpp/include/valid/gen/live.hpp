@@ -18,6 +18,11 @@ public:
     // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.
     // A change is built off-air and applied at the next epoch frame.
     virtual void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms) = 0;
+    // Same, plus per-channel polarity inversion.
+    virtual void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
+                             const std::array<bool, kChannels>& invert) = 0;
+    // Per-channel tone family (VALID or a BLITS role).
+    virtual void set_tones(const std::array<ToneRole, kChannels>& tones) = 0;
     // Thread-safe. Empty font_path = no text.
     virtual void set_text(const std::string& font_path, const std::vector<TextLine>& lines, bool default_idents) = 0;
     // The configuration on air; whether a change is waiting; the error that

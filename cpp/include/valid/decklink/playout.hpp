@@ -49,6 +49,9 @@ public:
     std::string describe() const;
 
     void set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms) override;
+    void set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms,
+                     const std::array<bool, gen::kChannels>& invert) override;
+    void set_tones(const std::array<gen::ToneRole, gen::kChannels>& tones) override;
     void set_text(const std::string& font_path, const std::vector<gen::TextLine>& lines, bool default_idents) override;
     gen::GeneratorConfig settings() const override;
     bool change_pending() const override;
