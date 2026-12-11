@@ -120,7 +120,7 @@ static void test_blits_hitomi() {
             for (int64_t n = n0; n < n1; ++n) acc += b[n] * b[n];
             return std::sqrt(acc / double(n1 - n0));
         };
-        const double a = std::pow(10.0, -18.0 / 20.0) / std::sqrt(2.0);
+        const double a = std::pow(10.0, -20.0 / 20.0) / std::sqrt(2.0);
         for (int ch = 1; ch <= 6; ++ch) {
             const int i = ch - 1;
             CHECK(std::abs(rms(ch, 0.8 * i + 0.01, 0.8 * i + 0.59) - a) < 0.02 * a);
