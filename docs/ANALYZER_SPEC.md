@@ -209,19 +209,28 @@ A demo video with live non-zero measurements (1080p50 plant, mixed-format inputs
 
 Derived from a ReplayKit screen recording of the iOS app (HEVC 1206×2622 portrait, VFR ~45 fps, AAC 44.1 kHz). ReplayKit A/V skew is unknown; therefore **relative internal timings below are reliable, absolute flash↔click offset requires physical calibration (§8.3).**
 
-### 4.1 Video event: screen-dim flash
+### 4.1 Video event: fade to grey
 
-- Whole display dims ~15% in mean luminance for **~100 ms**, repeating at **exactly 4.000 s period** (measured onsets 2.850, 6.852, 10.852, 14.853 s).
-- Detection through a camera chain: mean-luma of the phone-screen region (or full frame if the phone dominates); matched filter against a 100 ms dip template. Global-luminance design survives compression/reframing.
+> **Revised 2026-12-11** after measuring the recording frame by frame (FINDINGS §6.5). The earlier "~15 % dim, ~100 ms, click at +250 ms, 12 beeps" reading was wrong.
+
+- Once per cycle the whole screen blends toward a uniform grey of about 26 % (code ~67 of 255): `frame = (1 − α)·screen + α·grey`. Blacks lighten, and whites darken.
+- α follows a **raised cosine (Hann), 133.3 ms full width** (8 display frames at 60 Hz), peaking at α ≈ 0.80. A triangle or sine fit is 10–15× worse.
+- **Video epoch = the fade centre** (the onset is soft and poorly defined).
+- Mean luma is the wrong metric: how far it drops depends on the app's content (47 % on the stock screen). α, or the contrast spread, does not depend on the content.
 
 ### 4.2 Audio events
 
-Each 4.000 s cycle, starting **250 ms after flash onset** (measured 250.2–251.2 ms; treat 250 ms as the design constant, resolve the residual in K_cal):
+Times are from the first click `C`:
 
-1. A **1.8 ms wideband click** — the sharp audio timing marker (audio analog of the VALID gap-start edge).
-2. **12 tone beeps of ~23.5 ms** each; inter-beep gaps alternate **~50 ms / ~75 ms**, encoding a 12-bit binary payload (session/device identity; observed pattern changes between groups). Multi-tone content ≈ 1078 / 1221 / 1359 / 1641 Hz.
+| Element | Timing | Detail |
+|---|---|---|
+| Click train | C + 0, 25 … 150 ms (7 clicks) | each a ~0.5 ms bipolar wavelet around 3–5 kHz, near full scale |
+| Burst | C + 200 … 1000 ms | continuous multitone: 32 slots of 25 ms, each ~3 tones from a ~140 Hz grid between 0.8 and 7.1 kHz; mostly the same every cycle |
 
-For lip-sync: only the click and the flash matter. The beep payload may be logged/displayed as a diagnostic but is not required.
+- **Audio epoch = the first click's onset.** It is taken as the robust mean of the 7 click onsets, each referred back to click 1.
+- On the phone (ReplayKit) the first click sits **at the fade centre**, at +0.6 ms mean (range 0.0 to +1.1 ms). Display, speaker and ReplayKit latencies are not visible in a screen recording, so K_cal is still per phone model (§8.3).
+- The burst's content is not read. The decoder needs only to know that the burst is present.
+- **Period:** about 4.0 s, but measured, never assumed. Readings: 4.0008 s in the screen recording; about 4.009 s with ±4 ms cycle-to-cycle scatter through a camera. The scatter is the phone's own schedule: the QR's 1 s grid stayed exact (FINDINGS §6.5).
 
 ### 4.3 QR beacon
 
@@ -420,17 +429,31 @@ Per frame:
 5. **Epoch synthesis:** epoch = time when fitted hand angle crosses the calibrated event angle (≈ 12 o'clock; exact angle is part of the source profile, refined during calibration). Cross-check against flash frames (must agree within ± 1 frame; disagreement → confidence downgrade).
 6. ~~**Raster-position correction**~~ — **not applied** (decision 2026-12-06, §3.5): inputs are progressive ST 2110, whose frame timestamp is one instant for the whole picture; any constant is absorbed by K_cal(format). Interlaced inputs are out of scope and refused by the format check.
 
-### 6.7 Glass video decoder (`GlassFlashDecoder`)
+### 6.7 Glass video decoder (`glass::Analyzer`, video side)
 
-- Per-frame mean luma of the detection ROI (auto or user-drawn around the phone; default full frame).
-- Matched filter against a 100 ms dip template on the luma time series (timestamps, not frame counts); sub-frame refinement via centroid of the dip.
-- Emits epochTime at flash onset; period tracking at 4.000 s nominal.
+*Implemented 2026-12-11 (`cpp/src/glass.cpp`).*
 
-### 6.8 Glass audio decoder (`GlassClickDecoder`)
+- **Downscale:** each frame is reduced to about 480 px wide.
+- **Detection metric:** a per-frame contrast spread (p97 − p3) for the whole picture, and for the phone region once that is known. The spread is used rather than mean luma or a regression against a baseline frame, because the phone moves (§4.1).
+- **Candidates:** α = 1 − spread / baseline, where the baseline is the median spread 0.12–0.5 s away. A candidate is a local maximum of α (±80 ms) with α ≥ 0.12 over the whole picture, or ≥ 0.20 in the phone region. There is one fade per 2 s.
+- **Phone region (found, or pinned with `glass.roi`):** 8×8 blocks are scored by how much they change at the candidate against frames ±0.12 s away. The largest 8-connected cluster above max(4, ½·p99), grown by one block, is the region. It is re-found at every fade, since the phone moves.
+- **Timing:** the α samples (frame timestamps only) are fitted with the 133.3 ms Hann convolved with a box shutter (`glass.shutter_fraction` × frame period). The centre is a grid search at 0.2 ms steps with parabolic refinement, and the peak is solved linearly.
+- **Gates:** peak ≥ 0.25, rms residual ≤ 0.12, and at least 2 frames on the pulse (30 fps gives 3–4).
+- **Rolling shutter is not corrected.** It offsets the fade by the phone's row position × the sensor readout time, which is constant for a fixed shot and goes into K_cal.
 
-- Wideband transient detector: high-pass (> 2 kHz) energy in 1 ms windows; click = isolated ≥ 20 dB burst < 5 ms wide, followed within 1.5 s by ≥ 8 tone beeps of 15–30 ms (validation gate — rejects random clicks/claps).
-- Fine timing: onset of the click via matched filter + parabolic interpolation.
-- Optionally decode the 12-bit gap payload (50 ms = 0, 75 ms = 1, tolerance ±8 ms) for a diagnostic readout; not required for measurement.
+### 6.8 Glass audio decoder (`glass::Analyzer`, audio side)
+
+- **Envelope:** a 4th-order Butterworth high-pass at 2 kHz, then a 0.5 ms RMS envelope. Every channel is searched.
+- **Candidate:** a 1 ms block maximum that is the largest within ±5 ms and at least 14 dB over the floor. The floor is the 20th percentile of block maxima 50–400 ms earlier.
+- **Comb:** nothing click-like may be 25 ms earlier (so the candidate is click 1). At least 4 of the 6 later clicks must be present at k·25 ms ± 0.6 ms, each ≥ 0.3× click 1 and ≥ 12 dB over the floor. Each **off-lag** (12.5 ms between clicks, ±3 ms) must be ≤ 0.35× its click. A plain on-lag sum locks onto the burst and reverb, measured on a real camera recording.
+- **Burst:** the mean envelope over C + 0.30 … 0.90 s must be ≥ 10 dB over the floor.
+- **Fine timing:** each click's leading-edge 50 % crossing, interpolated, corrected for the envelope's causal delay. Clicks more than 0.3 ms from the median are dropped, and the rest averaged.
+- **Pairing:** the nearest fade within ±1 s (`pair_window_s`). The acoustic path `glass.distance_m` / 343 m/s is subtracted when set.
+- **Filtering:** a 3-cycle rolling median (12 s). The step reset uses a 10 ms floor, because hand-held cycles scatter by several ms and a real retiming is at least a frame.
+- **Status:** LOCKED after 3 cycles, NO_VIDEO_EVENT after 2 unpaired trains, NO_TONE after 9 s without a train.
+- **K_cal key:** `GLASS:<phone_model>` (`glass.phone_model`), or `GLASS`.
+- **Auto-detection (`mode` AUTO, the default; `cpp/src/auto_reader.cpp`):** the VALID and Glass readers both read every input, and the display, status and readings follow whichever signal is present. VALID wins when any channel has a VALID tone. Glass is chosen when any channel has had a Glass click train in the last 9 s and none has a VALID tone. A fade alone never counts, because the VALID flash is a similar pulse. Switches are logged as events, and measurement lines carry `mode`. An input that no VALID profile covers, such as a 720p30 camera, is read as Glass only. `mode` VALID or GLASS pins one reader. Tested: a Glass scene at 720p59.94 with the VALID reader alongside shows Glass, and the VALID loopback stays VALID with no Glass train.
+- **Out of scope:** the QR payload and the burst's content. QR *change timing* is a candidate phase reference for sequential camera-to-camera latency (FINDINGS §6.5); it is not implemented.
 
 ---
 

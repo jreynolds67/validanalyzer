@@ -81,6 +81,7 @@ public:
     int audio_tracks() const { return tracks_; }
 
 private:
+    double audio_shift_s_ = 0;  // audio start minus video start, applied
     void open_video();
     void close_video();
     bool stopped() const { return opt_.stop && opt_.stop->load(); }

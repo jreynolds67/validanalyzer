@@ -472,6 +472,48 @@ polarity-blind). Never used for lip sync.
   1–2 samples off right legs. Fixed; loopback legs now agree as on the
   real recording.
 
+## 6.5 MatchBox Glass (2026-12-11)
+
+Two recordings, in Jack's `media/` folder (not in git):
+
+- **`glass_ref.mov`:** a ReplayKit screen recording of the iOS app, 16.1 s. It is HEVC 1206×2622 with variable frame rate (60 fps during fades) and 44.1 kHz audio, and it holds 4 cycles.
+- **`Glass through camera.mov`:** the real app held by hand in front of the Mac's built-in camera, recorded in QuickTime. It is 1280×720 at 30 fps CFR with mono 48 kHz audio from the Mac mic, 16.6 s long. Its audio track starts 0.1568 s after the video.
+
+**Signal** (spec §4, revised):
+- **Fade:** a Hann blend to ~26 % grey, 134 ms wide, peaking at 0.80. Hann fit rms is 0.002; triangle 0.037; sine 0.019.
+- **Fade centres (ReplayKit):** 2.8996, 6.9012, 10.9013, 14.9030 s.
+- **First clicks (ReplayKit):** 2.90073, 6.90150, 10.90224, 14.90297 s. Click − fade = +1.1, +0.3, +0.9, 0.0 ms.
+- **Burst:** starts +200.3 ms after the first click and lasts 800 ms.
+- **QR code:** changes every 1.000 s, 0.5 s before each fade.
+
+**Through the camera** (`valid`, `test_glass <file>`):
+
+| Cycle | Fade centre | Peak α | First click | Raw (UNCAL) |
+|---|---|---|---|---|
+| 1 | 1.6868 | 0.54 | 1.76707 | +80.2 ms |
+| 2 | 5.6944 | 0.62 | 5.77600 | +81.6 ms |
+| 3 | 9.7059 | 0.51 | 9.78079 | +74.9 ms |
+| 4 | 13.7401 | 0.62 | 13.79388 | +53.8 ms |
+
+- **The phone was found automatically:** at (72, 240), 792×384, which matches its outline by eye.
+- **Clicks:** all 7 found in every cycle, within 0.04 ms of each other after the 25 ms spacing is removed. The burst sits 46–50 dB over the room.
+- **Cycles 1–3 agree within ±3.5 ms,** hand-held at 30 fps; the headline is +80.2 ms, LOCKED.
+- **Cycle 4 is a recording artifact.** QuickTime repeated a frame at 11.632 s (two identical frames), which moves later video by about a frame. A hardware capture does not do this, and the step reset shows it as a step.
+- **The +80 ms is not a plant reading.** It is the webcam path plus the phone's screen and speaker latency, plus about 1 ms of air.
+- **Period and scatter:** both sides run at about 4.009 s with ±4 ms cycle-to-cycle scatter. Meanwhile, in the first 10 s, the QR changes stayed on an exact 1.000 s grid (to ±1 frame) and the fade drifted about +8 ms per cycle against them. So the scatter is the phone's own flash/click schedule, not the recording's timeline. Lip-sync is unaffected, because each fade is paired with its own clicks.
+
+**Replay of `glass_ref.mov`:** −1.7 ms headline (ReplayKit truth +0.6 ms). The error is the variable-frame-rate file decoded to 120 fps CFR by `FileSource`. It is a file artifact and does not apply to a camera.
+
+**Synthetic camera scenes** (`ctest -R glass`, read blind):
+- **Scene:** a textured phone 160×90 drifting in a 640×360 picture, with the Hann fade integrated over the shutter. Audio has clicks, our own multitone burst, reverb taps to 80 ms, and room noise.
+- **Rates and offsets:** 59.94, 50 and 30 fps, offsets −120 to +81 ms, shutter ¼–1 frame, and noise to −40 dBFS.
+- **Result:** every cycle within 0.25 ms of the key, except 30 fps at 1.3 ms. The noise-only channel never produces a train.
+- **Bias:** the reading is about 0.2 ms below the key. That is the 50 % onset crossing measured against the wavelet's true start, a constant for K_cal.
+
+**Two FileSource fixes** were needed for these files:
+- **Audio start time:** a recorder's audio start is now applied (padded or trimmed) when audio and video come from one file. Without it, the camera file read −77 ms.
+- **Oversized frames:** HEVC from iOS decodes to the coded raster (1216×2624), larger than the display size, which broke the pad filter. Frames are now cropped to the display size before padding.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
@@ -488,7 +530,7 @@ polarity-blind). Never used for lip sync.
   therefore load-bearing and must never be short-circuited with a
   constant. No 50 Hz reference material is currently available to
   characterize against.
-- **Glass signal (§4).** Not yet examined.
+- **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Gap depth / mono-sum diagnostic (§6.3).** The gap floor is not
   perfectly silent — low-level carrier leakage around −60 dBFS is present
   near the end of some gaps, far below the −20 dB full-break threshold, so

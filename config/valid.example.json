@@ -5,7 +5,13 @@
     "realtime": true,
     "loop": true
   },
+  "mode": "AUTO",
   "profile_dir": "../docs/profiles",
+  "glass": {
+    "distance_m": 0,
+    "shutter_fraction": 0.5,
+    "phone_model": ""
+  },
   "calibration": "calibration.json",
   "channel_labels": {
     "1": "Grp1 L",

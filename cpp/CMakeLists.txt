@@ -50,6 +50,8 @@ add_library(valid_core
   src/png.cpp
   src/meter.cpp
   src/blits.cpp
+  src/glass.cpp
+  src/auto_reader.cpp
   "${VALID_WEB_ASSETS}"
 )
 
@@ -181,6 +183,24 @@ target_link_libraries(valid PRIVATE valid_core valid_gen)
 add_executable(test_generator tests/test_generator.cpp)
 target_link_libraries(test_generator PRIVATE valid_gen)
 add_test(NAME generator COMMAND test_generator)
+
+# Glass mode: synthetic camera scenes read blind; and a real recording of
+# the app through a camera when media/ has it (skipped otherwise).
+add_executable(test_glass tests/test_glass.cpp)
+target_link_libraries(test_glass PRIVATE valid_core valid_gen)
+add_test(NAME glass COMMAND test_glass --profiles "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+set(VALID_GLASS_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/../media/Glass through camera.mov")
+add_test(NAME glass_camera COMMAND sh -c
+  "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 80 4"
+  $<TARGET_FILE:test_glass> "${VALID_GLASS_MEDIA}")
+set_tests_properties(glass_camera PROPERTIES SKIP_RETURN_CODE 77)
+# The app's own screen recording: variable frame rate, decoded to 120 fps
+# CFR, so the fade is timed to ~2 ms here (truth +0.6 ms).
+set(VALID_GLASS_REF "${CMAKE_CURRENT_SOURCE_DIR}/../media/glass_ref.mov")
+add_test(NAME glass_ref COMMAND sh -c
+  "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 0.6 3"
+  $<TARGET_FILE:test_glass> "${VALID_GLASS_REF}")
+set_tests_properties(glass_ref PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_loopback tests/test_loopback.cpp)
 target_link_libraries(test_loopback PRIVATE valid_core valid_gen)
