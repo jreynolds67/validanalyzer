@@ -26,6 +26,7 @@
 #include <vector>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -407,6 +408,71 @@ int main() {
            "token mode: right token from any Host -> 202");
     expect(get(tp, "/api/controls").find("\"access\":\"token\"") != std::string::npos, "access reported as token");
     ts.stop();
+
+    // Page layout defaults (readout columns): GET /api/ui, PUT saves to
+    // ui_file and survives a restart, DELETE goes back to the config's.
+    {
+        const auto dir = std::filesystem::temp_directory_path() / ("valid_ui_test_" + std::to_string(clk::now().time_since_epoch().count()));
+        std::filesystem::remove_all(dir);
+        web::Options uo;
+        uo.port = 0;
+        uo.default_hidden_columns = {"cycles"};
+        uo.ui_file = (dir / "web_ui.json").string();
+        auto req = [](int port, const std::string& method, const std::string& body, const std::string& headers) {
+            sock_t s = connect_to(port);
+            send_all(s, method + " /api/ui HTTP/1.1\r\n" + headers + "Content-Length: " + std::to_string(body.size()) +
+                            "\r\n\r\n" + body);
+            std::string out;
+            char buf[4096];
+            for (int n; (n = static_cast<int>(::recv(s, buf, sizeof buf, 0))) > 0;) out.append(buf, static_cast<std::size_t>(n));
+            close_sock(s);
+            return out;
+        };
+        {
+            web::Server us(uo);
+            us.start();
+            const int up = us.port();
+            const std::string uh = "Host: 127.0.0.1:" + std::to_string(up) + "\r\n";
+            const std::string uj = uh + "Content-Type: application/json\r\n";
+            auto b = body_of(get(up, "/api/ui"));
+            expect(b.find(R"("hidden":["cycles"],"source":"config")") != std::string::npos &&
+                       b.find(R"("can_save":true)") != std::string::npos,
+                   "ui: config default served");
+            auto r = req(up, "PUT", R"({"columns":{"hidden":["label","coh","label"]}})", uj);
+            expect(status_code(r) == 200 && body_of(r).find(R"("hidden":["label","coh"],"source":"saved")") != std::string::npos,
+                   "ui: PUT saves (deduplicated)");
+            expect(status_code(req(up, "PUT", R"({"columns":{"hidden":["Bad Key"]}})", uj)) == 400, "ui: bad column key -> 400");
+            expect(status_code(req(up, "PUT", R"({"hidden":[]})", uj)) == 400, "ui: missing columns -> 400");
+            expect(status_code(req(up, "PUT", R"({"columns":{"hidden":[]}})", uh + "Content-Type: text/plain\r\n")) == 415,
+                   "ui: PUT needs JSON content type");
+            expect(status_code(req(up, "PUT", R"({"columns":{"hidden":[]}})", "Host: valid.plant\r\nContent-Type: application/json\r\n")) == 403,
+                   "ui: PUT from off the appliance refused (no token)");
+            us.stop();
+        }
+        {
+            web::Server us(uo);  // restart: the saved default is loaded
+            us.start();
+            const int up = us.port();
+            const std::string uh = "Host: 127.0.0.1:" + std::to_string(up) + "\r\n";
+            expect(body_of(get(up, "/api/ui")).find(R"("hidden":["label","coh"],"source":"saved")") != std::string::npos,
+                   "ui: saved default survives a restart");
+            auto r = req(up, "DELETE", "", uh);
+            expect(status_code(r) == 200 && body_of(r).find(R"("hidden":["cycles"],"source":"config")") != std::string::npos &&
+                       !std::filesystem::exists(uo.ui_file),
+                   "ui: DELETE forgets the saved default");
+            us.stop();
+        }
+        web::Options no = uo;
+        no.ui_file.clear();
+        web::Server ns(no);
+        ns.start();
+        const std::string nh = "Host: 127.0.0.1:" + std::to_string(ns.port()) + "\r\nContent-Type: application/json\r\n";
+        expect(body_of(get(ns.port(), "/api/ui")).find(R"("can_save":false)") != std::string::npos &&
+                   status_code(req(ns.port(), "PUT", R"({"columns":{"hidden":[]}})", nh)) == 409,
+               "ui: no ui_file -> saving refused");
+        ns.stop();
+        std::filesystem::remove_all(dir);
+    }
 
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

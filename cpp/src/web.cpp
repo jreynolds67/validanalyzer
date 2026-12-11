@@ -13,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 
 #ifdef _WIN32
 #ifndef FD_SETSIZE
@@ -210,6 +211,7 @@ std::string Server::url() const {
 }
 
 void Server::start() {
+    load_ui();
 #ifdef _WIN32
     static WsaInit wsa;
 #endif
@@ -654,6 +656,157 @@ void Server::close_client(Client& c) {
     c.fd = kBad;
 }
 
+// ---- page layout defaults (readout columns) -----------------------------
+
+namespace {
+
+constexpr std::size_t kMaxColumns = 64;
+
+bool column_key(const std::string& k) {
+    if (k.empty() || k.size() > 32) return false;
+    for (const char ch : k)
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return false;
+    return true;
+}
+
+// {"hidden": ["key", ...]} -> the keys, deduplicated, in order. Throws
+// std::invalid_argument with a message for the operator.
+std::vector<std::string> parse_hidden(const json::Value& cols) {
+    if (!cols.is_object()) throw std::invalid_argument("\"columns\" must be an object");
+    const auto* h = cols.find("hidden");
+    if (!h || !h->is_array()) throw std::invalid_argument("\"columns.hidden\" must be an array of column keys");
+    if (h->as_array().size() > kMaxColumns) throw std::invalid_argument("too many columns");
+    std::vector<std::string> out;
+    for (const auto& v : h->as_array()) {
+        if (!v.is_string() || !column_key(v.as_string()))
+            throw std::invalid_argument("column keys are 1-32 characters of a-z, 0-9, _ or -");
+        if (std::find(out.begin(), out.end(), v.as_string()) == out.end()) out.push_back(v.as_string());
+    }
+    return out;
+}
+
+std::string hidden_json(const std::vector<std::string>& hidden) {
+    std::string a = "[";
+    for (const auto& k : hidden) {
+        if (a.size() > 1) a += ',';
+        a += json::quote(k);
+    }
+    return a + "]";
+}
+
+}  // namespace
+
+void Server::load_ui() {
+    ui_hidden_ = opt_.default_hidden_columns;
+    ui_saved_ = false;
+    if (opt_.ui_file.empty()) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(opt_.ui_file, ec)) return;
+    try {
+        const auto doc = json::parse_file(opt_.ui_file);
+        const auto* cols = doc.find("columns");
+        if (!cols) return;
+        ui_hidden_ = parse_hidden(*cols);
+        ui_saved_ = true;
+    } catch (const std::exception&) {
+        // A damaged file is ignored (the config default applies); the next
+        // save from the page replaces it.
+        ui_hidden_ = opt_.default_hidden_columns;
+    }
+}
+
+std::string Server::ui_json(const Client* c) {
+    std::vector<std::string> hidden;
+    bool saved = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        hidden = ui_hidden_;
+        saved = ui_saved_;
+    }
+    const char* source = saved ? "saved" : opt_.default_hidden_columns.empty() ? "builtin" : "config";
+    json::Object cols;
+    cols.add_raw("hidden", hidden_json(hidden)).add("source", source)
+        .add_raw("config_hidden", hidden_json(opt_.default_hidden_columns));
+    json::Object o;
+    o.add_raw("columns", cols.str()).add("can_save", !opt_.ui_file.empty());
+    if (c) o.add_raw("access", access_json(c));
+    return o.str();
+}
+
+void Server::handle_ui(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                       const std::string& origin, const std::string& host, const std::string& auth) {
+    if (method == "GET" || method == "HEAD") {
+        c.out = json_response(200, "OK", ui_json(&c));
+        return;
+    }
+    if (method != "PUT" && method != "POST" && method != "DELETE") {
+        c.out = response(405, "Method Not Allowed", "text/plain", "\n", "Allow: GET, HEAD, PUT, DELETE\r\n");
+        return;
+    }
+    // DELETE carries no body; accept it without a Content-Type but keep the
+    // origin and access checks.
+    if (!authorize(c, method == "DELETE" ? std::string("application/json") : content_type, origin, host, auth)) return;
+    if (opt_.ui_file.empty()) {
+        c.out = json_response(409, "Conflict", error_json("no web.ui_file is configured, so defaults cannot be saved"));
+        return;
+    }
+    const std::filesystem::path p(opt_.ui_file);
+    std::error_code ec;
+    if (method == "DELETE") {
+        std::filesystem::remove(p, ec);
+        if (ec) {
+            c.out = json_response(500, "Internal Server Error", error_json("cannot remove " + opt_.ui_file + ": " + ec.message()));
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            ui_hidden_ = opt_.default_hidden_columns;
+            ui_saved_ = false;
+        }
+    } else {
+        std::vector<std::string> hidden;
+        try {
+            const auto v = json::parse(body);
+            const auto* cols = v.is_object() ? v.find("columns") : nullptr;
+            if (!cols) throw std::invalid_argument("body needs \"columns\": {\"hidden\": [...]}");
+            hidden = parse_hidden(*cols);
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+            return;
+        } catch (const std::exception& e) {
+            c.out = json_response(400, "Bad Request", error_json(e.what()));
+            return;
+        }
+        if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
+        const std::filesystem::path tmp = p.string() + ".tmp";
+        bool ok = false;
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            if (f) {
+                f << json::Object().add_raw("columns", json::Object().add_raw("hidden", hidden_json(hidden)).str()).str() << '\n';
+                ok = static_cast<bool>(f);
+            }
+        }
+        if (ok) {
+            std::filesystem::rename(tmp, p, ec);
+            ok = !ec;
+        }
+        if (!ok) {
+            std::filesystem::remove(tmp, ec);
+            c.out = json_response(500, "Internal Server Error", error_json("cannot write " + opt_.ui_file));
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            ui_hidden_ = std::move(hidden);
+            ui_saved_ = true;
+        }
+    }
+    const std::string st = ui_json(nullptr);
+    publish("ui", st);
+    c.out = json_response(200, "OK", st);
+}
+
 void Server::handle_request(Client& c) {
     const auto hdr_end = c.in.find("\r\n\r\n");
     const std::string head = c.in.substr(0, hdr_end);
@@ -689,6 +842,14 @@ void Server::handle_request(Client& c) {
     }
     if (path == "/api/generator" || path.rfind("/api/generator/", 0) == 0) {
         handle_generator(c, method, path, body, hv("content-type"), hv("origin"), hv("host"), hv("authorization"));
+        if (method == "HEAD") {
+            const auto b = c.out.find("\r\n\r\n");
+            if (b != std::string::npos) c.out.resize(b + 4);
+        }
+        return;
+    }
+    if (path == "/api/ui") {
+        handle_ui(c, method, body, hv("content-type"), hv("origin"), hv("host"), hv("authorization"));
         if (method == "HEAD") {
             const auto b = c.out.find("\r\n\r\n");
             if (b != std::string::npos) c.out.resize(b + 4);
