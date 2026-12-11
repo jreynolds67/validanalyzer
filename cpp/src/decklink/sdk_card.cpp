@@ -178,7 +178,7 @@ public:
         channels_ = channels;
         handler_ = &handler;
         const BMDDisplayMode dm = bmd_mode(mode);
-        BMDDisplayMode actual = 0;
+        BMDDisplayMode actual = dm;  // an enum under MIDL: no int initializer
         DLBool supported = false;
         check(in_->DoesSupportVideoMode(bmdVideoConnectionUnspecified, dm, bmdFormat10BitYUV, bmdNoVideoInputConversion,
                                         bmdSupportedVideoModeDefault, &actual, &supported),
@@ -317,7 +317,7 @@ public:
         mode_ = mode;
         channels_ = channels;
         const BMDDisplayMode dm = bmd_mode(mode);
-        BMDDisplayMode actual = 0;
+        BMDDisplayMode actual = dm;  // an enum under MIDL: no int initializer
         DLBool supported = false;
         check(out_->DoesSupportVideoMode(bmdVideoConnectionUnspecified, dm, bmdFormat10BitYUV, bmdNoVideoOutputConversion,
                                          bmdSupportedVideoModeDefault, &actual, &supported),
