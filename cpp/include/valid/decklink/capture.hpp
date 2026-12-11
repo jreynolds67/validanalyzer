@@ -112,6 +112,7 @@ private:
     Item current_;
     bool audio_pending_ = false;
     std::vector<std::uint8_t> luma_;
+    std::vector<std::uint8_t> chroma_;  // preview colour, only while wanted (Cb then Cr)
     std::vector<double> audio_;
 };
 

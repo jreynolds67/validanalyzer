@@ -213,7 +213,7 @@ live preview, the controls and the event list. Until K_cal exists for the
 input it is marked UNCAL and shows each channel *relative to the median of
 the locked channels*, not an absolute offset.
 
-**Live preview.** The picture the analyzer is measuring (luma, 640 px wide,
+**Live preview.** The picture the analyzer is measuring (in colour, 640 px wide,
 30 fps by default — every second frame of a 59.94 input), with the acquired
 geometry drawn over it: clock ring, hand band and event angle. A misplaced
 clock or a band off the hand is obvious there. Frames are copied and
@@ -225,6 +225,18 @@ to ~70 % for the analyzer itself; per viewer it is ≈ 0.5 MB/s (4 Mbit/s) at
 background stops its stream. The rate (1 fps up to **Full rate**, every
 frame: 59.94/60) can be changed, or the preview turned off, from the
 Controls panel; `web.preview.fps` sets the default (0–60).
+
+**Colour, size and full screen.** The preview is 4:2:0 colour by default:
+the source attaches chroma only to the frames the preview takes (the
+analysis never sees it), and the 709 picture is converted to the 601
+matrix browsers decode JPEG with. **Controls › Preview colour** switches to
+**Luma**, the grey picture the analyzer measures. Colour costs ≈ 0.3 ms more
+encoding per frame at 640 px, plus ≈ 0.9 ms to unpack chroma from a 1080p
+v210 capture, and ≈ 7 kB more per frame. **Preview size** (640, 960, 1280,
+1920) trades sharpness, mainly full screen, against cost: 1280 is about
+four times the encoding of 640 (≈ 7 ms colour). The full-screen button on
+the picture (or **F**, or a double-click) shows the picture and overlay
+together full screen; **O** toggles the overlay there, **Esc** leaves.
 
 The input is read on its own capture thread (spec §5.3) into a ~1 s queue,
 and the 16 channels are analysed in parallel, so the per-second analysis

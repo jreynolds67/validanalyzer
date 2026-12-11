@@ -72,6 +72,11 @@ constexpr double kShutdownGraceS = 0.3;
 constexpr double kSnapshotWaitS = 3.0;
 constexpr const char* kBoundary = "validframe";
 constexpr const char* kPreviewControl = "preview_fps";
+constexpr const char* kColorControl = "preview_color";
+constexpr const char* kWidthControl = "preview_width";
+
+// The preview's own controls, kept across set_controls().
+bool server_control(const std::string& id) { return id == kPreviewControl || id == kColorControl || id == kWidthControl; }
 
 double now_s() {
     using namespace std::chrono;
@@ -199,6 +204,32 @@ Server::Server(Options opt) : opt_(std::move(opt)) {
         if (std::none_of(c.choices.begin(), c.choices.end(), [&](const Choice& x) { return x.value == c.value; }))
             c.choices.push_back({c.value, c.value + " fps"});
         controls_.push_back(std::move(c));
+
+        preview_color_ = opt_.preview_color;
+        Control col;
+        col.id = kColorControl;
+        col.label = "Preview colour";
+        col.kind = Control::Kind::Choice;
+        col.group = "Preview";
+        col.help = "Colour sends the picture as 4:2:0 Y'CbCr; Luma sends the grey picture the analyzer measures. "
+                   "Colour costs about a third more encoding, and only while someone watches.";
+        col.choices = {{"color", "Colour"}, {"luma", "Luma"}};
+        col.value = opt_.preview_color ? "color" : "luma";
+        controls_.push_back(std::move(col));
+
+        preview_width_ = std::max(64, opt_.preview_width);
+        Control wc;
+        wc.id = kWidthControl;
+        wc.label = "Preview size";
+        wc.kind = Control::Kind::Choice;
+        wc.group = "Preview";
+        wc.help = "Width the preview is scaled to (never above the source's). Larger is sharper full screen but costs "
+                  "more to encode and send: 1280 is about four times the work of 640.";
+        wc.choices = {{"640", "640"}, {"960", "960"}, {"1280", "1280"}, {"1920", "1920"}};
+        wc.value = std::to_string(preview_width_.load());
+        if (std::none_of(wc.choices.begin(), wc.choices.end(), [&](const Choice& x) { return x.value == wc.value; }))
+            wc.choices.push_back({wc.value, wc.value});
+        controls_.push_back(std::move(wc));
     }
 }
 
@@ -260,22 +291,71 @@ void Server::publish(const std::string& type, const std::string& json) {
 // ---- preview --------------------------------------------------------------
 
 void Server::offer_frame(const video::Frame& f, double stream_t) {
-    if (preview_demand_.load(std::memory_order_relaxed) == 0) return;
+    if (preview_demand_.load(std::memory_order_relaxed) == 0) {
+        pv_want_chroma_.store(false, std::memory_order_relaxed);
+        return;
+    }
     const double fps = preview_fps_.load(std::memory_order_relaxed);
-    if (fps <= 0 || !f.data || f.width <= 0 || f.height <= 0) return;
+    if (fps <= 0 || !f.data || f.width <= 0 || f.height <= 0) {
+        pv_want_chroma_.store(false, std::memory_order_relaxed);
+        return;
+    }
     const double now = now_s();
+    // Input frame interval on the wall clock (smoothed), to tell whether the
+    // next frame will be taken.
+    if (pv_last_offer_ > 0) {
+        const double d = std::clamp(now - pv_last_offer_, 0.001, 0.2);
+        pv_in_period_ = pv_in_period_ > 0 ? 0.9 * pv_in_period_ + 0.1 * d : d;
+    }
+    pv_last_offer_ = now;
+    const bool color = preview_color_.load(std::memory_order_relaxed);
+    // Chroma is asked of the source only for frames likely to be taken, so
+    // at 30 fps from 59.94 Hz every other frame costs no chroma unpack.
+    auto want_next = [&](double next_due) {
+        pv_want_chroma_.store(color && now + 1.25 * pv_in_period_ >= next_due - 0.25 / fps, std::memory_order_relaxed);
+    };
     // A fixed schedule (not "period since the last one taken"), with a
     // quarter-period of slack, so arrival jitter costs no frames: 30 fps from
     // a 59.94 Hz input is every second frame. After a gap the schedule
     // restarts rather than catching up in a burst.
     const double period = 1.0 / fps, due = pv_next_due_.load(std::memory_order_relaxed);
-    if (now < due - 0.25 * period) return;
-    pv_next_due_ = due + period < now ? now + period : due + period;
+    if (now < due - 0.25 * period) {
+        want_next(due);
+        return;
+    }
+    // Due, colour wanted, and this source gives colour, but this frame came
+    // without it (asked too late): take the next one instead of flashing a
+    // grey frame. A source that stops giving colour falls back after three.
+    if (color && !f.has_color() && pv_color_seen_ && pv_chroma_skips_ < 3) {
+        ++pv_chroma_skips_;
+        pv_want_chroma_.store(true, std::memory_order_relaxed);
+        return;
+    }
+    pv_chroma_skips_ = 0;
+    pv_color_seen_ = f.has_color();
+    const double next_due = due + period < now ? now + period : due + period;
+    pv_next_due_ = next_due;
+    want_next(next_due);
     std::lock_guard<std::mutex> lk(pv_mu_);
     pv_raw_.resize(static_cast<std::size_t>(f.width) * static_cast<std::size_t>(f.height));
     for (int y = 0; y < f.height; ++y)
         std::memcpy(pv_raw_.data() + static_cast<std::size_t>(y) * f.width, f.data + y * f.stride,
                     static_cast<std::size_t>(f.width));
+    if (f.has_color() && preview_color_.load(std::memory_order_relaxed)) {
+        const std::size_t plane = static_cast<std::size_t>(f.chroma_width) * static_cast<std::size_t>(f.chroma_height);
+        pv_chroma_.resize(2 * plane);
+        for (int y = 0; y < f.chroma_height; ++y) {
+            std::memcpy(pv_chroma_.data() + static_cast<std::size_t>(y) * f.chroma_width, f.cb + y * f.chroma_stride,
+                        static_cast<std::size_t>(f.chroma_width));
+            std::memcpy(pv_chroma_.data() + plane + static_cast<std::size_t>(y) * f.chroma_width,
+                        f.cr + y * f.chroma_stride, static_cast<std::size_t>(f.chroma_width));
+        }
+        pv_cw_ = f.chroma_width;
+        pv_ch_ = f.chroma_height;
+    } else {
+        pv_chroma_.clear();
+        pv_cw_ = pv_ch_ = 0;
+    }
     pv_w_ = f.width;
     pv_h_ = f.height;
     pv_t_ = stream_t;
@@ -283,25 +363,44 @@ void Server::offer_frame(const video::Frame& f, double stream_t) {
 }
 
 void Server::encode_preview(std::vector<Client>& clients, double now) {
-    static thread_local std::vector<std::uint8_t> raw;
-    int w = 0, h = 0;
+    static thread_local std::vector<std::uint8_t> raw, chroma;
+    int w = 0, h = 0, cw = 0, ch = 0;
     double t = 0;
     {
         std::lock_guard<std::mutex> lk(pv_mu_);
         if (pv_seq_ == pv_encoded_seq_) return;
         pv_encoded_seq_ = pv_seq_;
         raw.swap(pv_raw_);
+        chroma.swap(pv_chroma_);
         w = pv_w_;
         h = pv_h_;
+        cw = pv_cw_;
+        ch = pv_ch_;
         t = pv_t_;
     }
     int ow = 0, oh = 0;
     // Not "small": rpcndr.h (via winsock2.h) defines it as a macro.
-    const auto scaled = jpeg::downscale(raw.data(), w, h, w, opt_.preview_width, ow, oh);
-    const std::string jpg = jpeg::encode_gray(scaled.data(), ow, oh, ow, opt_.preview_quality);
+    const auto scaled = jpeg::downscale(raw.data(), w, h, w, preview_width_.load(), ow, oh);
+    const bool color = cw > 0 && ch > 0 && chroma.size() == 2 * static_cast<std::size_t>(cw) * ch;
+    std::string jpg;
+    if (color) {
+        // Chroma straight from the source's subsampled planes to the
+        // preview's 4:2:0 size, then BT.709 -> the BT.601 matrix JPEG
+        // decoders assume (HD sources), at preview size where it is cheap.
+        const int pcw = (ow + 1) / 2, pch = (oh + 1) / 2;
+        const auto plane = static_cast<std::size_t>(cw) * ch;
+        auto cb = jpeg::resize_area(chroma.data(), cw, ch, cw, pcw, pch);
+        auto cr = jpeg::resize_area(chroma.data() + plane, cw, ch, cw, pcw, pch);
+        auto yy = scaled;
+        if (h >= 720) jpeg::bt709_to_jfif(yy.data(), ow, oh, cb.data(), cr.data());
+        jpg = jpeg::encode_ycc420(yy.data(), ow, oh, ow, cb.data(), cr.data(), pcw, opt_.preview_quality);
+    } else {
+        jpg = jpeg::encode_gray(scaled.data(), ow, oh, ow, opt_.preview_quality);
+    }
     ++encoded_;
-    char meta[160];
-    std::snprintf(meta, sizeof meta, "X-Stream-Time: %.3f\r\nX-Source-Size: %dx%d\r\n", t, w, h);
+    char meta[192];
+    std::snprintf(meta, sizeof meta, "X-Stream-Time: %.3f\r\nX-Source-Size: %dx%d\r\nX-Preview-Color: %d\r\n", t, w, h,
+                  color ? 1 : 0);
     for (auto& c : clients) {
         if (c.fd == kBad) continue;
         if (c.kind == Client::Kind::Preview) {
@@ -323,10 +422,10 @@ void Server::set_controls(std::vector<Control> controls) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         controls_.erase(std::remove_if(controls_.begin(), controls_.end(),
-                                       [](const Control& c) { return c.id != kPreviewControl; }),
+                                       [](const Control& c) { return !server_control(c.id); }),
                         controls_.end());
         for (auto& c : controls) {
-            if (c.id == kPreviewControl) continue;
+            if (server_control(c.id)) continue;
             controls_.push_back(std::move(c));
         }
     }
@@ -446,6 +545,12 @@ void Server::handle_control(Client& c, const std::string& id, const std::string&
             if (it->kind != Control::Kind::Button) it->value = act.value;
             if (id == kPreviewControl) {
                 preview_fps_ = std::stod(act.value);
+                act.applied = true;
+            } else if (id == kColorControl) {
+                preview_color_ = act.value == "color";
+                act.applied = true;
+            } else if (id == kWidthControl) {
+                preview_width_ = std::max(64, std::stoi(act.value));
                 act.applied = true;
             }
             actions_.push_back(act);

@@ -221,6 +221,7 @@ Config load_config(const std::string& path) {
             c.web.preview_fps = pv->number("fps").value_or(c.web.preview_fps);
             c.web.preview_width = static_cast<int>(pv->number("width").value_or(c.web.preview_width));
             c.web.preview_quality = static_cast<int>(pv->number("quality").value_or(c.web.preview_quality));
+            c.web.preview_color = get_bool(*pv, "color", c.web.preview_color, path);
             if (c.web.preview_fps < 0 || c.web.preview_fps > 60 || c.web.preview_width < 64 ||
                 c.web.preview_quality < 1 || c.web.preview_quality > 100)
                 throw std::runtime_error(path + ": web.preview needs 0 <= fps <= 60, width >= 64, 1 <= quality <= 100");
@@ -517,6 +518,10 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             else if (a.id == "preview_fps")
                 event(stream_t, "preview rate set to " + (a.value == "0" ? std::string("off") : a.value + " fps") +
                                     " (" + a.peer + ")");
+            else if (a.id == "preview_color")
+                event(stream_t, std::string("preview set to ") + (a.value == "color" ? "colour" : "luma") + " (" + a.peer + ")");
+            else if (a.id == "preview_width")
+                event(stream_t, "preview size set to " + a.value + " px wide (" + a.peer + ")");
         }
     };
 
@@ -530,8 +535,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     try {
         // Capture thread (spec 5.3): reads the source and feeds the preview;
         // this thread only measures.
-        ingest::Ingest capture(src, kIngestBufferBytes, [web](const video::Frame& f, double t) {
-            if (web) web->offer_frame(f, t);
+        ingest::Ingest capture(src, kIngestBufferBytes, [web, &src](const video::Frame& f, double t) {
+            if (!web) return;
+            web->offer_frame(f, t);
+            // Chroma only for frames the colour preview will take (display
+            // only; the analysis queue gets luma either way).
+            src.set_want_color(web->preview_wants_color());
         });
         for (ingest::OwnedUnit owned;; capture.recycle(std::move(owned))) {
             owned = capture.pop();

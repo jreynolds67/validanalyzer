@@ -90,6 +90,84 @@ int main() {
         expect(markers && ok && db >= min_db, m);
     }
 
+    std::printf("colour 4:2:0\n");
+    for (const auto& [w, h, min_db] : std::vector<std::tuple<int, int, double>>{{640, 360, 30}, {101, 37, 26}, {17, 9, 22}}) {
+        // Smooth colour (so 4:2:0 itself loses little), as full-range
+        // BT.601 Y'CbCr; compared after decoding to RGB.
+        std::vector<std::uint8_t> rgb(static_cast<std::size_t>(w) * h * 3), y(static_cast<std::size_t>(w) * h);
+        const int cw = (w + 1) / 2, ch = (h + 1) / 2;
+        std::vector<double> cbf(static_cast<std::size_t>(w) * h), crf(cbf.size());
+        for (int yy = 0; yy < h; ++yy)
+            for (int x = 0; x < w; ++x) {
+                const double r = 128 + 100 * std::sin(x * 0.02), g = 128 + 90 * std::cos(yy * 0.03),
+                             b = 128 + 80 * std::sin((x + yy) * 0.015);
+                const std::size_t i = static_cast<std::size_t>(yy) * w + x;
+                rgb[3 * i] = static_cast<std::uint8_t>(r);
+                rgb[3 * i + 1] = static_cast<std::uint8_t>(g);
+                rgb[3 * i + 2] = static_cast<std::uint8_t>(b);
+                const double Y = 0.299 * rgb[3 * i] + 0.587 * rgb[3 * i + 1] + 0.114 * rgb[3 * i + 2];
+                y[i] = static_cast<std::uint8_t>(std::lround(Y));
+                cbf[i] = 128 + (rgb[3 * i + 2] - Y) / 1.772;
+                crf[i] = 128 + (rgb[3 * i] - Y) / 1.402;
+            }
+        std::vector<std::uint8_t> cb(static_cast<std::size_t>(cw) * ch), cr(cb.size());
+        for (int cy = 0; cy < ch; ++cy)
+            for (int cx = 0; cx < cw; ++cx) {
+                double sb = 0, sr = 0;
+                int n = 0;
+                for (int yy = 2 * cy; yy < std::min(h, 2 * cy + 2); ++yy)
+                    for (int x = 2 * cx; x < std::min(w, 2 * cx + 2); ++x) {
+                        sb += cbf[static_cast<std::size_t>(yy) * w + x];
+                        sr += crf[static_cast<std::size_t>(yy) * w + x];
+                        ++n;
+                    }
+                cb[static_cast<std::size_t>(cy) * cw + cx] = static_cast<std::uint8_t>(std::lround(sb / n));
+                cr[static_cast<std::size_t>(cy) * cw + cx] = static_cast<std::uint8_t>(std::lround(sr / n));
+            }
+        const auto jpg = jpeg::encode_ycc420(y.data(), w, h, w, cb.data(), cr.data(), cw, 85);
+        char m[160];
+        if (!ff) {
+            std::snprintf(m, sizeof m, "%dx%d colour: %zu bytes", w, h, jpg.size());
+            expect(jpg.size() > 100, m);
+            continue;
+        }
+        const auto dir = std::filesystem::temp_directory_path();
+        const auto in = dir / "valid_test_jpeg_c.jpg", raw = dir / "valid_test_jpeg_c.rgb";
+        { std::ofstream(in, std::ios::binary) << jpg; }
+        std::filesystem::remove(raw);
+        const std::string cmd = "ffmpeg -v error -y -i '" + in.string() + "' -f rawvideo -pix_fmt rgb24 '" + raw.string() + "'";
+        std::vector<std::uint8_t> dec;
+        if (std::system(cmd.c_str()) == 0) {
+            std::ifstream f(raw, std::ios::binary);
+            dec.assign(std::istreambuf_iterator<char>(f), {});
+        }
+        const bool ok = dec.size() == rgb.size();
+        const double db = ok ? psnr(rgb, dec) : 0;
+        std::snprintf(m, sizeof m, "%dx%d colour decodes with ffmpeg to RGB, PSNR %.1f dB (>= %.0f), %zu bytes", w, h, db,
+                      min_db, jpg.size());
+        expect(ok && db >= min_db, m);
+    }
+    {
+        // BT.709 -> JFIF (BT.601): pure 75% red, green and blue in 709
+        // Y'CbCr (full range) come out as the 601 values of the same RGB.
+        struct C { double r, g, b; };
+        bool ok = true;
+        for (const C c : {C{191, 0, 0}, C{0, 191, 0}, C{0, 0, 191}, C{128, 128, 128}}) {
+            const double y7 = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+            std::uint8_t Y[4], cb = static_cast<std::uint8_t>(std::lround(128 + (c.b - y7) / 1.8556)),
+                               cr = static_cast<std::uint8_t>(std::lround(128 + (c.r - y7) / 1.5748));
+            for (auto& v : Y) v = static_cast<std::uint8_t>(std::lround(y7));
+            jpeg::bt709_to_jfif(Y, 2, 2, &cb, &cr);
+            const double y6 = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+            ok = ok && std::abs(Y[0] - y6) <= 1.5 && std::abs(cb - (128 + (c.b - y6) / 1.772)) <= 1.5 &&
+                 std::abs(cr - (128 + (c.r - y6) / 1.402)) <= 1.5;
+        }
+        expect(ok, "BT.709 -> BT.601 matrix: 75% R, G, B and grey within 1 code");
+        const std::uint8_t src[4] = {10, 20, 30, 40};
+        const auto up = jpeg::resize_area(src, 2, 2, 2, 4, 3);
+        expect(up.size() == 12 && up[0] == 10 && up[3] == 20 && up[11] == 40, "resize_area upsamples by repeating pixels");
+    }
+
     std::printf("downscale\n");
     {
         const int w = 1920, h = 1080;
@@ -123,6 +201,23 @@ int main() {
         char m[96];
         std::snprintf(m, sizeof m, "1080p frame -> 640x360 JPEG in %.1f ms (< 20)", ms);
         expect(ms < 20, m);
+
+        // Encode cost alone at preview sizes (the server thread's share).
+        auto bench = [&](int pw, bool color) {
+            int bw = 0, bh = 0;
+            const auto sm = jpeg::downscale(big.data(), w, h, w, pw, bw, bh);
+            std::vector<std::uint8_t> c(static_cast<std::size_t>((bw + 1) / 2) * ((bh + 1) / 2), 120);
+            const auto b0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 20; ++i)
+                (void)(color ? jpeg::encode_ycc420(sm.data(), bw, bh, bw, c.data(), c.data(), (bw + 1) / 2, 70)
+                             : jpeg::encode_gray(sm.data(), bw, bh, bw, 70));
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - b0).count() / 20;
+        };
+        const double g640 = bench(640, false), c640 = bench(640, true), c1280 = bench(1280, true), c1920 = bench(1920, true);
+        char mb[200];
+        std::snprintf(mb, sizeof mb, "encode only: 640 grey %.2f ms, 640 colour %.2f ms, 1280 colour %.2f ms, 1920 colour %.2f ms (1920 < 60, loose: ctest -j load)",
+                      g640, c640, c1280, c1920);
+        expect(c1920 < 60, mb);
     }
 
     std::printf("%s\n", failures ? "FAIL" : "PASS");

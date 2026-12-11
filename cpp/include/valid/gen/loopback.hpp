@@ -68,7 +68,7 @@ public:
     std::string live_name() const override { return "loopback input"; }
 
 private:
-    struct Engine;  // a built sequence: generator + pre-rendered luma
+    struct Engine;  // a built sequence: generator + pre-rendered luma (+ preview chroma)
     static std::shared_ptr<Engine> build(const GeneratorConfig& cfg);
     void request(const GeneratorConfig& cfg);
     void worker();
@@ -82,6 +82,8 @@ private:
     // Source thread only.
     std::shared_ptr<Engine> active_;
     std::vector<std::uint8_t> frame_;
+    std::vector<std::uint8_t> chroma_;  // preview colour: 4:2:0 Cb then Cr, full-range 8-bit
+    int cdirty_y0_ = 0, cdirty_y1_ = 0; // chroma rows differing from the base
     std::vector<double> audio_;
     std::vector<std::int32_t> audio_s32_;
     long long k_ = 0;
