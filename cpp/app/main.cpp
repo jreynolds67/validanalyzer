@@ -10,6 +10,7 @@
 // Ctrl-C / SIGTERM stop `run` cleanly: the current state is logged and a
 // stop line is written.
 
+#include "valid/genpanel.hpp"
 #include "valid/json.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
@@ -94,6 +95,13 @@ int cmd_run(int argc, char** argv) {
             return service::kError;
         }
         std::fprintf(stderr, "valid run: web UI at %s\n", web->url().c_str());
+    }
+    // Generator text editor (spec 15.6): its own thread, so it keeps
+    // working whatever the measurement loop is doing.
+    std::unique_ptr<genpanel::Panel> gen;
+    if (web && cfg.generator_enabled) {
+        gen = std::make_unique<genpanel::Panel>(cfg.generator, *web);
+        gen->start();
     }
 
     std::unique_ptr<source::Source> src;

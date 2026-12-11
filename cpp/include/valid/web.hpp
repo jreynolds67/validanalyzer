@@ -10,6 +10,10 @@
 //   GET  /api/preview.jpg    one preview frame (waits for the next frame)
 //   GET  /api/controls       the control descriptors and current values
 //   POST /api/controls/<id>  operate a control: {"value": ...}
+//   GET  /api/generator      generator ident text, fonts, render state (spec 15.6)
+//   PUT  /api/generator      replace the ident text: {"font": ..., "lines": [...]}
+//   POST /api/generator/render   render a file with the current text
+//   GET  /api/generator/fonts/<name>  a font file, so the page previews with it
 //
 // The measurement thread only calls set_status(), publish(), offer_frame()
 // and take_actions(), which copy under a mutex and return. A client that
@@ -26,13 +30,17 @@
 // with set_controls(); the page renders whatever is declared. A POST is
 // validated here (kind, choice, access) and queued; the application drains
 // the queue with take_actions() on its own thread and applies it there, so
-// no handler ever runs on the server thread. Access (spec 9.1): with no
+// no handler ever runs on the server thread. The generator text works the
+// same way: a PUT is validated here (idents::parse) and queued for the
+// generator panel (genpanel.hpp), which saves it and publishes the new
+// state. Access (spec 9.1): with no
 // control_token, only browsers on the appliance itself may operate controls
 // (loopback peer and loopback Host header, which defeats DNS rebinding);
 // with a token, any peer presenting "Authorization: Bearer <token>". Every
 // POST must be Content-Type application/json and, when the browser sends
 // an Origin, same-origin -- so another web site cannot drive the controls
-// through an operator's browser.
+// through an operator's browser. The generator endpoints that change
+// anything follow exactly the same access rules as the controls.
 #pragma once
 
 #include "valid/video.hpp"
@@ -68,6 +76,11 @@ struct Options {
 
     bool controls = true;
     std::string control_token;  // empty: controls only from the appliance itself
+
+    // Generator ident text editor (spec 15.6). Off unless a generator panel
+    // is attached; fonts are listed from, and served out of, fonts_dir.
+    bool generator = false;
+    std::string fonts_dir;
 };
 
 struct WebError : std::runtime_error {
@@ -89,6 +102,14 @@ struct Control {
     std::vector<Choice> choices;  // Choice only
     std::string value;            // Toggle: "true"/"false"; Choice: one of choices; Button: ""
     bool enabled = true;
+};
+
+// One accepted generator request, for the generator panel to apply.
+struct GeneratorAction {
+    enum class Kind { Text, Render };
+    Kind kind = Kind::Text;
+    std::string text_json;  // Text: validated, normalized idents::to_json()
+    std::string peer;
 };
 
 // One accepted control operation, for the application to apply.
@@ -131,6 +152,12 @@ public:
     // Accepted operations since the last call, oldest first.
     std::vector<Action> take_actions();
 
+    // Generator: the full state served at GET /api/generator and sent as a
+    // "generator" event (idents JSON plus "fonts" and "render"). `busy`
+    // refuses render requests while one is running.
+    void set_generator_state(std::string json, bool busy);
+    std::vector<GeneratorAction> take_generator_actions();
+
     int clients() const { return n_clients_.load(); }
     int preview_clients() const { return n_preview_.load(); }
 
@@ -141,6 +168,14 @@ private:
     void handle_control(Client& c, const std::string& id, const std::string& body,
                         const std::string& content_type, const std::string& origin, const std::string& host,
                         const std::string& auth);
+    void handle_generator(Client& c, const std::string& method, const std::string& path, const std::string& body,
+                          const std::string& content_type, const std::string& origin, const std::string& host,
+                          const std::string& auth);
+    // Access check shared by every request that changes something; on
+    // refusal fills c.out and returns false.
+    bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
+                   const std::string& auth);
+    std::string access_json(const Client* c) const;
     std::string controls_json(const Client* c);
     void encode_preview(std::vector<Client>& clients, double now);
     void close_client(Client& c);
@@ -159,6 +194,9 @@ private:
     std::deque<std::string> pending_;  // framed SSE messages not yet distributed
     std::vector<Control> controls_;    // server's own first, then the application's
     std::vector<Action> actions_;
+    std::string gen_state_ = "{}";
+    bool gen_busy_ = false;
+    std::vector<GeneratorAction> gen_actions_;
 
     // Preview handoff (measurement thread -> server thread).
     std::mutex pv_mu_;

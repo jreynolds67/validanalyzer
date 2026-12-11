@@ -1,0 +1,74 @@
+// Generator ident text, as edited in the web UI (spec 3.7, 15.6).
+//
+// The operator sets what each ident line says, where it sits, how big it
+// is and its colour; the generator (valid::gen, spec 15) draws it with a
+// TTF/OTF font. This module is the model the web UI edits: validation of
+// what a browser sends, the JSON the page reads back, and the saved file.
+// It knows nothing about HTTP or about how text is drawn.
+//
+// Coordinates follow the generator's TextLine exactly, so what the page
+// shows is what the generator draws:
+//   x     left edge of the line, fraction of picture width
+//   y     top of the line box, fraction of picture height
+//   size  line height (font pixel size), fraction of picture height
+//
+// Fonts are named, never given as paths: the browser picks one of the
+// files in the configured fonts directory, so a request can never point
+// the generator at an arbitrary file on the appliance.
+#pragma once
+
+#include "valid/json.hpp"
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace valid::idents {
+
+inline constexpr int kMaxLines = 8;
+inline constexpr std::size_t kMaxTextBytes = 120;
+inline constexpr double kMinSize = 0.01, kMaxSize = 0.25;
+inline constexpr double kMaxPos = 0.98;  // keep at least a sliver of the line on the picture
+
+struct Line {
+    std::string text;           // UTF-8, one line, no control characters
+    double x = 0.05, y = 0.05;  // fractions, see above
+    double size = 0.045;
+    std::string color = "#FFFFFF";  // #RRGGBB
+};
+
+struct Text {
+    std::string font;  // file name in the fonts directory; empty: no text drawn
+    std::vector<Line> lines;
+};
+
+struct Invalid : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Validates a document from the browser. `fonts` is the list of names
+// font_list() returned; the font must be one of them (or empty). Throws
+// Invalid with a message naming the offending line and field.
+Text parse(const json::Value& v, const std::vector<std::string>& fonts);
+
+std::string to_json(const Text& t);
+
+// Starting point when nothing has been saved: the generator's own static
+// ident lines (title and the UNCAL marker; spec 15.4).
+Text defaults();
+
+// Font files (.ttf, .otf, .ttc) directly in `dir`, sorted; empty if the
+// directory is missing.
+std::vector<std::string> font_list(const std::string& dir);
+
+// True if `name` is a plain file name that font_list() could return
+// (no separators, no leading dot, allowed extension).
+bool safe_font_name(const std::string& name);
+
+// Load a saved document; defaults() if the file does not exist. A file
+// that exists but is invalid throws Invalid (with the path).
+Text load(const std::string& path, const std::vector<std::string>& fonts);
+// Write atomically (temp file + rename).
+void save(const std::string& path, const Text& t);
+
+}  // namespace valid::idents

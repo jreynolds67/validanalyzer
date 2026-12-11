@@ -22,3 +22,8 @@ compile_commands.json
 
 # OS
 .DS_Store
+
+# Generator text editor (web UI): saved text, operator fonts, rendered files
+config/generator_text.json
+fonts/
+renders/

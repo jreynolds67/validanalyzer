@@ -43,6 +43,8 @@ add_library(valid_core
   src/web.cpp
   src/jpeg.cpp
   src/ingest.cpp
+  src/idents.cpp
+  src/genpanel.cpp
   "${VALID_WEB_ASSETS}"
 )
 target_include_directories(valid_core PUBLIC include)
@@ -109,6 +111,10 @@ add_test(NAME service COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/..")
 add_executable(test_web tests/test_web.cpp)
 target_link_libraries(test_web PRIVATE valid_core)
 add_test(NAME web COMMAND test_web)
+
+add_executable(test_idents tests/test_idents.cpp)
+target_link_libraries(test_idents PRIVATE valid_core)
+add_test(NAME idents COMMAND test_idents)
 
 add_executable(test_jpeg tests/test_jpeg.cpp)
 target_link_libraries(test_jpeg PRIVATE valid_core)

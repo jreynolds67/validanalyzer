@@ -1,5 +1,6 @@
 #include "valid/web.hpp"
 
+#include "valid/idents.hpp"
 #include "valid/jpeg.hpp"
 #include "valid/json.hpp"
 
@@ -62,6 +63,7 @@ namespace {
 
 constexpr std::size_t kMaxRequest = 8192;
 constexpr std::size_t kMaxBody = 16384;
+constexpr std::uintmax_t kMaxFontBytes = 32u << 20;
 constexpr double kPingS = 15.0;
 constexpr double kShutdownGraceS = 0.3;
 constexpr double kSnapshotWaitS = 3.0;
@@ -366,28 +368,46 @@ std::string Server::controls_json(const Client* c) {
     return o.add_raw("controls", list).str();
 }
 
-void Server::handle_control(Client& c, const std::string& id, const std::string& body, const std::string& content_type,
-                            const std::string& origin, const std::string& host, const std::string& auth) {
-    if (!opt_.controls) { c.out = json_response(403, "Forbidden", error_json("controls are disabled")); return; }
+std::string Server::access_json(const Client* c) const {
+    json::Object o;
+    const char* mode = !opt_.controls ? "off" : opt_.control_token.empty() ? "local" : "token";
+    o.add("mode", mode);
+    if (!opt_.controls) o.add("allowed", false).add("reason", "controls are disabled in the configuration");
+    else if (opt_.control_token.empty() && c && !c->loopback)
+        o.add("allowed", false).add("reason", "controls are available only in a browser on the appliance itself "
+                                              "(set web.control_token to allow them from the network)");
+    else o.add("allowed", true);
+    return o.str();
+}
+
+bool Server::authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
+                       const std::string& auth) {
+    if (!opt_.controls) { c.out = json_response(403, "Forbidden", error_json("controls are disabled")); return false; }
     if (lower(content_type).rfind("application/json", 0) != 0) {
         c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
-        return;
+        return false;
     }
     if (!origin.empty() && origin != "http://" + host) {
         c.out = json_response(403, "Forbidden", error_json("cross-origin request refused"));
-        return;
+        return false;
     }
     if (opt_.control_token.empty()) {
         if (!c.loopback || !loopback_host(host)) {
             c.out = json_response(403, "Forbidden",
                                   error_json("controls are available only on the appliance itself "
                                              "(set web.control_token to allow them from the network)"));
-            return;
+            return false;
         }
     } else if (!same(auth, "Bearer " + opt_.control_token)) {
         c.out = json_response(401, "Unauthorized", error_json("control token required"), "WWW-Authenticate: Bearer\r\n");
-        return;
+        return false;
     }
+    return true;
+}
+
+void Server::handle_control(Client& c, const std::string& id, const std::string& body, const std::string& content_type,
+                            const std::string& origin, const std::string& host, const std::string& auth) {
+    if (!authorize(c, content_type, origin, host, auth)) return;
 
     json::Value v;
     try {
@@ -437,6 +457,122 @@ void Server::handle_control(Client& c, const std::string& id, const std::string&
     c.out = json_response(202, "Accepted", json::Object().add("ok", true).add("id", id).add("value", act.value).str());
 }
 
+
+// ---- generator --------------------------------------------------------------
+
+void Server::set_generator_state(std::string json, bool busy) {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        gen_state_ = json;
+        gen_busy_ = busy;
+    }
+    if (opt_.generator) publish("generator", json);
+}
+
+std::vector<GeneratorAction> Server::take_generator_actions() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<GeneratorAction> a;
+    a.swap(gen_actions_);
+    return a;
+}
+
+namespace {
+
+std::string percent_decode(const std::string& s, bool& ok) {
+    std::string out;
+    ok = true;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '%') { out += s[i]; continue; }
+        if (i + 2 >= s.size() || !std::isxdigit(static_cast<unsigned char>(s[i + 1])) ||
+            !std::isxdigit(static_cast<unsigned char>(s[i + 2]))) { ok = false; return {}; }
+        out += static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16));
+        i += 2;
+    }
+    return out;
+}
+
+const char* font_type(const std::string& name) {
+    const std::string ext = lower(name.substr(name.rfind('.')));
+    return ext == ".otf" ? "font/otf" : ext == ".ttc" ? "font/collection" : "font/ttf";
+}
+
+}  // namespace
+
+void Server::handle_generator(Client& c, const std::string& method, const std::string& path, const std::string& body,
+                              const std::string& content_type, const std::string& origin, const std::string& host,
+                              const std::string& auth) {
+    if (!opt_.generator) { c.out = response(404, "Not Found", "text/plain", "not found\n"); return; }
+    const std::string fonts_prefix = "/api/generator/fonts/";
+
+    if (path == "/api/generator" && (method == "GET" || method == "HEAD")) {
+        std::string st;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            st = gen_state_;
+        }
+        // The stored state plus this client's access, so the page knows
+        // whether to offer editing.
+        if (st.size() >= 2 && st.back() == '}')
+            st = st.substr(0, st.size() - 1) + (st.size() > 2 ? "," : "") + "\"access\":" + access_json(&c) + "}";
+        c.out = json_response(200, "OK", st);
+        return;
+    }
+    if (path.rfind(fonts_prefix, 0) == 0 && (method == "GET" || method == "HEAD")) {
+        bool ok = false;
+        const std::string name = percent_decode(path.substr(fonts_prefix.size()), ok);
+        const auto fonts = idents::font_list(opt_.fonts_dir);
+        if (!ok || !idents::safe_font_name(name) || std::find(fonts.begin(), fonts.end(), name) == fonts.end()) {
+            c.out = response(404, "Not Found", "text/plain", "no such font\n");
+            return;
+        }
+        const auto p = std::filesystem::path(opt_.fonts_dir) / name;
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(p, ec);
+        if (ec || size > kMaxFontBytes) { c.out = response(404, "Not Found", "text/plain", "no such font\n"); return; }
+        std::ifstream f(p, std::ios::binary);
+        std::string data((std::istreambuf_iterator<char>(f)), {});
+        c.out = response(200, "OK", font_type(name), data);
+        return;
+    }
+    if (path == "/api/generator" && (method == "PUT" || method == "POST")) {
+        if (!authorize(c, content_type, origin, host, auth)) return;
+        idents::Text t;
+        try {
+            t = idents::parse(json::parse(body), idents::font_list(opt_.fonts_dir));
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+            return;
+        } catch (const idents::Invalid& e) {
+            c.out = json_response(400, "Bad Request", error_json(e.what()));
+            return;
+        }
+        const std::string norm = idents::to_json(t);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            gen_actions_.push_back({GeneratorAction::Kind::Text, norm, c.peer});
+        }
+        c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("text", norm).str());
+        return;
+    }
+    if (path == "/api/generator/render" && method == "POST") {
+        if (!authorize(c, content_type, origin, host, auth)) return;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            const bool queued = std::any_of(gen_actions_.begin(), gen_actions_.end(), [](const GeneratorAction& a) {
+                return a.kind == GeneratorAction::Kind::Render;
+            });
+            if (gen_busy_ || queued) {
+                c.out = json_response(409, "Conflict", error_json("a render is already running"));
+                return;
+            }
+            gen_actions_.push_back({GeneratorAction::Kind::Render, "", c.peer});
+        }
+        c.out = json_response(202, "Accepted", json::Object().add("ok", true).str());
+        return;
+    }
+    c.out = response(405, "Method Not Allowed", "text/plain", "\n");
+}
+
 // ---- requests -------------------------------------------------------------
 
 void Server::close_client(Client& c) {
@@ -475,6 +611,14 @@ void Server::handle_request(Client& c) {
     if (method == "POST" && path.rfind(control_prefix, 0) == 0 && path.size() > control_prefix.size()) {
         handle_control(c, path.substr(control_prefix.size()), body, hv("content-type"), hv("origin"), hv("host"),
                        hv("authorization"));
+        return;
+    }
+    if (path == "/api/generator" || path.rfind("/api/generator/", 0) == 0) {
+        handle_generator(c, method, path, body, hv("content-type"), hv("origin"), hv("host"), hv("authorization"));
+        if (method == "HEAD") {
+            const auto b = c.out.find("\r\n\r\n");
+            if (b != std::string::npos) c.out.resize(b + 4);
+        }
         return;
     }
     if (method != "GET" && method != "HEAD") {

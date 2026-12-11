@@ -1,0 +1,187 @@
+#include "valid/genpanel.hpp"
+
+#include "valid/json.hpp"
+#include "valid/service.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+
+namespace valid::genpanel {
+
+namespace fs = std::filesystem;
+using clk = std::chrono::steady_clock;
+
+namespace {
+
+constexpr auto kPoll = std::chrono::milliseconds(100);
+constexpr double kFontRescanS = 5.0;
+
+std::string stamp() {  // local-time file stamp, 20261211-023905
+    const std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char b[32];
+    std::strftime(b, sizeof b, "%Y%m%d-%H%M%S", &tm);
+    return b;
+}
+
+std::string json_list(const std::vector<std::string>& v) {
+    std::string s = "[";
+    for (const auto& x : v) {
+        if (s.size() > 1) s += ',';
+        s += json::quote(x);
+    }
+    return s + "]";
+}
+
+}  // namespace
+
+Panel::Panel(Options opt, web::Server& web, Renderer render)
+    : opt_(std::move(opt)), web_(web), renderer_(std::move(render)) {}
+
+Panel::~Panel() { stop(); }
+
+void Panel::start() {
+    fonts_ = idents::font_list(opt_.fonts_dir);
+    try {
+        text_ = idents::load(opt_.text_file, fonts_);
+    } catch (const std::exception& e) {
+        // Keep the bad file for the operator to inspect; the next save replaces it.
+        text_ = idents::defaults();
+        warning_ = std::string("saved generator text was not loaded: ") + e.what();
+    }
+    publish();
+    thread_ = std::thread([this] { loop(); });
+}
+
+void Panel::stop() {
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+    if (render_.joinable()) render_.join();
+}
+
+idents::Text Panel::text() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return text_;
+}
+
+std::string Panel::state_json() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string body = idents::to_json(text_);
+    body.pop_back();  // reopen the object
+    json::Object render;
+    render.add("state", render_state_).add("output", render_output_).add("message", render_message_)
+        .add("started", render_started_).add("finished", render_finished_);
+    json::Object limits;
+    limits.add("max_lines", static_cast<long long>(idents::kMaxLines))
+        .add("max_text_bytes", static_cast<long long>(idents::kMaxTextBytes))
+        .add("min_size", idents::kMinSize, 3).add("max_size", idents::kMaxSize, 3).add("max_pos", idents::kMaxPos, 3);
+    json::Object extra;
+    extra.add_raw("fonts", json_list(fonts_)).add("warning", warning_).add_raw("render", render.str())
+        .add_raw("limits", limits.str()).add("can_render", static_cast<bool>(renderer_));
+    const std::string e = extra.str();
+    return body + "," + e.substr(1);
+}
+
+void Panel::publish() { web_.set_generator_state(state_json(), rendering_.load()); }
+
+void Panel::event(const std::string& text) {
+    web_.publish("event", json::Object().add("t", service::utc_now()).add("type", "event").add("text", text).str());
+}
+
+void Panel::loop() {
+    auto next_scan = clk::now() + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(kFontRescanS));
+    bool was_rendering = false;
+    while (!stop_.load()) {
+        bool changed = false;
+        for (const auto& a : web_.take_generator_actions()) {
+            if (a.kind == web::GeneratorAction::Kind::Text) {
+                try {
+                    // Already validated by the server; parsed again against
+                    // the font list as it is now.
+                    idents::Text t = idents::parse(json::parse(a.text_json), idents::font_list(opt_.fonts_dir));
+                    idents::save(opt_.text_file, t);
+                    {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        text_ = std::move(t);
+                        warning_.clear();
+                    }
+                    event("generator text updated (" + a.peer + ")");
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    warning_ = std::string("generator text not saved: ") + e.what();
+                }
+                changed = true;
+            } else if (a.kind == web::GeneratorAction::Kind::Render) {
+                if (!renderer_) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    render_state_ = "failed";
+                    render_message_ = "this build has no generator to render with";
+                    changed = true;
+                } else if (!rendering_.load()) {
+                    start_render(a.peer);
+                    changed = true;
+                }
+            }
+        }
+        if (clk::now() >= next_scan) {
+            auto f = idents::font_list(opt_.fonts_dir);
+            std::lock_guard<std::mutex> lk(mu_);
+            if (f != fonts_) { fonts_ = std::move(f); changed = true; }
+            next_scan = clk::now() + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(kFontRescanS));
+        }
+        const bool r = rendering_.load();
+        if (was_rendering && !r && render_.joinable()) render_.join();
+        was_rendering = r;
+        if (changed) publish();
+        std::this_thread::sleep_for(kPoll);
+    }
+}
+
+void Panel::start_render(const std::string& peer) {
+    if (render_.joinable()) render_.join();
+    std::error_code ec;
+    fs::create_directories(opt_.output_dir, ec);
+    fs::path out = fs::path(opt_.output_dir) / ("valid-generator-" + stamp() + ".mov");
+    for (int n = 2; fs::exists(out, ec); ++n)  // two renders in the same second
+        out.replace_filename(out.stem().string().substr(0, 31) + "-" + std::to_string(n) + ".mov");
+    idents::Text t;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        t = text_;
+        render_state_ = "running";
+        render_output_ = out.string();
+        render_message_ = "";
+        render_started_ = service::utc_now();
+        render_finished_ = "";
+    }
+    const std::string font = t.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / t.font).string();
+    rendering_ = true;
+    event("generator render started: " + out.filename().string() + " (" + peer + ")");
+    render_ = std::thread([this, t, font, out] {
+        std::string err;
+        try {
+            err = renderer_(t, font, out.string(), stop_);
+        } catch (const std::exception& e) {
+            err = e.what();
+        }
+        const std::string msg = err.empty() ? "rendered " + out.filename().string() : "render failed: " + err;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            render_state_ = err.empty() ? "done" : "failed";
+            render_message_ = err.empty() ? msg : err;
+            render_finished_ = service::utc_now();
+        }
+        event("generator " + msg);
+        rendering_ = false;
+        publish();  // from here, so the page and the busy flag change together
+    });
+}
+
+}  // namespace valid::genpanel

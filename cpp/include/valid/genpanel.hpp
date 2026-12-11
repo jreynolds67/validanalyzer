@@ -1,0 +1,77 @@
+// Generator panel (spec 15.6): applies what the web UI's generator editor
+// sends, on its own thread, independent of the measurement loop.
+//
+//   - loads the saved ident text at start (idents::load) and serves it
+//   - saves each accepted edit (atomically) and publishes the new state to
+//     every open page, so two browsers never disagree
+//   - renders on request: calls the Renderer on a worker thread with the
+//     saved text and reports progress as "generator" and "event" messages
+//
+// The panel does not know how a picture is made: the application supplies
+// the Renderer (valid::gen, spec 15). Until the generator drives a
+// DeckLink output, "applying" the text means the next rendered file
+// carries it. With no Renderer the text can still be edited and saved;
+// the page shows rendering as unavailable.
+#pragma once
+
+#include "valid/idents.hpp"
+#include "valid/web.hpp"
+
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace valid::genpanel {
+
+struct Options {
+    std::string text_file;               // where the ident text is saved
+    std::string fonts_dir;               // fonts the operator may choose
+    std::string output_dir = "renders";  // rendered files go here
+};
+
+// Writes a test-signal file at `output_path` with this text (font resolved
+// to a path in fonts_dir). Runs on the panel's worker thread; should return
+// promptly once `stop` is set. Returns "" on success, else the reason.
+using Renderer = std::function<std::string(const idents::Text& text, const std::string& font_path,
+                                           const std::string& output_path, const std::atomic<bool>& stop)>;
+
+class Panel {
+public:
+    Panel(Options opt, web::Server& web, Renderer render = nullptr);
+    ~Panel();
+    Panel(const Panel&) = delete;
+    Panel& operator=(const Panel&) = delete;
+
+    void start();
+    void stop();
+
+    // For tests and the log: the current text.
+    idents::Text text() const;
+    std::string state_json() const;
+
+private:
+    void loop();
+    void publish();
+    void event(const std::string& text);
+    void start_render(const std::string& peer);
+
+    Options opt_;
+    web::Server& web_;
+    Renderer renderer_;
+    std::thread thread_, render_;
+    std::atomic<bool> stop_{false};
+
+    mutable std::mutex mu_;
+    idents::Text text_;
+    std::vector<std::string> fonts_;
+    std::string warning_;  // shown on the page, e.g. an unreadable saved file
+    // Render state, guarded by mu_.
+    std::string render_state_ = "idle";  // idle | running | done | failed
+    std::string render_output_, render_message_, render_started_, render_finished_;
+    std::atomic<bool> rendering_{false};
+};
+
+}  // namespace valid::genpanel
