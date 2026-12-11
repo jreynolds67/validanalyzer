@@ -17,8 +17,9 @@ profiles and runtime measurement. In particular this makes hand tracking
 mandatory rather than optional: at 50 Hz a 4.000 s cycle is exactly 200
 frames, so a flash-only decoder can never resolve better than ±half a frame.
 
-Available reference material is 720p59.94, so the 1080-line geometry cannot
-be validated until hardware arrives.
+The reference material is a 720p59.94 capture and two 1080p re-renders of it
+(measured in FINDINGS §6.3); a native 1080p capture is still missing, so the
+1080p profile remains unverified.
 
 ## Status
 
@@ -28,61 +29,48 @@ be validated until hardware arrives.
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Capture and generator playout written against the DeckLink SDK 16.6 (`cpp/src/decklink`), tested end to end through a software mock card; not yet run on hardware. Recorder not started. |
 | M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
-| User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate). The Python desktop GUI in `filemode/` is retired. |
-| File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
+| User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate, colour and size). The Python desktop GUI (`python_deprecated/filemode/gui`) is retired. |
+| File input mode | Done in C++ (`valid run` with a file input, `valid analyze`). The Python file tools are kept, frozen, in `python_deprecated/filemode/`. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
-| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), embedded web UI. Next: `valid calibrate`, DeckLink input, Windows build. |
+| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), DeckLink input (mock-tested), embedded web UI. Next: run on a real card, `valid calibrate`. |
 | M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Next: DeckLink output, genlock, loopback calibration. |
 | M5–M7 | Not started |
 
 ### Known issues and next steps
 
-- **Never compiled on Windows.** The Winsock, ffmpeg-pipe and path code is
-  untested there. The development Mac has no Windows compiler (mingw or
-  `cl.exe`), no DeckLink card, no Desktop Video driver and no DeckLink SDK.
-  Which machine has the card is still to be decided.
-- **Brief NO TONE on channels 13 and 15 after a file loop.** Seen once, not
-  investigated.
+- **Never run on Windows hardware.** CI compiles everything on
+  windows-latest and runs the whole test suite there (`ctest.yml`), but no
+  Windows PC or DeckLink card has run it yet.
+- **Brief NO TONE on channels 13 and 15 after a file loop.** Seen once.
+  Likely cause (fixed Dec 2026): silence was decided on the first audio
+  packet after a reset, which can fall inside a gap. Not reproduced since.
 - **1080p59.94 profile** is scaled from 720p and not yet checked against a
   native 1080p capture.
 
 Next steps (not yet prioritized):
 
-1. **DeckLink 2110 input** (critical path, M4 exit: a live generator reads
-   stable numbers). Needs the card, Desktop Video 12+ and the SDK headers,
-   plus: a live queue policy (when the ingest queue is full, drop frames and
-   mark a discontinuity instead of blocking), and the service staying up on a
-   wrong-format or missing live input (today it exits, which is right for a
-   file). Optionally a colour preview.
-2. **Windows build check**, then a Windows service wrapper.
+1. **Run on the DeckLink IP card** (critical path, M4 exit: a live generator
+   reads stable numbers). Capture and playout are written and mock-tested.
+2. **Windows appliance**: first run on a Windows PC, then a service wrapper.
 3. **`valid calibrate`**: measure and store K_cal per format and input type,
    with a web UI page, so the UI shows real offsets instead of UNCAL.
-4. **Generator (M8)**, rendering the configured output format (default
-   1080p59.94), after DeckLink output exists.
 
 ## Setup
 
-Full instructions — **[INSTALL.md](INSTALL.md)** — covering Windows (the
-appliance target), macOS (development/testing) and Linux (secondary).
-
-Quick version — requires `ffmpeg`/`ffprobe` on PATH and Python 3.10+:
+Full instructions are in **[INSTALL.md](INSTALL.md)**. In short, with CMake,
+a C++20 compiler and `ffmpeg` on PATH:
 
 ```sh
-git clone <repo-url> && cd valid-analyzer
-python3 -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
-pip install -e ./python_deprecated                        # frozen Python reference (oracle)
-pip install -e "./python_deprecated/filemode[gui]"        # optional: offline file tools + GUI
+cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release && cmake --build build/cpp -j
+build/cpp/valid run --config config/valid.loopback.example.json   # then http://127.0.0.1:8080/
 ```
 
-Install editable from a clone: the tool reads source profiles from
-`docs/profiles/` and media from `media/`, which live in the working tree.
-
 Reference media is **not** tracked in git (the VALID reference is ~336 MB);
-copy it into `media/` separately, or generate test files with `valid-synth`.
+copy it into `media/` separately, or render test files with `valid generate`.
 
-Commands (from the optional `filemode` install): `valid-gui`, `valid-analyze`,
-`valid-characterize`, `valid-synth`. Each is also runnable as
-`python -m filemode.<name>` from `python_deprecated/` (or from the repository root with `PYTHONPATH=python_deprecated`).
+The retired Python tools (`valid-gui`, `valid-analyze`, `valid-characterize`,
+`valid-synth`) are kept, frozen, in `python_deprecated/`; install them with
+`pip install -e ./python_deprecated -e "./python_deprecated/filemode[gui]"`.
 
 ## Project layout
 
@@ -106,8 +94,9 @@ cmake --build build/cpp -j
 ctest --test-dir build/cpp --output-on-failure
 ```
 
-The tests need `ffmpeg` and `curl` on PATH. The full run (10 tests) takes about
-3 minutes, mostly the realtime service and web tests.
+The tests need `ffmpeg` and `curl` on PATH. The full run takes about 10 minutes on a laptop, mostly the loopback, generator round trip and
+vector tests. Media tests skip without `media/`; CI runs the rest on Linux
+and Windows (`.github/workflows/ctest.yml`).
 
 ### The `valid` command
 
@@ -130,11 +119,23 @@ this format *and* source class. A K_cal measured from a file is never
 applied to live capture. Exit codes: 0 ok, 1 error, 2 usage/config, 3 input
 refused (no matching profile).
 
-Until the DeckLink input exists the input is a file (`"type": "file"`),
-decoded with ffmpeg (on PATH); `"realtime": true` paces it like a live
-feed and `"loop": true` replays it, each pass logged as a discontinuity.
-Audio may be one multichannel track or several mono tracks, merged in order.
-`config/valid.example.json` shows every setting.
+A file input (`"type": "file"`) is decoded with ffmpeg (on PATH);
+`"realtime": true` paces it like a live feed and `"loop": true` replays it,
+each pass logged as a discontinuity. Audio may be one multichannel track or
+several mono tracks, merged in order. `config/valid.example.json` shows the
+common settings. Settings it leaves out:
+
+- `input.audio_path`: audio from a separate file (file input).
+- Generator input (`"type": "generator"`) and `output`: `tones`
+  (`"valid"` or `"blits"`), `channel_tones` (`{"3": "C"}`), `blits_variant`
+  (`hitomi` or `ebu`), `blits_ring` (draw the BLITS map in the clock ring,
+  default true), `invert_channels` (`[2, 5]`); `output.preroll_frames`.
+- `allow_profile_mismatch` (top level): measure even when the input format
+  fails the profile check. Every reading is then marked; for bench work only.
+- `glass.roi`: `[x, y, w, h]` to time the Glass fade in a fixed region
+  (default: found automatically).
+- `web.ui_file` (where the page saves its default columns, default
+  `config/web_ui.json`) and `web.columns.hidden` (the default hidden columns).
 
 ### DeckLink input and generator output (spec §5.2, §15.3)
 
@@ -172,8 +173,8 @@ until hardware arrives.
   dissolves over ~105°, circling once per cycle with its leading edge at
   12 o'clock on the epoch frame; a soft black four-point star that grows and
   shrinks over the seven frames around the epoch, with a full-width line on
-  the epoch frame and one frame either side. The reference's coloured ring
-  segments (an opaque data channel, §3.4) are not drawn.
+  the epoch frame and one frame either side. The ring's coloured blocks are
+  drawn too, as the reference's 3-turn BLITS map (next bullet).
 - **Offsets:** `--offset-ms` and `--channel-offset CH=MS` (±2000 ms total,
   + = audio late), applied as exact fractional delays. An `OFFSETS ACTIVE`
   banner is drawn whenever any offset is non-zero, even over custom text.
@@ -219,8 +220,9 @@ http://127.0.0.1:8080/ in any browser. It shows the input, profile and
 state, the 16 channels (label, group, leg, offset, status, σ, cycles, tone)
 coloured by the `display` thresholds (green ≤ 5 ms, amber ≤ 15 ms), the
 live preview, the controls and the event list. Until K_cal exists for the
-input it is marked UNCAL and shows each channel *relative to the median of
-the locked channels*, not an absolute offset.
+input it is marked UNCAL: the header shows the median raw A/V reading of the
+locked channels (coloured by the thresholds), and each row shows its channel
+*relative to that median*.
 
 **Live preview.** The picture the analyzer is measuring (in colour, 640 px wide,
 30 fps by default — every second frame of a 59.94 input), with the acquired
@@ -254,7 +256,8 @@ bursts never hold up the input or the preview.
 **Controls.** The page draws whatever controls the analyzer declares
 (buttons, toggles, choices, in groups), so adding one is a server-side
 change only. Today: *Restart measurement* (re-acquires clock, band and
-tones; asks first), *Insert log marker*, and *Preview rate*. Each operation
+tones; asks first), *Insert log marker*, *Preview rate*, *Preview colour*
+and *Preview size*. Each operation
 is applied on the measurement thread between frames and written to the log
 as a `control` line with the requesting address.
 
@@ -271,7 +274,8 @@ middle, then amber, then red; full scale ±30 ms is a guess, `AVBAR` in the
 page), the offset, and the status. LOCKED stays green when a channel is out
 of spec; only the offset number changes colour. Roles come from the signal
 only: for VALID8, the measured tone picks the pair (980 Hz L/R, 432 Hz
-C/LFE, 990 Hz Ls/Rs, 436 Hz Lo/Ro) and the gap count picks the side; for
+C/LFE, 990 Hz Ls/Rs; the reader also reports 436 Hz as Lo/Ro, which the page
+does not show) and the gap count picks the side; for
 BLITS, the ident burst frequency picks the family, L vs R comes from the
 1 kHz section (L is broken up, R is steady) and Ls vs Rs from the burst
 order within a set. The BLITS reader does not assume the cycle length
@@ -364,8 +368,8 @@ PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.gui                 
 PYTHONPATH=python_deprecated ./.venv/bin/python -m filemode.gui media/valid_ref_720p5994.mov
 ```
 
-Qt (PySide6), so the layout and display rules port to the C++ Qt app the
-appliance will run. Shows the §9 overlay — 16 channels with the sign
+Qt (PySide6). Retired: the web UI served by `valid run` replaces it, and no
+Qt app is planned. Shows the §9 overlay — 16 channels with the sign
 convention banner, colour thresholds and status glyphs — beside a scrubable
 video preview with the decoder's **acquired geometry drawn over it** (clock
 centre and radius, sampling band, event angle). That overlay is the fastest
