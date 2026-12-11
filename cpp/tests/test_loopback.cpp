@@ -1,0 +1,129 @@
+// In-app loopback (generator -> reader) tests.
+//
+// The reader gets nothing but LoopbackSource units, exactly as it would
+// from a file or a card, and must recover the generator's deliberate
+// offsets from the signal alone. Judged differentially (spec 8.2): two
+// runs with different offsets must read back with that difference, so the
+// decoder's own constant bias cancels. Then a live set_offsets() mid-run
+// must be announced as a discontinuity and re-measured from the signal.
+//
+//   test_loopback <docs/profiles dir>
+#include "valid/gen/loopback.hpp"
+#include "valid/live.hpp"
+#include "valid/profile.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace valid;
+
+static int failures = 0;
+#define CHECK(cond)                                                                  \
+    do {                                                                             \
+        if (!(cond)) {                                                               \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);              \
+            ++failures;                                                              \
+        }                                                                            \
+    } while (0)
+
+struct Run {
+    std::vector<double> headline;  // per channel, NaN if none
+    std::vector<std::string> status;
+    long long discontinuities = 0;
+};
+
+// Feed `frames` frames from `src` into a fresh analyzer. `at_frame`, if
+// >= 0, calls `change` once that many frames have been delivered.
+template <class Change>
+static Run run(gen::LoopbackSource& src, const std::string& profile_path, long long frames,
+               long long at_frame, Change change) {
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(profile_path);
+    live::Analyzer an(cfg);
+    long long n = 0;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (++n == at_frame) change();
+            if (n >= frames) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            an.push_audio(u.audio, u.channels, u.t_s);
+        } else if (u.kind == source::Unit::Kind::Discontinuity) {
+            an.discontinuity(u.text, u.t_s);
+        }
+        an.take_events();
+        an.take_measurements();
+    }
+    an.flush();
+    const auto s = an.snapshot();
+    Run r;
+    r.discontinuities = s.discontinuities;
+    for (const auto& c : s.channels) {
+        r.headline.push_back(c.headline_ms.value_or(NAN));
+        r.status.push_back(analysis::status_name(c.status));
+    }
+    return r;
+}
+
+static gen::GeneratorConfig config(double global_ms, int ch = 0, double ch_ms = 0) {
+    gen::GeneratorConfig c;
+    c.format = gen::find_format("720p59.94");
+    c.audio.global_offset_ms = global_ms;
+    if (ch) c.audio.channel_offset_ms[size_t(ch - 1)] = ch_ms;
+    return c;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) { std::fprintf(stderr, "usage: test_loopback <profiles dir>\n"); return 2; }
+    const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
+    const long long frames = 60 + 7 * 240;  // lead-in + 7 cycles
+
+    gen::LoopbackOptions opt;
+    opt.realtime = false;
+
+    // Source contract: the reader-facing format and class, nothing more.
+    gen::LoopbackSource a(config(-7.3), opt);
+    CHECK(std::string(a.source_class()) == "generator");
+    CHECK(a.format().width == 1280 && a.format().height == 720 && a.format().audio_channels == 16);
+    CHECK(a.describe().find("7.3") == std::string::npos);  // no offsets leak into describe()
+
+    const Run ra = run(a, prof, frames, -1, [] {});
+    gen::LoopbackSource b(config(12.5, 5, 20.0), opt);
+    const Run rb = run(b, prof, frames, -1, [] {});
+
+    CHECK(ra.headline.size() == 16 && rb.headline.size() == 16);
+    for (size_t i = 0; i < ra.headline.size() && i < rb.headline.size(); ++i) {
+        const double want = (i == 4) ? 39.8 : 19.8;
+        const double d = rb.headline[i] - ra.headline[i];
+        std::printf("  ch %2zu  A %+8.4f  B %+8.4f  delta %+8.4f (want %+5.1f)  %s/%s\n", i + 1, ra.headline[i],
+                    rb.headline[i], d, want, ra.status[i].c_str(), rb.status[i].c_str());
+        CHECK(std::abs(d - want) < 0.1);
+        CHECK(ra.status[i] == "LOCKED" && rb.status[i] == "LOCKED");
+    }
+
+    // Live change: start at -7.3 ms, key in +15 ms after two cycles. The
+    // source swaps at the next epoch, announces a discontinuity, and the
+    // reader re-measures from the signal.
+    gen::LoopbackSource c(config(-7.3), opt);
+    std::array<double, gen::kChannels> none{};
+    const Run rc = run(c, prof, 60 + 10 * 240, 60 + 2 * 240, [&] { c.set_offsets(15.0, none); });
+    CHECK(rc.discontinuities >= 1);
+    CHECK(std::abs(c.settings().audio.global_offset_ms - 15.0) < 1e-12);
+    CHECK(!c.change_pending());
+    for (size_t i = 0; i < rc.headline.size(); ++i) {
+        const double d = rc.headline[i] - ra.headline[i];
+        if (std::abs(d - 22.3) >= 0.1 || rc.status[i] != "LOCKED")
+            std::printf("  live change ch %2zu: delta %+8.4f (want +22.3) %s\n", i + 1, d, rc.status[i].c_str());
+        CHECK(std::abs(d - 22.3) < 0.1);
+        CHECK(rc.status[i] == "LOCKED");
+    }
+
+    if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
+    std::printf("all loopback tests passed\n");
+    return 0;
+}

@@ -1,0 +1,100 @@
+// In-app loopback: the generator routed straight into the reader (spec 15,
+// operator requirement for bench testing without hardware).
+//
+// LoopbackSource is a source::Source like FileSource or the DeckLink
+// binding. The reader sees only what that interface carries -- full-range
+// 8-bit luma frames, interleaved f64 audio and stream timestamps derived
+// from frame and sample indices -- so it must learn every offset from the
+// rendered signal alone. Nothing about the generator's settings crosses
+// into the analyzer: blindness is structural, not a convention.
+//
+// Settings can change while running (set_offsets, set_tones, set_text). A change is
+// built on a worker thread, then applied at the next epoch frame, preceded
+// by a Discontinuity unit so the reader re-locks instead of blending across
+// the step.
+#pragma once
+
+#include "valid/gen/generator.hpp"
+#include "valid/source.hpp"
+
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace valid::gen {
+
+struct LoopbackOptions {
+    bool realtime = true;              // pace delivery to the wall clock
+    long long max_frames = 0;          // 0 = run until stopped
+    const std::atomic<bool>* stop = nullptr;
+};
+
+class LoopbackSource final : public source::Source {
+public:
+    // Builds the first sequence before returning (a few seconds at 1080p).
+    // Throws std::invalid_argument / std::runtime_error on a bad config.
+    LoopbackSource(const GeneratorConfig& cfg, LoopbackOptions opt);
+    ~LoopbackSource() override;
+    LoopbackSource(const LoopbackSource&) = delete;
+    LoopbackSource& operator=(const LoopbackSource&) = delete;
+
+    profile::InputFormat format() const override { return fmt_; }
+    std::string describe() const override;
+    const char* source_class() const override { return "generator"; }
+    source::Unit next() override;
+
+    // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.
+    void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms);
+    // Thread-safe. Per-channel tone family (VALID or a BLITS role).
+    void set_tones(const std::array<ToneRole, kChannels>& tones);
+    // Thread-safe. Empty font_path = no text.
+    void set_text(const std::string& font_path, const std::vector<TextLine>& lines, bool default_idents);
+    // The configuration currently on air, and whether a change is waiting
+    // to be applied. Throws nothing; errors from a rejected change are in
+    // last_error() and the previous settings stay on air.
+    GeneratorConfig settings() const;
+    bool change_pending() const;
+    std::string last_error() const;
+    std::vector<std::string> warnings() const;
+
+private:
+    struct Engine;  // a built sequence: generator + pre-rendered luma
+    static std::shared_ptr<Engine> build(const GeneratorConfig& cfg);
+    void request(const GeneratorConfig& cfg);
+    void worker();
+    bool stopped() const { return opt_.stop && opt_.stop->load(); }
+    void paint(int phase);
+
+    LoopbackOptions opt_;
+    profile::InputFormat fmt_;
+    std::string format_name_;
+
+    // Source thread only.
+    std::shared_ptr<Engine> active_;
+    std::vector<std::uint8_t> frame_;
+    std::vector<double> audio_;
+    std::vector<std::int32_t> audio_s32_;
+    long long k_ = 0;
+    bool audio_pending_ = false;
+    int dirty_y0_ = 0, dirty_y1_ = 0;  // rows differing from the base
+    double wall_t0_ = -1;
+
+    // Shared with the setters and the worker.
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    GeneratorConfig requested_;
+    unsigned long long requested_version_ = 0, built_version_ = 0;
+    std::shared_ptr<Engine> pending_;
+    GeneratorConfig on_air_;
+    std::vector<std::string> on_air_warnings_;
+    std::string last_error_;
+    bool quit_ = false;
+    std::thread worker_;
+};
+
+}  // namespace valid::gen

@@ -152,7 +152,8 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const STATUS_TEXT = { LOCKED: "LOCKED", ACQUIRING: "ACQUIRING", NO_TONE: "NO TONE",
-                      NO_VIDEO_EVENT: "NO VIDEO EVENT", RANGE_WARNING: "RANGE WARNING" };
+                      NO_VIDEO_EVENT: "NO VIDEO EVENT", RANGE_WARNING: "RANGE WARNING",
+                      FAMILY_MISMATCH: "NOT VALID" };
 let last = null, lastUpdate = 0, connected = false, stopped = null;
 const events = [];
 
@@ -164,7 +165,7 @@ function median(v) {
 
 function colour(ch, value, th) {
   if (ch.status === "ACQUIRING") return "c-blue";
-  if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || value === null) return "c-gray";
+  if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || value === null) return "c-gray";
   const a = Math.abs(value);
   if (ch.status === "LOCKED" && a <= th.green_ms) return "c-green";
   return a <= th.amber_ms ? "c-amber" : "c-red";

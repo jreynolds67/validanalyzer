@@ -1,5 +1,7 @@
 #include "valid/service.hpp"
 
+#include "valid/gen/loopback.hpp"
+
 #include "valid/ingest.hpp"
 #include "valid/json.hpp"
 #include "valid/profile.hpp"
@@ -78,8 +80,54 @@ Config load_config(const std::string& path) {
         c.input_audio_path = resolve(base, in->string("audio_path").value_or(""));
         c.realtime = get_bool(*in, "realtime", true, path);
         c.loop = get_bool(*in, "loop", false, path);
+    } else if (c.input_type == "generator") {
+        // The in-app loopback: generator output straight into the reader.
+        auto& g = c.generator;
+        const std::string where = path + ": input";
+        try {
+            g.format = gen::find_format(in->string("format").value_or("1080p59.94"));
+            g.background = gen::parse_background(in->string("background").value_or("pathological"));
+            g.audio.tone_dbfs = in->number("level_dbfs").value_or(g.audio.tone_dbfs);
+            g.audio.global_offset_ms = in->number("offset_ms").value_or(0.0);
+            if (const auto* co = in->find("channel_offsets_ms")) {
+                if (!co->is_object()) throw std::runtime_error("channel_offsets_ms must be an object");
+                for (const auto& [k, v] : co->as_object()) {
+                    char* end = nullptr;
+                    const long ch = std::strtol(k.c_str(), &end, 10);
+                    if (*end || ch < 1 || ch > gen::kChannels || !v.is_number())
+                        throw std::runtime_error("channel_offsets_ms keys are channels 1-16, values ms");
+                    g.audio.channel_offset_ms[static_cast<std::size_t>(ch - 1)] = v.as_number();
+                }
+            }
+            g.audio.tone = gen::tone_preset(in->string("tones").value_or("valid"));
+            if (const auto* ct = in->find("channel_tones")) {
+                if (!ct->is_object()) throw std::runtime_error("channel_tones must be an object");
+                for (const auto& [k, v] : ct->as_object()) {
+                    char* end = nullptr;
+                    const long ch = std::strtol(k.c_str(), &end, 10);
+                    if (*end || ch < 1 || ch > gen::kChannels || !v.is_string())
+                        throw std::runtime_error("channel_tones keys are channels 1-16, values valid/L/R/C/LFE/Ls/Rs");
+                    g.audio.tone[static_cast<std::size_t>(ch - 1)] = gen::parse_tone_role(v.as_string());
+                }
+            }
+            for (double v : g.audio.channel_offset_ms)
+                if (!(std::abs(v + g.audio.global_offset_ms) <= 2000.0))
+                    throw std::runtime_error("total channel offset must be within +/-2000 ms");
+            g.font_path = resolve(base, in->string("font").value_or(""));
+            if (const auto* t = in->find("text")) {
+                if (!t->is_array()) throw std::runtime_error("text must be an array of \"x,y,size,#RRGGBB,TEXT\"");
+                for (const auto& line : t->as_array()) {
+                    if (!line.is_string()) throw std::runtime_error("text entries must be strings");
+                    g.text.push_back(gen::parse_text_line(line.as_string()));
+                }
+            }
+            g.default_idents = get_bool(*in, "default_idents", true, path);
+        } catch (const std::exception& e) {
+            throw std::runtime_error(where + ": " + e.what());
+        }
+        c.realtime = get_bool(*in, "realtime", true, path);
     } else if (c.input_type != "decklink") {
-        throw std::runtime_error(path + ": input.type must be \"file\" or \"decklink\"");
+        throw std::runtime_error(path + ": input.type must be \"file\", \"generator\" or \"decklink\"");
     }
 
     c.profile_path = resolve(base, doc.string("profile").value_or(""));
@@ -153,6 +201,16 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
         o.loop = cfg.loop;
         o.stop = stop;
         return std::make_unique<source::FileSource>(std::move(o));
+    }
+    if (cfg.input_type == "generator") {
+        gen::LoopbackOptions o;
+        o.realtime = cfg.realtime;
+        o.stop = stop;
+        try {
+            return std::make_unique<gen::LoopbackSource>(cfg.generator, o);
+        } catch (const std::exception& e) {
+            throw source::SourceError(std::string("generator: ") + e.what());
+        }
     }
     throw source::SourceError("input type \"" + cfg.input_type + "\" is not implemented yet");
 }

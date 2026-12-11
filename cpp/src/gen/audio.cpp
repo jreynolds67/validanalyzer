@@ -1,0 +1,223 @@
+#include "valid/gen/audio.hpp"
+
+#include <cctype>
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+
+namespace valid::gen {
+
+namespace {
+
+constexpr double kPi = std::numbers::pi;
+
+double bessel_i0(double x) {
+    double sum = 1.0, term = 1.0;
+    for (int k = 1; k < 50; ++k) {
+        term *= (x / (2.0 * k)) * (x / (2.0 * k));
+        sum += term;
+        if (term < 1e-17 * sum) break;
+    }
+    return sum;
+}
+
+int64_t to_samples(double s, int fs) {
+    const double exact = s * fs;
+    const int64_t n = std::llround(exact);
+    if (std::abs(exact - double(n)) > 1e-6)
+        throw std::invalid_argument("gate time is not a whole number of samples");
+    return n;
+}
+
+// One BLITS loop for a role, per EBU Tech 3304 figure 2. Phase is taken
+// from each section's start, so every burst starts and ends on a zero
+// crossing and the 1 kHz and 2 kHz sections are coherent across channels.
+void render_blits(ToneRole role, double amp, int fs, std::vector<double>& buf) {
+    auto put = [&](double t0, double t1, double ref, double hz, double a) {
+        const int64_t n0 = to_samples(t0, fs), n1 = to_samples(t1, fs);
+        const int64_t r = to_samples(ref, fs);
+        for (int64_t n = n0; n < n1; ++n)
+            buf[n] = a * std::sin(2.0 * kPi * hz * double(n - r) / fs);
+    };
+    struct Ident { ToneRole role; double hz; };
+    static const Ident idents[] = {
+        {ToneRole::BlitsL, 880.0}, {ToneRole::BlitsR, 880.0}, {ToneRole::BlitsC, 1320.0},
+        {ToneRole::BlitsLFE, 82.5}, {ToneRole::BlitsLs, 660.0}, {ToneRole::BlitsRs, 660.0}};
+    // Section 1, 0-4.8 s: one 600 ms burst per channel, 800 ms apart.
+    for (int i = 0; i < 6; ++i)
+        if (idents[i].role == role) put(0.8 * i, 0.8 * i + 0.6, 0.8 * i, idents[i].hz, amp);
+    // Section 2, 4.8-10.2 s: 1 kHz on L and R only. R is steady for 5.1 s;
+    // L breaks at 1 s for 300 ms, then on/off 300 ms three more times,
+    // then 2 s steady. Then 300 ms silence.
+    if (role == ToneRole::BlitsR) put(4.8, 9.9, 4.8, 1000.0, amp);
+    if (role == ToneRole::BlitsL) {
+        put(4.8, 5.8, 4.8, 1000.0, amp);
+        for (int j = 0; j < 3; ++j) put(6.1 + 0.6 * j, 6.4 + 0.6 * j, 4.8, 1000.0, amp);
+        put(7.9, 9.9, 4.8, 1000.0, amp);
+    }
+    // Section 3, 10.2-13.4 s: 3 s in-phase 2 kHz on all channels at 6 dB
+    // below the ident level (-24 vs -18 dBFS in the standard), then 200 ms
+    // silence.
+    put(10.2, 13.2, 10.2, 2000.0, amp * std::pow(10.0, -6.0 / 20.0));
+}
+
+}  // namespace
+
+ToneRole parse_tone_role(const std::string& in) {
+    std::string s;
+    for (char c : in) s += char(std::tolower(static_cast<unsigned char>(c)));
+    if (s == "valid") return ToneRole::Valid;
+    if (s == "l") return ToneRole::BlitsL;
+    if (s == "r") return ToneRole::BlitsR;
+    if (s == "c") return ToneRole::BlitsC;
+    if (s == "lfe") return ToneRole::BlitsLFE;
+    if (s == "ls") return ToneRole::BlitsLs;
+    if (s == "rs") return ToneRole::BlitsRs;
+    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls or Rs: " + in);
+}
+
+const char* tone_role_name(ToneRole r) {
+    switch (r) {
+        case ToneRole::Valid: return "valid";
+        case ToneRole::BlitsL: return "L";
+        case ToneRole::BlitsR: return "R";
+        case ToneRole::BlitsC: return "C";
+        case ToneRole::BlitsLFE: return "LFE";
+        case ToneRole::BlitsLs: return "Ls";
+        case ToneRole::BlitsRs: return "Rs";
+    }
+    return "?";
+}
+
+std::array<ToneRole, 16> tone_preset(const std::string& name) {
+    std::array<ToneRole, 16> t{};
+    if (name == "valid") return t;
+    if (name == "blits") {
+        t[0] = ToneRole::BlitsL; t[1] = ToneRole::BlitsR; t[2] = ToneRole::BlitsC;
+        t[3] = ToneRole::BlitsLFE; t[4] = ToneRole::BlitsLs; t[5] = ToneRole::BlitsRs;
+        return t;
+    }
+    throw std::invalid_argument("tone preset must be valid or blits: " + name);
+}
+
+int carrier_cycles(const VideoFormat& fmt, int channel, int sample_rate) {
+    const int group = (channel - 1) / 2;
+    const int base = kCyclesPerSeq5994[group % kCyclesPerSeq5994.size()];
+    const int64_t spc = fmt.samples_per_cycle(sample_rate);
+    const int64_t ref = 192192;  // 4.004 s at 48 kHz
+    if (spc == ref) return base;
+    return int(std::llround(double(base) * double(spc) / double(ref)));
+}
+
+std::vector<double> circular_delay(const std::vector<double>& x, double d) {
+    const int64_t n = int64_t(x.size());
+    const double fl = std::floor(d);
+    const int64_t d_int = int64_t(fl);
+    const double frac = d - fl;
+    auto idx = [n](int64_t i) { return ((i % n) + n) % n; };
+
+    std::vector<double> y(x.size());
+    if (frac < 1e-12) {
+        for (int64_t i = 0; i < n; ++i) y[i] = x[idx(i - d_int)];
+        return y;
+    }
+
+    // y[i] = sum_k x[i - d_int - k] * h(k - frac), k in [-M+1, M].
+    constexpr int M = 32;
+    constexpr double beta = 8.6;
+    const double i0b = bessel_i0(beta);
+    std::vector<double> h(2 * M);
+    double hsum = 0.0;
+    for (int j = 0; j < 2 * M; ++j) {
+        const int k = j - M + 1;
+        const double t = k - frac;  // in (-M, M)
+        const double sinc = std::abs(t) < 1e-12 ? 1.0 : std::sin(kPi * t) / (kPi * t);
+        const double r = t / M;
+        const double w = std::abs(r) >= 1.0 ? 0.0 : bessel_i0(beta * std::sqrt(1.0 - r * r)) / i0b;
+        h[j] = sinc * w;
+        hsum += h[j];
+    }
+    for (auto& v : h) v /= hsum;  // unity DC gain
+
+    for (int64_t i = 0; i < n; ++i) {
+        double acc = 0.0;
+        for (int j = 0; j < 2 * M; ++j) {
+            const int k = j - M + 1;
+            acc += x[idx(i - d_int - k)] * h[j];
+        }
+        y[i] = acc;
+    }
+    return y;
+}
+
+AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
+    : fmt_(fmt), cfg_(cfg), spc_(fmt.samples_per_cycle(cfg.sample_rate)),
+      rng_(cfg.dither_seed ? cfg.dither_seed : 1) {
+    const int fs = cfg.sample_rate;
+    const double amp = std::pow(10.0, cfg.tone_dbfs / 20.0);
+    const int64_t gap = to_samples(cfg.gap_s, fs);
+    const int64_t r1 = to_samples(cfg.right_leg_gap1_s, fs);
+    const int64_t r2 = to_samples(cfg.right_leg_gap2_s, fs);
+
+    raw_.resize(kChannels);
+    period_.resize(kChannels);
+    delayed_.resize(kChannels);
+    const int64_t blits_period = to_samples(kBlitsPeriodS, fs);
+
+    for (int ch = 1; ch <= kChannels; ++ch) {
+        const ToneRole role = cfg.tone[ch - 1];
+        period_[ch - 1] = role == ToneRole::Valid ? spc_ : blits_period;
+        auto& buf = raw_[ch - 1];
+        buf.assign(size_t(period_[ch - 1]), 0.0);
+        if (cfg.enabled[ch - 1] && role != ToneRole::Valid) {
+            render_blits(role, amp, fs, buf);
+        } else if (cfg.enabled[ch - 1]) {
+            const int64_t cycles = carrier_cycles(fmt, ch, fs);
+            for (int64_t n = 0; n < spc_; ++n) {
+                // Rational increment N/spc, never a rounded frequency. The
+                // product is reduced mod spc first so the phase argument
+                // stays small and exact in double precision.
+                const int64_t m = (cycles * n) % spc_;
+                buf[n] = amp * std::sin(2.0 * kPi * double(m) / double(spc_));
+            }
+            std::vector<int64_t> starts;
+            if (is_left_leg(ch)) starts = {0};
+            else starts = {r1, r2};
+            for (int64_t s : starts)
+                for (int64_t n = s; n < s + gap; ++n) buf[n % spc_] = 0.0;
+        }
+        delayed_[ch - 1] = circular_delay(buf, delay_samples(ch));
+    }
+}
+
+double AudioSequence::delay_samples(int channel) const {
+    const double ms = cfg_.global_offset_ms + cfg_.channel_offset_ms[channel - 1];
+    return ms * 1e-3 * cfg_.sample_rate;
+}
+
+void AudioSequence::render_s32(int64_t first, int64_t count, int64_t epoch_sample,
+                               int32_t* out) {
+    constexpr double full = 8388607.0;  // 2^23 - 1
+    for (int64_t i = 0; i < count; ++i) {
+        const int64_t s = first + i;
+        for (int ch = 0; ch < kChannels; ++ch) {
+            const int64_t p = period_[ch];
+            const int64_t pos = (((s - epoch_sample) % p) + p) % p;
+            double v = delayed_[ch][pos] * full;
+            if (cfg_.dither) {
+                // TPDF: sum of two uniform [-0.5, 0.5) LSB variates.
+                auto uni = [this] {
+                    rng_ ^= rng_ << 13; rng_ ^= rng_ >> 7; rng_ ^= rng_ << 17;
+                    return double(rng_ >> 11) / double(1ULL << 53) - 0.5;
+                };
+                v += uni() + uni();
+            }
+            long q = std::lround(v);
+            if (q > 8388607) q = 8388607;
+            if (q < -8388608) q = -8388608;
+            out[i * kChannels + ch] = int32_t(q) * 256;  // 24-bit, left-justified
+        }
+    }
+}
+
+}  // namespace valid::gen

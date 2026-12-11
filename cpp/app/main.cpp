@@ -5,11 +5,14 @@
 //   valid analyze <media> [options]    one recording through the live loop,
 //                                      human-readable (bench work)
 //   valid profiles [dir]               list source profiles
+//   valid generate [options] <out>     render the VALID generator signal to
+//                                      a file (spec 15; DeckLink output later)
 //   valid version
 //
 // Ctrl-C / SIGTERM stop `run` cleanly: the current state is logged and a
 // stop line is written.
 
+#include "valid/gen/cli.hpp"
 #include "valid/json.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
@@ -48,6 +51,9 @@ void usage(std::FILE* to) {
                  "      Default profile dir: docs/profiles.\n"
                  "  valid profiles [dir]\n"
                  "      List source profiles and the format each declares.\n"
+                 "  valid generate [options] <output>\n"
+                 "      Render the generator signal (tones, clock, crosshair, RP 198 background,\n"
+                 "      ident text) to a file. See valid generate --help.\n"
                  "  valid version\n",
                  service::kVersion);
 }
@@ -231,6 +237,7 @@ int main(int argc, char** argv) {
     if (cmd == "run") return cmd_run(argc - 2, argv + 2);
     if (cmd == "analyze") return cmd_analyze(argc - 2, argv + 2);
     if (cmd == "profiles") return cmd_profiles(argc - 2, argv + 2);
+    if (cmd == "generate") return gen::cli_main(argc - 2, argv + 2);
     if (cmd == "version" || cmd == "--version") { std::printf("valid %s\n", service::kVersion); return 0; }
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { usage(stdout); return 0; }
     std::fprintf(stderr, "valid: unknown command '%s'\n\n", cmd.c_str());

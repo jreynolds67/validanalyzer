@@ -41,6 +41,7 @@
 
 #include "valid/calibration.hpp"
 #include "valid/live.hpp"
+#include "valid/gen/generator.hpp"
 #include "valid/source.hpp"
 #include "valid/web.hpp"
 
@@ -56,9 +57,12 @@ namespace valid::service {
 struct Config {
     std::string config_path;
 
-    std::string input_type = "file";
+    std::string input_type = "file";  // "file" | "generator" | "decklink"
     std::string input_path, input_audio_path;
     bool realtime = true, loop = false;
+    // input.type "generator": the in-app loopback (spec 15). Its settings
+    // stay with the source; the analyzer never sees them.
+    gen::GeneratorConfig generator;
 
     std::string profile_path, profile_dir;  // exactly one
     bool allow_profile_mismatch = false;

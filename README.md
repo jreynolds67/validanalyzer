@@ -32,9 +32,8 @@ be validated until hardware arrives.
 | File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
 | M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), embedded web UI. Next: `valid calibrate`, DeckLink input, Windows build. |
-| M5+ | Not started |
-
-The generator subsystem (spec §15) is deferred until the analyzer works.
+| M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Next: DeckLink output, genlock, loopback calibration. |
+| M5–M7 | Not started |
 
 ### Known issues and next steps
 
@@ -89,7 +88,7 @@ Commands (from the optional `filemode` install): `valid-gui`, `valid-analyze`,
 
 | Path | What | Installed by |
 |---|---|---|
-| `cpp/` | **The appliance** (spec §5.2c): C++20 core library and tests. No third-party dependencies. All new algorithm work goes here. | CMake (below) |
+| `cpp/` | **The appliance** (spec §5.2c): C++20 core library, generator (`cpp/src/gen`) and tests. No installed third-party dependencies; `cpp/third_party/stb_truetype.h` (public domain/MIT) is vendored for ident text. All new algorithm work goes here. | CMake (below) |
 | `tools/` | **Frozen Python reference**: decoder DSP, timing, profiles. Source-agnostic. The C++ port's acceptance oracle. | `pip install -e .` |
 | `filemode/` | Offline file workbench: ffmpeg reader, file analyze/compare, characterization, GUI, synthetic file renderer. Imports the core; the core never imports it. | `pip install -e ./filemode` (optional) |
 | `tests/` | Python regression tests (synthetic, in-memory) and `export_vectors.py`, which writes the C++ acceptance vectors to `build/vectors/`. | — |
@@ -115,6 +114,8 @@ The tests need `ffmpeg` and `curl` on PATH. The full run (10 tests) takes about
 build/cpp/valid run --config config/valid.example.json   # the measurement service (Ctrl-C stops)
 build/cpp/valid analyze "media/VALID 1080P 16 channels prores.mov" --log   # one recording, summary
 build/cpp/valid profiles                                  # profiles and the format each declares
+build/cpp/valid generate --offset-ms 12.5 out.mov         # render the generator signal to a file
+build/cpp/valid run --config config/valid.loopback.example.json   # generator looped into the reader
 ```
 
 `valid run` is the appliance service (spec §9.3). It reads the input named
@@ -133,6 +134,53 @@ decoded with ffmpeg (on PATH); `"realtime": true` paces it like a live
 feed and `"loop": true` replays it, each pass logged as a discontinuity.
 Audio may be one multichannel track or several mono tracks, merged in order.
 `config/valid.example.json` shows every setting.
+
+### Generator (spec §15)
+
+`valid generate [options] OUTPUT` renders the VALID signal to a file
+(default 1080p59.94, FFV1 10-bit 4:2:2 with 16 × 24-bit PCM); `valid
+generate --help` lists every option. It stands in for the DeckLink output
+until hardware arrives.
+
+- **Background:** SMPTE RP 198 check field ("pathological") by default —
+  equalizer field Y 198h / C 300h over the top half, PLL field Y 110h /
+  C 200h below — bit-exact outside the clock and idents through FFV1 or
+  v210 (ProRes alters it). `--background bars|grey|black` also exist.
+- **Clock and flash,** fitted to `media/VALID 1080P 16 channels.mov`: a ring
+  with an open centre and white glowing borders; a white hand whose tail
+  dissolves over ~105°, circling once per cycle with its leading edge at
+  12 o'clock on the epoch frame; a soft black four-point star that grows and
+  shrinks over the seven frames around the epoch, with a full-width line on
+  the epoch frame and one frame either side. The reference's coloured ring
+  segments (an opaque data channel, §3.4) are not drawn.
+- **Offsets:** `--offset-ms` and `--channel-offset CH=MS` (±2000 ms total,
+  + = audio late), applied as exact fractional delays. An `OFFSETS ACTIVE`
+  banner is drawn whenever any offset is non-zero, even over custom text.
+- **BLITS tones (experimental):** `--tones blits` puts the EBU Tech 3304
+  BLITS 5.1 ident on channels 1-6 (L R C LFE Ls Rs: 880/880/1320/82.5/660/660
+  Hz idents, 1 kHz stereo section, 2 kHz phase check 6 dB down, 13.4 s loop
+  from the first epoch); 7-16 stay VALID. `--channel-tone CH=ROLE` sets one
+  channel (`valid`, `L`, `R`, `C`, `LFE`, `Ls`, `Rs`); loopback config keys
+  `tones` and `channel_tones`, live `set_tones`. BLITS is line-up, not
+  lip-sync: our reader reports those channels `FAMILY_MISMATCH` (web UI
+  "NOT VALID") and never a number. How a Hitomi analyser treats it is untested.
+- **Text:** `--font` with any TTF/OTF font draws default idents (title,
+  format, `UNCAL SOURCE`); `--text "x,y,size,#RRGGBB,TEXT"` places lines
+  (fractions of the picture). Text crossing the ring is warned about.
+
+**In-app loopback.** With `"input": {"type": "generator", ...}` (see
+`config/valid.loopback.example.json`) `valid run` routes the generator
+straight into the reader. The reader is blind to the generator's settings:
+`valid::gen::LoopbackSource` hands it only luma frames, audio and
+index-derived timestamps, like any other source, so every offset must be
+measured from the signal. Offsets and text can be changed while running
+(`set_offsets`, `set_text`); a change is built off-thread and applied at
+the next epoch, announced as a discontinuity so the reader re-locks. The
+source class is `generator`, so no file or live K_cal is applied.
+
+Tests: `generator` (unit), `loopback` (differential recovery through the
+loopback, and a live offset change re-measured from the signal), and
+`generator_roundtrip` (file → `valid analyze`, needs ffmpeg).
 
 ### Web UI
 
