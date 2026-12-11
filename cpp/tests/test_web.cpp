@@ -287,8 +287,12 @@ int main() {
         cf.f.chroma_stride = 960;
         auto snap_of = [&](double t0) {
             auto fut = std::async(std::launch::async, [&] { return get(pp, "/api/preview.jpg"); });
+            // The chroma request is a prediction for the next frame due, so it
+            // can be false right after a frame is taken: keep offering frames
+            // for a few input periods after the reply before judging it.
             bool wanted = false;
-            for (int i = 0; i < 60 && fut.wait_for(std::chrono::milliseconds(16)) != std::future_status::ready; ++i) {
+            for (int i = 0, after = 0; i < 90 && after < 6; ++i) {
+                if (fut.wait_for(std::chrono::milliseconds(16)) == std::future_status::ready) ++after;
                 ps.offer_frame(cf.f, t0 + i / 60.0);
                 wanted = wanted || ps.preview_wants_color();
             }
