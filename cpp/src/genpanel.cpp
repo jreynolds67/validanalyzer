@@ -49,8 +49,13 @@ Panel::~Panel() { stop(); }
 
 void Panel::start() {
     fonts_ = idents::font_list(opt_.fonts_dir);
+    std::error_code ec;
+    const bool saved = !opt_.text_file.empty() && fs::exists(opt_.text_file, ec);
     try {
-        text_ = idents::load(opt_.text_file, fonts_);
+        text_ = saved || !hooks_.initial_text ? idents::load(opt_.text_file, fonts_) : *hooks_.initial_text;
+        // Saved text wins over whatever the live generator started with.
+        if (saved && hooks_.live_text)
+            hooks_.live_text(text_, text_.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / text_.font).string());
     } catch (const std::exception& e) {
         // Keep the bad file for the operator to inspect; the next save replaces it.
         text_ = idents::defaults();

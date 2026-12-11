@@ -22,6 +22,7 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -51,6 +52,9 @@ struct Hooks {
     std::function<void(const idents::Text&, const std::string& font_path)> live_text;
     std::function<void(const idents::Offsets&)> live_offsets;
     idents::Offsets initial_offsets;  // what the live generator starts with
+    // Text to start from when nothing has been saved yet (e.g. what the live
+    // generator is showing); idents::defaults() if unset.
+    std::optional<idents::Text> initial_text;
     std::string live_name;            // shown on the page, e.g. "loopback input"
 };
 

@@ -1,0 +1,250 @@
+// Unit tests for the C++ generator. No framework: each CHECK prints and
+// counts failures; the process exits non-zero if any failed.
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <numbers>
+#include <string>
+
+#include "valid/gen/audio.hpp"
+#include "valid/gen/background.hpp"
+#include "valid/gen/clock.hpp"
+#include "valid/gen/format.hpp"
+#include "valid/gen/generator.hpp"
+#include "valid/gen/text.hpp"
+
+using namespace valid::gen;
+
+static int failures = 0;
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);      \
+            ++failures;                                                      \
+        }                                                                    \
+    } while (0)
+
+static void test_formats() {
+    const auto f = find_format("720p59.94");
+    CHECK(f.frames_per_cycle == 240);
+    CHECK(f.samples_per_cycle() == 192192);
+    CHECK(std::abs(f.degrees_per_frame() - 1.5) < 1e-12);
+    const auto g = find_format("720p50");
+    CHECK(g.frames_per_cycle == 200);
+    CHECK(g.samples_per_cycle() == 192000);
+    CHECK(find_format("1080p29.97").frames_per_cycle == 120);
+    CHECK(find_format("1080p23.98").samples_per_cycle() == 192192);
+}
+
+static void test_audio_sequence() {
+    const auto f = find_format("720p59.94");
+    AudioConfig cfg;
+    AudioSequence seq(f, cfg);
+    const double amp = std::pow(10.0, -20.0 / 20.0);
+    const auto& ch1 = seq.raw_cycle(1);  // left leg, 3922 cycles
+    const auto& ch2 = seq.raw_cycle(2);  // right leg
+    CHECK(int64_t(ch1.size()) == 192192);
+
+    // Hard gate: the epoch sample is the first muted sample, 18 000 long.
+    bool muted = true;
+    for (int n = 0; n < 18000; ++n) muted &= (ch1[n] == 0.0);
+    CHECK(muted);
+    CHECK(ch1[18000] != 0.0 || ch1[18001] != 0.0);
+    CHECK(ch1[192191] != 0.0);
+    // Right legs: gaps at +750 ms and +1500 ms, none at the epoch.
+    CHECK(ch2[0] == 0.0);  // sin(0) -- carrier zero crossing at the epoch
+    CHECK(ch2[1] != 0.0);
+    bool r1 = true, r2 = true;
+    for (int n = 36000; n < 54000; ++n) r1 &= (ch2[n] == 0.0);
+    for (int n = 72000; n < 90000; ++n) r2 &= (ch2[n] == 0.0);
+    CHECK(r1 && r2);
+    CHECK(ch2[54000] != 0.0 || ch2[54001] != 0.0);
+
+    // Carrier from the rational increment, exact integer cycles.
+    const double expect = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 50000.0 / 192192.0);
+    CHECK(std::abs(ch1[50000] - expect) < 1e-12);
+    // Loop continuity: the sample before the wrap continues the carrier.
+    const double last = amp * std::sin(2.0 * std::numbers::pi * 3922.0 * 192191.0 / 192192.0);
+    CHECK(std::abs(ch1[192191] - last) < 1e-12);
+
+    // No offset -> delayed == raw, bit for bit.
+    CHECK(seq.delayed_cycle(1) == ch1);
+}
+
+static void test_fractional_delay() {
+    const int N = 192192, cycles = 1732;
+    std::vector<double> x(N);
+    for (int n = 0; n < N; ++n)
+        x[n] = std::sin(2.0 * std::numbers::pi * cycles * double(n) / N);
+
+    const auto yi = circular_delay(x, 480.0);
+    CHECK(yi[480] == x[0] && yi[0] == x[N - 480]);
+
+    const double d = 123.37;
+    const auto y = circular_delay(x, d);
+    double err = 0.0;
+    for (int n = 0; n < N; n += 97)
+        err = std::max(err, std::abs(y[n] - std::sin(2.0 * std::numbers::pi * cycles *
+                                                      (double(n) - d) / N)));
+    std::printf("  fractional delay max error %.2e\n", err);
+    CHECK(err < 1e-4);
+}
+
+static void test_stream_alignment() {
+    GeneratorConfig cfg;
+    cfg.audio.global_offset_ms = 10.0;  // 480 samples, audio late
+    Generator gen(cfg);
+    CHECK(gen.epoch_sample() == 48048);  // 60 frames x 800.8
+    CHECK(gen.phase_of(60) == 0);
+    CHECK(gen.phase_of(59) == 239);
+    CHECK(gen.samples_before_frame(240) == 192192);
+    CHECK(gen.samples_before_frame(5) == 4004);
+
+    std::vector<int32_t> buf(2 * kChannels);
+    gen.audio_s32(48048 + 479, 2, buf.data());
+    CHECK(buf[0] != 0);              // ch1 still sounding one sample before
+    CHECK(buf[kChannels + 0] == 0);  // ch1 gap starts 480 samples late
+}
+
+static void test_checkfield_exact() {
+    GeneratorConfig cfg;  // pathological by default
+    Generator gen(cfg);
+    const Frame f = gen.video_frame(60 + 120);  // half a cycle from the epoch
+    // Corners and just outside the clock: untouched RP 198 words.
+    CHECK(f.Y(0, 0) == 0x198 && f.Cb(0, 0) == 0x300 && f.Cr(0, 0) == 0x300);
+    CHECK(f.Y(1279, 359) == 0x198);
+    CHECK(f.Y(0, 360) == 0x110 && f.Cb(0, 360) == 0x200 && f.Cr(639, 719) == 0x200);
+    const ClockRenderer clk(cfg.format, cfg.clock);
+    const int xo = int(clk.center_x() + clk.outer_radius() + 3);
+    CHECK(f.Y(xo, 200) == 0x198 && f.Y(xo, 500) == 0x110);
+    CHECK(f.Cb(xo / 2, 200) == 0x300);
+
+    // Every pixel outside the clock's square is a checkfield word.
+    const int r = int(clk.outer_radius()) + 3;
+    bool exact = true;
+    for (int y = 0; y < f.height; ++y)
+        for (int x = 0; x < f.width; ++x) {
+            if (std::abs(x - 640) <= r && std::abs(y - 360) <= r) continue;
+            exact &= f.Y(x, y) == (y < 360 ? 0x198 : 0x110);
+        }
+    CHECK(exact);
+
+    // On the epoch frame the crosshair's horizontal line crosses the whole
+    // picture through the clock centre; elsewhere the checkfield is exact.
+    const Frame e = gen.video_frame(60);
+    CHECK(e.Y(0, 360) < 0x110 && e.Y(0, 359) < 0x198 && e.Y(1279, 360) < 0x110);
+    CHECK(e.Y(20, 20) == 0x198 && e.Y(20, 700) == 0x110);
+    CHECK(e.Y(640, 30) == 0x198);  // the vertical arm stays inside the ring
+    // The full-width line is on the epoch frame and one either side; two
+    // frames out only the star remains, which stays inside the ring.
+    CHECK(gen.video_frame(61).Y(0, 360) < 0x110 && gen.video_frame(59).Y(0, 360) < 0x110);
+    CHECK(gen.video_frame(62).Y(0, 360) == 0x110 && gen.video_frame(58).Y(0, 360) == 0x110);
+    CHECK(gen.video_frame(63).Y(640, 360) < 0x110 && gen.video_frame(57).Y(640, 360) < 0x110);
+    CHECK(gen.video_frame(64).Y(640, 360) == 0x110);
+}
+
+static void test_clock() {
+    const auto fmt = find_format("720p59.94");
+    ClockConfig cfg;
+    ClockRenderer clk(fmt, cfg);
+    CHECK(clk.frames_from_epoch(0) == 0 && clk.frames_from_epoch(239) == -1);
+    CHECK(clk.frames_from_epoch(1) == 1 && clk.frames_from_epoch(120) == 120);
+    CHECK(clk.crosshair(0) && clk.crosshair(3) && clk.crosshair(237));
+    CHECK(!clk.crosshair(4) && !clk.crosshair(236) && !clk.crosshair(120));
+    CHECK(std::abs(clk.hand_deg(60) - 90.0) < 1e-12);
+
+    GeneratorConfig gcfg;
+    gcfg.background = Background::Grey;
+    Generator gen(gcfg);
+    const int cx = 640, cy = 360;
+    const double R = clk.ring_radius();
+    const uint16_t grey = 502;
+
+    // Open interior: the background shows through the clock centre except
+    // on crosshair frames.
+    const Frame rest = gen.video_frame(60 + 120);
+    CHECK(rest.Y(cx + 30, cy + 30) == grey && rest.Y(cx, cy) == grey);
+    const Frame epoch = gen.video_frame(60);
+    const auto black = uint16_t(std::lround(y10_from_full8(0.0)));
+    CHECK(epoch.Y(cx, cy) == black);
+    CHECK(epoch.Y(cx, cy - int(0.3 * R)) < grey - 100);  // soft vertical arm
+    CHECK(epoch.Y(cx + 30, cy + 30) == grey);          // between the arms
+    CHECK(epoch.Y(cx, cy - int(0.9 * R)) != black);    // arm ends inside ring
+
+    // White borders either side of the band, keylines against it.
+    const auto white = uint16_t(std::lround(y10_from_full8(250.0)));
+    CHECK(rest.Y(cx, int(cy + 0.895 * R)) == white);
+    CHECK(rest.Y(cx, int(cy + 0.999 * R)) == white);
+    CHECK(rest.Y(cx, int(cy + 0.80 * R)) == grey);     // inside the glow
+    CHECK(rest.Y(cx, int(cy + 1.10 * R)) == grey);     // outside the glow
+
+    // Quarter turn: hand at 3 o'clock, tail dissolving behind it over
+    // ~105 degrees, band base ahead of it -- no fill left from the epoch.
+    const Frame q = gen.video_frame(60 + 60);
+    const double rb = 0.948 * R;
+    const auto at = [&](double deg) {
+        const double t = (deg - 90.0) * std::numbers::pi / 180.0;
+        return q.Y(int(cx + rb * std::cos(t)), int(cy + rb * std::sin(t)));
+    };
+    const auto base = uint16_t(std::lround(y10_from_full8(40.0)));
+    CHECK(at(87.0) > at(60.0) && at(60.0) > at(30.0) && at(30.0) > at(0.0));
+    CHECK(at(87.0) > uint16_t(std::lround(y10_from_full8(220.0))));
+    CHECK(at(100.0) == base && at(180.0) == base && at(340.0) == base);
+}
+
+static std::string find_test_font() {
+    if (const char* p = std::getenv("VA_TEST_FONT")) return p;
+    for (const char* p : {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                          "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                          "/Library/Fonts/Arial.ttf"})
+        if (std::filesystem::exists(p)) return p;
+    return {};
+}
+
+static void test_text() {
+    const auto t = parse_text_line("0.1,0.2,0.05,#FF8000,Hello, world");
+    CHECK(t.text == "Hello, world");
+    CHECK(std::abs(t.r - 1.0) < 1e-12 && std::abs(t.g - 128 / 255.0) < 1e-12 && t.b == 0.0);
+
+    const std::string font = find_test_font();
+    if (font.empty()) { std::printf("  (no test font; set VA_TEST_FONT)\n"); return; }
+
+    TextRenderer tr(font);
+    TextLine line{"VALID 0123", 0.05, 0.05, 0.05, 1, 1, 1};
+    const Overlay ov = tr.render(line, 1280, 720);
+    float amax = 0.f;
+    for (float a : ov.alpha) amax = std::max(amax, a);
+    CHECK(ov.width > 100 && ov.height >= 30);
+    CHECK(amax > 0.99f);
+
+    GeneratorConfig cfg;
+    cfg.font_path = font;
+    cfg.audio.global_offset_ms = 5.0;
+    Generator gen(cfg);
+    CHECK(gen.warnings().empty());
+    const Frame f = gen.video_frame(0);
+    // Some white (Y near 940) text pixels now sit in the upper-left.
+    int bright = 0;
+    for (int y = 30; y < 110; ++y)
+        for (int x = 60; x < 700; ++x) bright += f.Y(x, y) > 900;
+    CHECK(bright > 200);
+    // And the far right of the top band is still pure checkfield.
+    CHECK(f.Y(1270, 20) == 0x198);
+}
+
+int main() {
+    test_formats();
+    test_audio_sequence();
+    test_fractional_delay();
+    test_stream_alignment();
+    test_checkfield_exact();
+    test_clock();
+    test_text();
+    if (failures) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all generator tests passed\n");
+    return 0;
+}

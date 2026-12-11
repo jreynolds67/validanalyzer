@@ -5,11 +5,16 @@
 //   valid analyze <media> [options]    one recording through the live loop,
 //                                      human-readable (bench work)
 //   valid profiles [dir]               list source profiles
+//   valid generate [options] <out>     render the VALID generator signal to
+//                                      a file (spec 15; DeckLink output later)
 //   valid version
 //
 // Ctrl-C / SIGTERM stop `run` cleanly: the current state is logged and a
 // stop line is written.
 
+#include "valid/gen/cli.hpp"
+#include "valid/gen/loopback.hpp"
+#include "valid/genbridge.hpp"
 #include "valid/genpanel.hpp"
 #include "valid/json.hpp"
 #include "valid/live.hpp"
@@ -49,6 +54,9 @@ void usage(std::FILE* to) {
                  "      Default profile dir: docs/profiles.\n"
                  "  valid profiles [dir]\n"
                  "      List source profiles and the format each declares.\n"
+                 "  valid generate [options] <output>\n"
+                 "      Render the generator signal (tones, clock, crosshair, RP 198 background,\n"
+                 "      ident text) to a file. See valid generate --help.\n"
                  "  valid version\n",
                  service::kVersion);
 }
@@ -96,14 +104,6 @@ int cmd_run(int argc, char** argv) {
         }
         std::fprintf(stderr, "valid run: web UI at %s\n", web->url().c_str());
     }
-    // Generator text editor (spec 15.6): its own thread, so it keeps
-    // working whatever the measurement loop is doing.
-    std::unique_ptr<genpanel::Panel> gen;
-    if (web && cfg.generator_enabled) {
-        gen = std::make_unique<genpanel::Panel>(cfg.generator, *web);
-        gen->start();
-    }
-
     std::unique_ptr<source::Source> src;
     try {
         src = service::open_source(cfg, &g_stop);
@@ -114,6 +114,19 @@ int cmd_run(int argc, char** argv) {
         for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
         std::fprintf(stderr, "valid run: %s\n", msg.c_str());
         return service::kError;
+    }
+    // The web UI's generator editor (spec 15.6): its own thread, so it keeps
+    // working whatever the measurement loop is doing. With the loopback
+    // input it drives that generator live; the analyzer below still gets
+    // only frames and audio from `src`. Declared after `src`, so it stops
+    // before the source is destroyed.
+    std::unique_ptr<genpanel::Panel> panel;
+    if (web && cfg.panel_enabled) {
+        auto* live = dynamic_cast<gen::LoopbackSource*>(src.get());
+        gen::GeneratorConfig base;  // renders without a loopback: the deployment format
+        base.format = gen::find_format("1080p59.94");
+        panel = std::make_unique<genpanel::Panel>(cfg.panel, *web, genbridge::hooks(base, live, cfg.panel.fonts_dir));
+        panel->start();
     }
     const auto sum = service::run(cfg, *src, out, g_stop, web.get());
     if (sum.exit_code != service::kOk) std::fprintf(stderr, "valid run: %s\n", sum.reason.c_str());
@@ -239,6 +252,7 @@ int main(int argc, char** argv) {
     if (cmd == "run") return cmd_run(argc - 2, argv + 2);
     if (cmd == "analyze") return cmd_analyze(argc - 2, argv + 2);
     if (cmd == "profiles") return cmd_profiles(argc - 2, argv + 2);
+    if (cmd == "generate") return gen::cli_main(argc - 2, argv + 2);
     if (cmd == "version" || cmd == "--version") { std::printf("valid %s\n", service::kVersion); return 0; }
     if (cmd == "help" || cmd == "--help" || cmd == "-h") { usage(stdout); return 0; }
     std::fprintf(stderr, "valid: unknown command '%s'\n\n", cmd.c_str());

@@ -157,6 +157,10 @@ Offsets parse_offsets(const json::Value& v) {
         if (!std::isfinite(d) || d < -kMaxOffsetMs || d > kMaxOffsetMs)
             throw Invalid("offsets: channel " + std::to_string(i + 1) + " must be a number between -2000 and 2000 ms");
         o.channel_ms[static_cast<std::size_t>(i)] = d;
+        // The generator's own limit is on the total a channel is delayed by.
+        if (std::fabs(d + o.global_ms) > kMaxOffsetMs)
+            throw Invalid("offsets: channel " + std::to_string(i + 1) + " totals " + std::to_string(d + o.global_ms) +
+                          " ms with the global offset; the limit is ±2000 ms");
     }
     return o;
 }

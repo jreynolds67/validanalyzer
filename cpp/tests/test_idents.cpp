@@ -15,6 +15,7 @@
 //     worker thread; a second render while one runs is refused (409); a
 //     build with no renderer says so instead of hanging
 
+#include "valid/genbridge.hpp"
 #include "valid/genpanel.hpp"
 #include "valid/idents.hpp"
 #include "valid/json.hpp"
@@ -22,6 +23,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 #include <cstdio>
 #include <cstring>
@@ -158,6 +160,32 @@ int main() {
     expect(idents::to_json(back) == idents::to_json(t), "save/load round-trip");
     expect(idents::load(saved, {}).font.empty() && idents::load(saved, {}).lines.size() == 2,
            "load: a font removed since saving is dropped, the lines kept");
+
+    std::printf("bridge\n");
+    {
+        const auto g = genbridge::to_gen(t);
+        expect(g.size() == 2 && g[0].text == t.lines[0].text && g[0].r == 1.0 && std::abs(g[0].g - 0.8) < 1e-12 &&
+                   g[0].b == 0.0 && g[1].x == 0.5,
+               "to_gen: lines and #RRGGBB -> R'G'B' 0..1");
+        gen::GeneratorConfig gc;
+        gc.font_path = (dir / "fonts" / "Test.ttf").string();
+        gc.text = g;
+        const auto back2 = genbridge::text_of(gc, (dir / "fonts").string());
+        expect(idents::to_json(back2) == idents::to_json(t), "text_of(to_gen(t)) == t, font by name");
+        gc.font_path = "/somewhere/else/Test.ttf";
+        expect(genbridge::text_of(gc, (dir / "fonts").string()).font.empty(), "font outside the fonts folder -> none");
+        gen::AudioConfig ac;
+        ac.global_offset_ms = 3;
+        ac.channel_offset_ms[4] = 20;
+        const auto o = genbridge::offsets_of(ac);
+        expect(o.global_ms == 3 && o.channel_ms[4] == 20 && o.active(), "offsets_of");
+    }
+    try {
+        idents::parse_offsets(json::parse(R"({"global_ms":1500,"channel_ms":[0,0,0,0,800,0,0,0,0,0,0,0,0,0,0,0]})"));
+        expect(false, "channel total beyond ±2000 ms refused");
+    } catch (const idents::Invalid& e) {
+        expect(std::string(e.what()).find("channel 5 totals") != std::string::npos, "channel total beyond ±2000 ms refused");
+    }
 
     std::printf("http\n");
     // A stand-in renderer: records what it was given and writes a file.

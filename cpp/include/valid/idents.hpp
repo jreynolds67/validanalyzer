@@ -66,7 +66,8 @@ Text parse(const json::Value& v, const std::vector<std::string>& fonts);
 
 std::string to_json(const Text& t);
 
-// {"global_ms": 0, "channel_ms": [16 numbers]}; each within ±kMaxOffsetMs.
+// {"global_ms": 0, "channel_ms": [16 numbers]}; each value, and each
+// channel's total (global + own), within ±kMaxOffsetMs.
 Offsets parse_offsets(const json::Value& v);
 std::string to_json(const Offsets& o);
 
