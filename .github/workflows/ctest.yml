@@ -30,8 +30,13 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-          else choco install ffmpeg -y --no-progress; fi
-          ffmpeg -version | head -1
+          else
+            choco install ffmpeg -y --no-progress
+            # Use the real ffmpeg.exe, not Chocolatey's shim, as on the appliance.
+            bin=$(cygpath -w "$(dirname "$(find /c/ProgramData/chocolatey/lib/ffmpeg/tools -name ffmpeg.exe | head -1)")")
+            echo "$bin" >> "$GITHUB_PATH"; PATH="$(cygpath -u "$bin"):$PATH"
+          fi
+          which ffmpeg; ffmpeg -version | head -1
       - name: Oracle vectors (frozen Python reference, synthetic cases)
         shell: bash
         run: |
@@ -44,3 +49,13 @@ jobs:
       - name: Test
         shell: bash
         run: ctest --test-dir build/cpp -C Release --output-on-failure --timeout 1800 -j 2
+      - name: ffmpeg pipe diagnostics (on failure)
+        if: failure() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          f=build/cpp/gen_roundtrip/a.mov
+          ls -l build/cpp/gen_roundtrip || true
+          ffprobe -v error -show_entries stream=codec_name,channels,sample_rate "$f" || true
+          ffmpeg -v verbose -i "$f" -map 0:a:0 -f f64le -acodec pcm_f64le - 2>&1 >/dev/null | tail -20 || true
+          cmd //c "ffmpeg -v error -i build\\cpp\\gen_roundtrip\\a.mov -map 0:a:0 -f f64le -acodec pcm_f64le - > NUL" || true
+          ffmpeg -v error -i "$f" -map 0:v:0 -frames:v 2 -pix_fmt gray -f rawvideo - 2>&1 >/dev/null | tail -5 || true
