@@ -1,0 +1,430 @@
+#include "valid/service.hpp"
+
+#include "valid/ingest.hpp"
+#include "valid/json.hpp"
+#include "valid/profile.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <ctime>
+#include <deque>
+#include <filesystem>
+#include <stdexcept>
+#include <string_view>
+
+namespace fs = std::filesystem;
+
+namespace valid::service {
+
+namespace {
+
+constexpr double kWebStatusIntervalS = 0.5;  // display model refresh to the web UI
+// Capture queue between the source and the analyzer: about 1 s of 1080p
+// luma. The longest analysis burst measured is the tone re-acquisition after
+// a discontinuity, ~0.6 s on 8 cores (16 channels' first f0 estimates);
+// steady-state bursts are ~0.05 s.
+constexpr std::size_t kIngestBufferBytes = 128u << 20;
+
+std::string resolve(const fs::path& base, const std::string& p) {
+    if (p.empty()) return p;
+    const fs::path x(p);
+    return (x.is_absolute() ? x : base / x).lexically_normal().string();
+}
+
+bool get_bool(const json::Value& v, std::string_view key, bool dflt, const std::string& where) {
+    const auto* x = v.find(key);
+    if (!x) return dflt;
+    if (x->type() != json::Value::Type::Bool) throw std::runtime_error(where + ": \"" + std::string(key) + "\" must be true or false");
+    return x->as_bool();
+}
+
+}  // namespace
+
+std::string utc_now() {
+    using namespace std::chrono;
+    const auto now = system_clock::now();
+    const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
+    const std::time_t tt = system_clock::to_time_t(now);
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &tt);
+#else
+    gmtime_r(&tt, &tm);
+#endif
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1,
+                  tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, static_cast<int>(ms));
+    return buf;
+}
+
+Config load_config(const std::string& path) {
+    Config c;
+    c.config_path = path;
+    const fs::path base = fs::absolute(path).parent_path();
+    json::Value doc;
+    try {
+        doc = json::parse_file(path);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(path + ": " + e.what());
+    }
+    if (!doc.is_object()) throw std::runtime_error(path + ": not a JSON object");
+
+    const auto* in = doc.find("input");
+    if (!in || !in->is_object()) throw std::runtime_error(path + ": missing \"input\" object");
+    c.input_type = in->string("type").value_or("file");
+    if (c.input_type == "file") {
+        c.input_path = resolve(base, in->string("path").value_or(""));
+        if (c.input_path.empty()) throw std::runtime_error(path + ": input.path is required for a file input");
+        c.input_audio_path = resolve(base, in->string("audio_path").value_or(""));
+        c.realtime = get_bool(*in, "realtime", true, path);
+        c.loop = get_bool(*in, "loop", false, path);
+    } else if (c.input_type != "decklink") {
+        throw std::runtime_error(path + ": input.type must be \"file\" or \"decklink\"");
+    }
+
+    c.profile_path = resolve(base, doc.string("profile").value_or(""));
+    c.profile_dir = resolve(base, doc.string("profile_dir").value_or(""));
+    if (c.profile_path.empty() == c.profile_dir.empty())
+        throw std::runtime_error(path + ": give exactly one of \"profile\" or \"profile_dir\"");
+    c.allow_profile_mismatch = get_bool(doc, "allow_profile_mismatch", false, path);
+    c.calibration_path = resolve(base, doc.string("calibration").value_or(""));
+
+    if (const auto* labels = doc.find("channel_labels")) {
+        if (!labels->is_object()) throw std::runtime_error(path + ": channel_labels must be an object");
+        for (const auto& [k, v] : labels->as_object()) {
+            char* end = nullptr;
+            const long ch = std::strtol(k.c_str(), &end, 10);
+            if (*end || ch < 1 || ch > 64 || !v.is_string())
+                throw std::runtime_error(path + ": channel_labels keys are channel numbers, values strings");
+            c.channel_labels[static_cast<int>(ch)] = v.as_string();
+        }
+    }
+    if (const auto* log = doc.find("log")) {
+        c.log_stdout = get_bool(*log, "stdout", true, path);
+        c.log_file = resolve(base, log->string("file").value_or(""));
+    }
+    c.status_interval_s = doc.number("status_interval_s").value_or(c.status_interval_s);
+    if (c.status_interval_s <= 0) throw std::runtime_error(path + ": status_interval_s must be > 0");
+    if (const auto* a = doc.find("analyzer")) {
+        c.filter_window = static_cast<int>(a->number("filter_window").value_or(c.filter_window));
+        c.analysis_interval_s = a->number("analysis_interval_s").value_or(c.analysis_interval_s);
+        c.video_window_cycles = a->number("video_window_cycles").value_or(c.video_window_cycles);
+        if (c.filter_window < 1 || c.analysis_interval_s <= 0 || c.video_window_cycles < 1)
+            throw std::runtime_error(path + ": analyzer settings out of range");
+    }
+    if (const auto* w = doc.find("web")) {
+        if (!w->is_object()) throw std::runtime_error(path + ": \"web\" must be an object");
+        c.web_enabled = get_bool(*w, "enabled", true, path);
+        c.web.host = w->string("host").value_or(c.web.host);
+        c.web.port = static_cast<int>(w->number("port").value_or(c.web.port));
+        c.web.static_dir = resolve(base, w->string("static_dir").value_or(""));
+        if (c.web.port < 0 || c.web.port > 65535) throw std::runtime_error(path + ": web.port out of range");
+        if (const auto* pv = w->find("preview")) {
+            if (!pv->is_object()) throw std::runtime_error(path + ": web.preview must be an object");
+            c.web.preview = get_bool(*pv, "enabled", true, path);
+            c.web.preview_fps = pv->number("fps").value_or(c.web.preview_fps);
+            c.web.preview_width = static_cast<int>(pv->number("width").value_or(c.web.preview_width));
+            c.web.preview_quality = static_cast<int>(pv->number("quality").value_or(c.web.preview_quality));
+            if (c.web.preview_fps < 0 || c.web.preview_fps > 60 || c.web.preview_width < 64 ||
+                c.web.preview_quality < 1 || c.web.preview_quality > 100)
+                throw std::runtime_error(path + ": web.preview needs 0 <= fps <= 60, width >= 64, 1 <= quality <= 100");
+        }
+        if (const auto* ct = w->find("controls")) {
+            if (!ct->is_object()) throw std::runtime_error(path + ": web.controls must be an object");
+            c.web.controls = get_bool(*ct, "enabled", true, path);
+            c.web.control_token = ct->string("token").value_or("");
+        }
+    }
+    if (const auto* d = doc.find("display")) {
+        c.green_ms = d->number("green_ms").value_or(c.green_ms);
+        c.amber_ms = d->number("amber_ms").value_or(c.amber_ms);
+        if (c.green_ms <= 0 || c.amber_ms < c.green_ms)
+            throw std::runtime_error(path + ": display thresholds need 0 < green_ms <= amber_ms");
+    }
+    return c;
+}
+
+std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic<bool>* stop) {
+    if (cfg.input_type == "file") {
+        source::FileOptions o;
+        o.path = cfg.input_path;
+        o.audio_path = cfg.input_audio_path;
+        o.realtime = cfg.realtime;
+        o.loop = cfg.loop;
+        o.stop = stop;
+        return std::make_unique<source::FileSource>(std::move(o));
+    }
+    throw source::SourceError("input type \"" + cfg.input_type + "\" is not implemented yet");
+}
+
+Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
+            const std::atomic<bool>& stop, web::Server* web) {
+    Summary sum;
+    // Recent events, for clients that connect later.
+    std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
+    auto write = [&](const json::Object& o, const char* type) {
+        const std::string s = o.str();
+        for (auto* os : out) { *os << s << '\n'; os->flush(); }
+        if (web && std::string_view(type) != "status_log") web->publish(type, s);  // UI gets its own status
+    };
+    auto line = [](const char* type) {
+        json::Object o;
+        o.add("t", utc_now()).add("type", type);
+        return o;
+    };
+    auto event = [&](double stream_t, const std::string& text) {
+        auto o = line("event");
+        o.add("stream_t", stream_t).add("text", text);
+        recent.emplace_back(utc_now(), text);
+        while (recent.size() > 50) recent.pop_front();
+        write(o, "event");
+    };
+    auto fail = [&](int code, const std::string& msg) {
+        if (web) {
+            json::Object st;
+            st.add("type", "status").add("state", code == kRefused ? "REFUSED" : "ERROR").add("error", msg)
+                .add("format", src.format().describe()).add("source", src.source_class());
+            web->set_status(st.str());
+        }
+        write(line("error").add("message", msg), "error");
+        sum.exit_code = code;
+        sum.reason = msg;
+        write(line("stop").add("reason", msg).add("exit_code", code).add("frames", sum.frames)
+                  .add("measurements", sum.measurements), "stop");
+        return sum;
+    };
+
+    const auto fmt = src.format();
+    const std::string src_class = src.source_class();
+
+    // Profile: explicit, or selected from a directory by the input format.
+    profile::SourceProfile prof;
+    try {
+        if (!cfg.profile_path.empty()) {
+            prof = profile::load(cfg.profile_path);
+        } else {
+            std::vector<std::string> report;
+            auto sel = profile::select(cfg.profile_dir, fmt, &report);
+            if (!sel) {
+                std::string why = "no profile in '" + cfg.profile_dir + "' matches input " + fmt.describe();
+                for (const auto& r : report) why += "; " + r;
+                return fail(kRefused, why);
+            }
+            prof = *sel;
+        }
+    } catch (const std::exception& e) {
+        return fail(kError, std::string("profile: ") + e.what());
+    }
+
+    calibration::Store cal;
+    try {
+        cal = calibration::load(cfg.calibration_path);
+    } catch (const std::exception& e) {
+        return fail(kError, std::string("calibration: ") + e.what());
+    }
+    const auto kcal = cal.find("VALID", fmt.video_key(), src_class);
+
+    {
+        auto s = line("start");
+        s.add("version", kVersion).add("config", cfg.config_path).add("source", src_class)
+            .add("input", src.describe()).add("format", fmt.describe()).add("profile", prof.name)
+            .add("profile_path", prof.path).add("profile_verified", prof.verified);
+        if (kcal) s.add("k_cal_ms", kcal->k_cal_ms, 4).add("calibration", cal.path);
+        else s.add_null("k_cal_ms").add("calibration", cal.path.empty() ? "none" : cal.path);
+        write(s, "start");
+    }
+    const auto check = profile::check(prof, fmt);
+    if (!check.ok && !cfg.allow_profile_mismatch) {
+        std::string why = "profile '" + prof.name + "' does not match input " + fmt.describe();
+        for (const auto& p : check.problems) why += "; " + p;
+        return fail(kRefused, why);
+    }
+    if (!kcal)
+        event(0.0, "no K_cal for VALID " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
+
+    live::Config lc;
+    lc.profile = prof;
+    lc.format = fmt;
+    lc.allow_profile_mismatch = cfg.allow_profile_mismatch;
+    lc.filter_window = cfg.filter_window;
+    lc.analysis_interval_s = cfg.analysis_interval_s;
+    lc.video_window_cycles = cfg.video_window_cycles;
+    live::Analyzer an(lc);
+
+    auto label = [&](int ch) {
+        const auto it = cfg.channel_labels.find(ch);
+        return it == cfg.channel_labels.end() ? std::string() : it->second;
+    };
+    auto corrected = [&](double raw) -> std::optional<double> {
+        if (!kcal) return std::nullopt;
+        return raw - kcal->k_cal_ms;
+    };
+    const bool overridden = !check.ok;
+
+    auto drain = [&] {
+        bool any = false;
+        for (const auto& e : an.take_events()) event(e.t_s, e.text);
+        for (const auto& m : an.take_measurements()) {
+            ++sum.measurements;
+            any = true;
+            auto o = line("measurement");
+            o.add("stream_t", m.audio_epoch_s).add("source", src_class).add("format", fmt.video_key())
+                .add("channel", m.channel);
+            if (const auto l = label(m.channel); !l.empty()) o.add("label", l);
+            o.add("status", analysis::status_name(m.status)).add("calibrated", kcal.has_value())
+                .add("offset_ms", corrected(m.headline_ms), 4).add("raw_ms", m.headline_ms, 4)
+                .add("cycle_raw_ms", m.delta_ms, 4).add("audio_epoch_s", m.audio_epoch_s, 6)
+                .add("video_epoch_s", m.video_epoch_s, 6);
+            if (overridden) o.add("profile_overridden", true);
+            write(o, "measurement");
+        }
+        return any;
+    };
+    // The display model (spec 9.2): header, every channel, recent events.
+    // The same object is the log's periodic status line (without events)
+    // and the web UI's /api/status.
+    auto status = [&](double t, bool with_events) {
+        const auto s = an.snapshot();
+        std::string chans = "[";
+        for (const auto& c : s.channels) {
+            if (chans.size() > 1) chans += ',';
+            json::Object o;
+            o.add("channel", c.channel);
+            if (const auto l = label(c.channel); !l.empty()) o.add("label", l);
+            if (const auto g = prof.group_of.find(c.channel); g != prof.group_of.end())
+                o.add("group", std::string(1, g->second));
+            o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
+                .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms) : std::nullopt, 4)
+                .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
+                .add("min_raw_ms", c.min_ms, 4).add("max_raw_ms", c.max_ms, 4).add("std_ms", c.std_ms, 4)
+                .add("n", c.n_total).add("f0_hz", c.f0_hz, 3);
+            chans += o.str();
+        }
+        chans += "]";
+        auto o = line("status");
+        o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", "VALID").add("source", src_class)
+            .add("format", fmt.describe()).add("profile", prof.name).add("profile_verified", prof.verified)
+            .add("profile_overridden", overridden).add("calibrated", kcal.has_value())
+            .add("k_cal_ms", kcal ? std::optional<double>(kcal->k_cal_ms) : std::nullopt, 4)
+            .add("cycle_period_s", s.cycle_period_s, 6);
+        if (s.video_method.empty()) o.add_null("video_method");
+        else o.add("video_method", s.video_method);
+        // Acquired geometry in source pixels, for the preview overlay.
+        if (s.geometry) {
+            json::Object g;
+            g.add("width", s.geometry->width).add("height", s.geometry->height)
+                .add("center_x", s.geometry->center_x, 2).add("center_y", s.geometry->center_y, 2)
+                .add("ring_radius", s.geometry->ring_radius, 2);
+            if (s.band) g.add("band_lo", s.band->lo, 2).add("band_hi", s.band->hi, 2);
+            o.add_raw("geometry", g.str());
+        } else {
+            o.add_null("geometry");
+        }
+        o.add("event_angle_deg", s.event_angle_deg, 3);
+        o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
+            .add("discontinuities", s.discontinuities)
+            .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
+            .add_raw("channels", chans);
+        if (with_events) {
+            std::string ev = "[";
+            for (const auto& [et, text] : recent) {
+                if (ev.size() > 1) ev += ',';
+                ev += json::Object().add("t", et).add("text", text).str();
+            }
+            o.add_raw("events", ev + "]");
+        }
+        return o;
+    };
+    auto publish_status = [&](double t) {
+        if (!web) return;
+        const std::string st = status(t, true).str();
+        web->set_status(st);
+        web->publish("status", st);
+    };
+
+    // Operator controls (spec 9.1): declared here, operated from the web UI,
+    // applied on this thread between units. Each one is logged.
+    if (web) {
+        std::vector<web::Control> cs(2);
+        cs[0].id = "restart";
+        cs[0].label = "Restart measurement";
+        cs[0].group = "Measurement";
+        cs[0].help = "Discard the current readings and re-acquire the clock, hand band and tones on every channel.";
+        cs[0].confirm = "Restart measurement on all channels? Readings are unavailable until re-acquired.";
+        cs[1].id = "marker";
+        cs[1].label = "Insert log marker";
+        cs[1].group = "Log";
+        cs[1].help = "Write an operator marker into the event list and the JSON log, to find this moment later.";
+        web->set_controls(std::move(cs));
+    }
+    double stream_t = 0;
+    auto apply_controls = [&] {
+        if (!web) return;
+        for (const auto& a : web->take_actions()) {
+            auto o = line("control");
+            o.add("stream_t", stream_t).add("id", a.id);
+            if (!a.value.empty()) o.add("value", a.value);
+            o.add("peer", a.peer);
+            write(o, "control");
+            if (a.id == "restart") an.restart("operator restart (" + a.peer + ")", stream_t);
+            else if (a.id == "marker") event(stream_t, "operator marker (" + a.peer + ")");
+            else if (a.id == "preview_fps")
+                event(stream_t, "preview rate set to " + (a.value == "0" ? std::string("off") : a.value + " fps") +
+                                    " (" + a.peer + ")");
+        }
+    };
+
+    double next_status = cfg.status_interval_s, next_web = 0;
+    publish_status(0);
+    try {
+        // Capture thread (spec 5.3): reads the source and feeds the preview;
+        // this thread only measures.
+        ingest::Ingest capture(src, kIngestBufferBytes, [web](const video::Frame& f, double t) {
+            if (web) web->offer_frame(f, t);
+        });
+        for (ingest::OwnedUnit owned;; capture.recycle(std::move(owned))) {
+            owned = capture.pop();
+            const source::Unit u = owned.view();
+            if (u.kind == source::Unit::Kind::End) {
+                if (!owned.error.empty()) throw std::runtime_error(owned.error);
+                sum.reason = stop.load() ? "stopped" : (u.text.empty() ? "end of input" : u.text);
+                break;
+            }
+            stream_t = std::max(stream_t, u.t_s);
+            switch (u.kind) {
+                case source::Unit::Kind::Frame:
+                    ++sum.frames;
+                    an.push_frame(u.frame, u.t_s);
+                    break;
+                case source::Unit::Kind::Audio: an.push_audio(u.audio, u.channels, u.t_s); break;
+                case source::Unit::Kind::Discontinuity: an.discontinuity(u.text, u.t_s); break;
+                case source::Unit::Kind::End: break;
+            }
+            apply_controls();
+            const bool measured = drain();
+            if (stream_t >= next_status) {
+                write(status(stream_t, false), "status_log");
+                next_status = stream_t + cfg.status_interval_s;
+            }
+            if (measured || stream_t >= next_web) {
+                publish_status(stream_t);
+                next_web = stream_t + kWebStatusIntervalS;
+            }
+        }
+        if (web) web->set_controls({});  // nothing left to operate
+        if (!stop.load()) an.flush();
+        drain();
+        write(status(stream_t, false), "status_log");
+        publish_status(stream_t);
+    } catch (const std::exception& e) {
+        if (web) web->set_controls({});
+        return fail(kError, e.what());
+    }
+    sum.discontinuities = an.snapshot().discontinuities;
+    write(line("stop").add("reason", sum.reason).add("exit_code", sum.exit_code).add("stream_t", stream_t)
+              .add("frames", sum.frames).add("measurements", sum.measurements)
+              .add("discontinuities", sum.discontinuities), "stop");
+    return sum;
+}
+
+}  // namespace valid::service

@@ -27,25 +27,52 @@ be validated until hardware arrives.
 | M2 characterization — audio | Done. Reproduces the spec's frequency table, cycle period, gap geometry and leg assignment from the reference recording. |
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Blocked on DeckLink hardware |
-| M3 decoders — Python reference | Done. Recovers injected offsets to 0.0021 ms; hand-tracking epoch phase-independent to 0.0248 ms. |
-| User interface (file mode) | Done. Qt/PySide6 window: §9 channel overlay, geometry overlay, scrubbing, warnings. |
-| File input mode | Done. Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
-| M3 decoders — C++ port | Not started |
-| M4+ | Not started |
+| M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
+| User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate). The Python desktop GUI in `filemode/` is retired. |
+| File input mode | Done; moved to `filemode/` (optional install). Renders and measures files with baked-in offsets; differential round trip 0.0002 ms. |
+| M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
+| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), embedded web UI. Next: `valid calibrate`, DeckLink input, Windows build. |
+| M5+ | Not started |
 
 The generator subsystem (spec §15) is deferred until the analyzer works.
 
+### Known issues and next steps
+
+- **Never compiled on Windows.** The Winsock, ffmpeg-pipe and path code is
+  untested there. The development Mac has no Windows compiler (mingw or
+  `cl.exe`), no DeckLink card, no Desktop Video driver and no DeckLink SDK.
+  Which machine has the card is still to be decided.
+- **Brief NO TONE on channels 13 and 15 after a file loop.** Seen once, not
+  investigated.
+- **1080p59.94 profile** is scaled from 720p and not yet checked against a
+  native 1080p capture.
+
+Next steps (not yet prioritized):
+
+1. **DeckLink 2110 input** (critical path, M4 exit: a live generator reads
+   stable numbers). Needs the card, Desktop Video 12+ and the SDK headers,
+   plus: a live queue policy (when the ingest queue is full, drop frames and
+   mark a discontinuity instead of blocking), and the service staying up on a
+   wrong-format or missing live input (today it exits, which is right for a
+   file). Optionally a colour preview.
+2. **Windows build check**, then a Windows service wrapper.
+3. **`valid calibrate`**: measure and store K_cal per format and input type,
+   with a web UI page, so the UI shows real offsets instead of UNCAL.
+4. **Generator (M8)**, rendering the configured output format (default
+   1080p59.94), after DeckLink output exists.
+
 ## Setup
 
-Full instructions — **[INSTALL.md](INSTALL.md)** — covering Linux (the
-appliance target) and macOS (development/testing; runs natively, no port).
+Full instructions — **[INSTALL.md](INSTALL.md)** — covering Windows (the
+appliance target), macOS (development/testing) and Linux (secondary).
 
 Quick version — requires `ffmpeg`/`ffprobe` on PATH and Python 3.10+:
 
 ```sh
 git clone <repo-url> && cd valid-analyzer
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e '.[gui]'        # or: pip install -e .   (headless, no Qt)
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
+pip install -e .                       # core analyzer (no file tools)
+pip install -e "./filemode[gui]"       # optional: offline file tools + GUI
 ```
 
 Install editable from a clone: the tool reads source profiles from
@@ -54,8 +81,109 @@ Install editable from a clone: the tool reads source profiles from
 Reference media is **not** tracked in git (the VALID reference is ~336 MB);
 copy it into `media/` separately, or generate test files with `valid-synth`.
 
-Commands once installed: `valid-gui`, `valid-analyze`, `valid-characterize`,
-`valid-synth`. Each is also runnable as `python -m tools.<name>`.
+Commands (from the optional `filemode` install): `valid-gui`, `valid-analyze`,
+`valid-characterize`, `valid-synth`. Each is also runnable as
+`python -m filemode.<name>` from the repository root.
+
+## Project layout
+
+| Path | What | Installed by |
+|---|---|---|
+| `cpp/` | **The appliance** (spec §5.2c): C++20 core library and tests. No third-party dependencies. All new algorithm work goes here. | CMake (below) |
+| `tools/` | **Frozen Python reference**: decoder DSP, timing, profiles. Source-agnostic. The C++ port's acceptance oracle. | `pip install -e .` |
+| `filemode/` | Offline file workbench: ffmpeg reader, file analyze/compare, characterization, GUI, synthetic file renderer. Imports the core; the core never imports it. | `pip install -e ./filemode` (optional) |
+| `tests/` | Python regression tests (synthetic, in-memory) and `export_vectors.py`, which writes the C++ acceptance vectors to `build/vectors/`. | — |
+| `filemode/tests/` | File round-trip and reference-profile tests (need ffmpeg; the latter needs `media/`). | — |
+
+### Building and testing the C++ core
+
+Needs CMake ≥ 3.20 and a C++20 compiler (Apple clang, MSVC 2022, GCC/Clang).
+
+```sh
+.venv/bin/python tests/export_vectors.py        # once: reference vectors -> build/vectors
+cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cpp -j
+ctest --test-dir build/cpp --output-on-failure
+```
+
+The tests need `ffmpeg` and `curl` on PATH. The full run (10 tests) takes about
+3 minutes, mostly the realtime service and web tests.
+
+### The `valid` command
+
+```sh
+build/cpp/valid run --config config/valid.example.json   # the measurement service (Ctrl-C stops)
+build/cpp/valid analyze "media/VALID 1080P 16 channels prores.mov" --log   # one recording, summary
+build/cpp/valid profiles                                  # profiles and the format each declares
+```
+
+`valid run` is the appliance service (spec §9.3). It reads the input named
+in the config, picks the profile matching the input format (or the one
+named), and writes the JSON-lines log to stdout and/or a file: `start`,
+`event`, one `measurement` per channel per cycle, a periodic `status` with
+every channel, and `stop`. Offsets are ms, + = audio late; `raw_ms` is the
+uncorrected rolling median and `offset_ms` is `raw_ms − K_cal`, or `null`
+(`"calibrated": false`, UNCAL) until the calibration store has an entry for
+this format *and* source class. A K_cal measured from a file is never
+applied to live capture. Exit codes: 0 ok, 1 error, 2 usage/config, 3 input
+refused (no matching profile).
+
+Until the DeckLink input exists the input is a file (`"type": "file"`),
+decoded with ffmpeg (on PATH); `"realtime": true` paces it like a live
+feed and `"loop": true` replays it, each pass logged as a discontinuity.
+Audio may be one multichannel track or several mono tracks, merged in order.
+`config/valid.example.json` shows every setting.
+
+### Web UI
+
+With `"web": {"enabled": true}` (the default in the example config) `valid run`
+serves the operator view and prints its address to stderr; open
+http://127.0.0.1:8080/ in any browser. It shows the input, profile and
+state, the 16 channels (label, group, leg, offset, status, σ, cycles, tone)
+coloured by the `display` thresholds (green ≤ 5 ms, amber ≤ 15 ms), the
+live preview, the controls and the event list. Until K_cal exists for the
+input it is marked UNCAL and shows each channel *relative to the median of
+the locked channels*, not an absolute offset.
+
+**Live preview.** The picture the analyzer is measuring (luma, 640 px wide,
+30 fps by default — every second frame of a 59.94 input), with the acquired
+geometry drawn over it: clock ring, hand band and event angle. A misplaced
+clock or a band off the hand is obvious there. Frames are copied and
+JPEG-encoded only while someone is watching, and only at the preview rate:
+≈ 2 ms per preview frame and ≈ 15 kB per frame. Measured on the 1080p file,
+the preview adds about a tenth of one core at 30 fps or at full rate, next
+to ~70 % for the analyzer itself; per viewer it is ≈ 0.5 MB/s (4 Mbit/s) at
+30 fps and ≈ 0.9 MB/s (7.5 Mbit/s) at full rate. A browser tab in the
+background stops its stream. The rate (1 fps up to **Full rate**, every
+frame: 59.94/60) can be changed, or the preview turned off, from the
+Controls panel; `web.preview.fps` sets the default (0–60).
+
+The input is read on its own capture thread (spec §5.3) into a ~1 s queue,
+and the 16 channels are analysed in parallel, so the per-second analysis
+bursts never hold up the input or the preview.
+
+**Controls.** The page draws whatever controls the analyzer declares
+(buttons, toggles, choices, in groups), so adding one is a server-side
+change only. Today: *Restart measurement* (re-acquires clock, band and
+tones; asks first), *Insert log marker*, and *Preview rate*. Each operation
+is applied on the measurement thread between frames and written to the log
+as a `control` line with the requesting address.
+
+Who may operate them: with no `web.controls.token`, only a browser on the
+appliance itself (loopback address); others see the controls disabled with
+the reason. With a token, any browser that enters it (asked once per tab
+session). Every request must be JSON and same-origin, so another web site
+open in an operator's browser cannot press the buttons. `"enabled": false`
+turns controls off entirely.
+
+The server binds to `127.0.0.1` by default. To let operators on the plant
+network open it, set `"host": "0.0.0.0"` (and a control token if they
+should operate the controls); there is no TLS, so do that only on a
+trusted management network. `"static_dir": "cpp/web"` serves the page from
+disk instead of the compiled-in copy, so it can be edited with a browser
+reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
+`/api/preview.mjpg`, `/api/preview.jpg`, `/api/controls`,
+`POST /api/controls/<id>` with `{"value": …}`.
 
 ## Characterization toolkit
 
@@ -66,13 +194,13 @@ deltas, so the tool can disagree with the spec, which it does.
 ```sh
 # Audio: per-channel frequency, cycle period, leg identity, gap geometry,
 # gate shape, tone level.
-./.venv/bin/python -m tools.characterize audio media/valid_ref_720p5994.mov \
+./.venv/bin/python -m filemode.characterize audio media/valid_ref_720p5994.mov \
     --json out/audio_char.json \
     --profile docs/profiles/valid8_720p5994.json
 
 # Video: clock geometry, flash vertices, hand rate — and the audio/video
 # cross-check that verifies the decode rule.
-./.venv/bin/python -m tools.characterize video media/valid_ref_720p5994.mov \
+./.venv/bin/python -m filemode.characterize video media/valid_ref_720p5994.mov \
     --profile docs/profiles/valid8_720p5994.json
 ```
 
@@ -80,11 +208,11 @@ Both passes merge into one profile. The video pass cross-checks the §3.4
 decode rule (tone-gap start ≡ flash vertex) and reports the disagreement in
 milliseconds — currently 0.47 ms on the reference.
 
-## User interface
+## Python desktop GUI (retired)
 
 ```sh
-./.venv/bin/python -m tools.gui                       # then open or drag a file
-./.venv/bin/python -m tools.gui media/valid_ref_720p5994.mov
+./.venv/bin/python -m filemode.gui                       # then open or drag a file
+./.venv/bin/python -m filemode.gui media/valid_ref_720p5994.mov
 ```
 
 Qt (PySide6), so the layout and display rules port to the C++ Qt app the
@@ -125,14 +253,14 @@ instrument reads a known offset before trusting it on air.
 
 ```sh
 # Render a file with a deliberately baked-in A/V offset
-./.venv/bin/python -m tools.synth --offset-ms 12.5 --cycles 3 out.mov
+./.venv/bin/python -m filemode.synth --offset-ms 12.5 --cycles 3 out.mov
 
 # Measure a file (pass --profile: see below)
-./.venv/bin/python -m tools.decode analyze out.mov \
+./.venv/bin/python -m filemode.decode analyze out.mov \
     --profile docs/profiles/valid8_720p5994.json
 
 # Differential validation between two known files (the real verdict)
-./.venv/bin/python -m tools.decode compare a.mov b.mov --expect-delta-ms 19.8
+./.venv/bin/python -m filemode.decode compare a.mov b.mov --expect-delta-ms 19.8
 ```
 
 **Validate differentially, not absolutely.** A single file's reading carries

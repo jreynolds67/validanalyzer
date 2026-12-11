@@ -1,0 +1,200 @@
+// Live measurement loop (spec 5.3, 7): continuous analysis of a capture
+// stream, one measurement per channel per cycle.
+//
+// Input arrives as it would from the DeckLink: luma frames and interleaved
+// audio blocks, each with a hardware timestamp in seconds on one clock
+// (spec 5.4). Nothing here reads a host clock.
+//
+// Lifecycle:
+//   ProfileMismatch -- the input format does not match the profile; no
+//                      readings are produced (explicit override available)
+//   Acquiring       -- accumulating motion to locate the clock (240 frames)
+//   MeasuringBand   -- measuring the hand's radial band (120 frames)
+//   Running         -- per-frame features; audio gaps fitted as they
+//                      complete; every analysis interval the video epochs
+//                      are refitted over a sliding window and each new
+//                      audio epoch is paired and filtered (spec 7.3)
+//
+// Any timestamp discontinuity (dropped/repeated frame, audio gap) resets
+// all measurement state and re-locks; readings are never blended across a
+// discontinuity (spec 5.4 rule 5). Clock geometry is kept across a
+// discontinuity of the same format.
+#pragma once
+
+#include "valid/analysis.hpp"
+#include "valid/audio.hpp"
+#include "valid/profile.hpp"
+#include "valid/video.hpp"
+
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace valid::live {
+
+struct Config {
+    profile::SourceProfile profile;
+    profile::InputFormat format;
+    // Measure even if the format check fails. Readings are then labelled
+    // as such in every snapshot; for bench work only.
+    bool allow_profile_mismatch = false;
+
+    double analysis_interval_s = 1.0;  // how often epochs are refitted
+    double video_window_cycles = 4.0;  // hand fit window
+    double audio_history_s = 12.0;     // per-channel audio kept (spec 5.2: >= 10 s)
+    int filter_window = 5;             // rolling median length (spec 7.3)
+    double step_sigma_factor = 3.0;    // step > factor*sigma resets the window
+    double step_sigma_floor_ms = 0.05; // sigma floor, so a perfectly steady
+                                       // channel does not reset on noise
+    int analysis_threads = 0;          // channels analysed in parallel; 0: one per core, up to 8
+};
+
+enum class State { ProfileMismatch, Acquiring, MeasuringBand, Running };
+const char* state_name(State s);
+
+// One paired audio/video epoch on one channel.
+struct Measurement {
+    int channel = 0;
+    double audio_epoch_s = 0, video_epoch_s = 0;
+    double delta_ms = 0;     // this cycle's raw offset, + = audio late
+    double headline_ms = 0;  // rolling median after this measurement
+    analysis::Status status = analysis::Status::Acquiring;
+};
+
+struct ChannelView {
+    int channel = 0;
+    analysis::Status status = analysis::Status::NoTone;
+    audio::Leg leg = audio::Leg::None;
+    std::optional<double> f0_hz;
+    std::optional<double> headline_ms, instant_ms, min_ms, max_ms, std_ms;
+    int n_window = 0;
+    long long n_total = 0;
+};
+
+// The display model (spec 7 step 6): what Monitor out and the log show.
+struct Snapshot {
+    State state = State::Acquiring;
+    std::string format, profile_name;
+    std::vector<std::string> profile_problems;
+    bool profile_overridden = false;
+    std::optional<double> cycle_period_s, event_angle_deg, hand_fit_rms_deg;
+    std::string event_angle_source;
+    std::string video_method;  // "hand" | "flash" | "none" | "" (not yet)
+    std::optional<video::ClockGeometry> geometry;
+    std::optional<video::PolarBand> band;
+    std::vector<ChannelView> channels;
+    double stream_time_s = 0;
+    long long discontinuities = 0;
+};
+
+struct Event {
+    double t_s = 0;
+    std::string text;
+};
+
+class Analyzer {
+public:
+    explicit Analyzer(Config cfg);
+
+    // A luma frame and its hardware timestamp.
+    void push_frame(const video::Frame& f, double t_s);
+    // Pre-extracted features for one frame (sources that compute features
+    // themselves, and replay tests). Requires set_clock() first.
+    void push_features(double flash_metric, std::span<const float> polar, double t_s);
+    // Interleaved audio, `frames` samples per channel, first sample at t_s.
+    void push_audio(std::span<const double> interleaved, int channels, double t_s);
+
+    // Skip acquisition with known clock geometry.
+    void set_clock(const video::ClockGeometry& g, video::PolarBand band);
+
+    // A discontinuity the source knows about (input lost, format change,
+    // file looped): resets measurement state exactly as a detected one.
+    void discontinuity(const std::string& why, double t_s) { reset_measurement(why, t_s); }
+
+    // Operator restart: a discontinuity that also discards the acquired
+    // clock geometry and hand band, so both are found again from the
+    // picture (a set_clock() geometry is discarded too).
+    void restart(const std::string& why, double t_s);
+
+    // End of stream: process everything still pending with whatever video
+    // coverage exists.
+    void flush();
+
+    Snapshot snapshot() const;
+    std::vector<Measurement> take_measurements();
+    std::vector<Event> take_events();
+
+private:
+    struct VideoSample {
+        double t;
+        double flash;
+        std::vector<float> polar;
+    };
+
+    struct Channel {
+        std::vector<double> ring;       // audio samples
+        std::int64_t ring_base = 0;     // absolute index of ring[0]
+        std::optional<double> f0;
+        std::int64_t searched_until = 0;  // absolute index gaps were searched to
+        std::deque<double> starts;      // fitted gap starts, absolute seconds
+        std::optional<audio::Leg> leg;
+        double last_reported = -1e300;  // last paired audio epoch time
+        std::deque<double> window;      // filter window, ms
+        std::optional<double> instant;
+        long long n_total = 0;
+        bool silent = false;            // true once the last second measured silent
+    };
+
+    void reset_measurement(const std::string& why, double t_s);
+    void video_feature(double flash, std::span<const float> polar, double t_s);
+    void maybe_analyze(bool final);
+    void analyze_video();
+    struct ChannelOutput {
+        std::vector<Event> events;
+        std::vector<Measurement> measurements;
+    };
+    void analyze_channel(int ci, bool final, ChannelOutput& out);
+    double audio_time(std::int64_t abs_index) const;
+    double period() const;
+    void emit(double t, std::string text);
+
+    Config cfg_;
+    State state_ = State::Acquiring;
+    profile::FormatCheck check_;
+    double fps_ = 0;
+    int fs_ = 48000;
+
+    // Acquisition
+    video::MotionAccumulator motion_;
+    std::optional<video::PolarBandMeter> band_meter_;
+    std::optional<video::ClockGeometry> geom_;
+    std::optional<video::FeatureExtractor> extractor_;
+    std::optional<video::PolarBand> band_;
+
+    // Video ring and its analysis
+    std::deque<VideoSample> video_;
+    std::optional<double> last_frame_t_;
+    std::vector<double> video_epochs_;   // absolute seconds, current fit
+    std::deque<double> flash_times_;     // absolute, deduplicated
+    std::deque<double> flash_intervals_;
+    std::optional<double> event_angle_, hand_rms_;
+    std::string event_angle_source_ = "none";
+    std::string video_method_;
+
+    // Audio
+    std::vector<Channel> ch_;
+    std::optional<double> audio_t0_;     // time of absolute sample index 0
+    std::int64_t audio_next_ = 0;        // absolute index of the next sample
+    double last_analysis_t_ = -1e300;
+
+    std::size_t workers_ = 1;
+    std::vector<Measurement> measurements_;
+    std::vector<Event> events_;
+    long long discontinuities_ = 0;
+    double now_ = 0;
+};
+
+}  // namespace valid::live

@@ -1,4 +1,4 @@
-"""Media decoding helpers for the characterization toolkit.
+"""Media file decoding (filemode package; not part of the core analyzer).
 
 Everything goes through ffmpeg/ffprobe rather than a Python demuxer: the
 reference material is ProRes/HEVC and we need exact sample counts and
@@ -9,15 +9,28 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from tools.characterize.video import VideoInfo  # noqa: F401  (re-exported)
+
 
 class MediaError(RuntimeError):
     pass
+
+
+# On Windows, a child process launched from a windowed app (the GUI, or a
+# packaged build) gets its own console window, which flashes up for every
+# ffmpeg call. Suppress it. Empty, and so a no-op, everywhere else.
+NO_WINDOW: dict = (
+    {"creationflags": subprocess.CREATE_NO_WINDOW}
+    if sys.platform == "win32" else {}
+)
 
 
 @dataclass(frozen=True)
@@ -28,33 +41,16 @@ class AudioInfo:
     bits_per_sample: int | None
 
 
-@dataclass(frozen=True)
-class VideoInfo:
-    width: int
-    height: int
-    fps_num: int
-    fps_den: int
-    frame_count: int
-    duration_s: float
-    field_order: str
-    pix_fmt: str
-
-    @property
-    def fps(self) -> float:
-        return self.fps_num / self.fps_den
-
-    @property
-    def frame_period_s(self) -> float:
-        return self.fps_den / self.fps_num
-
-
 def probe(path: Path) -> dict:
     """Return the raw ffprobe JSON for a media file."""
     cmd = [
         "ffprobe", "-v", "error", "-print_format", "json",
         "-show_format", "-show_streams", str(path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    # ffprobe emits UTF-8. text=True alone would decode with the locale
+    # code page (cp1252 on Windows) and choke on non-ASCII metadata.
+    result = subprocess.run(cmd, capture_output=True, encoding="utf-8",
+                            errors="replace", **NO_WINDOW)
     if result.returncode != 0:
         raise MediaError(f"ffprobe failed on {path}: {result.stderr.strip()}")
     return json.loads(result.stdout)
@@ -108,9 +104,9 @@ def read_audio(path: Path) -> tuple[np.ndarray, int]:
         "ffmpeg", "-v", "error", "-i", str(path),
         "-map", "0:a:0", "-f", "f32le", "-acodec", "pcm_f32le", "-",
     ]
-    result = subprocess.run(cmd, capture_output=True)
+    result = subprocess.run(cmd, capture_output=True, **NO_WINDOW)
     if result.returncode != 0:
-        raise MediaError(f"ffmpeg audio decode failed: {result.stderr.decode().strip()}")
+        raise MediaError(f"ffmpeg audio decode failed: {result.stderr.decode(errors="replace").strip()}")
 
     interleaved = np.frombuffer(result.stdout, dtype="<f4")
     if interleaved.size % info.channels:
@@ -158,7 +154,12 @@ def iter_video_luma(
     ]
 
     frame_bytes = info.width * info.height
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # stderr goes to a temp file, not a pipe: nothing drains it while we
+    # stream stdout, and a full stderr pipe blocks ffmpeg forever. Windows
+    # pipes buffer ~4 KB (vs 64 KB on Linux), so a handful of decode
+    # warnings is enough to deadlock there.
+    errlog = tempfile.TemporaryFile()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errlog, **NO_WINDOW)
     try:
         while True:
             # A pipe read can return short without being at EOF, so fill
@@ -179,6 +180,7 @@ def iter_video_luma(
     finally:
         proc.stdout.close()
         proc.wait()
+        errlog.close()
 
 
 def read_video_luma(
@@ -214,9 +216,9 @@ def read_video_luma(
         ":(ow-iw)/2:(oh-ih)/2",
         "-pix_fmt", "gray", "-f", "rawvideo", "-",
     ]
-    result = subprocess.run(cmd, capture_output=True)
+    result = subprocess.run(cmd, capture_output=True, **NO_WINDOW)
     if result.returncode != 0:
-        raise MediaError(f"ffmpeg video decode failed: {result.stderr.decode().strip()}")
+        raise MediaError(f"ffmpeg video decode failed: {result.stderr.decode(errors="replace").strip()}")
 
     frame_bytes = info.width * info.height
     total = len(result.stdout) // frame_bytes
@@ -250,9 +252,9 @@ def read_preview(
         f"select=not(mod(n\\,{stride})),scale={pw}:{ph}",
         "-vsync", "0", "-pix_fmt", "gray", "-f", "rawvideo", "-",
     ]
-    result = subprocess.run(cmd, capture_output=True)
+    result = subprocess.run(cmd, capture_output=True, **NO_WINDOW)
     if result.returncode != 0:
-        raise MediaError(f"preview decode failed: {result.stderr.decode().strip()}")
+        raise MediaError(f"preview decode failed: {result.stderr.decode(errors="replace").strip()}")
 
     frame_bytes = pw * ph
     total = len(result.stdout) // frame_bytes

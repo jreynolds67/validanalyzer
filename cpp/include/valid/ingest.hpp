@@ -1,0 +1,86 @@
+// Capture thread (spec 5.3, thread 1): reads the source, copies each unit,
+// and enqueues it for the measurement thread -- nothing else.
+//
+// The measurement thread does its heavy work in bursts (the per-interval
+// audio analysis of every channel). Reading on that same thread stalled the
+// input for those bursts, then raced to catch up; a live capture cannot wait
+// like that, and the preview stuttered. Here the source is read at its own
+// pace while the measurement thread drains a bounded queue in bursts. The
+// analyzer sees exactly the same units in the same order, so measurement is
+// unchanged.
+//
+// Preview frames are offered from the capture thread (a frame copy at the
+// preview rate, only while someone watches), so the preview runs at the
+// input's pace whatever the analysis is doing.
+//
+// Queue full (the analysis persistently slower than the input): the capture
+// thread waits -- right for files, which have no deadline. A live source
+// will need a drop-and-mark-discontinuity policy instead (spec 5.4 rule 5).
+#pragma once
+
+#include "valid/source.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace valid::ingest {
+
+// A unit that owns its data (a source's Unit is valid only until next()).
+struct OwnedUnit {
+    source::Unit::Kind kind = source::Unit::Kind::End;
+    double t_s = 0;
+    std::vector<std::uint8_t> pixels;  // Frame: width x height, packed
+    int width = 0, height = 0;
+    std::vector<double> audio;         // Audio: interleaved
+    int channels = 0;
+    std::string text;
+    std::string error;                 // End: the source threw this
+
+    source::Unit view() const;
+    std::size_t bytes() const { return pixels.size() + audio.size() * sizeof(double); }
+};
+
+class Ingest {
+public:
+    using FrameHook = std::function<void(const video::Frame&, double t_s)>;
+
+    // Starts the capture thread. `max_bytes` bounds the queued frame and
+    // audio data (at least two units are always allowed).
+    Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame = {});
+    ~Ingest();  // stops the capture thread (it may finish its current next())
+    Ingest(const Ingest&) = delete;
+    Ingest& operator=(const Ingest&) = delete;
+
+    // Blocks for the next unit. The last one is End (with `error` set if the
+    // source threw).
+    OwnedUnit pop();
+    // Return a popped unit's buffers for reuse (optional).
+    void recycle(OwnedUnit&& u);
+
+    // Most bytes queued at once so far (health / tests).
+    std::size_t peak_bytes() const { return peak_.load(); }
+
+private:
+    void run(source::Source& src, FrameHook on_frame);
+    bool push(OwnedUnit&& u);
+
+    const std::size_t max_bytes_;
+    std::mutex mu_;
+    std::condition_variable not_empty_, not_full_;
+    std::deque<OwnedUnit> q_;
+    std::size_t bytes_ = 0;
+    bool closed_ = false;
+    std::vector<std::vector<std::uint8_t>> free_pixels_;
+    std::atomic<std::size_t> peak_{0};
+    std::thread thread_;
+};
+
+}  // namespace valid::ingest

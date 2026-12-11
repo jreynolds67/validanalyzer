@@ -22,10 +22,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-ROOT = Path(__file__).resolve().parents[1]
-PY = str(ROOT / ".venv" / "bin" / "python")
+ROOT = Path(__file__).resolve().parents[2]
+# The interpreter running this test, so it works in any venv layout
+# (.venv/bin on Linux/macOS, .venv\\Scripts on Windows).
+PY = sys.executable
 
 OFFSET_A = -7.3
 OFFSET_B = 12.5
@@ -34,7 +36,7 @@ TOLERANCE_MS = 0.1
 
 def _render(path: Path, offset_ms: float) -> None:
     subprocess.run(
-        [PY, "-m", "tools.synth", "--offset-ms", str(offset_ms),
+        [PY, "-m", "filemode.synth", "--offset-ms", str(offset_ms),
          "--cycles", "3", str(path)],
         cwd=ROOT, check=True, capture_output=True,
     )
@@ -46,7 +48,7 @@ def test_file_mode_differential():
         _render(a, OFFSET_A)
         _render(b, OFFSET_B)
         result = subprocess.run(
-            [PY, "-m", "tools.decode", "compare", str(a), str(b),
+            [PY, "-m", "filemode.decode", "compare", str(a), str(b),
              "--expect-delta-ms", str(OFFSET_B - OFFSET_A),
              "--tolerance-ms", str(TOLERANCE_MS)],
             cwd=ROOT, capture_output=True, text=True,
@@ -61,7 +63,7 @@ if __name__ == "__main__":
         _render(a, OFFSET_A)
         _render(b, OFFSET_B)
         subprocess.run(
-            [PY, "-m", "tools.decode", "compare", str(a), str(b),
+            [PY, "-m", "filemode.decode", "compare", str(a), str(b),
              "--expect-delta-ms", str(OFFSET_B - OFFSET_A)],
             cwd=ROOT,
         )

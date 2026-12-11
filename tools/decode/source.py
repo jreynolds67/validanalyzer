@@ -1,28 +1,30 @@
 """Input sources (spec section 5.2a).
 
-`FileSource` decodes a media file into the same feature set the live
-DeckLink path produces, so every stage downstream is source-agnostic.
+A source delivers luma frames and 16-channel audio. `build_features`
+reduces them to the feature set every downstream stage consumes, so the
+timing engine is identical whatever the source: the DeckLink capture (the
+product), or the file reader kept in the separate `filemode` package for
+offline work.
 
 Memory posture: video is streamed and reduced to per-frame features as it
-arrives, never held whole. A 21 s 720p file is ~1.2 GB of luma but only
+arrives, never held whole. A 21 s 720p source is ~1.2 GB of luma but only
 ~7 MB of polar vectors, and the real-time pipeline works the same way
 (spec section 5.3, thread 3).
 
-Timestamps here are derived from sample and frame indices -- exact and
-free of capture jitter, and therefore NOT interchangeable with hardware
-timestamps. See the K_cal rule in spec section 5.2a: a constant measured
-from a file must never be applied to live input.
+Timestamps: features are indexed by frame and sample. For live capture
+those indices map to DeckLink hardware timestamps (spec 5.4); a file's
+are exact and jitter-free and therefore NOT interchangeable with them --
+a K_cal measured from a file must never be applied to live input (5.2a).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
-from tools.characterize import mediaio
 from tools.characterize import video as video_char
+from tools.characterize.video import OpenFrames, VideoInfo
 
 
 @dataclass
@@ -39,34 +41,35 @@ class SourceFeatures:
     width: int
     height: int
     n_frames: int
-    source_class: str            # "file" | "live"
+    source_class: str            # "live" | "file"
     name: str
+    info: VideoInfo | None = None
 
     @property
     def frame_period_s(self) -> float:
         return 1.0 / self.fps
 
 
-def from_file(path: Path, acquire_frames: int = 240) -> SourceFeatures:
-    """Decode a media file into source features.
+def build_features(
+    open_frames: OpenFrames,
+    info: VideoInfo,
+    samples: np.ndarray,
+    sample_rate: int,
+    source_class: str,
+    name: str,
+) -> SourceFeatures:
+    """Acquire the clock, then reduce every frame to features.
 
     Three passes over the video, all streaming: motion activity for clock
     acquisition, radial-band measurement, then feature extraction. The
     live path does the same thing once at lock-up and then continuously.
     """
-    path = Path(path)
-    info = mediaio.video_info(path)
-
-    activity, _ = video_char.motion_activity(path, n_frames=acquire_frames)
-    geometry = video_char.locate_clock(activity)
-    band = video_char.measure_polar_band(path, geometry)
-    flash_metric, polar = video_char.extract_features(path, geometry, band)
-
-    samples, fs = mediaio.read_audio(path)
+    geometry, band = video_char.acquire(open_frames)
+    flash_metric, polar = video_char.extract_features(open_frames(None), geometry, band)
 
     return SourceFeatures(
         samples=samples,
-        sample_rate=fs,
+        sample_rate=sample_rate,
         polar=polar,
         flash_metric=flash_metric,
         fps=info.fps,
@@ -75,6 +78,7 @@ def from_file(path: Path, acquire_frames: int = 240) -> SourceFeatures:
         width=info.width,
         height=info.height,
         n_frames=len(polar),
-        source_class="file",
-        name=path.name,
+        source_class=source_class,
+        name=name,
+        info=info,
     )
