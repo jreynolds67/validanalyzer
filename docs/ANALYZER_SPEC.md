@@ -543,6 +543,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 |---|---|---|
 | Audio edge detection | ≤ 0.05 ms (unvalidated) | Hard single-sample gate (§3.3), phase-independent model fit (§6.4). Measured < 1 µs worst case at 60 dB SNR on synthetic edges and 0.1 µs inter-channel spread on the reference; the budget figure is kept as margin for plant processing the model does not describe. |
 | Video epoch via hand tracking | ≤ 0.5 ms | < 1° hand-fit RMS ⇒ ≤ 11 ms/° × 0.05° effective after multi-frame fit; validate empirically |
+| Plant video processing (non-linear transfer) | ≤ 0.6 ms for a gamma change of 2.2× either way; ~0 for linear gain/lift/contrast | The hand's leading edge is located by the centroid of its brightening, which a non-linear transfer re-weights (~0.1 px). Measured on the C++ reader, Dec 2026 audit: −0.57 / +0.34 ms on the reference, −0.53 / +0.36 ms on the generator. Not in the total below, which assumes a linear path. |
 | Video epoch via flash vertex | ≤ 1–2 ms | symmetric ~133 ms pulse, vertex interpolation over ~8 frames (§6.6); sub-frame even at 50 Hz; validate empirically |
 | Video epoch via flash edges only (legacy fallback) | ± half frame | quantization-limited |
 | DeckLink A/V skew | 0 after cal | absorbed in K_cal; stability verified in 24 h soak |

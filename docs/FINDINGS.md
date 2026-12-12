@@ -401,6 +401,14 @@ Two independent fixes, in order of importance:
    depends on local curvature, which non-linear processing changes. Worst
    case 1.10 ms → 0.29 ms, and flash phase sensitivity 1.67 ms → 1.11 ms.
 
+**Update, Dec 2026 (audit 3, C++ reader):** the near-zero gamma column
+above does not hold for the shipping C++ reader. With the profile's event
+angle, the 720p reference through a luma LUT reads −0.57 ms at gamma 2.2
+and +0.34 ms at gamma 0.45 (generator loopback −0.53 / +0.36 ms); contrast
+0.5× ~0 and lift +25% −0.015 ms still cancel. The bias is the hand's
+leading-edge centroid moving ~0.1 px under a non-linear transfer. The
+error budget (spec §10) now carries it as its own term.
+
 Operational consequence: **run the decoder with `--profile`.** Without it
 the analyzer still works, but it re-derives the event angle from the file
 in front of it and is ~10× more sensitive to plant video processing.
