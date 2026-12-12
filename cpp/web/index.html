@@ -81,8 +81,8 @@
   .ovl-panel .avbar { height: .95em; }
   .ovl-panel .avscale { height: 1.1em; font-size: .75em; }
   .ovl-panel .avbar-box { min-width: 4em; }
-  .ovl-panel .avnum { width: 5.6em; }
-  .ovl-panel .av-flex { gap: .5em; }
+  .ovl-panel .avnum { width: 4.8cqw; }   /* cqw, not em: the header and the rows have different font sizes */
+  .ovl-panel .av-flex { gap: .4cqw; }
   .ovl-panel .pol-box { min-width: 0; font-size: .75em; padding: .05em .4em; }
   /* Headers: one size, centred over their columns (the AV header's own
      scale numbers stay small). */
@@ -420,7 +420,7 @@
       <th>Ch</th><th>Label</th>
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
-      <th title="AV timing bar, nonlinear: green is 1 ms per segment out to the green threshold (5 ms), amber 2 ms per segment out to the amber threshold (15 ms), red 5 ms per segment out to 30 ms; an arrow at the end means beyond 30 ms. + = audio late.">
+      <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span>(+ = audio late)</span><div class="avscale"></div></div><span class="avnum off-hlabel">Offset</span></div></th>
       <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter.">Coherence<div class="th-unit">samples</div></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told.">Polarity</th>
@@ -570,31 +570,20 @@ function colour(ch, value, th) {
 
 // The status cell says whether the lock is valid; only the offset number
 // carries in/out of spec. LOCKED stays green whatever the offset.
-// AV timing bar, nonlinear (Jack, 2026-12-12): the green zone is one
-// segment per ms out to the green threshold (5 ms), the amber zone one
-// segment per 2 ms out to the amber threshold (15 ms), the red zone one
-// segment per 5 ms out to range_ms. Every segment is the same width, so
-// the green zone gets most of the bar. Beyond range_ms the marker becomes
-// an arrow at the end.
-const AVBAR = { range_ms: 30, amber_seg_ms: 2, red_seg_ms: 5 };
-function avKnots(th) {  // [ms, segment index] per side, from the centre out
-  const g = th.green_ms, a = Math.max(th.amber_ms, g), R = Math.max(AVBAR.range_ms, a);
-  const ng = Math.max(1, Math.round(g)), na = Math.max(1, Math.ceil((a - g) / AVBAR.amber_seg_ms)),
-        nr = Math.max(1, Math.ceil((R - a) / AVBAR.red_seg_ms));
-  return { pts: [[0, 0], [g, ng], [a, ng + na], [R, ng + na + nr]], n: ng + na + nr, R };
+// AV timing bar (Jack, 2026-12-12): per side, one green box per ms out
+// to 10 ms, one amber box per ms from 11 to 15 ms, then a single red box
+// for anything beyond 15 ms. All boxes are the same width; the marker
+// becomes an arrow in the red box beyond 15 ms. These zones are the
+// bar's own; the offset number keeps the configured display thresholds.
+const AVBAR = { green_ms: 10, amber_ms: 15 };
+const AV_N = AVBAR.amber_ms + 1;  // boxes per side: 15 one-ms boxes + the red one
+function avKnots() { return { n: AV_N, R: AVBAR.amber_ms }; }
+function avPos(v) {  // percent across the bar, 50 = 0 ms
+  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AV_N;
+  return 50 + Math.sign(v) * 50 * seg / AV_N;
 }
-function avPos(v, th) {  // percent across the bar, 50 = 0 ms
-  const k = avKnots(th), m = Math.min(Math.abs(v), k.R);
-  let seg = k.n;
-  for (let i = 1; i < k.pts.length; i++) {
-    const [x0, s0] = k.pts[i - 1], [x1, s1] = k.pts[i];
-    if (m <= x1) { seg = x1 > x0 ? s0 + (s1 - s0) * (m - x0) / (x1 - x0) : s1; break; }
-  }
-  return 50 + Math.sign(v) * 50 * seg / k.n;
-}
-function avZones(th) {
-  const p = (ms) => `${avPos(ms, th).toFixed(2)}%`;
-  const g = th.green_ms, a = th.amber_ms;
+function avZones() {
+  const p = (seg) => `${(50 + 50 * seg / AV_N).toFixed(3)}%`, g = AVBAR.green_ms, a = AVBAR.amber_ms;
   return `linear-gradient(to right, var(--red) 0 ${p(-a)}, var(--amber) ${p(-a)} ${p(-g)}, var(--green) ${p(-g)} ${p(g)},`
        + ` var(--amber) ${p(g)} ${p(a)}, var(--red) ${p(a)} 100%)`;
 }
@@ -602,12 +591,12 @@ function avScale(th) {
   for (const el of document.querySelectorAll(".readout .avscale")) avScaleOne(el, th);
 }
 function avScaleOne(el, th) {
-  const k = avKnots(th), key = `${k.R}/${th.green_ms}/${th.amber_ms}`;
+  const key = "v2";
   if (el.dataset.key === key) return;
   el.dataset.key = key; el.textContent = "";
-  for (const v of [-k.R, -th.amber_ms, -th.green_ms, 0, th.green_ms, th.amber_ms, k.R]) {
+  for (const v of [-15, -10, -5, 0, 5, 10, 15]) {  // at box edges, so they line up with the boxes
     const sp = document.createElement("span");
-    sp.style.left = `${avPos(v, th)}%`;
+    sp.style.left = `${avPos(v)}%`;
     sp.textContent = v > 0 ? "+" + v : v < 0 ? "−" + -v : "0";
     el.append(sp);
   }
@@ -635,7 +624,7 @@ function avBar(td, value, status, th) {
     bar.append(mk);
   } else { const seg = document.createElement("div"); seg.className = "seg"; bar.append(seg); }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
-  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond the ±${R} ms bar)` : "");
+  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: red box)` : "");
   td.append(bar);
 }
 
