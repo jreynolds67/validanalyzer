@@ -30,9 +30,60 @@
   .banner.show { display: block; }
   .banner.uncal { background: #3d2e00; color: #f0c64a; }
   .banner.bad { background: #4a1715; color: #ffb3ad; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 18px; padding: 18px 20px; }
-  @media (max-width: 1200px) { main { grid-template-columns: 1fr; } }
-  main > .left { align-self: start; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+  /* Split layout (experiment, 2026-12-12): top half = preview (left) and
+     audio levels + input info (right); bottom half = readings, channels
+     1-8 left and 9-16 right. Below 1200 px everything stacks. */
+  /* Full-picture layout (experiment, 2026-12-12): the stage is the largest
+     16:9 box that fits the window, the readings sit over its lower edge,
+     and the overlay text scales with the stage width (cqw), so the page
+     never scrolls. */
+  body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  main.stage-wrap { flex: 1; min-height: 0; padding: 10px 14px; container-type: size; display: flex; }
+  .preview.stage { width: min(100cqw, calc(100cqh * 16 / 9)); aspect-ratio: 16 / 9; margin: auto; border-radius: 4px;
+                   container-type: inline-size; }
+  .preview.stage > .ovl-panel, .ovl-strip { font-size: clamp(9px, 0.74cqw, 22px); }
+  .ovl-strip > .ovl-panel { font-size: 1em; }
+  .ovl-panel { position: absolute; z-index: 1; background: rgba(6, 8, 12, .80); border: 1px solid rgba(255,255,255,.14);
+               border-radius: 4px; color: var(--text); }
+  .ovl-panel[hidden] { display: none; }
+  .ovl-tools { top: .6em; left: .6em; display: flex; flex-wrap: wrap; gap: .3em 1em; align-items: center; padding: .3em .8em;
+               color: var(--dim); max-width: 60%; }
+  .ovl-tools label { display: inline-flex; align-items: center; gap: .35em; cursor: pointer; }
+  .ovl-meters { top: .6em; right: 3.6em; width: 34%; padding: .4em .6em; }
+  .ovl-meters .mt-wrap { height: 9em; }
+  .ovl-title { font-size: .9em; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
+               display: flex; gap: 1em; margin-bottom: .3em; }
+  .ovl-title .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .ovl-strip { position: absolute; z-index: 1; left: .6em; right: .6em; bottom: .6em; display: grid;
+               grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .5fr); gap: .6em; align-items: end; }
+  .ovl-strip > .ovl-panel { position: static; min-width: 0; overflow: hidden; }
+  .ovl-strip .tbl-wrap { border-radius: 0; overflow: hidden; }
+  .ovl-video { padding: .4em .7em; align-self: stretch; }
+  .ovl-video dl.info { grid-template-columns: max-content minmax(0, 1fr); gap: .25em .8em; font-size: 1em; }
+  .ovl-video dl.info dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  #readout2-panel[hidden] { display: none; }
+  /* Compact readout inside the panels */
+  .ovl-panel table { background: none; border: none; border-radius: 0; }
+  .ovl-panel .readout th { font-size: .82em; padding: .25em .45em; letter-spacing: .03em; }
+  .ovl-panel .readout td { font-size: 1em; padding: .12em .45em; border-bottom-color: rgba(255,255,255,.07); }
+  .ovl-panel .readout tr:last-child td { border-bottom: none; }
+  .ovl-panel .readout .offset { font-size: 1.15em; }
+  .ovl-panel .readout .offset .unit { font-size: .7em; }
+  .ovl-panel .r51 { grid-template-columns: repeat(3, 1.5em); }
+  .ovl-panel td .r51 span { height: .55em; }
+  .ovl-panel th .r51 span { font-size: .75em; line-height: 1.3; }
+  .ovl-panel .gl-leg, .ovl-panel .grp { font-size: .8em; line-height: 1.3; min-width: 1.4em; width: auto; padding: 0 .25em; }
+  .ovl-panel .avbar { height: .95em; }
+  .ovl-panel .avscale { height: 1.1em; font-size: .75em; }
+  .ovl-panel .avbar-box { min-width: 4em; }
+  .ovl-panel .avnum { width: 5.6em; }
+  .ovl-panel .av-flex { gap: .5em; }
+  .ovl-panel .pol-box { min-width: 0; font-size: .75em; padding: .05em .4em; }
+  .ovl-panel td.stdot .dot { width: .8em; height: .8em; }
+  .ovl-panel th .th-unit { font-size: .85em; }
+  .ovl-panel .mt-scale, .ovl-panel .mt-val, .ovl-panel .mt-num { font-size: .7em; }
+  .preview.stage .fs { z-index: 2; }
+  footer { padding: 0 14px 6px; }
   /* ---- audio meters ---- */
   .mt-wrap { display: flex; gap: 4px; height: 128px; }
   .mt-head { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 4px; font-size: 11px; color: var(--dim);
@@ -235,11 +286,11 @@
   /* Every column is as narrow as its content; the AV timing column takes
      the rest of the width, so hiding columns widens the bar instead of
      spreading the others apart. */
-  #readout th, #readout td { width: 1%; }
-  #readout th.col-av, #readout td.av { width: auto; min-width: 220px; }
-  .av-flex { display: flex; align-items: center; gap: 14px; }
-  .avbar-box { flex: 1; min-width: 160px; }
-  .avnum { flex: none; width: 118px; text-align: right; }
+  .readout th, .readout td { width: 1%; }
+  .readout th.col-av, .readout td.av { width: auto; min-width: 140px; }
+  .av-flex { display: flex; align-items: center; gap: 10px; }
+  .avbar-box { flex: 1; min-width: 90px; }
+  .avnum { flex: none; width: 96px; text-align: right; }
   th .avnum { font-size: 12px; align-self: flex-end; padding-bottom: 2px; }
   .avbar { position: relative; height: 16px; border-radius: 2px; overflow: hidden; background: #0d1117; }
   .avbar .zones { position: absolute; inset: 0; }
@@ -301,7 +352,7 @@
   <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
   <span class="convention">+ = Audio Late</span>
   <span class="hdr-btns">
-    <button class="ctl gear" type="button" id="set-open" title="Settings: input info, generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
+    <button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
   </span>
 </header>
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
@@ -312,62 +363,59 @@
   camera path, the phone's own screen and speaker delay, and the sound's travel time (1 ms per 34 cm), not only the A/V offset.</div>
 <div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. The header shows the
   median raw reading (A/V, includes the capture path's own offset); the rows are relative to that median.</div>
-<main>
-  <div class="left">
-  <div class="tbl-wrap"><table id="readout">
+<main class="stage-wrap">
+  <!-- Full-picture layout: the picture fills the stage and the readings
+       sit over its lower edge, like a broadcast test-signal monitor. Full
+       screen (F, double-click, corner button) takes the whole stage, so
+       the readings stay with the picture. -->
+  <div class="preview stage" id="pv-box">
+    <img id="pv-img" alt="">
+    <svg id="pv-ovl" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="msg" id="pv-msg">Preview off</div>
+    <button type="button" class="fs" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
+      <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
+    <div class="fs-info" id="pv-fs-info"></div>
+    <div class="ovl-panel ovl-tools">
+      <label><input type="checkbox" id="pv-show"> Picture</label>
+      <label><input type="checkbox" id="pv-overlay"> Overlay</label>
+      <label><input type="checkbox" id="mt-show"> Meters</label>
+      <span class="meta" id="pv-meta"></span>
+      <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>ring <i style="color:#d29922"></i>band <i style="color:#ff7b72"></i>event</span>
+    </div>
+    <div class="ovl-panel ovl-meters" id="mt-panel">
+      <div class="ovl-title">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></div>
+      <div id="meters">
+        <div class="mt-wrap">
+          <div class="mt-scale" id="mt-scale"></div>
+          <div class="mt-bars" id="mt-bars" title="Clip lights clear 5 s after the last clip; click a channel to clear its peak hold and clip light now."></div>
+        </div>
+      </div>
+    </div>
+    <div class="ovl-strip">
+      <div class="ovl-panel">
+  <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
       <th class="stdot" title="Status: green = locked, blue = acquiring, red = anything else (no tone, no video event, not VALID, out of range, too noisy, mono summed?). Hover a dot for the detail."></th><th>Ch</th><th>Label</th>
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
-      <th id="av-head" title="AV timing bar, nonlinear: green is 1 ms per segment out to the green threshold (5 ms), amber 2 ms per segment out to the amber threshold (15 ms), red 5 ms per segment out to 30 ms; an arrow at the end means beyond 30 ms. + = audio late.">
-        <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></div><span class="avnum off-hlabel" id="offset-head">Offset</span></div></th>
+      <th title="AV timing bar, nonlinear: green is 1 ms per segment out to the green threshold (5 ms), amber 2 ms per segment out to the amber threshold (15 ms), red 5 ms per segment out to 30 ms; an arrow at the end means beyond 30 ms. + = audio late.">
+        <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale"></div></div><span class="avnum off-hlabel">Offset</span></div></th>
       <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter.">Coherence<div class="th-unit">samples</div></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told.">Polarity</th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy.">Jitter<div class="th-unit">σ ms</div></th><th class="num">Cycles</th><th class="num">Tone Hz</th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table></div>
-  </div>
-  <aside>
-    <section class="card">
-      <h2>Preview <span class="meta" id="pv-meta"></span></h2>
-      <div class="preview" id="pv-box">
-        <img id="pv-img" alt="">
-        <svg id="pv-ovl" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
-        <div class="msg" id="pv-msg">Preview off</div>
-        <button type="button" class="fs" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
-          <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
-        </button>
-        <div class="fs-info" id="pv-fs-info"></div>
       </div>
-      <div class="toolbar">
-        <label><input type="checkbox" id="pv-show"> Show preview</label>
-        <label><input type="checkbox" id="pv-overlay"> Overlay</label>
-        <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band
-          <i style="color:#ff7b72"></i>event angle</span>
+      <div class="ovl-panel" id="readout2-panel">
+  <div class="tbl-wrap" id="readout2-wrap"><table class="readout" id="readout2">
+    <thead></thead>
+    <tbody id="rows2"></tbody>
+  </table></div>
       </div>
-      <div id="meters">
-        <h3 class="mt-head">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></h3>
-        <div class="mt-wrap">
-          <div class="mt-scale" id="mt-scale"></div>
-          <div class="mt-bars" id="mt-bars" title="Clip lights clear 5 s after the last clip; click a channel to clear its peak hold and clip light now."></div>
-        </div>
-      </div>
-    </section>
-  </aside>
-</main>
-<dialog class="dlg" id="set-dlg" aria-labelledby="set-dlg-title">
-    <div class="dlg-head"><h2 id="set-dlg-title">Settings</h2>
-      <div class="tabs" role="tablist" aria-label="Settings">
-        <button type="button" role="tab" class="tab" id="tabb-info" data-tab="info" aria-controls="tab-info">Info</button>
-        <button type="button" role="tab" class="tab" id="tabb-generator" data-tab="generator" aria-controls="tab-generator" hidden>Generator</button>
-        <button type="button" role="tab" class="tab" id="tabb-columns" data-tab="columns" aria-controls="tab-columns">Columns</button>
-        <button type="button" role="tab" class="tab" id="tabb-controls" data-tab="controls" aria-controls="tab-controls">Controls</button>
-        <button type="button" role="tab" class="tab" id="tabb-events" data-tab="events" aria-controls="tab-events">Events<span class="tab-count" id="ev-unread" hidden></span></button>
-      </div><span class="spacer"></span>
-      <button class="ctl" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft.">Close</button></div>
-    <section class="card set-panel" id="tab-info" role="tabpanel" aria-labelledby="tabb-info" hidden>
-      <h3 class="gen-sub">Input and measurement</h3>
+      <div class="ovl-panel ovl-video">
+        <div class="ovl-title">Video</div>
       <dl class="info">
         <dt>Input</dt><dd id="format">–</dd>
         <dt>Source</dt><dd id="source">–</dd>
@@ -375,7 +423,19 @@
         <dt>Cycle</dt><dd id="period">–</dd>
         <dt>Video event</dt><dd id="method">–</dd>
       </dl>
-    </section>
+      </div>
+    </div>
+  </div>
+</main>
+<dialog class="dlg" id="set-dlg" aria-labelledby="set-dlg-title">
+    <div class="dlg-head"><h2 id="set-dlg-title">Settings</h2>
+      <div class="tabs" role="tablist" aria-label="Settings">
+        <button type="button" role="tab" class="tab" id="tabb-generator" data-tab="generator" aria-controls="tab-generator" hidden>Generator</button>
+        <button type="button" role="tab" class="tab" id="tabb-columns" data-tab="columns" aria-controls="tab-columns">Columns</button>
+        <button type="button" role="tab" class="tab" id="tabb-controls" data-tab="controls" aria-controls="tab-controls">Controls</button>
+        <button type="button" role="tab" class="tab" id="tabb-events" data-tab="events" aria-controls="tab-events">Events<span class="tab-count" id="ev-unread" hidden></span></button>
+      </div><span class="spacer"></span>
+      <button class="ctl" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft.">Close</button></div>
     <section class="card set-panel" id="tab-generator" role="tabpanel" aria-labelledby="tabb-generator" hidden>
       <div class="gen-status meta" id="gen-meta"></div>
       <div id="gen-card" hidden>
@@ -502,7 +562,10 @@ function avZones(th) {
        + ` var(--amber) ${p(g)} ${p(a)}, var(--red) ${p(a)} 100%)`;
 }
 function avScale(th) {
-  const el = $("av-scale"), k = avKnots(th), key = `${k.R}/${th.green_ms}/${th.amber_ms}`;
+  for (const el of document.querySelectorAll(".readout .avscale")) avScaleOne(el, th);
+}
+function avScaleOne(el, th) {
+  const k = avKnots(th), key = `${k.R}/${th.green_ms}/${th.amber_ms}`;
   if (el.dataset.key === key) return;
   el.dataset.key = key; el.textContent = "";
   for (const v of [-k.R, -th.amber_ms, -th.green_ms, 0, th.green_ms, th.amber_ms, k.R]) {
@@ -582,7 +645,7 @@ function render(s) {
   // Glass reads one phone, usually on one channel: a median-relative
   // reading would always be 0, so UNCAL Glass shows the raw reading.
   const glass = s.mode === "GLASS";
-  $("offset-head").textContent = s.calibrated ? "Offset" : glass ? "Raw" : "Relative";
+  for (const h of document.querySelectorAll(".readout th .off-hlabel")) h.textContent = s.calibrated ? "Offset" : glass ? "Raw" : "Relative";
   $("b-uncal-glass").classList.toggle("show", glass && s.calibrated === false && !!s.channels);
   if (glass) $("b-uncal").classList.remove("show");
 
@@ -600,9 +663,13 @@ function render(s) {
     rm.className = ref == null ? "c-gray" : Math.abs(ref) <= th.green_ms ? "c-green" : Math.abs(ref) <= th.amber_ms ? "c-amber" : "c-red";
     rm.title = ref == null ? "no locked channel yet" : `${ref.toFixed(4)} ms raw (UNCAL)`;
   }
-  const body = $("rows");
-  body.textContent = "";
-  for (const c of chans) {
+  // Two tables side by side: first half of the channels left, the rest
+  // right (8 + 8 for 16 channels). Eight or fewer use the left one only.
+  const body1 = $("rows"), body2 = $("rows2"), half = chans.length > 8 ? Math.ceil(chans.length / 2) : chans.length;
+  body1.textContent = ""; body2.textContent = "";
+  $("readout2-panel").hidden = half >= chans.length;
+  for (const [ci, c] of chans.entries()) {
+    const body = ci < half ? body1 : body2;
     const value = s.calibrated ? c.offset_ms : (c.raw_ms != null && ref != null ? c.raw_ms - ref : null);
     const tr = document.createElement("tr");
     tr.id = "ch" + c.channel;
@@ -740,6 +807,12 @@ pvShow.addEventListener("change", () => { localStorage.setItem("valid.preview", 
 // The colour legend only means something while the overlay is drawn.
 const pvLegend = () => { $("pv-legend").hidden = !pvOverlay.checked; };
 pvLegend();
+// Meters panel over the picture: on by default, remembered per browser.
+const mtShow = $("mt-show");
+mtShow.checked = localStorage.getItem("valid.meters") !== "0";
+const mtPanel = () => { $("mt-panel").hidden = !mtShow.checked; };
+mtPanel();
+mtShow.addEventListener("change", () => { localStorage.setItem("valid.meters", mtShow.checked ? "1" : "0"); mtPanel(); });
 pvOverlay.addEventListener("change", () => { localStorage.setItem("valid.overlay", pvOverlay.checked ? "1" : "0"); pvLegend(); if (last) drawOverlay(last); });
 document.addEventListener("visibilitychange", startPreview);
 
@@ -773,7 +846,7 @@ function fsChanged() {
 document.addEventListener("fullscreenchange", fsChanged);
 document.addEventListener("webkitfullscreenchange", fsChanged);
 $("pv-fs").addEventListener("click", () => setFullscreen(!isFullscreen()));
-pvBox.addEventListener("dblclick", e => { if (!e.target.closest("button")) setFullscreen(!isFullscreen()); });
+pvBox.addEventListener("dblclick", e => { if (!e.target.closest("button, .ovl-panel")) setFullscreen(!isFullscreen()); });
 document.addEventListener("keydown", e => {
   if (setDlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
   if (e.key === "f" || e.key === "F") { e.preventDefault(); setFullscreen(!isFullscreen()); }
@@ -1493,7 +1566,7 @@ requestAnimationFrame(mtTick);
 // keeps any unsaved generator edits as a draft; the last tab is remembered
 // in this browser.
 const setDlg = $("set-dlg");
-const TABS = ["info", "generator", "columns", "controls", "events"];
+const TABS = ["generator", "columns", "controls", "events"];
 let setTab = null, evSeen = null;
 function tabAvailable(t) { return !$("tabb-" + t).hidden; }
 function showTab(t) {
@@ -1581,12 +1654,12 @@ function colApply() {
   const rules = [];
   for (const c of COLS) {
     if (!hidden.includes(c.key)) continue;
-    const sels = c.sel ? c.sel.split(",").map((x) => "#readout " + x.trim()) : ["#readout .col-" + c.key];
+    const sels = c.sel ? c.sel.split(",").map((x) => ".readout " + x.trim()) : [".readout .col-" + c.key];
     rules.push(sels.join(", ") + " { display: none; }");
   }
   for (const part of new Set(COLS.map((c) => c.part).filter(Boolean)))  // a shared cell goes when all its parts do
     if (COLS.filter((c) => c.part === part).every((c) => hidden.includes(c.key)))
-      rules.push(`#readout .col-${part} { display: none; }`);
+      rules.push(`.readout .col-${part} { display: none; }`);
   $("col-style").textContent = rules.join("\n");
   for (const box of $("col-list").querySelectorAll("input")) box.checked = !hidden.includes(box.value);
   const n = COLS.length - hidden.length, def = sameSet(hidden, colDefault());
@@ -1612,6 +1685,8 @@ function colBuild() {
   // Split the idents heading so the leg and group labels go with their parts.
   const lg = head.querySelector(".col-idents .idt-box > span:last-child");
   if (lg && !lg.querySelector(".h-leg")) lg.innerHTML = '<span class="h-leg">Leg</span> <span class="h-grp">Grp</span>';
+  // The right-hand table (channels 9-16) gets the same heading.
+  const t2 = $("readout2").tHead; t2.textContent = ""; t2.append(head.cloneNode(true));
   const list = $("col-list");
   for (const c of COLS) {
     const l = document.createElement("label"), b = document.createElement("input");
