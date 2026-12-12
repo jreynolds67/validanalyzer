@@ -10,6 +10,7 @@
 
 #include "valid/ingest.hpp"
 #include "valid/json.hpp"
+#include "valid/logfile.hpp"
 #include "valid/profile.hpp"
 
 #include <chrono>
@@ -34,6 +35,10 @@ constexpr double kMeterIntervalS = 1.0 / 15;  // audio meters to the web UI (wal
 // steady-state bursts are ~0.05 s.
 constexpr std::size_t kIngestBufferBytes = 128u << 20;
 constexpr std::size_t kMaxAnalysisErrors = 5;  // within 60 s of stream time
+// Input watchdog (wall clock): no unit at all from the source for this long
+// (a card or flow that stopped calling back, a stalled decoder) resets the
+// measurement and shows NO_INPUT, so nothing old is shown as current.
+constexpr double kInputStallS = 2.0;
 
 std::string resolve(const fs::path& base, const std::string& p) {
     if (p.empty()) return p;
@@ -238,6 +243,10 @@ Config load_config(const std::string& path) {
     if (const auto* log = doc.find("log")) {
         c.log_stdout = get_bool(*log, "stdout", true, path);
         c.log_file = resolve(base, log->string("file").value_or(""));
+        c.log_retention_days = static_cast<int>(log->number("retention_days").value_or(c.log_retention_days));
+        c.log_max_file_mb = log->number("max_file_mb").value_or(c.log_max_file_mb);
+        if (c.log_retention_days < 0 || c.log_max_file_mb < 0)
+            throw std::runtime_error(path + ": log.retention_days and log.max_file_mb must be >= 0");
     }
     c.status_interval_s = doc.number("status_interval_s").value_or(c.status_interval_s);
     if (c.status_interval_s <= 0) throw std::runtime_error(path + ": status_interval_s must be > 0");
@@ -355,10 +364,33 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     Summary sum;
     // Recent events, for clients that connect later.
     std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
+    // A log stream that stops taking lines (a full disk, a removed drive)
+    // is reported once, on the other streams and the web UI, and in every
+    // status line until it takes lines again (audit 3 M3).
+    std::string log_error;
     auto write = [&](const json::Object& o, const char* type) {
         const std::string s = o.str();
-        for (auto* os : out) { *os << s << '\n'; os->flush(); }
+        std::string failed;
+        for (auto* os : out) {
+            *os << s << '\n';
+            os->flush();
+            if (!os->good()) {
+                failed = "log write failed";
+                if (auto* rl = dynamic_cast<logfile::RotatingLog*>(os); rl && !rl->error().empty()) failed = rl->error();
+                os->clear();  // retried with the next line
+            }
+        }
         if (web && std::string_view(type) != "status_log") web->publish(type, s);  // UI gets its own status
+        if (failed.empty() != log_error.empty()) {
+            const bool now_failing = !failed.empty();
+            log_error = failed;
+            json::Object e;
+            e.add("t", utc_now()).add("type", "event").add("text", now_failing ? failed : std::string("log writes resumed"));
+            const std::string es = e.str();
+            for (auto* os : out) { *os << es << '\n'; os->flush(); os->clear(); }
+            if (web) web->publish("event", es);
+            std::fprintf(stderr, "valid run: %s\n", now_failing ? failed.c_str() : "log writes resumed");
+        }
     };
     auto line = [](const char* type) {
         json::Object o;
@@ -514,6 +546,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         }
         return any;
     };
+    bool input_stalled = false;  // the input watchdog fired; see kInputStallS
     // The display model (spec 9.2): header, every channel, recent events.
     // The same object is the log's periodic status line (without events)
     // and the web UI's /api/status.
@@ -557,7 +590,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         }
         chans += "]";
         auto o = line("status");
-        o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
+        o.add("stream_t", t).add("state", input_stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
             .add("format", fmt.describe()).add("profile", glass_shown ? std::string() : prof.name)
             .add("profile_verified", prof.verified)
             .add("profile_overridden", overridden).add("calibrated", shown_kcal.has_value())
@@ -590,6 +623,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
             .add_raw("channels", chans);
+        if (log_error.empty()) o.add_null("log_error");
+        else o.add("log_error", log_error);
         if (with_events) {
             std::string ev = "[";
             for (const auto& [et, text] : recent) {
@@ -693,13 +728,39 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             // only; the analysis queue gets luma either way).
             src.set_want_color(web->preview_wants_color());
         });
+        auto last_unit = std::chrono::steady_clock::now();
         for (ingest::OwnedUnit owned;; capture.recycle(std::move(owned))) {
-            owned = capture.pop();
+            if (!capture.pop_for(0.25, owned)) {
+                // Nothing from the source: keep the controls and the UI
+                // alive, and after kInputStallS stop showing old readings.
+                apply_controls();
+                const double idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - last_unit).count();
+                if (!input_stalled && idle >= kInputStallS) {
+                    input_stalled = true;
+                    an.discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", stream_t);
+                    blits_det.reset();
+                    drain();
+                }
+                if (input_stalled) publish_status(stream_t);
+                continue;
+            }
+            last_unit = std::chrono::steady_clock::now();
+            if (input_stalled) {
+                input_stalled = false;
+                event(owned.t_s, "input resumed");
+            }
             const source::Unit u = owned.view();
             if (u.kind == source::Unit::Kind::End) {
                 if (!owned.error.empty()) throw std::runtime_error(owned.error);
                 sum.reason = stop.load() ? "stopped" : (u.text.empty() ? "end of input" : u.text);
                 break;
+            }
+            if (u.t_s < stream_t - 1.0) {
+                // Stream time restarted lower (a card's streams restarted):
+                // the status timers follow it.
+                next_status = u.t_s;
+                next_web = u.t_s;
+                stream_t = u.t_s;
             }
             stream_t = std::max(stream_t, u.t_s);
             try {

@@ -599,6 +599,9 @@ void Analyzer::reset(const std::string& why, double t_s) {
     for (auto& c : ch_) c = Channel{};
     audio_t0_.reset();
     audio_next_ = 0;
+    // Stream time may restart lower after a discontinuity (a card's
+    // streams restarted): nothing may wait for the old timeline.
+    video_now_ = audio_now_ = t_s;
 }
 
 std::vector<live::Measurement> Analyzer::take_measurements() { return std::exchange(measurements_, {}); }

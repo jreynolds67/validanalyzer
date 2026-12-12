@@ -435,12 +435,21 @@ transmission path. Without a profile the decoder re-derives it from the
 file in front of it, which makes the reading inherit the flash vertex's
 sensitivity to non-linear video processing:
 
-| Plant processing | Angle from file | Angle from profile |
-|---|---|---|
-| Gamma 2.2 | +1.01 ms error | **−0.002 ms** |
-| Gamma 0.45 | −1.10 ms error | **+0.004 ms** |
-| Contrast 0.5× | +0.70 ms error | **−0.025 ms** |
-| Lift +25% (linear) | −0.008 ms | −0.022 ms |
+| Plant processing | Angle from file (Python, Jul 2026) | Angle from profile (Python, Jul 2026) | C++ reader, reference file (Dec 2026) |
+|---|---|---|---|
+| Gamma 2.2 (darker mids) | +1.01 ms error | −0.002 ms | **−0.57 ms** |
+| Gamma 0.45 (brighter mids) | −1.10 ms error | +0.004 ms | **+0.34 ms** |
+| Contrast 0.5× | +0.70 ms error | −0.025 ms | ~0 ms |
+| Lift +25% (linear) | −0.008 ms | −0.022 ms | −0.015 ms |
+
+The last column is the shipping C++ reader, measured in the December 2026
+audit by passing the 720p reference through a luma LUT. A non-linear
+transfer (gamma) moves the hand's leading edge by about 0.1 px, which
+reads as up to ~0.6 ms; the earlier near-zero gamma figures were for the
+Python prototype and do not hold for the C++ reader. A linear change
+(gain, lift, contrast) still cancels. Measure on a path with no gamma
+change, or allow ±0.6 ms for one; the generator loopback shows the same
+size (−0.53 / +0.36 ms).
 
 Audio level needs no such care: readings are identical to four decimals
 across a 40 dB range.

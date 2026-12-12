@@ -36,7 +36,14 @@ constexpr double kSilenceLevel = 1e-3;
 // the share, so neither alone re-acquires.
 constexpr double kF0CheckS = 2.0;
 constexpr double kF0Share = 0.25;
+// Broadband noise share of a channel's power above which it is too noisy
+// to find VALID gaps (about 6 dB SNR; audit 3 measured 7 dB LOCKED, 3 dB
+// unreadable). Such a channel reads LOW_SNR rather than FAMILY_MISMATCH.
+constexpr double kNoisyShare = 0.2;
 constexpr double kF0Drop = 0.1;  // -10 dB
+// A first f0 estimate outside this range is not a tone this reader can
+// time (VALID carriers are 370-1070 Hz, BLITS idents 880 Hz-2 kHz).
+constexpr double kMinF0Hz = 50.0, kMaxF0Hz = 8000.0;
 // Family gate timers. A VALID channel classifies within ~3 cycles of tone
 // appearing; tone for longer with no VALID leg is another signal. Silences
 // shorter than kToneMemoryS (> one 13.4 s BLITS loop) keep that verdict.
@@ -58,6 +65,9 @@ constexpr double kMonoIntervalS = 2.0;
 // A channel whose last measurement is older than this many cycles is no
 // longer shown LOCKED (its window holds only old readings).
 constexpr double kStaleCycles = 3.0;
+// Audio or video this far behind the other stream has stopped (a lost
+// flow); nothing measured before is shown as current after that.
+constexpr double kStreamStallS = 1.0;
 constexpr double kClockRadiusTolerance = 0.20;
 constexpr double kClockCenterTolerance = 0.25;  // of the expected ring radius
 
@@ -157,6 +167,12 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     audio_t0_.reset();
     audio_next_ = 0;
     last_analysis_t_ = -1e300;
+    audio_stalled_ = false;
+    // Stream time may restart lower after a discontinuity (a card's streams
+    // restarted, a PTP step): the reader's clock follows it, or analysis
+    // would wait for the old timeline to come round again.
+    now_ = t_s;
+    last_frame_t_.reset();
     if (state_ == State::Acquiring || state_ == State::MeasuringBand) {
         motion_ = video::MotionAccumulator{};
         band_meter_.reset();
@@ -188,6 +204,23 @@ void Analyzer::set_clock(const video::ClockGeometry& g, video::PolarBand band) {
     state_ = State::Running;
 }
 
+void Analyzer::video_clock(double t_s) {
+    // The reader's clock follows video as well as audio, so a stream that
+    // stops shows as stopped instead of holding its last readings.
+    now_ = std::max(now_, t_s);
+    if (audio_t0_ && !audio_stalled_ && t_s - audio_time(audio_next_) > kStreamStallS) {
+        audio_stalled_ = true;
+        emit(t_s, fmt("no audio for %.1f s while video continues; channels reset", t_s - audio_time(audio_next_)));
+        for (auto& c : ch_) {
+            c = Channel{};
+            c.ring_base = audio_next_;
+            c.presence_checked = audio_next_;
+            c.searched_until = audio_next_;
+            c.silent = true;
+        }
+    }
+}
+
 void Analyzer::push_frame(const video::Frame& f, double t_s) {
     if (state_ == State::ProfileMismatch) return;
     if (f.width != cfg_.format.width || f.height != cfg_.format.height) {
@@ -200,6 +233,7 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
             reset_measurement(fmt("frame interval %.3f ms, expected %.3f ms", (t_s - *last_frame_t_) * 1e3, expected * 1e3), t_s);
     }
     last_frame_t_ = t_s;
+    video_clock(t_s);
 
     switch (state_) {
         case State::Acquiring:
@@ -251,6 +285,7 @@ void Analyzer::push_features(double flash_metric, std::span<const float> polar, 
             reset_measurement(fmt("frame interval %.3f ms, expected %.3f ms", (t_s - *last_frame_t_) * 1e3, expected * 1e3), t_s);
     }
     last_frame_t_ = t_s;
+    video_clock(t_s);
     video_feature(flash_metric, polar, t_s);
 }
 
@@ -279,6 +314,9 @@ void Analyzer::push_audio(std::span<const double> interleaved, int channels, dou
     }
     audio_next_ += static_cast<std::int64_t>(n);
     now_ = std::max(now_, audio_time(audio_next_));
+    // Audio caught up with the picture again (hysteresis: half the stall).
+    if (audio_stalled_ && (!last_frame_t_ || audio_time(audio_next_) >= *last_frame_t_ - kStreamStallS / 2))
+        audio_stalled_ = false;
 
     // Trim history, keeping what the next gap search needs.
     const auto keep_from = audio_next_ - static_cast<std::int64_t>(cfg_.audio_history_s * fs_);
@@ -327,7 +365,8 @@ void Analyzer::maybe_analyze(bool final) {
         for (std::size_t i = 0; i < ch_.size(); ++i) {
             const Channel& c = ch_[i];
             if (c.f0) continue;
-            if (c.ring.size() < need && !final) continue;
+            if (c.signal_from < 0) continue;
+            if (audio_next_ - std::max(c.ring_base, c.signal_from) < static_cast<std::int64_t>(need) && !final) continue;
             const std::size_t n = std::min<std::size_t>(c.ring.size(), static_cast<std::size_t>(fs_));
             double peak = 0;
             for (std::size_t k = c.ring.size() - n; k < c.ring.size(); ++k) peak = std::max(peak, std::abs(c.ring[k]));
@@ -348,12 +387,8 @@ void Analyzer::maybe_analyze(bool final) {
             }
         }
     };
-    const std::size_t helpers = std::min<std::size_t>(workers_, ch_.size()) - 1;
-    std::vector<std::thread> pool;
-    pool.reserve(helpers);
-    for (std::size_t k = 0; k < helpers; ++k) pool.emplace_back(work);
-    work();
-    for (auto& t : pool) t.join();
+    if (!pool_) pool_ = std::make_unique<WorkPool>(std::max<std::size_t>(std::min(workers_, ch_.size()), 1) - 1);
+    pool_->run(work);
     for (std::size_t i = 0; i < ch_.size(); ++i) {
         if (errors[i]) std::rethrow_exception(errors[i]);
         for (auto& e : outs[i].events) events_.push_back(std::move(e));
@@ -458,7 +493,12 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     {
         const std::int64_t from = std::max(c.ring_base, c.presence_checked);
         double p = 0;
-        for (double v : span_of(from, audio_next_)) p = std::max(p, std::abs(v));
+        const auto scan = span_of(from, audio_next_);
+        for (std::size_t k = 0; k < scan.size(); ++k) {
+            const double a = std::abs(scan[k]);
+            if (a >= kSilenceLevel && c.signal_from < 0) c.signal_from = from + static_cast<std::int64_t>(k);
+            p = std::max(p, a);
+        }
         if (p >= kSilenceLevel) {
             if (!c.tone_since) c.tone_since = audio_time(from);
             c.last_tone = now_;
@@ -473,15 +513,19 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     double peak = 0;
     for (double v : span_of(recent, audio_next_)) peak = std::max(peak, std::abs(v));
     if (peak < kSilenceLevel) {
-        if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
-        auto ring = std::move(c.ring);  // not const: moved back below, never copied
-        const auto base = c.ring_base;
+        // Only a VALID channel's loss is news: a BLITS or other non-VALID
+        // tone goes silent every loop (it was ~50 events a minute).
+        if (!c.silent && c.f0 && c.leg) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
+        // The silent audio is dropped with the rest: the next f0 estimate
+        // must see only the tone that comes back (see signal_from).
+        auto ring = std::move(c.ring);  // reuse the allocation
+        ring.clear();
         const bool mismatch = c.family_mismatch;
         const auto since = c.tone_since;
         const double last = c.last_tone;
         c = Channel{};
         c.ring = std::move(ring);
-        c.ring_base = base;
+        c.ring_base = audio_next_;
         c.presence_checked = audio_next_;
         if (now_ - last <= kToneMemoryS) {
             c.family_mismatch = mismatch;
@@ -494,18 +538,59 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     }
     c.silent = false;
 
+    // Broadband noise share of the last 2 s: E[(x[n] - x[n-1])^2] / 2 E[x^2]
+    // is 1 for white noise and under 0.08 for tones up to 3 kHz, so it is
+    // about the noise's share of the power. A channel that cannot find
+    // its gaps under that much noise reads LOW_SNR, not "not VALID".
+    if (audio_next_ - std::max(c.ring_base, c.signal_from < 0 ? c.ring_base : c.signal_from) >=
+        static_cast<std::int64_t>(kF0CheckS * fs_)) {
+        const auto w = span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_);
+        double e = 0, d = 0;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            e += w[i] * w[i];
+            d += (w[i] - w[i - 1]) * (w[i] - w[i - 1]);
+        }
+        c.noise_share = e > 0 ? d / (2.0 * e) : 0.0;
+    }
+
     if (!c.f0) {
         if (avail < static_cast<std::int64_t>(kF0EstimateS * fs_) && !final) return;
         if (!allow_f0) return;  // budgeted per pass; see maybe_analyze
-        const std::int64_t from = std::max(c.ring_base, audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_));
+        const std::int64_t from = std::max({c.ring_base, c.signal_from < 0 ? c.ring_base : c.signal_from,
+                                            audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_)});
+        if (audio_next_ - from < fs_ / 2) return;  // final flush with too little tone
         const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
-        if (!std::isfinite(f0)) {
+        // Implausible, or not where the window's energy is (an estimate
+        // across a change of tone): no f0, try again on later audio.
+        bool ok = std::isfinite(f0) && f0 >= kMinF0Hz && f0 <= kMaxF0Hz;
+        if (ok) {
+            const auto e = audio::tone_energy(span_of(std::max(from, audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_)), audio_next_), fs_, f0);
+            ok = e.at_f0 >= kF0Share * e.total;
+        }
+        if (!ok) {
             ++c.f0_failures;  // no tone segment (impulsive audio): try others first next time
             return;
         }
         c.f0 = f0;
         c.f0_incoherent = 0;
         c.searched_until = c.ring_base;  // search everything already buffered
+    }
+
+    // An f0 on a channel with no VALID leg yet must keep most of the
+    // energy too: a tone that changed (a router take, BLITS -> VALID)
+    // before the channel classified would otherwise keep its old f0, find
+    // no VALID gaps and read FAMILY_MISMATCH for good. Re-estimated from
+    // the audio after the change.
+    if (!c.leg && audio_next_ - std::max(c.ring_base, c.signal_from) >= static_cast<std::int64_t>(kF0CheckS * fs_)) {
+        const auto e = audio::tone_energy(span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_), fs_, *c.f0);
+        c.f0_unclassified = e.at_f0 < kF0Share * e.total ? c.f0_unclassified + 1 : 0;
+        if (c.f0_unclassified >= 2) {
+            c.f0.reset();
+            c.f0_unclassified = 0;
+            c.starts.clear();
+            c.signal_from = audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_);
+            return;
+        }
     }
 
     // Has the tone changed under us? Only for a channel already classified
@@ -699,6 +784,8 @@ Snapshot Analyzer::snapshot() const {
     s.stream_time_s = now_;
     s.discontinuities = discontinuities_;
     const double half = period() / 2.0;
+    // Frames have stopped while audio continues.
+    const bool video_stalled = state_ == State::Running && last_frame_t_ && now_ - *last_frame_t_ > kStreamStallS;
     for (std::size_t i = 0; i < ch_.size(); ++i) {
         const Channel& c = ch_[i];
         ChannelView v;
@@ -725,13 +812,16 @@ Snapshot Analyzer::snapshot() const {
                  (c.tone_since && now_ - *c.tone_since > kNoValidS))
             v.status = analysis::Status::FamilyMismatch;
         else if (c.silent) v.status = analysis::Status::NoTone;
-        else if ((c.leg && c.video_missing) || (video_epochs_.empty() && !video_.empty() && video_.size() >= 60))
+        else if ((c.leg && c.video_missing) || (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) ||
+                 (c.leg && video_stalled))
             v.status = analysis::Status::NoVideoEvent;
         else if (!c.window.empty() && now_ - c.last_measured > kStaleCycles * period())
             v.status = analysis::Status::Acquiring;  // no new cycle for a while: the window is old
         else if (locked(c.window, c.stepped)) v.status = analysis::Status::Locked;
         else v.status = analysis::Status::Acquiring;
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
+        if (v.status == analysis::Status::FamilyMismatch && !c.leg && c.noise_share > kNoisyShare)
+            v.status = analysis::Status::LowSnr;
         s.channels.push_back(v);
     }
     coherence(s);

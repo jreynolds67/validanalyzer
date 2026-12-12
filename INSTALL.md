@@ -116,6 +116,39 @@ updates, ten-year servicing), otherwise Windows 11 Pro. Either way:
   in *Blackmagic Desktop Video Setup*, not here. Check there that **all 16
   audio channels arrive on one input**, as over SDI.
 
+### Start at boot and restart on failure
+
+`valid run` keeps going through most faults on its own: a DeckLink input
+that is missing at start or fails mid-run is re-opened every 5 s (the UI
+shows NO_INPUT with the reason), a stalled input shows NO_INPUT within
+2 s, and the log file rotates daily (see below). A crash or a killed
+process still needs the OS to start it again. On Windows, use Task
+Scheduler (it needs no extra software):
+
+1. *Create Task…*, name it `valid`. Select **Run whether user is logged on
+   or not** and **Run with highest privileges**.
+2. *Triggers*: **At startup**.
+3. *Actions*: **Start a program**. Program `C:\valid\valid.exe`, arguments
+   `run --config C:\valid\config\valid.json`, start in `C:\valid`.
+4. *Settings*: tick **If the task fails, restart every 1 minute**, attempts
+   **999**; untick **Stop the task if it runs longer than**; set **If the
+   task is already running** to **Do not start a new instance**.
+
+`valid run` exits with code 0 only when asked to stop (or when a file input
+ends), so any other exit
+counts as a failure and is restarted. On a Mac or Linux bench, launchd
+(`KeepAlive`) or systemd (`Restart=always`, `RestartSec=5`) do the same.
+
+### Log files
+
+`log.file` (e.g. `logs/valid.jsonl`) is the live file. At the first line of
+each new UTC day, or past `log.max_file_mb` (default 256), it is renamed to
+`valid-YYYY-MM-DD.jsonl` and a new one started; rotated files older than
+`log.retention_days` (default 30; 0 keeps all) are deleted. A busy 16
+channel input writes about 160 MB a day. If the log cannot be written (a
+full disk), the UI's event list and every status line say so
+(`log_error`), and writing resumes by itself once there is room.
+
 Timing accuracy does not depend on Windows being real-time. Every offset
 comes from the card's hardware timestamps, never from the PC clock (spec §5.4).
 

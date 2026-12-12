@@ -401,6 +401,14 @@ Two independent fixes, in order of importance:
    depends on local curvature, which non-linear processing changes. Worst
    case 1.10 ms → 0.29 ms, and flash phase sensitivity 1.67 ms → 1.11 ms.
 
+**Update, Dec 2026 (audit 3, C++ reader):** the near-zero gamma column
+above does not hold for the shipping C++ reader. With the profile's event
+angle, the 720p reference through a luma LUT reads −0.57 ms at gamma 2.2
+and +0.34 ms at gamma 0.45 (generator loopback −0.53 / +0.36 ms); contrast
+0.5× ~0 and lift +25% −0.015 ms still cancel. The bias is the hand's
+leading-edge centroid moving ~0.1 px under a non-linear transfer. The
+error budget (spec §10) now carries it as its own term.
+
 Operational consequence: **run the decoder with `--profile`.** Without it
 the analyzer still works, but it re-derives the event angle from the file
 in front of it and is ~10× more sensitive to plant video processing.
@@ -547,6 +555,47 @@ tones default to this 12 s variant locked to three cycles
 from the ring luma alone (`video::read_ring_turn`, status `ring_turn`,
 `ring_phase_s`). On both references the read phase is within 15 ms of the
 truth at every status line.
+
+## 6.7 Accuracy and longevity audit (2026-12-12)
+
+Every accuracy claim was re-measured on the C++ reader against generator
+ground truth (known offsets, in-app loopback, no metadata) and against the
+reference media on the Mac.
+
+| Claim | Result |
+|---|---|
+| Offsets ±1601 ms recovered | Exact after the loopback bias below, all 16 channels |
+| Sub-sample steps | Recovered to 0.0002 ms |
+| Coherence / polarity | 0.0002 samples; inversion flagged on every channel |
+| Step change settles | 4–8 s |
+| Stream time up to 1e9 s | Within 0.0004 ms |
+| Audio −20 dB | 0.0000 ms change |
+| Known delays, reference file (Mac) | Audio 5/20/100 ms exact; video +1/+2 frames within 0.0024 ms |
+| References (Mac) | 720p +0.4773, 1080p ProRes +0.4793, 1080p H.264 +0.4765 ms |
+| Gamma 2.2 / 0.45 | **Fails the old claim**: −0.57 / +0.34 ms (see §6.2 update) |
+| Audio SNR | 7 dB still LOCKED (worst cycle 0.70 ms); below ~6 dB now reads LOW_SNR |
+| Picture noise | Lock-on now works to σ = 4 code values (failed at σ = 1); readings within 0.05 ms of clean |
+
+**Loopback bias.** The generator looped into the reader reads −0.096 ms
+at 720p and −0.126 ms at 1080p on every channel, at any offset. −0.0104 ms
+of it is audio: the edge model places the gate edge half a sample before
+the carrier zero (`car-edge +0.500` in `valid analyze`), a convention the
+Python oracle shares, so it applies to real signals too. The rest is the
+hand's leading edge on the generator's artwork against the profile's event
+angle (a few hundredths of a pixel). It is a constant, below the 0.1 ms
+display step at 720p, and calibration (K_cal) absorbs it with the card's
+skew; it is not changed in the reader so that the oracle comparison stays
+exact.
+
+**Longevity.** Service soak 34 min and analyzer stress 2 h: memory, file
+descriptors and threads flat. Fixed from this audit: channels that are
+muted or change tone now re-lock (they stayed at a garbage f0); lost audio,
+lost video or a stalled input no longer leave a frozen LOCKED (NO_TONE,
+NO_VIDEO_EVENT, NO_INPUT within 2 s); stream time that restarts lower no
+longer halts the reader; the log rotates daily with 30-day retention and
+reports write failures; a DeckLink input that is missing or fails is
+re-opened every 5 s; analysis threads are kept rather than recreated every
+pass; untagged files decode as BT.709 (HD) on every ffmpeg build.
 
 ## 7. Not yet verified
 

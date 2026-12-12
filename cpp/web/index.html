@@ -425,7 +425,8 @@
 const $ = (id) => document.getElementById(id);
 const STATUS_TEXT = { LOCKED: "LOCKED", ACQUIRING: "ACQUIRING", NO_TONE: "NO TONE",
                       NO_VIDEO_EVENT: "NO VIDEO EVENT", RANGE_WARNING: "RANGE WARNING",
-                      FAMILY_MISMATCH: "NOT VALID", MONO_SUM_SUSPECT: "MONO SUMMED?" };
+                      FAMILY_MISMATCH: "NOT VALID", MONO_SUM_SUSPECT: "MONO SUMMED?",
+                      LOW_SNR: "TOO NOISY" };
 let last = null, lastUpdate = 0, connected = false, stopped = null;
 const events = [];
 
@@ -437,7 +438,7 @@ function median(v) {
 
 function colour(ch, value, th) {
   if (ch.status === "ACQUIRING") return "c-blue";
-  if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || value === null) return "c-gray";
+  if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
   const a = Math.abs(value);
   if (ch.status === "LOCKED" && a <= th.green_ms) return "c-green";
   return a <= th.amber_ms ? "c-amber" : "c-red";
@@ -451,6 +452,7 @@ function statusColour(ch) {
     case "ACQUIRING": return "c-blue";
     case "RANGE_WARNING": return "c-amber";
     case "MONO_SUM_SUSPECT": return "c-amber";
+    case "LOW_SNR": return "c-amber";
     default: return "c-gray";
   }
 }
@@ -522,7 +524,7 @@ function render(s) {
   const pill = $("state");
   pill.textContent = st.replace(/_/g, " ");
   pill.className = "pill " + (st === "RUNNING" ? "running" : st === "ACQUIRING" || st === "MEASURING_BAND" ? "acquiring"
-                              : st === "PROFILE_MISMATCH" || st === "REFUSED" ? "bad" : "");
+                              : st === "PROFILE_MISMATCH" || st === "REFUSED" || st === "NO_INPUT" ? "bad" : "");
   $("format").textContent = s.format || "–";
   $("source").textContent = s.source || "–";
   $("profile").innerHTML = "";

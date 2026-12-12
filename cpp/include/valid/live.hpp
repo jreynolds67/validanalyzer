@@ -21,6 +21,7 @@
 // discontinuity of the same format.
 #pragma once
 
+#include "valid/workpool.hpp"
 #include "valid/analysis.hpp"
 #include "valid/audio.hpp"
 #include "valid/profile.hpp"
@@ -29,6 +30,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -211,6 +213,13 @@ private:
         int f0_failures = 0;            // first-f0 estimates that found no tone
         int f0_incoherent = 0;          // passes in a row with little energy at f0
         double f0_power = 0;            // power at f0 when first checked (after classification)
+        // First sample of the current run of signal (-1: none since the
+        // last silence or tone change). The first f0 estimate only looks
+        // at audio from here on: a window straddling a silence or the old
+        // tone reads a nonsense frequency (0.4 Hz after a 5 s mute).
+        std::int64_t signal_from = -1;
+        double noise_share = 0;         // broadband share of the last 2 s of power (see kNoisyShare)
+        int f0_unclassified = 0;        // passes in a row an unclassified f0 held little of the energy
         std::optional<double> step_pending;  // held-out outlier, ms (see Config)
         bool stepped = false;           // window restarted by a confirmed step
         bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)
@@ -220,6 +229,7 @@ private:
     };
 
     void reset_measurement(const std::string& why, double t_s);
+    void video_clock(double t_s);
     void video_feature(double flash, std::span<const float> polar, double t_s);
     void maybe_analyze(bool final);
     void analyze_video(bool final);
@@ -272,6 +282,10 @@ private:
     double last_analysis_t_ = -1e300;
 
     std::size_t workers_ = 1;
+    std::unique_ptr<WorkPool> pool_;  // workers_ - 1 helpers, kept across passes
+    // Audio has stopped while frames keep coming (a lost audio flow): the
+    // channels were reset to NO_TONE, reported once.
+    bool audio_stalled_ = false;
     std::vector<Measurement> measurements_;
     std::vector<Event> events_;
     long long discontinuities_ = 0;

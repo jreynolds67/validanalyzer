@@ -19,6 +19,7 @@
 #include "valid/genbridge.hpp"
 #include "valid/genpanel.hpp"
 #include "valid/json.hpp"
+#include "valid/logfile.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
 #include "valid/service.hpp"
@@ -31,6 +32,9 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <thread>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -82,12 +86,15 @@ int cmd_run(int argc, char** argv) {
     }
 
     std::vector<std::ostream*> out;
-    std::ofstream file;
+    std::unique_ptr<logfile::RotatingLog> file;
     if (!cfg.log_file.empty()) {
-        fs::create_directories(fs::path(cfg.log_file).parent_path());
-        file.open(cfg.log_file, std::ios::app);
-        if (!file) { std::fprintf(stderr, "valid run: cannot open log file '%s'\n", cfg.log_file.c_str()); return service::kError; }
-        out.push_back(&file);
+        logfile::Options lo;
+        lo.path = cfg.log_file;
+        lo.retention_days = cfg.log_retention_days;
+        lo.max_bytes = static_cast<std::uint64_t>(cfg.log_max_file_mb * 1024.0 * 1024.0);
+        file = std::make_unique<logfile::RotatingLog>(lo);
+        if (!*file) { std::fprintf(stderr, "valid run: %s\n", file->error().c_str()); return service::kError; }
+        out.push_back(file.get());
     }
     if (cfg.log_stdout) out.push_back(&std::cout);
 
@@ -122,17 +129,44 @@ int cmd_run(int argc, char** argv) {
         return service::kError;
     }
     if (output) std::fprintf(stderr, "valid run: generator out on %s\n", output->describe().c_str());
+    // A DeckLink input that is missing or busy (a card not yet up after
+    // boot, another app holding it) is retried every few seconds rather
+    // than ending the service; the web UI shows NO_INPUT with the reason.
+    // Any other input that cannot open is a configuration error.
+    const bool retry_input = cfg.input_type == "decklink";
     std::unique_ptr<source::Source> src;
-    try {
-        src = service::open_source(cfg, &g_stop);
-    } catch (const std::exception& e) {
-        const std::string msg = std::string("input: ") + e.what();
-        json::Object o;
-        o.add("t", service::utc_now()).add("type", "error").add("message", msg);
-        for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
-        std::fprintf(stderr, "valid run: %s\n", msg.c_str());
-        return service::kError;
-    }
+    auto open_input = [&]() -> bool {
+        std::string last;
+        while (!g_stop) {
+            try {
+                src = service::open_source(cfg, &g_stop);
+                if (!last.empty()) {
+                    json::Object o;
+                    o.add("t", service::utc_now()).add("type", "event").add("text", "input opened");
+                    for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
+                }
+                return true;
+            } catch (const std::exception& e) {
+                const std::string msg = std::string("input: ") + e.what();
+                if (msg != last) {
+                    json::Object o;
+                    o.add("t", service::utc_now()).add("type", "error").add("message", msg);
+                    for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
+                    std::fprintf(stderr, "valid run: %s%s\n", msg.c_str(), retry_input ? "; retrying every 5 s" : "");
+                    last = msg;
+                }
+                if (!retry_input) return false;
+                if (web) {
+                    json::Object st;
+                    st.add("type", "status").add("state", "NO_INPUT").add("error", msg).add("source", "decklink");
+                    web->set_status(st.str());
+                }
+                for (int i = 0; i < 50 && !g_stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        return false;
+    };
+    if (!open_input()) return g_stop ? service::kOk : service::kError;
     // The web UI's generator editor (spec 15.6): its own thread, so it keeps
     // working whatever the measurement loop is doing. With the loopback
     // input or a generator output it drives that generator live; the
@@ -147,7 +181,18 @@ int cmd_run(int argc, char** argv) {
         panel = std::make_unique<genpanel::Panel>(cfg.panel, *web, genbridge::hooks(base, live, cfg.panel.fonts_dir));
         panel->start();
     }
-    const auto sum = service::run(cfg, *src, out, g_stop, web.get(), output.get());
+    auto sum = service::run(cfg, *src, out, g_stop, web.get(), output.get());
+    // A DeckLink input that fails mid-run (card removed, driver restarted)
+    // is re-opened and the reader restarted, so an unattended appliance
+    // comes back without a supervisor. A refused profile is final.
+    while (retry_input && !g_stop && sum.exit_code == service::kError) {
+        std::fprintf(stderr, "valid run: %s; re-opening the input\n", sum.reason.c_str());
+        src.reset();
+        for (int i = 0; i < 50 && !g_stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (!open_input()) break;
+        sum = service::run(cfg, *src, out, g_stop, web.get(), output.get());
+    }
+    if (g_stop && sum.exit_code == service::kError) sum.exit_code = service::kOk;
     if (sum.exit_code != service::kOk) std::fprintf(stderr, "valid run: %s\n", sum.reason.c_str());
     return sum.exit_code;
 }

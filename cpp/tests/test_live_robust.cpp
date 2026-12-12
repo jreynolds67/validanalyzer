@@ -9,7 +9,10 @@
 //   ch 15    a click train (impulsive, no tone segment): must not grow the
 //            channel's audio buffer without bound.
 //   ch 16    a -80 dBFS noise floor: must read NO_TONE, not "not VALID".
-// Then a second run whose picture loses its clock (see lost_picture).
+// Then a second run whose picture loses its clock (see lost_picture), and
+// runs where channels drop out or change tone and must come back
+// (dropout_recovery, tone_switch), and pictures with noise from the start
+// (noisy_picture), and audio too noisy to read (noisy_audio).
 // Everything is judged before flush(), as a live service never flushes.
 //
 //   test_live_robust <docs/profiles dir>
@@ -17,6 +20,7 @@
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -84,6 +88,273 @@ static void lost_picture(const std::string& dir) {
     CHECK(!stale_locked);
     CHECK(no_video);
     CHECK(!mismatch);
+}
+
+// Channels muted and then restored (a cable, a router take with a short
+// silence): each must re-lock at its own tone. The first f0 estimate after
+// a silence used to span it and read 0.4-61 Hz, leaving the channel at
+// FAMILY_MISMATCH until restart.
+static void dropout_recovery(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    struct Mute { int ch; double from, to; };
+    const Mute mutes[] = {{3, 40, 45}, {5, 40, 60}, {9, 40, 100}};
+    const double end = 135;
+    std::vector<double> buf;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (u.t_s >= end) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            buf.assign(u.audio.begin(), u.audio.end());
+            for (const auto& m : mutes)
+                if (u.t_s >= m.from && u.t_s < m.to)
+                    for (std::size_t i = static_cast<std::size_t>(m.ch - 1); i < buf.size(); i += static_cast<std::size_t>(u.channels)) buf[i] = 0;
+            an.push_audio(buf, u.channels, u.t_s);
+        }
+        an.take_measurements();
+        an.take_events();
+    }
+    const auto s = an.snapshot();
+    const double ref = s.channels[7].headline_ms.value_or(NAN);  // ch 8, never muted
+    for (const auto& m : mutes) {
+        const auto& c = s.channels[static_cast<std::size_t>(m.ch - 1)];
+        const auto& pair = s.channels[static_cast<std::size_t>(m.ch)];  // the other leg, never muted
+        std::printf("dropout ch%d (%.0f s): %s f0 %.3f (pair %.3f) reading %+.4f (ch8 %+.4f)\n", m.ch, m.to - m.from,
+                    analysis::status_name(c.status), c.f0_hz.value_or(NAN), pair.f0_hz.value_or(NAN),
+                    c.headline_ms.value_or(NAN), ref);
+        CHECK(c.status == analysis::Status::Locked);
+        CHECK(c.f0_hz && pair.f0_hz && std::abs(*c.f0_hz - *pair.f0_hz) < 0.05);
+        CHECK(c.headline_ms && std::abs(*c.headline_ms - ref) < 0.01);
+    }
+}
+
+// Channels 1-6 switched VALID -> BLITS -> VALID with no silence of their
+// own, as a generator or router would. Every channel must lock again at its
+// VALID tone and read what the untouched channels read (one locked at a
+// stale 1065 Hz and read 0.13 ms off while showing LOCKED). A BLITS loop
+// must not log "tone lost" on every pause.
+static void tone_switch(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    g.audio.global_offset_ms = 12.5;
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    bool to_blits = false, to_valid = false, mismatch_seen = false;
+    int lost = 0;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (!to_blits && u.t_s > 30) { src.set_tones(gen::tone_preset("blits")); to_blits = true; }
+            if (u.t_s > 85 && !to_valid)
+                mismatch_seen = an.snapshot().channels[0].status == analysis::Status::FamilyMismatch;
+            if (!to_valid && u.t_s > 87.3) { src.set_tones(gen::tone_preset("valid")); to_valid = true; }
+            if (u.t_s > 150) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            an.push_audio(u.audio, u.channels, u.t_s);
+        }
+        an.take_measurements();
+        for (const auto& e : an.take_events()) lost += e.text.find("tone lost") != std::string::npos;
+    }
+    const auto s = an.snapshot();
+    const double ref = s.channels[7].headline_ms.value_or(NAN);
+    std::printf("tone switch: BLITS read as FAMILY_MISMATCH %d; 'tone lost' events %d; ch8 %+.4f\n", mismatch_seen, lost, ref);
+    CHECK(mismatch_seen);
+    CHECK(lost <= 12);  // once per VALID channel per switch, not per BLITS pause
+    for (int i = 0; i < 6; ++i) {
+        const auto& c = s.channels[static_cast<std::size_t>(i)];
+        const auto& pair = s.channels[static_cast<std::size_t>(i ^ 1)];
+        std::printf("  ch%d %s f0 %.3f reading %+.4f\n", i + 1, analysis::status_name(c.status), c.f0_hz.value_or(NAN),
+                    c.headline_ms.value_or(NAN));
+        CHECK(c.status == analysis::Status::Locked);
+        CHECK(c.f0_hz && pair.f0_hz && std::abs(*c.f0_hz - *pair.f0_hz) < 0.05);
+        CHECK(c.headline_ms && std::abs(*c.headline_ms - ref) < 0.01);
+    }
+}
+
+// One stream stops while the other continues, and stream time restarting
+// lower after a discontinuity (a card's streams restarted). The reader's
+// clock used to advance with audio only, so lost audio kept every channel
+// LOCKED at its last value for good, and time going backwards stopped all
+// analysis until the old timeline came round again.
+static void stream_stops(const std::string& dir) {
+    auto config = [&](gen::LoopbackSource& src) {
+        live::Config cfg;
+        cfg.format = src.format();
+        cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+        return cfg;
+    };
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    for (const char* which : {"audio", "video"}) {
+        gen::LoopbackSource src(g, o);
+        live::Analyzer an(config(src));
+        const double cut = 35, end = 45;
+        for (;;) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::Frame) {
+                if (u.t_s >= end) break;
+                if (u.t_s < cut || which[0] == 'a') an.push_frame(u.frame, u.t_s);
+            } else if (u.kind == source::Unit::Kind::Audio) {
+                if (u.t_s < cut || which[0] == 'v') an.push_audio(u.audio, u.channels, u.t_s);
+            }
+            an.take_measurements();
+            an.take_events();
+        }
+        const auto s = an.snapshot();
+        int locked = 0;
+        for (const auto& c : s.channels) locked += c.status == analysis::Status::Locked;
+        const auto want = which[0] == 'a' ? analysis::Status::NoTone : analysis::Status::NoVideoEvent;
+        std::printf("%s stopped for 10 s: %d channels LOCKED, ch1 %s\n", which, locked, analysis::status_name(s.channels[0].status));
+        CHECK(locked == 0);
+        CHECK(s.channels[0].status == want);
+    }
+    {
+        gen::LoopbackSource a(g, o);
+        live::Analyzer an(config(a));
+        long long meas = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            gen::LoopbackSource src(g, o);
+            const double base = pass ? 0.0 : 1000.0;
+            if (pass) an.discontinuity("streams restarted", base);
+            meas = 0;
+            for (;;) {
+                const auto u = src.next();
+                if (u.kind == source::Unit::Kind::Frame) {
+                    if (u.t_s >= 40) break;
+                    an.push_frame(u.frame, u.t_s + base);
+                } else if (u.kind == source::Unit::Kind::Audio) {
+                    an.push_audio(u.audio, u.channels, u.t_s + base);
+                }
+                meas += static_cast<long long>(an.take_measurements().size());
+                an.take_events();
+            }
+        }
+        const auto st = an.snapshot().channels[0].status;
+        std::printf("time restarted at 0 after 1040 s: %lld measurements, ch1 %s\n", meas, analysis::status_name(st));
+        CHECK(meas > 16 * 4);
+        CHECK(st == analysis::Status::Locked);
+    }
+}
+
+// Gaussian picture noise from the first frame (a noisy camera chain or an
+// analogue hop). Lock-on used to fail at sigma 1 code value: the noise
+// floor exceeded 10% of the motion peak and filled the frame. Each run must
+// locate the clock at the profile's place and read what the clean run reads.
+static void noisy_picture(const std::string& dir) {
+    double clean = NAN;
+    for (const double sigma : {0.0, 1.0, 4.0}) {
+        gen::GeneratorConfig g;
+        g.format = gen::find_format("720p59.94");
+        gen::LoopbackOptions o;
+        o.realtime = false;
+        gen::LoopbackSource src(g, o);
+        live::Config cfg;
+        cfg.format = src.format();
+        cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+        live::Analyzer an(cfg);
+        const int w = cfg.format.width, h = cfg.format.height;
+        std::vector<std::uint8_t> pic(static_cast<std::size_t>(w) * h);
+        std::uint64_t rng = 0x9e3779b97f4a7c15ull;
+        auto uniform = [&] {
+            rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+            return (static_cast<double>(rng >> 11) + 0.5) / 9007199254740992.0;
+        };
+        std::vector<double> sum;
+        for (;;) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind == source::Unit::Kind::Frame) {
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; x += 2) {
+                        // Box-Muller: two normals per draw.
+                        const double r = sigma * std::sqrt(-2.0 * std::log(uniform())), a = 6.283185307179586 * uniform();
+                        const double n0 = r * std::cos(a), n1 = r * std::sin(a);
+                        for (int k = 0; k < 2 && x + k < w; ++k) {
+                            const double v = u.frame.data[static_cast<std::size_t>(y) * u.frame.stride + x + k] + (k ? n1 : n0);
+                            pic[static_cast<std::size_t>(y) * w + x + k] =
+                                static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0, 255.0)));
+                        }
+                    }
+                video::Frame f{pic.data(), w, h, w};
+                an.push_frame(f, u.t_s);
+                if (u.t_s >= 45.0) break;
+            } else if (u.kind == source::Unit::Kind::Audio) {
+                an.push_audio(u.audio, u.channels, u.t_s);
+            }
+            for (const auto& m : an.take_measurements())
+                if (m.channel == 1 && m.status == analysis::Status::Locked && m.audio_epoch_s > 25.0) sum.push_back(m.delta_ms);
+            an.take_events();
+        }
+        const auto snap = an.snapshot();
+        double mean = NAN;
+        if (!sum.empty()) {
+            mean = 0;
+            for (double v : sum) mean += v / static_cast<double>(sum.size());
+        }
+        if (sigma == 0.0) clean = mean;
+        std::printf("picture noise sigma %.0f: %s, ch1 %s, %zu readings, mean %+.4f ms (clean %+.4f)\n", sigma,
+                    live::state_name(snap.state), analysis::status_name(snap.channels[0].status), sum.size(), mean, clean);
+        CHECK(snap.channels[0].status == analysis::Status::Locked);
+        CHECK(sum.size() >= 3);
+        CHECK(std::abs(mean - clean) < 0.25);
+    }
+}
+
+// Audio buried in noise (SNR about 0 dB): the gaps cannot be found. The
+// channel must say it is too noisy (LOW_SNR), not that the tone is not
+// VALID (it read FAMILY_MISMATCH).
+static void noisy_audio(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    std::uint64_t rng = 0x2545f4914f6cdd1dull;
+    auto uniform = [&] {
+        rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+        return (static_cast<double>(rng >> 11) + 0.5) / 9007199254740992.0;
+    };
+    std::vector<double> buf;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (u.t_s >= 30.0) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            buf.assign(u.audio.begin(), u.audio.end());
+            for (auto& v : buf) v += 0.0708 * std::sqrt(-2.0 * std::log(uniform())) * std::cos(6.283185307179586 * uniform());
+            an.push_audio(buf, u.channels, u.t_s);
+        }
+        an.take_measurements();
+        an.take_events();
+    }
+    const auto st = an.snapshot().channels[0].status;
+    std::printf("tone at 0 dB SNR: ch1 %s\n", analysis::status_name(st));
+    CHECK(st == analysis::Status::LowSnr);
 }
 
 int main(int argc, char** argv) {
@@ -156,6 +427,11 @@ int main(int argc, char** argv) {
     std::printf("largest channel buffer %.1f s\n", max_buffered / 48000.0);
     CHECK(max_buffered <= static_cast<std::size_t>(14.5 * 48000));
     lost_picture(dir);
+    dropout_recovery(dir);
+    tone_switch(dir);
+    stream_stops(dir);
+    noisy_picture(dir);
+    noisy_audio(dir);
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("live robustness: all checks passed\n");
     return failures ? 1 : 0;

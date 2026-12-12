@@ -17,6 +17,7 @@ const char* status_name(Status s) {
         case Status::RangeWarning: return "RANGE_WARNING";
         case Status::FamilyMismatch: return "FAMILY_MISMATCH";
         case Status::MonoSumSuspect: return "MONO_SUM_SUSPECT";
+        case Status::LowSnr: return "LOW_SNR";
     }
     return "?";
 }
