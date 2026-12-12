@@ -166,8 +166,16 @@ ClockGeometry locate_clock(std::span<const float> activity, int width, int heigh
     gaussian_axis(smoothed, width, height, 2.0, true);   // axis 0 first, as scipy
     gaussian_axis(smoothed, width, height, 2.0, false);
 
+    // Threshold at 10% of the way from the noise floor to the peak. The
+    // floor is the median activity: most of the picture is static, so on a
+    // clean signal it is 0 and this is the oracle's peak * 0.10 exactly; on
+    // a noisy picture it lifts the threshold above the noise, which would
+    // otherwise fill the frame and swallow the clock (audit 3 H3).
     const float peak = *std::max_element(smoothed.begin(), smoothed.end());
-    const float threshold = peak * 0.10f;  // float32 arithmetic, as numpy 2 does
+    std::vector<float> sorted(smoothed);
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    const float floor_level = sorted[sorted.size() / 2];
+    const float threshold = floor_level + (peak - floor_level) * 0.10f;  // float32, as numpy 2
     Mask mask(smoothed.size());
     for (std::size_t i = 0; i < smoothed.size(); ++i) mask[i] = smoothed[i] > threshold;
 
@@ -284,7 +292,12 @@ PolarBand PolarBandMeter::result() const {
         profile[i] = m;
     }
     const std::size_t peak = static_cast<std::size_t>(std::max_element(profile.begin(), profile.end()) - profile.begin());
-    const float threshold = 0.25f * profile[peak];
+    // 25% of the way from the floor to the peak. The floor (the quietest
+    // radius, static picture) is 0 on a clean signal, which leaves the
+    // oracle's 0.25 * peak; picture noise would otherwise exceed a bare
+    // 0.25 * peak at every radius and widen the band to the whole search.
+    const float floor_level = *std::min_element(profile.begin(), profile.end());
+    const float threshold = floor_level + 0.25f * (profile[peak] - floor_level);
     std::size_t lo = peak, hi = peak;
     while (lo > 0 && profile[lo - 1] > threshold) --lo;
     while (hi < nr - 1 && profile[hi + 1] > threshold) ++hi;

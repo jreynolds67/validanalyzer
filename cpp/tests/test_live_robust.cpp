@@ -11,7 +11,8 @@
 //   ch 16    a -80 dBFS noise floor: must read NO_TONE, not "not VALID".
 // Then a second run whose picture loses its clock (see lost_picture), and
 // runs where channels drop out or change tone and must come back
-// (dropout_recovery, tone_switch).
+// (dropout_recovery, tone_switch), and pictures with noise from the start
+// (noisy_picture).
 // Everything is judged before flush(), as a live service never flushes.
 //
 //   test_live_robust <docs/profiles dir>
@@ -19,6 +20,7 @@
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -253,6 +255,70 @@ static void stream_stops(const std::string& dir) {
     }
 }
 
+// Gaussian picture noise from the first frame (a noisy camera chain or an
+// analogue hop). Lock-on used to fail at sigma 1 code value: the noise
+// floor exceeded 10% of the motion peak and filled the frame. Each run must
+// locate the clock at the profile's place and read what the clean run reads.
+static void noisy_picture(const std::string& dir) {
+    double clean = NAN;
+    for (const double sigma : {0.0, 1.0, 4.0}) {
+        gen::GeneratorConfig g;
+        g.format = gen::find_format("720p59.94");
+        gen::LoopbackOptions o;
+        o.realtime = false;
+        gen::LoopbackSource src(g, o);
+        live::Config cfg;
+        cfg.format = src.format();
+        cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+        live::Analyzer an(cfg);
+        const int w = cfg.format.width, h = cfg.format.height;
+        std::vector<std::uint8_t> pic(static_cast<std::size_t>(w) * h);
+        std::uint64_t rng = 0x9e3779b97f4a7c15ull;
+        auto uniform = [&] {
+            rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+            return (static_cast<double>(rng >> 11) + 0.5) / 9007199254740992.0;
+        };
+        std::vector<double> sum;
+        for (;;) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind == source::Unit::Kind::Frame) {
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; x += 2) {
+                        // Box-Muller: two normals per draw.
+                        const double r = sigma * std::sqrt(-2.0 * std::log(uniform())), a = 6.283185307179586 * uniform();
+                        const double n0 = r * std::cos(a), n1 = r * std::sin(a);
+                        for (int k = 0; k < 2 && x + k < w; ++k) {
+                            const double v = u.frame.data[static_cast<std::size_t>(y) * u.frame.stride + x + k] + (k ? n1 : n0);
+                            pic[static_cast<std::size_t>(y) * w + x + k] =
+                                static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0, 255.0)));
+                        }
+                    }
+                video::Frame f{pic.data(), w, h, w};
+                an.push_frame(f, u.t_s);
+                if (u.t_s >= 45.0) break;
+            } else if (u.kind == source::Unit::Kind::Audio) {
+                an.push_audio(u.audio, u.channels, u.t_s);
+            }
+            for (const auto& m : an.take_measurements())
+                if (m.channel == 1 && m.status == analysis::Status::Locked && m.audio_epoch_s > 25.0) sum.push_back(m.delta_ms);
+            an.take_events();
+        }
+        const auto snap = an.snapshot();
+        double mean = NAN;
+        if (!sum.empty()) {
+            mean = 0;
+            for (double v : sum) mean += v / static_cast<double>(sum.size());
+        }
+        if (sigma == 0.0) clean = mean;
+        std::printf("picture noise sigma %.0f: %s, ch1 %s, %zu readings, mean %+.4f ms (clean %+.4f)\n", sigma,
+                    live::state_name(snap.state), analysis::status_name(snap.channels[0].status), sum.size(), mean, clean);
+        CHECK(snap.channels[0].status == analysis::Status::Locked);
+        CHECK(sum.size() >= 3);
+        CHECK(std::abs(mean - clean) < 0.25);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: test_live_robust <profiles dir>\n");
@@ -326,6 +392,7 @@ int main(int argc, char** argv) {
     dropout_recovery(dir);
     tone_switch(dir);
     stream_stops(dir);
+    noisy_picture(dir);
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("live robustness: all checks passed\n");
     return failures ? 1 : 0;
