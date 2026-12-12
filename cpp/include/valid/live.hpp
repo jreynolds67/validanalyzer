@@ -226,6 +226,7 @@ private:
     };
 
     void reset_measurement(const std::string& why, double t_s);
+    void video_clock(double t_s);
     void video_feature(double flash, std::span<const float> polar, double t_s);
     void maybe_analyze(bool final);
     void analyze_video(bool final);
@@ -278,6 +279,9 @@ private:
     double last_analysis_t_ = -1e300;
 
     std::size_t workers_ = 1;
+    // Audio has stopped while frames keep coming (a lost audio flow): the
+    // channels were reset to NO_TONE, reported once.
+    bool audio_stalled_ = false;
     std::vector<Measurement> measurements_;
     std::vector<Event> events_;
     long long discontinuities_ = 0;

@@ -62,6 +62,9 @@ public:
     // Blocks for the next unit. The last one is End (with `error` set if the
     // source threw).
     OwnedUnit pop();
+    // The same, waiting at most `timeout_s`; false (and `out` untouched) if
+    // nothing arrived: the service's input watchdog.
+    bool pop_for(double timeout_s, OwnedUnit& out);
     // Return a popped unit's buffers for reuse (optional).
     void recycle(OwnedUnit&& u);
 

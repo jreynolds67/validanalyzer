@@ -1,6 +1,7 @@
 #include "valid/ingest.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 namespace valid::ingest {
@@ -59,6 +60,17 @@ OwnedUnit Ingest::pop() {
     lk.unlock();
     not_full_.notify_one();
     return u;
+}
+
+bool Ingest::pop_for(double timeout_s, OwnedUnit& out) {
+    std::unique_lock<std::mutex> lk(mu_);
+    if (!not_empty_.wait_for(lk, std::chrono::duration<double>(timeout_s), [&] { return !q_.empty(); })) return false;
+    out = std::move(q_.front());
+    q_.pop_front();
+    bytes_ -= out.bytes();
+    lk.unlock();
+    not_full_.notify_one();
+    return true;
 }
 
 void Ingest::recycle(OwnedUnit&& u) {

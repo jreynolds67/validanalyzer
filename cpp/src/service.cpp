@@ -34,6 +34,10 @@ constexpr double kMeterIntervalS = 1.0 / 15;  // audio meters to the web UI (wal
 // steady-state bursts are ~0.05 s.
 constexpr std::size_t kIngestBufferBytes = 128u << 20;
 constexpr std::size_t kMaxAnalysisErrors = 5;  // within 60 s of stream time
+// Input watchdog (wall clock): no unit at all from the source for this long
+// (a card or flow that stopped calling back, a stalled decoder) resets the
+// measurement and shows NO_INPUT, so nothing old is shown as current.
+constexpr double kInputStallS = 2.0;
 
 std::string resolve(const fs::path& base, const std::string& p) {
     if (p.empty()) return p;
@@ -514,6 +518,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         }
         return any;
     };
+    bool input_stalled = false;  // the input watchdog fired; see kInputStallS
     // The display model (spec 9.2): header, every channel, recent events.
     // The same object is the log's periodic status line (without events)
     // and the web UI's /api/status.
@@ -557,7 +562,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         }
         chans += "]";
         auto o = line("status");
-        o.add("stream_t", t).add("state", live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
+        o.add("stream_t", t).add("state", input_stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
             .add("format", fmt.describe()).add("profile", glass_shown ? std::string() : prof.name)
             .add("profile_verified", prof.verified)
             .add("profile_overridden", overridden).add("calibrated", shown_kcal.has_value())
@@ -693,13 +698,39 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             // only; the analysis queue gets luma either way).
             src.set_want_color(web->preview_wants_color());
         });
+        auto last_unit = std::chrono::steady_clock::now();
         for (ingest::OwnedUnit owned;; capture.recycle(std::move(owned))) {
-            owned = capture.pop();
+            if (!capture.pop_for(0.25, owned)) {
+                // Nothing from the source: keep the controls and the UI
+                // alive, and after kInputStallS stop showing old readings.
+                apply_controls();
+                const double idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - last_unit).count();
+                if (!input_stalled && idle >= kInputStallS) {
+                    input_stalled = true;
+                    an.discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", stream_t);
+                    blits_det.reset();
+                    drain();
+                }
+                if (input_stalled) publish_status(stream_t);
+                continue;
+            }
+            last_unit = std::chrono::steady_clock::now();
+            if (input_stalled) {
+                input_stalled = false;
+                event(owned.t_s, "input resumed");
+            }
             const source::Unit u = owned.view();
             if (u.kind == source::Unit::Kind::End) {
                 if (!owned.error.empty()) throw std::runtime_error(owned.error);
                 sum.reason = stop.load() ? "stopped" : (u.text.empty() ? "end of input" : u.text);
                 break;
+            }
+            if (u.t_s < stream_t - 1.0) {
+                // Stream time restarted lower (a card's streams restarted):
+                // the status timers follow it.
+                next_status = u.t_s;
+                next_web = u.t_s;
+                stream_t = u.t_s;
             }
             stream_t = std::max(stream_t, u.t_s);
             try {

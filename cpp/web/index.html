@@ -522,7 +522,7 @@ function render(s) {
   const pill = $("state");
   pill.textContent = st.replace(/_/g, " ");
   pill.className = "pill " + (st === "RUNNING" ? "running" : st === "ACQUIRING" || st === "MEASURING_BAND" ? "acquiring"
-                              : st === "PROFILE_MISMATCH" || st === "REFUSED" ? "bad" : "");
+                              : st === "PROFILE_MISMATCH" || st === "REFUSED" || st === "NO_INPUT" ? "bad" : "");
   $("format").textContent = s.format || "–";
   $("source").textContent = s.source || "–";
   $("profile").innerHTML = "";

@@ -14,6 +14,7 @@
 //   - a realtime run stops promptly on the stop flag
 
 #include "valid/calibration.hpp"
+#include "valid/gen/loopback.hpp"
 #include "valid/json.hpp"
 #include "valid/service.hpp"
 #include "valid/web.hpp"
@@ -371,6 +372,74 @@ bool test_end_to_end(const fs::path& root) {
     return true;
 }
 
+// The input stops delivering anything (a card that stopped calling back, a
+// stalled decoder): within the watchdog's 2 s the status must say NO_INPUT
+// and no channel may keep its old LOCKED reading; an event says why.
+void test_input_stall(const fs::path& root) {
+    std::printf("input stall watchdog\n");
+    if (sh("curl --version").empty()) {
+        std::printf("  skip curl not available\n");
+        return;
+    }
+    struct Stalling : source::Source {
+        gen::LoopbackSource in;
+        long long n = 0, stall_at;
+        Stalling(const gen::GeneratorConfig& g, long long at) : in(g, [] { gen::LoopbackOptions o; o.realtime = false; return o; }()), stall_at(at) {}
+        profile::InputFormat format() const override { return in.format(); }
+        std::string describe() const override { return "stalling loopback"; }
+        const char* source_class() const override { return "generator"; }
+        source::Unit next() override {
+            if (n >= stall_at) {
+                while (!interrupted()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                source::Unit u;
+                u.text = "stopped";
+                return u;
+            }
+            auto u = in.next();
+            if (u.kind == source::Unit::Kind::Frame) ++n;
+            return u;
+        }
+    };
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    Stalling src(g, 60 + 6 * 240);
+    service::Config cfg;
+    cfg.mode = "VALID";
+    cfg.profile_dir = (root / "docs" / "profiles").string();
+    web::Options wo;
+    wo.port = 0;
+    web::Server ws(wo);
+    ws.start();
+    std::atomic<bool> stop{false};
+    std::ostringstream out;
+    std::thread t([&] { service::run(cfg, src, {&out}, stop, &ws); });
+    const std::string url = "curl -s http://127.0.0.1:" + std::to_string(ws.port()) + "/api/status";
+    bool locked_before = false, no_input = false, stale = false;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (!no_input && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(120)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        try {
+            const auto m = json::parse(sh(url));
+            const bool any_locked = std::any_of(m.find("channels")->as_array().begin(), m.find("channels")->as_array().end(),
+                                                [](const json::Value& c) { return c.string("status") == "LOCKED"; });
+            if (m.string("state") == "NO_INPUT") {
+                no_input = true;
+                stale = any_locked;
+            } else {
+                locked_before = locked_before || any_locked;
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    stop = true;
+    src.interrupt();
+    t.join();
+    ws.stop();
+    const bool logged = out.str().find("no input for 2 s") != std::string::npos;
+    expect(locked_before && no_input && !stale && logged,
+           "stalled input: LOCKED before, then NO_INPUT with no LOCKED channel, event logged");
+}
+
 }  // namespace
 
 // test_service <repo-root>          configuration, calibration, loopback end to end
@@ -384,6 +453,7 @@ int main(int argc, char** argv) {
         test_config();
         test_calibration();
         test_loopback_end_to_end(root);
+        test_input_stall(root);
     }
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

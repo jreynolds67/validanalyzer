@@ -186,6 +186,73 @@ static void tone_switch(const std::string& dir) {
     }
 }
 
+// One stream stops while the other continues, and stream time restarting
+// lower after a discontinuity (a card's streams restarted). The reader's
+// clock used to advance with audio only, so lost audio kept every channel
+// LOCKED at its last value for good, and time going backwards stopped all
+// analysis until the old timeline came round again.
+static void stream_stops(const std::string& dir) {
+    auto config = [&](gen::LoopbackSource& src) {
+        live::Config cfg;
+        cfg.format = src.format();
+        cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+        return cfg;
+    };
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    for (const char* which : {"audio", "video"}) {
+        gen::LoopbackSource src(g, o);
+        live::Analyzer an(config(src));
+        const double cut = 35, end = 45;
+        for (;;) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::Frame) {
+                if (u.t_s >= end) break;
+                if (u.t_s < cut || which[0] == 'a') an.push_frame(u.frame, u.t_s);
+            } else if (u.kind == source::Unit::Kind::Audio) {
+                if (u.t_s < cut || which[0] == 'v') an.push_audio(u.audio, u.channels, u.t_s);
+            }
+            an.take_measurements();
+            an.take_events();
+        }
+        const auto s = an.snapshot();
+        int locked = 0;
+        for (const auto& c : s.channels) locked += c.status == analysis::Status::Locked;
+        const auto want = which[0] == 'a' ? analysis::Status::NoTone : analysis::Status::NoVideoEvent;
+        std::printf("%s stopped for 10 s: %d channels LOCKED, ch1 %s\n", which, locked, analysis::status_name(s.channels[0].status));
+        CHECK(locked == 0);
+        CHECK(s.channels[0].status == want);
+    }
+    {
+        gen::LoopbackSource a(g, o);
+        live::Analyzer an(config(a));
+        long long meas = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            gen::LoopbackSource src(g, o);
+            const double base = pass ? 0.0 : 1000.0;
+            if (pass) an.discontinuity("streams restarted", base);
+            meas = 0;
+            for (;;) {
+                const auto u = src.next();
+                if (u.kind == source::Unit::Kind::Frame) {
+                    if (u.t_s >= 40) break;
+                    an.push_frame(u.frame, u.t_s + base);
+                } else if (u.kind == source::Unit::Kind::Audio) {
+                    an.push_audio(u.audio, u.channels, u.t_s + base);
+                }
+                meas += static_cast<long long>(an.take_measurements().size());
+                an.take_events();
+            }
+        }
+        const auto st = an.snapshot().channels[0].status;
+        std::printf("time restarted at 0 after 1040 s: %lld measurements, ch1 %s\n", meas, analysis::status_name(st));
+        CHECK(meas > 16 * 4);
+        CHECK(st == analysis::Status::Locked);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: test_live_robust <profiles dir>\n");
@@ -258,6 +325,7 @@ int main(int argc, char** argv) {
     lost_picture(dir);
     dropout_recovery(dir);
     tone_switch(dir);
+    stream_stops(dir);
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("live robustness: all checks passed\n");
     return failures ? 1 : 0;

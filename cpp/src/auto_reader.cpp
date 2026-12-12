@@ -54,9 +54,11 @@ void AutoReader::push_audio(std::span<const double> interleaved, int channels, d
 void AutoReader::discontinuity(const std::string& why, double t_s) {
     if (valid_) valid_->discontinuity(why, t_s);
     if (glass_) glass_->discontinuity(why, t_s);
+    next_decide_ = -1e300;  // stream time may restart lower
 }
 
 void AutoReader::restart(const std::string& why, double t_s) {
+    next_decide_ = -1e300;
     if (valid_) valid_->restart(why, t_s);
     if (glass_) glass_->restart(why, t_s);
 }

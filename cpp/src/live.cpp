@@ -61,6 +61,9 @@ constexpr double kMonoIntervalS = 2.0;
 // A channel whose last measurement is older than this many cycles is no
 // longer shown LOCKED (its window holds only old readings).
 constexpr double kStaleCycles = 3.0;
+// Audio or video this far behind the other stream has stopped (a lost
+// flow); nothing measured before is shown as current after that.
+constexpr double kStreamStallS = 1.0;
 constexpr double kClockRadiusTolerance = 0.20;
 constexpr double kClockCenterTolerance = 0.25;  // of the expected ring radius
 
@@ -160,6 +163,12 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     audio_t0_.reset();
     audio_next_ = 0;
     last_analysis_t_ = -1e300;
+    audio_stalled_ = false;
+    // Stream time may restart lower after a discontinuity (a card's streams
+    // restarted, a PTP step): the reader's clock follows it, or analysis
+    // would wait for the old timeline to come round again.
+    now_ = t_s;
+    last_frame_t_.reset();
     if (state_ == State::Acquiring || state_ == State::MeasuringBand) {
         motion_ = video::MotionAccumulator{};
         band_meter_.reset();
@@ -191,6 +200,23 @@ void Analyzer::set_clock(const video::ClockGeometry& g, video::PolarBand band) {
     state_ = State::Running;
 }
 
+void Analyzer::video_clock(double t_s) {
+    // The reader's clock follows video as well as audio, so a stream that
+    // stops shows as stopped instead of holding its last readings.
+    now_ = std::max(now_, t_s);
+    if (audio_t0_ && !audio_stalled_ && t_s - audio_time(audio_next_) > kStreamStallS) {
+        audio_stalled_ = true;
+        emit(t_s, fmt("no audio for %.1f s while video continues; channels reset", t_s - audio_time(audio_next_)));
+        for (auto& c : ch_) {
+            c = Channel{};
+            c.ring_base = audio_next_;
+            c.presence_checked = audio_next_;
+            c.searched_until = audio_next_;
+            c.silent = true;
+        }
+    }
+}
+
 void Analyzer::push_frame(const video::Frame& f, double t_s) {
     if (state_ == State::ProfileMismatch) return;
     if (f.width != cfg_.format.width || f.height != cfg_.format.height) {
@@ -203,6 +229,7 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
             reset_measurement(fmt("frame interval %.3f ms, expected %.3f ms", (t_s - *last_frame_t_) * 1e3, expected * 1e3), t_s);
     }
     last_frame_t_ = t_s;
+    video_clock(t_s);
 
     switch (state_) {
         case State::Acquiring:
@@ -254,6 +281,7 @@ void Analyzer::push_features(double flash_metric, std::span<const float> polar, 
             reset_measurement(fmt("frame interval %.3f ms, expected %.3f ms", (t_s - *last_frame_t_) * 1e3, expected * 1e3), t_s);
     }
     last_frame_t_ = t_s;
+    video_clock(t_s);
     video_feature(flash_metric, polar, t_s);
 }
 
@@ -282,6 +310,9 @@ void Analyzer::push_audio(std::span<const double> interleaved, int channels, dou
     }
     audio_next_ += static_cast<std::int64_t>(n);
     now_ = std::max(now_, audio_time(audio_next_));
+    // Audio caught up with the picture again (hysteresis: half the stall).
+    if (audio_stalled_ && (!last_frame_t_ || audio_time(audio_next_) >= *last_frame_t_ - kStreamStallS / 2))
+        audio_stalled_ = false;
 
     // Trim history, keeping what the next gap search needs.
     const auto keep_from = audio_next_ - static_cast<std::int64_t>(cfg_.audio_history_s * fs_);
@@ -738,6 +769,8 @@ Snapshot Analyzer::snapshot() const {
     s.stream_time_s = now_;
     s.discontinuities = discontinuities_;
     const double half = period() / 2.0;
+    // Frames have stopped while audio continues.
+    const bool video_stalled = state_ == State::Running && last_frame_t_ && now_ - *last_frame_t_ > kStreamStallS;
     for (std::size_t i = 0; i < ch_.size(); ++i) {
         const Channel& c = ch_[i];
         ChannelView v;
@@ -764,7 +797,8 @@ Snapshot Analyzer::snapshot() const {
                  (c.tone_since && now_ - *c.tone_since > kNoValidS))
             v.status = analysis::Status::FamilyMismatch;
         else if (c.silent) v.status = analysis::Status::NoTone;
-        else if ((c.leg && c.video_missing) || (video_epochs_.empty() && !video_.empty() && video_.size() >= 60))
+        else if ((c.leg && c.video_missing) || (video_epochs_.empty() && !video_.empty() && video_.size() >= 60) ||
+                 (c.leg && video_stalled))
             v.status = analysis::Status::NoVideoEvent;
         else if (!c.window.empty() && now_ - c.last_measured > kStaleCycles * period())
             v.status = analysis::Status::Acquiring;  // no new cycle for a while: the window is old
