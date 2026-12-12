@@ -51,7 +51,7 @@
     "preview": {
       "enabled": true,
       "fps": 30,
-      "width": 640,
+      "width": 1280,
       "quality": 70,
       "color": true
     },

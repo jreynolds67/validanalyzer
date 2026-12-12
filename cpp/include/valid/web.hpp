@@ -89,7 +89,7 @@ struct Options {
 
     bool preview = true;
     double preview_fps = 30.0;  // initial rate; operators can change it (control "preview_fps")
-    int preview_width = 640;    // downscaled to at most this width (control "preview_width")
+    int preview_width = 1280;   // downscaled to at most this width (control "preview_width")
     int preview_quality = 70;   // JPEG quality 1..100
     bool preview_color = true;  // colour where the source has it (control "preview_color")
     int max_preview_clients = 8;
@@ -263,7 +263,7 @@ private:
     long long pv_seq_ = 0;
     std::atomic<double> preview_fps_{0};
     std::atomic<bool> preview_color_{true};
-    std::atomic<int> preview_width_{640};
+    std::atomic<int> preview_width_{1280};
     std::atomic<double> pv_next_due_{0};  // wall time the next preview frame is due
     long long pv_encoded_seq_ = 0;  // server thread only
     // Chroma demand (offer_frame's thread only, except the atomic).
