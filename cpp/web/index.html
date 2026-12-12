@@ -197,6 +197,7 @@
   .ctl-group h3 { margin: 10px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim);
                   text-transform: uppercase; letter-spacing: .06em; }
   .ctl-group:first-child h3 { margin-top: 0; }
+  .ctl-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
   .ctl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   button.ctl { background: #21262d; color: var(--text); border: 1px solid #363b42; border-radius: 6px;
                padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
@@ -431,11 +432,8 @@
           <span id="state" class="pill">CONNECTING</span>
           <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
           <span class="convention">+ = Audio Late</span></div>
-        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
-      <label><input type="checkbox" id="pv-show"> Picture</label>
-      <label><input type="checkbox" id="pv-overlay"> Overlay</label>
-      <label><input type="checkbox" id="mt-show"> Meters</label></div>
-        <div class="vid-meta"><span class="meta" id="pv-meta"></span> <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>ring <i style="color:#d29922"></i>band <i style="color:#ff7b72"></i>event</span></div>
+        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button></div>
+        <div class="vid-meta"><span class="meta" id="pv-meta"></span></div>
       <dl class="info">
         <dt>Input</dt><dd id="format">–</dd>
         <dt>Source</dt><dd id="source">–</dd>
@@ -517,6 +515,10 @@
       <div id="col-msg"></div>
     </section>
     <section class="card set-panel" id="tab-controls" role="tabpanel" aria-labelledby="tabb-controls" hidden>
+      <div class="ctl-group"><h3>Picture</h3>
+        <div class="ctl-row"><label class="ctl-check"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
+          <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div>
+        <div class="ctl-note" style="margin-top:4px">Draws what the analyzer measures over the picture. This browser only; O toggles it in full screen.</div></div>
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
@@ -802,9 +804,8 @@ function tick() {
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 const SVGNS = "http://www.w3.org/2000/svg";
 let previewFps = null, previewColor = null, previewWanted = false, previewRetry = null;
-const pvShow = $("pv-show"), pvOverlay = $("pv-overlay"), pvImg = $("pv-img");
-pvShow.checked = localStorage.getItem("valid.preview") !== "0";
-pvOverlay.checked = localStorage.getItem("valid.overlay") !== "0";
+const pvShow = { checked: true }, pvOverlay = $("pv-overlay"), pvImg = $("pv-img");
+pvOverlay.checked = localStorage.getItem("valid.overlay") === "1";  // off unless turned on in Settings
 
 function previewMessage(text) { $("pv-msg").textContent = text; $("pv-msg").style.display = text ? "flex" : "none"; }
 
@@ -824,16 +825,9 @@ pvImg.addEventListener("error", () => {
   previewMessage("Preview unavailable — retrying…");
   previewRetry = setTimeout(startPreview, 3000);
 });
-pvShow.addEventListener("change", () => { localStorage.setItem("valid.preview", pvShow.checked ? "1" : "0"); startPreview(); });
 // The colour legend only means something while the overlay is drawn.
 const pvLegend = () => { $("pv-legend").hidden = !pvOverlay.checked; };
 pvLegend();
-// Meters panel over the picture: on by default, remembered per browser.
-const mtShow = $("mt-show");
-mtShow.checked = localStorage.getItem("valid.meters") !== "0";
-const mtPanel = () => { $("mt-panel").hidden = !mtShow.checked; };
-mtPanel();
-mtShow.addEventListener("change", () => { localStorage.setItem("valid.meters", mtShow.checked ? "1" : "0"); mtPanel(); });
 pvOverlay.addEventListener("change", () => { localStorage.setItem("valid.overlay", pvOverlay.checked ? "1" : "0"); pvLegend(); if (last) drawOverlay(last); });
 document.addEventListener("visibilitychange", startPreview);
 
