@@ -55,7 +55,7 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     for (const auto* f : {&opt_.path, &opt_.audio_path})
         if (!std::filesystem::exists(*f)) throw SourceError("file not found: '" + *f + "'");
     const std::string v = run("ffprobe -v error -select_streams v:0 -show_entries "
-                              "stream=width,height,r_frame_rate,field_order,start_time -of default=nw=1 " + shell_quote(opt_.path));
+                              "stream=width,height,r_frame_rate,field_order,start_time,color_space -of default=nw=1 " + shell_quote(opt_.path));
     const std::string a = run("ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,start_time "
                               "-of default=nw=1 " + shell_quote(opt_.audio_path));
     const std::string tracks = run("ffprobe -v error -select_streams a -show_entries stream=channels -of csv=p=0 " +
@@ -78,6 +78,13 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     fmt_.audio_channels = total;
     const std::string field = value(v, "field_order");
     fmt_.progressive = field.empty() || field == "progressive" || field == "unknown";
+    // An untagged file is decoded as the broadcast convention for its size
+    // (BT.709 from 720 lines, BT.601 below) rather than whatever this
+    // ffmpeg build assumes: an untagged copy of the reference read
+    // +0.04 ms differently on the Mac (audit 3).
+    const std::string cs = value(v, "color_space");
+    if (cs.empty() || cs == "unknown" || cs == "reserved")
+        in_matrix_ = fmt_.height >= 720 ? "bt709" : "bt601";
 
     // Audio: the whole file up front (a recording is small next to its
     // video); video is streamed.
@@ -131,7 +138,8 @@ void FileSource::open_video() {
     // pixels larger than the display size; pad: a QuickTime clean-aperture
     // crop is undone. Each is a no-op when sizes already match.
     const std::string W = std::to_string(fmt_.width), H = std::to_string(fmt_.height);
-    const std::string vf = "scale=in_range=tv:out_range=pc,crop='min(iw," + W + ")':'min(ih," + H + ")',pad=" + W +
+    const std::string matrix = in_matrix_.empty() ? std::string() : "in_color_matrix=" + in_matrix_ + ":";
+    const std::string vf = "scale=" + matrix + "in_range=tv:out_range=pc,crop='min(iw," + W + ")':'min(ih," + H + ")',pad=" + W +
                            ":" + H + ":(ow-iw)/2:(oh-ih)/2";
     // The luma the analysis reads is the -pix_fmt gray conversion, exactly
     // as python_deprecated/filemode decodes it: the yuv420p luma plane is not bit-identical on

@@ -106,6 +106,7 @@ private:
     FileOptions opt_;
     profile::InputFormat fmt_;
     int tracks_ = 0;
+    std::string in_matrix_;  // scale in_color_matrix for an untagged file ("" = tagged)
     std::vector<double> audio_;      // whole file, interleaved
     std::size_t n_samples_ = 0;      // per channel
     std::FILE* video_ = nullptr;

@@ -39,7 +39,7 @@ struct Features {
 
 enum class Method { Hand, Flash };
 
-enum class Status { Locked, Acquiring, NoTone, NoVideoEvent, RangeWarning, FamilyMismatch, MonoSumSuspect };
+enum class Status { Locked, Acquiring, NoTone, NoVideoEvent, RangeWarning, FamilyMismatch, MonoSumSuspect, LowSnr };
 const char* status_name(Status s);
 
 struct ChannelResult {

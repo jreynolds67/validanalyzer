@@ -21,6 +21,7 @@
 // discontinuity of the same format.
 #pragma once
 
+#include "valid/workpool.hpp"
 #include "valid/analysis.hpp"
 #include "valid/audio.hpp"
 #include "valid/profile.hpp"
@@ -29,6 +30,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -216,6 +218,7 @@ private:
         // at audio from here on: a window straddling a silence or the old
         // tone reads a nonsense frequency (0.4 Hz after a 5 s mute).
         std::int64_t signal_from = -1;
+        double noise_share = 0;         // broadband share of the last 2 s of power (see kNoisyShare)
         int f0_unclassified = 0;        // passes in a row an unclassified f0 held little of the energy
         std::optional<double> step_pending;  // held-out outlier, ms (see Config)
         bool stepped = false;           // window restarted by a confirmed step
@@ -279,6 +282,7 @@ private:
     double last_analysis_t_ = -1e300;
 
     std::size_t workers_ = 1;
+    std::unique_ptr<WorkPool> pool_;  // workers_ - 1 helpers, kept across passes
     // Audio has stopped while frames keep coming (a lost audio flow): the
     // channels were reset to NO_TONE, reported once.
     bool audio_stalled_ = false;

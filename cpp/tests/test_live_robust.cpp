@@ -12,7 +12,7 @@
 // Then a second run whose picture loses its clock (see lost_picture), and
 // runs where channels drop out or change tone and must come back
 // (dropout_recovery, tone_switch), and pictures with noise from the start
-// (noisy_picture).
+// (noisy_picture), and audio too noisy to read (noisy_audio).
 // Everything is judged before flush(), as a live service never flushes.
 //
 //   test_live_robust <docs/profiles dir>
@@ -319,6 +319,44 @@ static void noisy_picture(const std::string& dir) {
     }
 }
 
+// Audio buried in noise (SNR about 0 dB): the gaps cannot be found. The
+// channel must say it is too noisy (LOW_SNR), not that the tone is not
+// VALID (it read FAMILY_MISMATCH).
+static void noisy_audio(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    std::uint64_t rng = 0x2545f4914f6cdd1dull;
+    auto uniform = [&] {
+        rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+        return (static_cast<double>(rng >> 11) + 0.5) / 9007199254740992.0;
+    };
+    std::vector<double> buf;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (u.t_s >= 30.0) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            buf.assign(u.audio.begin(), u.audio.end());
+            for (auto& v : buf) v += 0.0708 * std::sqrt(-2.0 * std::log(uniform())) * std::cos(6.283185307179586 * uniform());
+            an.push_audio(buf, u.channels, u.t_s);
+        }
+        an.take_measurements();
+        an.take_events();
+    }
+    const auto st = an.snapshot().channels[0].status;
+    std::printf("tone at 0 dB SNR: ch1 %s\n", analysis::status_name(st));
+    CHECK(st == analysis::Status::LowSnr);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: test_live_robust <profiles dir>\n");
@@ -393,6 +431,7 @@ int main(int argc, char** argv) {
     tone_switch(dir);
     stream_stops(dir);
     noisy_picture(dir);
+    noisy_audio(dir);
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("live robustness: all checks passed\n");
     return failures ? 1 : 0;

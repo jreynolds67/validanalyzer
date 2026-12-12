@@ -36,6 +36,10 @@ constexpr double kSilenceLevel = 1e-3;
 // the share, so neither alone re-acquires.
 constexpr double kF0CheckS = 2.0;
 constexpr double kF0Share = 0.25;
+// Broadband noise share of a channel's power above which it is too noisy
+// to find VALID gaps (about 6 dB SNR; audit 3 measured 7 dB LOCKED, 3 dB
+// unreadable). Such a channel reads LOW_SNR rather than FAMILY_MISMATCH.
+constexpr double kNoisyShare = 0.2;
 constexpr double kF0Drop = 0.1;  // -10 dB
 // A first f0 estimate outside this range is not a tone this reader can
 // time (VALID carriers are 370-1070 Hz, BLITS idents 880 Hz-2 kHz).
@@ -383,12 +387,8 @@ void Analyzer::maybe_analyze(bool final) {
             }
         }
     };
-    const std::size_t helpers = std::min<std::size_t>(workers_, ch_.size()) - 1;
-    std::vector<std::thread> pool;
-    pool.reserve(helpers);
-    for (std::size_t k = 0; k < helpers; ++k) pool.emplace_back(work);
-    work();
-    for (auto& t : pool) t.join();
+    if (!pool_) pool_ = std::make_unique<WorkPool>(std::max<std::size_t>(std::min(workers_, ch_.size()), 1) - 1);
+    pool_->run(work);
     for (std::size_t i = 0; i < ch_.size(); ++i) {
         if (errors[i]) std::rethrow_exception(errors[i]);
         for (auto& e : outs[i].events) events_.push_back(std::move(e));
@@ -537,6 +537,21 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         return;
     }
     c.silent = false;
+
+    // Broadband noise share of the last 2 s: E[(x[n] - x[n-1])^2] / 2 E[x^2]
+    // is 1 for white noise and under 0.08 for tones up to 3 kHz, so it is
+    // about the noise's share of the power. A channel that cannot find
+    // its gaps under that much noise reads LOW_SNR, not "not VALID".
+    if (audio_next_ - std::max(c.ring_base, c.signal_from < 0 ? c.ring_base : c.signal_from) >=
+        static_cast<std::int64_t>(kF0CheckS * fs_)) {
+        const auto w = span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_);
+        double e = 0, d = 0;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            e += w[i] * w[i];
+            d += (w[i] - w[i - 1]) * (w[i] - w[i - 1]);
+        }
+        c.noise_share = e > 0 ? d / (2.0 * e) : 0.0;
+    }
 
     if (!c.f0) {
         if (avail < static_cast<std::int64_t>(kF0EstimateS * fs_) && !final) return;
@@ -805,6 +820,8 @@ Snapshot Analyzer::snapshot() const {
         else if (locked(c.window, c.stepped)) v.status = analysis::Status::Locked;
         else v.status = analysis::Status::Acquiring;
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
+        if (v.status == analysis::Status::FamilyMismatch && !c.leg && c.noise_share > kNoisyShare)
+            v.status = analysis::Status::LowSnr;
         s.channels.push_back(v);
     }
     coherence(s);
