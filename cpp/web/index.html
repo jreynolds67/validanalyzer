@@ -82,7 +82,7 @@
   .card h2 { margin: 0 0 8px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
              display: flex; align-items: center; gap: 10px; }
   .card h2 .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
-  #events { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 40vh; overflow-y: auto; }
+  #events { list-style: none; margin: 0; padding: 0; font-size: 13px; }
   .preview { position: relative; background: #000; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; }
   .preview img, .preview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .preview img { object-fit: contain; }
@@ -104,7 +104,7 @@
   .preview .fs { position: absolute; top: 8px; right: 8px; z-index: 2; width: 32px; height: 32px; padding: 0;
                  display: flex; align-items: center; justify-content: center; cursor: pointer;
                  background: rgba(13,17,23,.65); color: #e6edf3; border: 1px solid rgba(255,255,255,.18);
-                 border-radius: 6px; opacity: .55; transition: opacity .15s; }
+                 border-radius: 6px; opacity: 0; transition: opacity .15s; }
   .preview:hover .fs, .preview .fs:focus-visible { opacity: 1; }
   .preview .fs svg { position: static; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2;
                      stroke-linecap: round; stroke-linejoin: round; }
@@ -114,6 +114,7 @@
   .toolbar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px;
              font-size: 12px; color: var(--dim); }
   .toolbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .legend[hidden] { display: none; }
   .legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; margin: 0 4px 3px 0; vertical-align: middle; }
   .ctl-group h3 { margin: 10px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim);
                   text-transform: uppercase; letter-spacing: .06em; }
@@ -197,6 +198,13 @@
   .off-grid .inv.on { color: #ffb3ad; }
   .off-global select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; }
   td.coh { font-family: var(--mono); text-align: right; }
+  th .th-unit { font-size: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+  th.stdot, td.stdot { width: 18px; padding-left: 12px; padding-right: 0; }
+  td.stdot .dot { margin-right: 0; width: 12px; height: 12px; }
+  td.stdot.c-green .dot { box-shadow: 0 0 6px var(--green); }
+  .pol-box { display: inline-block; min-width: 76px; text-align: center; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+             padding: 2px 6px; border-radius: 4px; color: #fff; }
+  .pol-box.ok { background: var(--green); } .pol-box.inv { background: var(--red); }
   .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
   .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
@@ -239,9 +247,6 @@
   .avbar .mk.acq { background: var(--blue); }
   .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
   .avscale span { position: absolute; transform: translateX(-50%); }
-  td.coh .cbox { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 6px; vertical-align: -1px;
-                 background: currentColor; }
-  td.coh .cbox.off { background: none; border: 1px solid currentColor; }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
   /* ---- settings window (generator) ---- */
   .hdr-btns { display: flex; gap: 8px; align-items: center; }
@@ -256,19 +261,30 @@
   .dlg-head .spacer { flex: 1; }
   .dlg-head .meta { font-size: 12px; color: var(--amber); }
   dialog.dlg > .card { border: none; border-radius: 0; padding: 12px 16px 16px; }
+  dialog#set-dlg { height: min(900px, 92vh); }  /* same size on every tab, so switching tabs doesn't jump */
+  .set-panel[hidden] { display: none; }
+  .set-panel > .gen-sub:first-child { margin-top: 0; }
+  .gen-status { font-size: 12px; color: var(--amber); }
+  .gen-status:empty { display: none; }
+  .tabs { display: flex; gap: 2px; margin-left: 14px; }
+  .tab { background: none; border: none; border-bottom: 2px solid transparent; color: var(--dim); font: inherit; font-size: 13px;
+         font-weight: 600; padding: 6px 12px; cursor: pointer; }
+  .tab[hidden] { display: none; }
+  .tab:hover { color: var(--text); }
+  .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--blue); }
+  .tab-count { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--blue); color: #fff; }
+  .tab-count[hidden] { display: none; }
+  button.gear { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; letter-spacing: .04em; }
+  button.gear svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  button.linkish { background: none; border: none; padding: 0; font: inherit; font-size: 12px; color: var(--dim); cursor: pointer; }
+  button.linkish:hover { color: var(--text); text-decoration: underline; }
   /* ---- readout columns ---- */
   .tbl-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; position: relative; }
   .tbl-tools .spacer { flex: 1; }
   .tbl-tools .meta { font-size: 12px; color: var(--dim); }
-  .col-pop { position: absolute; top: 100%; right: 0; z-index: 20; margin-top: 4px; width: 360px; padding: 10px 12px;
-             background: var(--panel); border: 1px solid #363b42; border-radius: 8px; box-shadow: 0 10px 32px rgba(0,0,0,.55); }
-  .col-pop[hidden] { display: none; }
-  .col-pop h3 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
-  .col-list { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; font-size: 13px; }
+  .col-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 10px; font-size: 13px; }
   .col-list label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; white-space: nowrap; }
   .col-list label.fixed { color: var(--dim); cursor: default; }
-  .col-pop .gen-actions { margin-top: 10px; }
-  .col-pop button.ctl { padding: 4px 9px; font-size: 12px; }
   #col-msg { font-size: 12px; min-height: 16px; margin-top: 6px; color: var(--dim); }
   #col-msg.err { color: var(--red); } #col-msg.ok { color: var(--green); }
 </style>
@@ -285,7 +301,7 @@
   <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
   <span class="convention">+ = Audio Late</span>
   <span class="hdr-btns">
-    <button class="ctl" type="button" id="gen-open" hidden title="Generator settings: ident text, test offsets, channel tones, test file">Generator settings<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
+    <button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
   </span>
 </header>
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
@@ -299,33 +315,19 @@
 <main>
   <div class="left">
   <div class="tbl-tools">
-    <span class="meta" id="col-meta"></span><span class="spacer"></span>
-    <button class="ctl" type="button" id="col-open" aria-expanded="false" aria-controls="col-pop">Columns</button>
-    <div class="col-pop" id="col-pop" hidden>
-      <h3>Show columns</h3>
-      <div class="col-list" id="col-list"></div>
-      <div class="gen-actions">
-        <button class="ctl" type="button" id="col-all">Show all</button>
-        <button class="ctl" type="button" id="col-default" title="Go back to the default set (this browser follows it again)">Use default</button>
-        <span class="spacer"></span>
-        <button class="ctl" type="button" id="col-save" title="Save these columns as the default for every browser; kept on the analyzer across restarts">Set as default</button>
-      </div>
-      <div class="gen-actions" style="margin-top:6px"><span class="spacer"></span>
-        <button class="ctl" type="button" id="col-clear" title="Forget the saved default">Clear saved default</button></div>
-      <div id="col-msg"></div>
-    </div>
+    <button type="button" class="linkish" id="col-meta" title="Choose columns (Settings, Columns tab)"></button><span class="spacer"></span>
   </div>
   <div class="tbl-wrap"><table id="readout">
     <thead><tr>
-      <th>Ch</th><th>Label</th>
+      <th class="stdot" title="Status: green = locked, blue = acquiring, red = anything else (no tone, no video event, not VALID, out of range, too noisy, mono summed?). Hover a dot for the detail."></th><th>Ch</th><th>Label</th>
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
-      <th id="av-head" title="AV timing bar. Green to the green threshold, amber to the amber threshold, red beyond. Full scale is a guess (see AVBAR in the page source). + = audio late.">
+      <th id="av-head" title="AV timing bar, nonlinear: green is 1 ms per segment out to the green threshold (5 ms), amber 2 ms per segment out to the amber threshold (15 ms), red 5 ms per segment out to 30 ms; an arrow at the end means beyond 30 ms. + = audio late.">
         AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></th>
       <th class="num" id="offset-head">Offset</th>
-      <th>Status</th><th class="num" title="Coherence: this leg's carrier delay relative to the median of all legs, in audio samples. Amber above 0.10 (comb filtering when legs are mixed).">Coherence smp</th>
-      <th title="Polarity: INV when the leg's carrier is inverted">Pol</th>
-      <th class="num" style="text-transform:none">σ ms</th><th class="num">Cycles</th><th class="num">Tone Hz</th>
+      <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter.">Coherence<div class="th-unit">samples</div></th>
+      <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told.">Polarity</th>
+      <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy.">Jitter<div class="th-unit">σ ms</div></th><th class="num">Cycles</th><th class="num">Tone Hz</th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table></div>
@@ -345,23 +347,31 @@
       <div class="toolbar">
         <label><input type="checkbox" id="pv-show"> Show preview</label>
         <label><input type="checkbox" id="pv-overlay"> Overlay</label>
-        <button type="button" class="ctl" id="pv-fs2" title="Full screen (F). Double-click the picture also works.">Full screen</button>
-        <span class="legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band
+        <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band
           <i style="color:#ff7b72"></i>event angle</span>
       </div>
       <div id="meters">
         <h3 class="mt-head">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></h3>
         <div class="mt-wrap">
           <div class="mt-scale" id="mt-scale"></div>
-          <div class="mt-bars" id="mt-bars"></div>
+          <div class="mt-bars" id="mt-bars" title="Clip lights clear 5 s after the last clip; click a channel to clear its peak hold and clip light now."></div>
         </div>
-        <div class="ctl-note" id="mt-note" style="margin-top:4px">Clip lights clear 5 s after the last clip; click a channel to clear its peak hold and clip light now.</div>
       </div>
     </section>
-    <dialog class="dlg" id="gen-dlg" aria-labelledby="gen-dlg-title">
-    <div class="dlg-head"><h2 id="gen-dlg-title">Generator settings</h2><span class="meta" id="gen-meta"></span><span class="spacer"></span>
-      <button class="ctl" type="button" id="gen-close" title="Close (Esc). Unsaved edits stay here as a draft.">Close</button></div>
-    <section class="card" id="gen-card" hidden>
+  </aside>
+</main>
+<dialog class="dlg" id="set-dlg" aria-labelledby="set-dlg-title">
+    <div class="dlg-head"><h2 id="set-dlg-title">Settings</h2>
+      <div class="tabs" role="tablist" aria-label="Settings">
+        <button type="button" role="tab" class="tab" id="tabb-generator" data-tab="generator" aria-controls="tab-generator" hidden>Generator</button>
+        <button type="button" role="tab" class="tab" id="tabb-columns" data-tab="columns" aria-controls="tab-columns">Columns</button>
+        <button type="button" role="tab" class="tab" id="tabb-controls" data-tab="controls" aria-controls="tab-controls">Controls</button>
+        <button type="button" role="tab" class="tab" id="tabb-events" data-tab="events" aria-controls="tab-events">Events<span class="tab-count" id="ev-unread" hidden></span></button>
+      </div><span class="spacer"></span>
+      <button class="ctl" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft.">Close</button></div>
+    <section class="card set-panel" id="tab-generator" role="tabpanel" aria-labelledby="tabb-generator" hidden>
+      <div class="gen-status meta" id="gen-meta"></div>
+      <div id="gen-card" hidden>
       <h3 class="gen-sub">Ident text</h3>
       <div class="gen-canvas" id="gen-canvas">
         <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
@@ -405,20 +415,30 @@
         <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets and tones.</span>
       </div>
       <div id="gen-render"></div>
+      </div>
     </section>
-    </dialog>
-    <section class="card">
-      <h2>Controls</h2>
+    <section class="card set-panel" id="tab-columns" role="tabpanel" aria-labelledby="tabb-columns" hidden>
+      <h3 class="gen-sub">Show columns <span class="meta">this browser</span></h3>
+      <div class="col-list" id="col-list"></div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="col-all">Show all</button>
+        <button class="ctl" type="button" id="col-default" title="Go back to the default set (this browser follows it again)">Use default</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="col-clear" title="Forget the saved default">Clear saved default</button>
+        <button class="ctl" type="button" id="col-save" title="Save these columns as the default for every browser; kept on the analyzer across restarts">Set as default</button>
+      </div>
+      <div id="col-msg"></div>
+    </section>
+    <section class="card set-panel" id="tab-controls" role="tabpanel" aria-labelledby="tabb-controls" hidden>
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
     </section>
-    <section class="card">
-      <h2>Events</h2>
+    <section class="card set-panel" id="tab-events" role="tabpanel" aria-labelledby="tabb-events" hidden>
+      <h3 class="gen-sub">Events <span class="meta">newest first, last 50</span></h3>
       <ul id="events"></ul>
     </section>
-  </aside>
-</main>
+</dialog>
 <footer><span id="updated">No data yet.</span> · <span id="health"></span></footer>
 <script>
 "use strict";
@@ -446,47 +466,55 @@ function colour(ch, value, th) {
 
 // The status cell says whether the lock is valid; only the offset number
 // carries in/out of spec. LOCKED stays green whatever the offset.
-function statusColour(ch) {
-  switch (ch.status) {
-    case "LOCKED": return "c-green";
-    case "ACQUIRING": return "c-blue";
-    case "RANGE_WARNING": return "c-amber";
-    case "MONO_SUM_SUSPECT": return "c-amber";
-    case "LOW_SNR": return "c-amber";
-    default: return "c-gray";
-  }
+// AV timing bar, nonlinear (Jack, 2026-12-12): the green zone is one
+// segment per ms out to the green threshold (5 ms), the amber zone one
+// segment per 2 ms out to the amber threshold (15 ms), the red zone one
+// segment per 5 ms out to range_ms. Every segment is the same width, so
+// the green zone gets most of the bar. Beyond range_ms the marker becomes
+// an arrow at the end.
+const AVBAR = { range_ms: 30, amber_seg_ms: 2, red_seg_ms: 5 };
+function avKnots(th) {  // [ms, segment index] per side, from the centre out
+  const g = th.green_ms, a = Math.max(th.amber_ms, g), R = Math.max(AVBAR.range_ms, a);
+  const ng = Math.max(1, Math.round(g)), na = Math.max(1, Math.ceil((a - g) / AVBAR.amber_seg_ms)),
+        nr = Math.max(1, Math.ceil((R - a) / AVBAR.red_seg_ms));
+  return { pts: [[0, 0], [g, ng], [a, ng + na], [R, ng + na + nr]], n: ng + na + nr, R };
 }
-
-// AV timing bar. GUESS: the reference display's full scale is unknown, so
-// the bar spans +/-range_ms and the zone edges are the display thresholds
-// (green/amber). Change range_ms here once the real scale is known.
-const AVBAR = { range_ms: 30, segments: 30 };
+function avPos(v, th) {  // percent across the bar, 50 = 0 ms
+  const k = avKnots(th), m = Math.min(Math.abs(v), k.R);
+  let seg = k.n;
+  for (let i = 1; i < k.pts.length; i++) {
+    const [x0, s0] = k.pts[i - 1], [x1, s1] = k.pts[i];
+    if (m <= x1) { seg = x1 > x0 ? s0 + (s1 - s0) * (m - x0) / (x1 - x0) : s1; break; }
+  }
+  return 50 + Math.sign(v) * 50 * seg / k.n;
+}
 function avZones(th) {
-  const R = AVBAR.range_ms, p = (ms) => `${(50 + 50 * Math.max(-R, Math.min(R, ms)) / R).toFixed(2)}%`;
+  const p = (ms) => `${avPos(ms, th).toFixed(2)}%`;
   const g = th.green_ms, a = th.amber_ms;
   return `linear-gradient(to right, var(--red) 0 ${p(-a)}, var(--amber) ${p(-a)} ${p(-g)}, var(--green) ${p(-g)} ${p(g)},`
        + ` var(--amber) ${p(g)} ${p(a)}, var(--red) ${p(a)} 100%)`;
 }
 function avScale(th) {
-  const el = $("av-scale"), R = AVBAR.range_ms, key = `${R}/${th.green_ms}/${th.amber_ms}`;
+  const el = $("av-scale"), k = avKnots(th), key = `${k.R}/${th.green_ms}/${th.amber_ms}`;
   if (el.dataset.key === key) return;
   el.dataset.key = key; el.textContent = "";
-  for (const v of [-R, -th.amber_ms, 0, th.amber_ms, R]) {
+  for (const v of [-k.R, -th.amber_ms, -th.green_ms, 0, th.green_ms, th.amber_ms, k.R]) {
     const sp = document.createElement("span");
-    sp.style.left = `${50 + 50 * v / R}%`;
+    sp.style.left = `${avPos(v, th)}%`;
     sp.textContent = v > 0 ? "+" + v : v < 0 ? "−" + -v : "0";
     el.append(sp);
   }
 }
 function avBar(td, value, status, th) {
   const bar = document.createElement("div"); bar.className = "avbar";
-  bar.style.setProperty("--sw", `${100 / AVBAR.segments}%`);
-  const zones = avZones(th), R = AVBAR.range_ms;
+  const k = avKnots(th), R = k.R;
+  bar.style.setProperty("--sw", `${100 / (2 * k.n)}%`);
+  const zones = avZones(th);
   const dim = document.createElement("div"); dim.className = "zones dim"; dim.style.background = zones;
   bar.append(dim);
   const live = value != null && (status === "LOCKED" || status === "RANGE_WARNING");
   if (value != null && (live || status === "ACQUIRING")) {
-    const pos = 50 + 50 * Math.max(-R, Math.min(R, value)) / R;
+    const pos = avPos(value, th);
     if (live) {  // light the segments from the centre to the reading
       const lit = document.createElement("div"); lit.className = "zones"; lit.style.background = zones;
       const l = Math.min(50, pos), r = Math.max(50, pos);
@@ -571,6 +599,13 @@ function render(s) {
     const value = s.calibrated ? c.offset_ms : (c.raw_ms != null && ref != null ? c.raw_ms - ref : null);
     const tr = document.createElement("tr");
     tr.id = "ch" + c.channel;
+    // Status: one dot before the channel. Green locked, blue acquiring, red
+    // anything else; the full status is in the tooltip.
+    const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
+    const stText = isBlits ? "BLITS · NO A/V" : STATUS_TEXT[c.status] || c.status || "–";
+    const stc = cell(tr, "", "stdot " + (c.status === "LOCKED" ? "c-green" : c.status === "ACQUIRING" ? "c-blue" : "c-red"));
+    const dot = document.createElement("span"); dot.className = "dot"; stc.append(dot);
+    stc.title = stText + (isBlits ? ": BLITS ident tones identified. The analyzer measures A/V timing on VALID channels only." : "");
     cell(tr, String(c.channel).padStart(2, "0"), "ch");
     cell(tr, c.label || "", "label");
     // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
@@ -606,31 +641,25 @@ function render(s) {
     const unit = document.createElement("span"); unit.className = "unit"; unit.textContent = "ms"; o.appendChild(unit);
     o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
-    const stc = cell(tr, "", "status " + statusColour(c));
-    const dot = document.createElement("span"); dot.className = "dot" + (c.status === "ACQUIRING" ? " ring" : "");
-    // A BLITS channel is not measured (no A/V timing from BLITS yet), but
-    // it is identified: say so rather than just "NOT VALID".
-    const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
-    stc.append(dot, isBlits ? "BLITS · NO A/V" : STATUS_TEXT[c.status] || c.status);
-    if (isBlits) stc.title = "BLITS ident tones identified. The analyzer measures A/V timing on VALID channels only.";
     // Coherence (samples, two decimals, dashes when unavailable) and polarity.
     const coh = c.coherence_samples;
     const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
                     "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-green"));
-    const cb = document.createElement("span"); cb.className = "cbox" + (coh == null ? " off" : ""); cc.append(cb);
     cc.title = coh == null ? "No carrier reading yet"
       : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg`
         + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
     const pc = cell(tr, "", "");
-    if (c.inverted === true) {
-      const b = document.createElement("span"); b.className = "inv-badge"; b.textContent = "INV"; pc.appendChild(b);
-      pc.title = "This leg's polarity is inverted";
-    } else pc.textContent = c.inverted === false ? "ok" : "–";
+    if (c.inverted != null) {
+      const b = document.createElement("span"); b.className = "pol-box " + (c.inverted ? "inv" : "ok");
+      b.textContent = c.inverted ? "INVERTED" : "OK"; pc.appendChild(b);
+      pc.title = c.inverted ? "This channel's polarity is inverted" : "Polarity correct";
+    } else pc.textContent = "–";
     if (c.inverted != null && c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45) {
       pc.textContent = "?"; pc.className = "c-amber";
       pc.title = `Carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge: phase shifted in the plant, polarity uncertain`;
     }
-    cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num");
+    cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num").title =
+      c.std_ms != null ? `Readings scatter by ±${c.std_ms.toFixed(3)} ms (1 σ) over the window` : "";
     cell(tr, c.n != null ? String(c.n) : "–", "num");
     cell(tr, c.f0_hz != null ? c.f0_hz.toFixed(1) : "–", "num");
     colTag(tr);
@@ -651,6 +680,7 @@ function drawEvents() {
     li.append(w, e.text);
     ul.appendChild(li);
   }
+  eventsUnread();
 }
 
 function tick() {
@@ -696,7 +726,10 @@ pvImg.addEventListener("error", () => {
   previewRetry = setTimeout(startPreview, 3000);
 });
 pvShow.addEventListener("change", () => { localStorage.setItem("valid.preview", pvShow.checked ? "1" : "0"); startPreview(); });
-pvOverlay.addEventListener("change", () => { localStorage.setItem("valid.overlay", pvOverlay.checked ? "1" : "0"); if (last) drawOverlay(last); });
+// The colour legend only means something while the overlay is drawn.
+const pvLegend = () => { $("pv-legend").hidden = !pvOverlay.checked; };
+pvLegend();
+pvOverlay.addEventListener("change", () => { localStorage.setItem("valid.overlay", pvOverlay.checked ? "1" : "0"); pvLegend(); if (last) drawOverlay(last); });
 document.addEventListener("visibilitychange", startPreview);
 
 // Full screen: the .preview box itself (picture + overlay). Falls back to
@@ -724,16 +757,14 @@ function fsChanged() {
   $("pv-fs").setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
   $("pv-fs-icon").innerHTML = on ? '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>'
                                  : '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>';
-  $("pv-fs2").textContent = on ? "Exit full screen" : "Full screen";
   if (last) drawOverlay(last);
 }
 document.addEventListener("fullscreenchange", fsChanged);
 document.addEventListener("webkitfullscreenchange", fsChanged);
 $("pv-fs").addEventListener("click", () => setFullscreen(!isFullscreen()));
-$("pv-fs2").addEventListener("click", () => setFullscreen(!isFullscreen()));
 pvBox.addEventListener("dblclick", e => { if (!e.target.closest("button")) setFullscreen(!isFullscreen()); });
 document.addEventListener("keydown", e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (setDlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
   if (e.key === "f" || e.key === "F") { e.preventDefault(); setFullscreen(!isFullscreen()); }
   else if ((e.key === "o" || e.key === "O") && isFullscreen()) { pvOverlay.click(); }
   else if (e.key === "Escape" && pvBox.classList.contains("pseudo-fs")) setFullscreen(false);
@@ -1158,8 +1189,8 @@ async function loadGenerator() {
   let r;
   try { r = await fetch("api/generator", { cache: "no-store" }); } catch (e) { return; }
   $("gen-card").hidden = r.status !== 200;
-  $("gen-open").hidden = r.status !== 200;
-  if (r.status !== 200 && $("gen-dlg").open) $("gen-dlg").close();
+  $("tabb-generator").hidden = r.status !== 200;
+  if (r.status !== 200 && setTab === "generator") showTab("columns");
   gen.enabled = r.status === 200;
   if (r.ok) genApplyServer(await r.json(), false);
 }
@@ -1395,7 +1426,7 @@ function mtBuild(n) {
     }
     const hold = document.createElement("div"); hold.className = "mt-hold";
     bar.append(fill, hold);
-    const val = document.createElement("div"); val.className = "mt-val"; val.textContent = "–";
+    const val = document.createElement("div"); val.className = "mt-val"; val.textContent = "–"; val.title = "Peak hold: this channel's highest sample peak over the last 2 s, in dBFS";
     const num = document.createElement("div"); num.className = "mt-num"; num.textContent = String(c + 1).padStart(2, "0");
     col.append(clip, bar, val, num);
     const st = { fill, hold, val, clipEl: clip, bar, peak: null, holdDb: null, holdT: 0, clip: false };
@@ -1444,13 +1475,62 @@ function mtTick() {
 requestAnimationFrame(mtTick);
 
 // ---- settings window ------------------------------------------------------
-// The generator settings (ident text, test offsets, channel tones, test
-// file) live in a modal window opened from the header, so the analyzer page
-// stays a readout. Closing keeps any unsaved edits as a draft.
-const genDlg = $("gen-dlg");
-$("gen-open").addEventListener("click", () => { if (!genDlg.open) genDlg.showModal(); genDraw(); });
-$("gen-close").addEventListener("click", () => genDlg.close());
-genDlg.addEventListener("click", (e) => { if (e.target === genDlg) genDlg.close(); });  // click on the backdrop
+// Everything that isn't the live readout lives in one modal window opened
+// from the header's SETTINGS button, in tabs: Generator (ident text, test
+// offsets, channel tones, test file; only when the generator is on),
+// Columns, Controls and Events. The page itself stays a readout. Closing
+// keeps any unsaved generator edits as a draft; the last tab is remembered
+// in this browser.
+const setDlg = $("set-dlg");
+const TABS = ["generator", "columns", "controls", "events"];
+let setTab = null, evSeen = null;
+function tabAvailable(t) { return !$("tabb-" + t).hidden; }
+function showTab(t) {
+  if (!TABS.includes(t) || !tabAvailable(t)) t = TABS.find(tabAvailable);
+  setTab = t;
+  for (const k of TABS) {
+    const on = k === t;
+    $("tab-" + k).hidden = !on;
+    $("tabb-" + k).setAttribute("aria-selected", String(on));
+    $("tabb-" + k).tabIndex = on ? 0 : -1;
+  }
+  try { localStorage.setItem("valid.settings.tab", t); } catch (e) { /* private mode */ }
+  if (t === "generator") genDraw();
+  else if (t === "columns") loadColumns();
+  else if (t === "events") eventsSeen();
+}
+function openSettings(t) {
+  if (!setDlg.open) setDlg.showModal();
+  showTab(t || setTab || localStorage.getItem("valid.settings.tab") || "generator");
+}
+for (const k of TABS) $("tabb-" + k).addEventListener("click", () => showTab(k));
+$("set-dlg").querySelector(".tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const vis = TABS.filter(tabAvailable), i = vis.indexOf(setTab);
+  const t = vis[(i + (e.key === "ArrowRight" ? 1 : vis.length - 1)) % vis.length];
+  showTab(t); $("tabb-" + t).focus(); e.preventDefault();
+});
+$("set-open").addEventListener("click", () => openSettings());
+$("set-close").addEventListener("click", () => setDlg.close());
+setDlg.addEventListener("click", (e) => { if (e.target === setDlg) setDlg.close(); });  // click on the backdrop
+document.addEventListener("keydown", (e) => {
+  if (setDlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (e.key === "s" || e.key === "S") { e.preventDefault(); openSettings(); }
+});
+$("col-meta").addEventListener("click", () => openSettings("columns"));
+
+// Events now sit in a tab, so the tab shows how many arrived since you last
+// looked at it.
+function eventKey(e) { return (e.t || "") + "|" + (e.text || ""); }
+function eventsSeen() { evSeen = events.length ? eventKey(events[events.length - 1]) : ""; eventsUnread(); }
+function eventsUnread() {
+  if (evSeen === null) { eventsSeen(); return; }  // the page's first list counts as read
+  if (setDlg.open && setTab === "events") evSeen = events.length ? eventKey(events[events.length - 1]) : "";
+  let n = 0;
+  for (let i = events.length - 1; i >= 0 && eventKey(events[i]) !== evSeen; i--) n++;
+  if (evSeen && n === events.length) n = events.length;  // the last seen one scrolled out of the 50 kept
+  const b = $("ev-unread"); b.hidden = !n; b.textContent = n >= 50 ? "50+" : String(n);
+}
 
 // ---- readout columns ------------------------------------------------------
 // Each column can be shown or hidden. This browser's choice is kept in
@@ -1459,6 +1539,7 @@ genDlg.addEventListener("click", (e) => { if (e.target === genDlg) genDlg.close(
 // config, else everything shown). The idents column is three parts (5.1
 // roles, leg, group) that can be hidden one by one; it goes when all three do.
 const COLS = [
+  { key: "status", label: "Status dot" },
   { key: "ch", label: "Ch", fixed: true },
   { key: "label", label: "Label" },
   { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51" },
@@ -1466,15 +1547,14 @@ const COLS = [
   { key: "grp", label: "Group", part: "idents", sel: ".grp, .h-grp" },
   { key: "av", label: "AV timing bar" },
   { key: "offset", label: "Offset" },
-  { key: "status", label: "Status" },
   { key: "coh", label: "Coherence" },
   { key: "pol", label: "Polarity" },
-  { key: "std", label: "σ ms" },
+  { key: "std", label: "Jitter (σ ms)" },
   { key: "cycles", label: "Cycles" },
   { key: "tone", label: "Tone Hz" },
 ];
 // Table cells in order (the idents cell holds roles, leg and group).
-const CELL_COLS = ["ch", "label", "idents", "av", "offset", "status", "coh", "pol", "std", "cycles", "tone"];
+const CELL_COLS = ["status", "ch", "label", "idents", "av", "offset", "coh", "pol", "std", "cycles", "tone"];
 const COL_LOCAL = "valid.columns.hidden";
 const col = { server: null, local: null, allowed: false };
 try { const v = JSON.parse(localStorage.getItem(COL_LOCAL)); if (Array.isArray(v)) col.local = v; } catch (e) { /* none */ }
@@ -1500,7 +1580,7 @@ function colApply() {
   for (const box of $("col-list").querySelectorAll("input")) box.checked = !hidden.includes(box.value);
   const n = COLS.length - hidden.length, def = sameSet(hidden, colDefault());
   $("col-meta").textContent = hidden.length ? `${n} of ${COLS.length} columns` + (def ? "" : " · not the default") : "";
-  $("col-open").textContent = hidden.length ? `Columns (${n}/${COLS.length})` : "Columns";
+  $("tabb-columns").textContent = hidden.length ? `Columns (${n}/${COLS.length})` : "Columns";
   $("col-default").disabled = !col.local;
   const src = col.server && col.server.columns ? col.server.columns.source : null;
   $("col-save").disabled = !col.allowed || !col.server || !col.server.can_save || def;
@@ -1573,16 +1653,6 @@ async function colSend(method, body, retried) {
   return d;
 }
 
-$("col-open").addEventListener("click", (e) => {
-  e.stopPropagation();
-  const pop = $("col-pop"); pop.hidden = !pop.hidden;
-  $("col-open").setAttribute("aria-expanded", String(!pop.hidden));
-  if (!pop.hidden) loadColumns();
-});
-document.addEventListener("click", (e) => {
-  if (!$("col-pop").hidden && !e.target.closest("#col-pop, #col-open")) { $("col-pop").hidden = true; $("col-open").setAttribute("aria-expanded", "false"); }
-});
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("col-pop").hidden = true; });
 $("col-all").addEventListener("click", () => { colSetLocal([]); colMessage(""); });
 $("col-default").addEventListener("click", () => { colSetLocal(null); colMessage("Following the default.", "ok"); });
 $("col-save").addEventListener("click", async () => {
