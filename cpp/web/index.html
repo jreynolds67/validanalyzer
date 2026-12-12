@@ -808,22 +808,99 @@ pvOverlay.checked = localStorage.getItem("valid.overlay") === "1";  // off unles
 
 function previewMessage(text) { $("pv-msg").textContent = text; $("pv-msg").style.display = text ? "flex" : "none"; }
 
+// The stream is read with fetch() rather than handed to <img src>: an
+// aborted fetch really closes its connection (browsers, Safari above all,
+// can keep an <img> MJPEG request open after its src changes, and enough of
+// those leave a new stream queued behind them for good), and each frame's
+// arrival is known, so a stream that stopped while the tab was in the
+// background is noticed and reopened instead of sitting on "Waiting".
+let pvAbort = null, pvGen = 0, pvLastFrame = 0, pvOpened = 0, pvShown = null;
+function stopStream() {
+  if (pvAbort) { pvAbort.abort(); pvAbort = null; }
+  ++pvGen;
+}
+function showFrame(bytes) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  const old = pvShown;
+  pvShown = url;
+  pvImg.src = url;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+}
+const CRLF2 = [13, 10, 13, 10];
+function indexOfSeq(buf, len, seq, from) {
+  outer: for (let i = from; i + seq.length <= len; ++i) {
+    for (let j = 0; j < seq.length; ++j) if (buf[i + j] !== seq[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+async function readStream(gen, ctl) {
+  const res = await fetch("api/preview.mjpg?t=" + Date.now(), { cache: "no-store", signal: ctl.signal });
+  if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+  const reader = res.body.getReader();
+  let buf = new Uint8Array(1 << 20), len = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done || gen !== pvGen) throw new Error("stream ended");
+    if (len + value.length > buf.length) {
+      const nb = new Uint8Array(Math.max(buf.length * 2, len + value.length));
+      nb.set(buf.subarray(0, len)); buf = nb;
+    }
+    buf.set(value, len); len += value.length;
+    let pos = 0, latest = null;
+    for (;;) {                                  // parse every whole part in the buffer
+      const he = indexOfSeq(buf, len, CRLF2, pos);
+      if (he < 0) break;
+      const head = new TextDecoder().decode(buf.subarray(pos, he));
+      const m = /content-length:\s*(\d+)/i.exec(head);
+      if (!m) throw new Error("part without length");
+      const start = he + 4, end = start + Number(m[1]);
+      if (end > len) break;
+      latest = buf.slice(start, end);
+      pos = end;
+    }
+    if (pos) { buf.copyWithin(0, pos, len); len -= pos; }
+    if (latest) {                               // show only the newest frame of a burst
+      pvLastFrame = performance.now();
+      showFrame(latest);
+      if (previewWanted) previewMessage("");
+    }
+  }
+}
+function openStream() {
+  stopStream();
+  const gen = pvGen, ctl = new AbortController();
+  pvAbort = ctl;
+  pvOpened = performance.now(); pvLastFrame = 0;
+  readStream(gen, ctl).catch(() => {
+    if (gen !== pvGen || !previewWanted) return;     // replaced or stopped on purpose
+    previewMessage("Preview unavailable — retrying…");
+    previewRetry = setTimeout(startPreview, 3000);
+  });
+}
+
 function startPreview() {
   clearTimeout(previewRetry);
   const why = !pvShow.checked ? "Preview hidden" : previewFps === "0" ? "Preview turned off (Controls › Preview rate)"
             : !connected ? "No connection to the analyzer" : document.hidden ? "Paused while this tab is hidden" : "";
   previewWanted = !why;
   if (last) drawOverlay(last);
-  if (!previewWanted) { pvImg.src = BLANK; previewMessage(why); return; }
-  previewMessage("Waiting for video…");
-  pvImg.src = "api/preview.mjpg?t=" + Date.now();
+  if (!previewWanted) { stopStream(); pvImg.src = BLANK; previewMessage(why); return; }
+  if (!pvLastFrame) previewMessage("Waiting for video…");   // keep the last picture while reopening
+  openStream();
 }
-pvImg.addEventListener("load", () => { if (previewWanted && !pvImg.src.startsWith("data:")) previewMessage(""); });
-pvImg.addEventListener("error", () => {
-  if (!previewWanted) return;
-  previewMessage("Preview unavailable — retrying…");
-  previewRetry = setTimeout(startPreview, 3000);
-});
+// Watchdog: a stream that has gone quiet (tab throttled or frozen in the
+// background, the server dropping it as a stalled reader, a network blip)
+// is reopened. The limit allows for slow preview rates.
+setInterval(() => {
+  if (!previewWanted || document.hidden) return;
+  const fps = Number(previewFps) || 30, limit = Math.max(6000, 3000 / fps * 3);
+  const now = performance.now(), since = pvLastFrame || pvOpened;
+  if (now - since > limit) { if (pvLastFrame) previewMessage("Video stalled — reconnecting…"); startPreview(); }
+}, 2000);
+// Coming back to the page (bfcache restore, window refocused) checks at once.
+window.addEventListener("pageshow", (e) => { if (e.persisted) startPreview(); });
+window.addEventListener("focus", () => { if (previewWanted && performance.now() - (pvLastFrame || pvOpened) > 2500) startPreview(); });
 // The colour legend only means something while the overlay is drawn.
 const pvLegend = () => { $("pv-legend").hidden = !pvOverlay.checked; };
 pvLegend();

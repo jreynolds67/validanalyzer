@@ -37,7 +37,8 @@ std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offse
             if (cfg.audio.channel_offset_ms[ch] != 0.0)
                 s += "  ch" + std::to_string(ch + 1) + " " +
                      fmt_ms(cfg.audio.channel_offset_ms[ch]);
-        lines.push_back({s, 0.55, 0.88, 0.04, 1, 0.25, 0.25});
+        // Top left, under the two ident lines (Jack, Dec 12).
+        lines.push_back({s, 0.05, 0.16, 0.04, 1, 0.25, 0.25});
     }
     return lines;
 }
