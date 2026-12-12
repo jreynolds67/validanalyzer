@@ -33,21 +33,37 @@
   /* Split layout (experiment, 2026-12-12): top half = preview (left) and
      audio levels + input info (right); bottom half = readings, channels
      1-8 left and 9-16 right. Below 1200 px everything stacks. */
-  main.split { display: flex; flex-direction: column; gap: 18px; padding: 18px 20px; }
-  main.split .top, main.split .bottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-  main.split .side { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-  main.split .side #meters .mt-wrap { height: 190px; }
-  /* Keep the top half to about half the screen: the picture shrinks (and
-     centres) rather than pushing the readings below the fold. */
-  /* The picture sets the left column's width (no side margins): about
-     two thirds of the page, or less if the screen is short, so the top
-     stays within about 70% of the height. The right side gets the rest. */
-  main.split .top { grid-template-columns: max-content minmax(340px, 1fr); }
-  main.split .top .preview { width: min(calc(66vw - 60px), calc((70vh - 130px) * 16 / 9)); }
-  @media (max-width: 1200px) { main.split .top { grid-template-columns: 1fr; } main.split .top .preview { width: 100%; } }
-  main.split .top .preview:fullscreen, main.split .top .preview.pseudo-fs { width: 100%; }
+  /* Split layout: top = picture (left) + audio levels and input info
+     (right); bottom = readings, channels 1-8 left and 9-16 right.
+     On a wide screen the page fits the window with no scrolling (Jack:
+     everything must fit on 1920x1080): the readings take the height they
+     need, the top row gets what is left, and the picture is sized from
+     that (16:9), up to two thirds of the width. Below 1200 px wide, or
+     under 700 px tall, everything stacks and the page scrolls. */
   #readout2-wrap[hidden] { display: none; }
+  main.split { display: flex; flex-direction: column; gap: 14px; padding: 14px 20px; }
+  main.split .top-box { min-height: 0; }
+  main.split .top, main.split .bottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  main.split .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  main.split .side #meters .mt-wrap { height: 170px; }
+  main.split .top .preview { width: 100%; }
+  @media (min-width: 1201px) and (min-height: 700px) {
+    body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    main.split { flex: 1; min-height: 0; }
+    main.split .top-box { flex: 1; container-type: size; }
+    main.split .top { height: 100%; grid-template-columns: min(66cqw, calc((100cqh - 90px) * 16 / 9)) minmax(300px, 1fr); }
+    main.split .top > .card { min-height: 0; }
+    main.split .side { height: 100%; overflow: auto; }
+    main.split .side #meters .mt-wrap { height: clamp(110px, calc(100cqh - 260px), 200px); }
+    main.split .bottom { flex: none; }
+    footer { padding-bottom: 8px; }
+  }
   @media (max-width: 1200px) { main.split .top, main.split .bottom { grid-template-columns: 1fr; } }
+  main.split .top .preview:fullscreen, main.split .top .preview.pseudo-fs { width: 100%; }
+  /* Compact readout rows so eight channels fit under the picture. */
+  .readout td { padding-top: 3px; padding-bottom: 3px; }
+  .readout td, .readout th { padding-left: 8px; padding-right: 8px; }
+  .readout .offset { font-size: 19px; }
   /* ---- audio meters ---- */
   .mt-wrap { display: flex; gap: 4px; height: 128px; }
   .mt-head { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 4px; font-size: 11px; color: var(--dim);
@@ -251,10 +267,10 @@
      the rest of the width, so hiding columns widens the bar instead of
      spreading the others apart. */
   .readout th, .readout td { width: 1%; }
-  .readout th.col-av, .readout td.av { width: auto; min-width: 200px; }
-  .av-flex { display: flex; align-items: center; gap: 14px; }
-  .avbar-box { flex: 1; min-width: 160px; }
-  .avnum { flex: none; width: 118px; text-align: right; }
+  .readout th.col-av, .readout td.av { width: auto; min-width: 140px; }
+  .av-flex { display: flex; align-items: center; gap: 10px; }
+  .avbar-box { flex: 1; min-width: 90px; }
+  .avnum { flex: none; width: 96px; text-align: right; }
   th .avnum { font-size: 12px; align-self: flex-end; padding-bottom: 2px; }
   .avbar { position: relative; height: 16px; border-radius: 2px; overflow: hidden; background: #0d1117; }
   .avbar .zones { position: absolute; inset: 0; }
@@ -328,7 +344,7 @@
 <div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. The header shows the
   median raw reading (A/V, includes the capture path's own offset); the rows are relative to that median.</div>
 <main class="split">
-  <div class="top">
+  <div class="top-box"><div class="top">
     <section class="card">
       <h2>Preview <span class="meta" id="pv-meta"></span></h2>
       <div class="preview" id="pv-box">
@@ -368,7 +384,7 @@
       </dl>
       </section>
     </div>
-  </div>
+  </div></div>
   <div class="bottom">
   <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
