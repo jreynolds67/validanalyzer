@@ -10,6 +10,7 @@
 
 #include "valid/ingest.hpp"
 #include "valid/json.hpp"
+#include "valid/logfile.hpp"
 #include "valid/profile.hpp"
 
 #include <chrono>
@@ -242,6 +243,10 @@ Config load_config(const std::string& path) {
     if (const auto* log = doc.find("log")) {
         c.log_stdout = get_bool(*log, "stdout", true, path);
         c.log_file = resolve(base, log->string("file").value_or(""));
+        c.log_retention_days = static_cast<int>(log->number("retention_days").value_or(c.log_retention_days));
+        c.log_max_file_mb = log->number("max_file_mb").value_or(c.log_max_file_mb);
+        if (c.log_retention_days < 0 || c.log_max_file_mb < 0)
+            throw std::runtime_error(path + ": log.retention_days and log.max_file_mb must be >= 0");
     }
     c.status_interval_s = doc.number("status_interval_s").value_or(c.status_interval_s);
     if (c.status_interval_s <= 0) throw std::runtime_error(path + ": status_interval_s must be > 0");
@@ -359,10 +364,33 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     Summary sum;
     // Recent events, for clients that connect later.
     std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
+    // A log stream that stops taking lines (a full disk, a removed drive)
+    // is reported once, on the other streams and the web UI, and in every
+    // status line until it takes lines again (audit 3 M3).
+    std::string log_error;
     auto write = [&](const json::Object& o, const char* type) {
         const std::string s = o.str();
-        for (auto* os : out) { *os << s << '\n'; os->flush(); }
+        std::string failed;
+        for (auto* os : out) {
+            *os << s << '\n';
+            os->flush();
+            if (!os->good()) {
+                failed = "log write failed";
+                if (auto* rl = dynamic_cast<logfile::RotatingLog*>(os); rl && !rl->error().empty()) failed = rl->error();
+                os->clear();  // retried with the next line
+            }
+        }
         if (web && std::string_view(type) != "status_log") web->publish(type, s);  // UI gets its own status
+        if (failed.empty() != log_error.empty()) {
+            const bool now_failing = !failed.empty();
+            log_error = failed;
+            json::Object e;
+            e.add("t", utc_now()).add("type", "event").add("text", now_failing ? failed : std::string("log writes resumed"));
+            const std::string es = e.str();
+            for (auto* os : out) { *os << es << '\n'; os->flush(); os->clear(); }
+            if (web) web->publish("event", es);
+            std::fprintf(stderr, "valid run: %s\n", now_failing ? failed.c_str() : "log writes resumed");
+        }
     };
     auto line = [](const char* type) {
         json::Object o;
@@ -595,6 +623,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
             .add_raw("channels", chans);
+        if (log_error.empty()) o.add_null("log_error");
+        else o.add("log_error", log_error);
         if (with_events) {
             std::string ev = "[";
             for (const auto& [et, text] : recent) {

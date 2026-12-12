@@ -22,7 +22,8 @@
 //     "allow_profile_mismatch": false,
 //     "calibration": "calibration.json",
 //     "channel_labels": { "1": "PGM L", "2": "PGM R" },
-//     "log": { "stdout": true, "file": "logs/valid.jsonl" },
+//     "log": { "stdout": true, "file": "logs/valid.jsonl",
+//              "retention_days": 30, "max_file_mb": 256 },  // rotated daily
 //     "status_interval_s": 10,
 //     "analyzer": { "filter_window": 5, "analysis_interval_s": 1.0,
 //                   "video_window_cycles": 4.0 },
@@ -115,6 +116,8 @@ struct Config {
 
     bool log_stdout = true;
     std::string log_file;
+    int log_retention_days = 30;   // rotated daily (logfile.hpp); 0 = keep all
+    double log_max_file_mb = 256;  // also rotated past this size; 0 = no limit
     double status_interval_s = 10.0;
 
     int filter_window = 5;

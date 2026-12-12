@@ -46,6 +46,7 @@ add_library(valid_core
   src/source.cpp
   src/calibration.cpp
   src/service.cpp
+  src/logfile.cpp
   src/web.cpp
   src/jpeg.cpp
   src/ingest.cpp
@@ -213,6 +214,10 @@ add_test(NAME loopback COMMAND test_loopback "${CMAKE_CURRENT_SOURCE_DIR}/../doc
 
 # Live loop robustness: silent low channels, a tone change without
 # silence, impulsive audio and a noise floor, through the loopback.
+add_executable(test_logfile tests/test_logfile.cpp)
+target_link_libraries(test_logfile PRIVATE valid_core)
+add_test(NAME logfile COMMAND test_logfile)
+
 add_executable(test_live_robust tests/test_live_robust.cpp)
 target_link_libraries(test_live_robust PRIVATE valid_core valid_gen)
 add_test(NAME live_robust COMMAND test_live_robust "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
