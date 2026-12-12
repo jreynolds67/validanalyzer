@@ -215,12 +215,12 @@ Server::Server(Options opt) : opt_(std::move(opt)) {
         preview_color_ = opt_.preview_color;
         Control col;
         col.id = kColorControl;
-        col.label = "Preview colour";
+        col.label = "Preview color";
         col.kind = Control::Kind::Choice;
         col.group = "Preview";
-        col.help = "Colour sends the picture as 4:2:0 Y'CbCr; Luma sends the grey picture the analyzer measures. "
-                   "Colour costs about a third more encoding, and only while someone watches.";
-        col.choices = {{"color", "Colour"}, {"luma", "Luma"}};
+        col.help = "Color sends the picture as 4:2:0 Y'CbCr; Luma sends the grey picture the analyzer measures. "
+                   "Color costs about a third more encoding, and only while someone watches.";
+        col.choices = {{"color", "Color"}, {"luma", "Luma"}};
         col.value = opt_.preview_color ? "color" : "luma";
         controls_.push_back(std::move(col));
 

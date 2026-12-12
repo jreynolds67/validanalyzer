@@ -99,7 +99,9 @@
   .ovl-banners .banner.uncal { background: rgba(61, 46, 0, .88); }
   .ovl-banners .banner.bad { background: rgba(74, 23, 21, .92); }
   .ovl-strip > .ovl-video { display: flex; flex-direction: column; gap: .35em; position: relative; }
-  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .2em .6em; white-space: nowrap; padding-right: 2.3em; }
+  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .2em .6em; white-space: nowrap; padding-right: 2.3em; min-height: 1.9em; }
+  .vid-status .badge { margin-left: 0; font-size: .85em; padding: .15em .5em; }
+  .vid-status .off-badge { background: var(--red); color: #fff; }
   .vid-status h1 { font-size: 1.35em; margin: 0; }
   .vid-status .pill { font-size: .85em; padding: .1em .6em; }
   .vid-status .kv { font-size: 1em; }
@@ -421,15 +423,17 @@
   </table></div>
       </div>
       <div class="ovl-panel ovl-video">
-        <div class="vid-status"><h1 id="mode">VALID</h1>
+        <div class="vid-status">
+          <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: offsets are relative to the median of the locked channels (Glass: raw readings).">UNCAL</span>
+          <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator)">OFFSETS ACTIVE</span>
+          <!-- kept for the page's own bookkeeping (document title, A/V median), not shown -->
+          <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span><span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span></span>
           <button type="button" class="fs fs-inbox" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
       <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
     </button>
-          <span id="state" class="pill">CONNECTING</span>
-          <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
-          <span class="convention">+ = Audio Late</span></div>
-        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button></div>
-        <div class="vid-meta"><span class="meta" id="pv-meta"></span></div>
+        </div>
+        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button></div>
+        <span id="pv-meta" hidden></span>
       <dl class="info">
         <dt>Input</dt><dd id="format">–</dd>
         <dt>Source</dt><dd id="source">–</dd>
@@ -673,6 +677,7 @@ function render(s) {
   // median raw reading goes in the header, coloured like an offset.
   const showRaw = s.calibrated === false && !glass && chans.length > 0;
   $("rawmed-kv").hidden = !showRaw;
+  $("uncal-badge").hidden = !(s.calibrated === false && chans.length > 0);
   if (showRaw) {
     const rm = $("rawmed");
     rm.textContent = fmtOffset(ref);
@@ -871,7 +876,7 @@ function svg(tag, attrs) {
 function drawOverlay(s) {
   const ov = $("pv-ovl"), g = s.geometry;
   ov.textContent = "";
-  const meta = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + (previewColor === "luma" ? "luma" : "colour")
+  const meta = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + (previewColor === "luma" ? "luma" : "color")
       + (g ? ` · ${g.width}×${g.height}` : "");
   $("pv-meta").textContent = meta;
   $("pv-fs-info").textContent = meta + (pvOverlay.checked ? "" : " · overlay off") + " · O overlay · F/Esc exit";
@@ -1199,7 +1204,7 @@ function genRows() {
       l.text = v; return true;
     });
     txt.title = "What the line says";
-    mk("color", l.color.toLowerCase(), { title: "Colour" }, (v) => { l.color = v.toUpperCase(); return true; });
+    mk("color", l.color.toLowerCase(), { title: "Color" }, (v) => { l.color = v.toUpperCase(); return true; });
     const set = (key, lo, hi) => (v) => { const n = num(lo, hi)(v); if (n === null) return false; l[key] = n; return true; };
     mk("number", genPct(l.size), { min: lim.min_size * 100, max: lim.max_size * 100, step: 0.1, title: "Line height, % of picture height" },
        set("size", lim.min_size, lim.max_size));
