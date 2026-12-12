@@ -84,7 +84,15 @@
   .ovl-panel .avnum { width: 5.6em; }
   .ovl-panel .av-flex { gap: .5em; }
   .ovl-panel .pol-box { min-width: 0; font-size: .75em; padding: .05em .4em; }
-  .ovl-panel td.stdot .dot { width: .8em; height: .8em; }
+  /* Headers: one size, centred over their columns (the AV header's own
+     scale numbers stay small). */
+  .ovl-panel .readout th, .ovl-panel .readout th.num { text-align: center; font-size: .82em; }
+  .ovl-panel .readout th { white-space: nowrap; }
+  .ovl-panel .readout th .th-unit, .ovl-panel .readout th .av-hlabel > span { font-size: 1em; font-weight: inherit; text-transform: inherit; letter-spacing: inherit; }
+  .ovl-panel .readout th .th-unit { display: block; }
+  .ovl-panel .readout th .av-hlabel { text-align: center; white-space: normal; }
+  .ovl-panel .readout th .avnum { font-size: 1em; text-align: center; align-self: center; padding: 0; }
+  .ovl-panel .readout th .idt-box { justify-content: center; }
   .ovl-panel th .th-unit { font-size: .85em; }
   .ovl-panel .mt-scale, .ovl-panel .mt-val, .ovl-panel .mt-num { font-size: .7em; }
   .preview.stage .fs { z-index: 2; }
@@ -404,11 +412,11 @@
       <div class="ovl-panel">
   <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
-      <th class="stdot" title="Status: green = locked, blue = acquiring, red = anything else (no tone, no video event, not VALID, out of range, too noisy, mono summed?). Hover a dot for the detail."></th><th>Ch</th><th>Label</th>
+      <th>Ch</th><th>Label</th>
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
       <th title="AV timing bar, nonlinear: green is 1 ms per segment out to the green threshold (5 ms), amber 2 ms per segment out to the amber threshold (15 ms), red 5 ms per segment out to 30 ms; an arrow at the end means beyond 30 ms. + = audio late.">
-        <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale"></div></div><span class="avnum off-hlabel">Offset</span></div></th>
+        <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span>(+ = audio late)</span><div class="avscale"></div></div><span class="avnum off-hlabel">Offset</span></div></th>
       <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter.">Coherence<div class="th-unit">samples</div></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told.">Polarity</th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy.">Jitter<div class="th-unit">σ ms</div></th><th class="num">Cycles</th><th class="num">Tone Hz</th>
@@ -694,14 +702,11 @@ function render(s) {
     const value = s.calibrated ? c.offset_ms : (c.raw_ms != null && ref != null ? c.raw_ms - ref : null);
     const tr = document.createElement("tr");
     tr.id = "ch" + c.channel;
-    // Status: one dot before the channel. Green locked, blue acquiring, red
-    // anything else; the full status is in the tooltip.
+    // Status (no dot any more): the channel number's tooltip says it.
     const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
-    const stText = isBlits ? "BLITS · NO A/V" : STATUS_TEXT[c.status] || c.status || "–";
-    const stc = cell(tr, "", "stdot " + (c.status === "LOCKED" ? "c-green" : c.status === "ACQUIRING" ? "c-blue" : "c-red"));
-    const dot = document.createElement("span"); dot.className = "dot"; stc.append(dot);
-    stc.title = stText + (isBlits ? ": BLITS ident tones identified. The analyzer measures A/V timing on VALID channels only." : "");
-    cell(tr, String(c.channel).padStart(2, "0"), "ch");
+    const stText = isBlits ? "BLITS · NO A/V (BLITS ident tones identified; A/V timing is measured on VALID channels only)"
+                           : STATUS_TEXT[c.status] || c.status || "–";
+    cell(tr, String(c.channel).padStart(2, "0"), "ch").title = "Status: " + stText;
     cell(tr, c.label || "", "label");
     // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
     // measured tone + leg; never the generator's settings), then the leg
@@ -1635,7 +1640,6 @@ function eventsUnread() {
 // config, else everything shown). The idents column is three parts (5.1
 // roles, leg, group) that can be hidden one by one; it goes when all three do.
 const COLS = [
-  { key: "status", label: "Status dot" },
   { key: "ch", label: "Ch", fixed: true },
   { key: "label", label: "Label" },
   { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51" },
@@ -1650,7 +1654,7 @@ const COLS = [
   { key: "tone", label: "Tone Hz" },
 ];
 // Table cells in order (the idents cell holds roles, leg and group).
-const CELL_COLS = ["status", "ch", "label", "idents", "av", "coh", "pol", "std", "cycles", "tone"];
+const CELL_COLS = ["ch", "label", "idents", "av", "coh", "pol", "std", "cycles", "tone"];
 const COL_LOCAL = "valid.columns.hidden";
 const col = { server: null, local: null, allowed: false };
 try { const v = JSON.parse(localStorage.getItem(COL_LOCAL)); if (Array.isArray(v)) col.local = v; } catch (e) { /* none */ }
