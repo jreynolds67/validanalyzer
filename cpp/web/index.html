@@ -203,7 +203,7 @@
                      stroke-linecap: round; stroke-linejoin: round; }
   .preview .fs-info { position: absolute; left: 10px; bottom: 8px; z-index: 2; display: none; font-size: 12px;
                       color: #e6edf3; background: rgba(13,17,23,.65); padding: 3px 8px; border-radius: 4px; }
-  .preview.is-fs .fs-info { display: block; }
+  .preview.is-fs .fs-info { display: none; }  /* no info line in full screen (Jack, 2026-12-12) */
   .toolbar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px;
              font-size: 12px; color: var(--dim); }
   .toolbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
@@ -398,7 +398,7 @@
     <img id="pv-img" alt="">
     <svg id="pv-ovl" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
     <div class="msg" id="pv-msg">Preview off</div>
-    <div class="fs-info" id="pv-fs-info"></div>
+    <div class="fs-info" id="pv-fs-info" hidden></div>
     <div class="ovl-banners">
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
 <div id="b-stale" class="banner bad"></div>
