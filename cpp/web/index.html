@@ -67,15 +67,15 @@
   td.label { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
   .grp { display: inline-block; min-width: 22px; text-align: center; font-weight: 700; font-size: 12px;
          border-radius: 4px; background: #1f6f3b; color: #fff; padding: 1px 5px; }
-  td.offset { font-family: var(--mono); font-size: 22px; font-weight: 700; text-align: right; width: 130px; }
-  td.offset .unit { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
+  .offset { font-family: var(--mono); font-size: 22px; font-weight: 700; text-align: right; }
+  .offset .unit { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
   .c-green { color: var(--green); } .c-amber { color: var(--amber); } .c-red { color: var(--red); }
   .c-gray { color: var(--gray); } .c-blue { color: var(--blue); }
   .status { font-size: 13px; font-weight: 600; letter-spacing: .03em; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px;
          background: currentColor; vertical-align: 0; }
   .dot.ring { background: none; border: 2px solid currentColor; }
-  tr.pulse td.offset { animation: pulse 0.9s ease-out; }
+  tr.pulse .offset { animation: pulse 0.9s ease-out; }
   @keyframes pulse { from { background: rgba(56,139,253,.25); } to { background: transparent; } }
   aside { display: flex; flex-direction: column; gap: 18px; align-self: start; min-width: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
@@ -232,7 +232,15 @@
   .gl-leg.R { background: #1f7a35; border-color: #1f7a35; color: #fff; }
   .grp.blits { background: var(--blue); }
   .grp.none { background: none; border: 1px solid #30363d; color: var(--gray); }
-  td.av { width: 250px; min-width: 200px; }
+  /* Every column is as narrow as its content; the AV timing column takes
+     the rest of the width, so hiding columns widens the bar instead of
+     spreading the others apart. */
+  #readout th, #readout td { width: 1%; }
+  #readout th.col-av, #readout td.av { width: auto; min-width: 220px; }
+  .av-flex { display: flex; align-items: center; gap: 14px; }
+  .avbar-box { flex: 1; min-width: 160px; }
+  .avnum { flex: none; width: 118px; text-align: right; }
+  th .avnum { font-size: 12px; align-self: flex-end; padding-bottom: 2px; }
   .avbar { position: relative; height: 16px; border-radius: 2px; overflow: hidden; background: #0d1117; }
   .avbar .zones { position: absolute; inset: 0; }
   .avbar .zones.dim { opacity: .22; }
@@ -312,8 +320,7 @@
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
       <th id="av-head" title="AV timing bar, nonlinear: green is 1 ms per segment out to the green threshold (5 ms), amber 2 ms per segment out to the amber threshold (15 ms), red 5 ms per segment out to 30 ms; an arrow at the end means beyond 30 ms. + = audio late.">
-        AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></th>
-      <th class="num" id="offset-head">Offset</th>
+        <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale" id="av-scale"></div></div><span class="avnum off-hlabel" id="offset-head">Offset</span></div></th>
       <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter.">Coherence<div class="th-unit">samples</div></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told.">Polarity</th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy.">Jitter<div class="th-unit">σ ms</div></th><th class="num">Cycles</th><th class="num">Tone Hz</th>
@@ -635,10 +642,14 @@ function render(s) {
       : `VALID8 role ${role51} (from the measured tone and the leg)`;
     box.append(r51);
     box.append(leg, grp); it.append(box);
-    avBar(cell(tr, "", "av"), value, c.status, th);
+    // AV timing: the bar, then the reading right beside it.
+    const avc = cell(tr, "", "av"), avf = document.createElement("div"); avf.className = "av-flex";
+    const avb = document.createElement("div"); avb.className = "avbar-box";
+    avBar(avb, value, c.status, th);
     const col = colour(c, value, th);
-    const o = cell(tr, fmtOffset(value), "offset " + col);
+    const o = document.createElement("span"); o.className = "avnum offset " + col; o.textContent = fmtOffset(value);
     const unit = document.createElement("span"); unit.className = "unit"; unit.textContent = "ms"; o.appendChild(unit);
+    avf.append(avb, o); avc.append(avf);
     o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
     // Coherence (samples, two decimals, dashes when unavailable) and polarity.
@@ -1544,8 +1555,8 @@ const COLS = [
   { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51" },
   { key: "leg", label: "Leg", part: "idents", sel: ".gl-leg, .h-leg" },
   { key: "grp", label: "Group", part: "idents", sel: ".grp, .h-grp" },
-  { key: "av", label: "AV timing bar" },
-  { key: "offset", label: "Offset" },
+  { key: "av", label: "AV timing bar", part: "av", sel: ".avbar-box" },
+  { key: "offset", label: "Offset number", part: "av", sel: ".avnum" },
   { key: "coh", label: "Coherence" },
   { key: "pol", label: "Polarity" },
   { key: "std", label: "Jitter (σ ms)" },
@@ -1553,7 +1564,7 @@ const COLS = [
   { key: "tone", label: "Tone Hz" },
 ];
 // Table cells in order (the idents cell holds roles, leg and group).
-const CELL_COLS = ["status", "ch", "label", "idents", "av", "offset", "coh", "pol", "std", "cycles", "tone"];
+const CELL_COLS = ["status", "ch", "label", "idents", "av", "coh", "pol", "std", "cycles", "tone"];
 const COL_LOCAL = "valid.columns.hidden";
 const col = { server: null, local: null, allowed: false };
 try { const v = JSON.parse(localStorage.getItem(COL_LOCAL)); if (Array.isArray(v)) col.local = v; } catch (e) { /* none */ }
@@ -1573,8 +1584,9 @@ function colApply() {
     const sels = c.sel ? c.sel.split(",").map((x) => "#readout " + x.trim()) : ["#readout .col-" + c.key];
     rules.push(sels.join(", ") + " { display: none; }");
   }
-  if (COLS.filter((c) => c.part === "idents").every((c) => hidden.includes(c.key)))
-    rules.push("#readout .col-idents { display: none; }");
+  for (const part of new Set(COLS.map((c) => c.part).filter(Boolean)))  // a shared cell goes when all its parts do
+    if (COLS.filter((c) => c.part === part).every((c) => hidden.includes(c.key)))
+      rules.push(`#readout .col-${part} { display: none; }`);
   $("col-style").textContent = rules.join("\n");
   for (const box of $("col-list").querySelectorAll("input")) box.checked = !hidden.includes(box.value);
   const n = COLS.length - hidden.length, def = sameSet(hidden, colDefault());
