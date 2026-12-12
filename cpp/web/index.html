@@ -835,7 +835,7 @@ function indexOfSeq(buf, len, seq, from) {
   return -1;
 }
 async function readStream(gen, ctl) {
-  const res = await fetch("api/preview.mjpg?t=" + Date.now(), { cache: "no-store", signal: ctl.signal });
+  const res = await fetch("api/preview.stream?t=" + Date.now(), { cache: "no-store", signal: ctl.signal });
   if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
   const reader = res.body.getReader();
   let buf = new Uint8Array(1 << 20), len = 0;

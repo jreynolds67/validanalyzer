@@ -329,7 +329,7 @@ int main() {
     }
 
     // One viewer for 1.5 s of a 59.94 Hz input at the given preview rate.
-    struct Watch { long long encoded; std::size_t parts; double worst_ms; bool multipart; std::size_t color_parts; int offered, with_chroma; };
+    struct Watch { long long encoded; std::size_t parts; double worst_ms; bool multipart; std::size_t color_parts; int offered, with_chroma; bool octet; };
     // A 4:2:2 chroma source for the colour run: it attaches chroma only
     // when the server asked for it after the previous frame, as
     // DeckLinkSource does.
@@ -341,11 +341,11 @@ int main() {
     cfr.chroma_height = 1080;
     cfr.chroma_stride = 960;
     double t_in = 3.0;
-    auto watch = [&](const char* rate, bool colour_source = false) {
+    auto watch = [&](const char* rate, bool colour_source = false, const char* path = "/api/preview.mjpg") {
         post(pp, "/api/controls/preview_fps", std::string(R"({"value":")") + rate + "\"}",
              "Host: 127.0.0.1:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n");
         sock_t mv = connect_to(pp);
-        send_all(mv, "GET /api/preview.mjpg HTTP/1.1\r\nHost: x\r\n\r\n");
+        send_all(mv, std::string("GET ") + path + " HTTP/1.1\r\nHost: x\r\n\r\n");
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         std::atomic<bool> pumping{true};
         std::string mj;
@@ -379,7 +379,8 @@ int main() {
         rd.join();
         return Watch{encoded, count_of(mj, "--validframe\r\nContent-Type: image/jpeg"), worst,
                      mj.find("multipart/x-mixed-replace; boundary=validframe") != std::string::npos,
-                     count_of(mj, "X-Preview-Color: 1"), offered, with_chroma};
+                     count_of(mj, "X-Preview-Color: 1"), offered, with_chroma,
+                     mj.find("Content-Type: application/octet-stream\r\n") != std::string::npos};
     };
     char pm[160];
     for (const auto& [rate, lo, hi] : std::vector<std::tuple<const char*, long long, long long>>{{"30", 43, 46}, {"60", 87, 91}}) {
@@ -389,6 +390,14 @@ int main() {
         expect(w.multipart && w.encoded >= lo && w.encoded <= hi && w.parts + 2 >= static_cast<std::size_t>(w.encoded), pm);
         std::snprintf(pm, sizeof pm, "offer_frame with a viewer at %s fps: worst call %.2f ms (1080p copy, < 5)", rate, w.worst_ms);
         expect(w.worst_ms < 5.0, pm);
+    }
+    {
+        // The page's fetch() reader: same parts, served as plain bytes
+        // (Safari will not stream multipart/x-mixed-replace to fetch()).
+        const auto w = watch("30", false, "/api/preview.stream");
+        std::snprintf(pm, sizeof pm, "preview.stream at 30 fps: octet-stream %d, %lld encoded, %zu parts received",
+                      int(w.octet), w.encoded, w.parts);
+        expect(w.octet && !w.multipart && w.parts > 40, pm);
     }
     {
         const auto w = watch("30", true);

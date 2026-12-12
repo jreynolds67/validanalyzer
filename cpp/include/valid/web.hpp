@@ -7,6 +7,7 @@
 //   GET  /api/status         the latest display model (JSON)
 //   GET  /api/events         Server-Sent Events: every published line, by type
 //   GET  /api/preview.mjpg   live preview (multipart JPEG, latest frame only)
+//   GET  /api/preview.stream the same parts as application/octet-stream (page fetch() reader)
 //   GET  /api/preview.jpg    one preview frame (waits for the next frame)
 //   GET  /api/controls       the control descriptors and current values
 //   POST /api/controls/<id>  operate a control: {"value": ...}

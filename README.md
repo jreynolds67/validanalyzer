@@ -332,7 +332,7 @@ should operate the controls); there is no TLS, so do that only on a
 trusted management network. `"static_dir": "cpp/web"` serves the page from
 disk instead of the compiled-in copy, so it can be edited with a browser
 reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
-`/api/preview.mjpg`, `/api/preview.jpg`, `/api/controls`,
+`/api/preview.mjpg`, `/api/preview.stream`, `/api/preview.jpg`, `/api/controls`,
 `POST /api/controls/<id>` with `{"value": …}`, and with the generator
 enabled `GET`/`PUT /api/generator`, `PUT /api/generator/offsets`,
 `PUT /api/generator/tones`, `POST /api/generator/render` and
