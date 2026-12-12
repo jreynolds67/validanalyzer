@@ -343,9 +343,10 @@
                 background-position: 50% 0; }
   .avbar .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.6); }
   .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
-  .avbar .mk.over { width: 0; margin: 0; background: none; box-shadow: none; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }
-  .avbar .mk.over.hi { border-left: 8px solid #fff; margin-left: -8px; }
-  .avbar .mk.over.lo { border-right: 8px solid #fff; }
+  /* Past the end of the bar: the same white line, held inside the outer
+     edge of the red box (it sits on the edge, so keep it fully visible). */
+  .avbar .mk.over.hi { margin-left: -3px; }
+  .avbar .mk.over.lo { margin-left: 0; }
   .avbar .mk.acq { background: var(--blue); }
   .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
   .avscale span { position: absolute; transform: translateX(-50%); }
