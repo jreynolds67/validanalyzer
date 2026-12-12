@@ -89,7 +89,7 @@
   .ovl-panel .readout th, .ovl-panel .readout th.num { text-align: center; font-size: .82em; }
   .ovl-panel .readout th { white-space: nowrap; }
   .ovl-panel .readout th .th-unit, .ovl-panel .readout th .av-hlabel > span { font-size: 1em; font-weight: inherit; text-transform: inherit; letter-spacing: inherit; }
-  .ovl-panel .readout th .th-unit { display: block; }
+  .ovl-panel .readout th .th-unit { display: block; text-transform: none; }  /* units stay as written (σ ms, samples) */
   .ovl-panel .readout th .av-hlabel { text-align: center; white-space: normal; }
   .ovl-panel .readout th .avnum { font-size: 1em; text-align: center; align-self: center; padding: 0; }
   .ovl-panel .readout th .idt-box { justify-content: center; }
@@ -110,6 +110,9 @@
   .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .2em .6em; white-space: nowrap; padding-right: 2.3em; min-height: 1.9em; }
   .vid-status .badge { margin-left: 0; font-size: .85em; padding: .15em .5em; }
   .vid-status .off-badge { background: var(--red); color: #fff; }
+  .ovl-video dl.info .rawmed-dd b { font-family: var(--mono); font-size: 1.15em; }
+  .ovl-video dl.info .rawmed-dd .ctl-note { font-size: .85em; font-weight: 400; }
+  .ovl-video dl.info [hidden] { display: none; }
   .vid-status h1 { font-size: 1.35em; margin: 0; }
   .vid-status .pill { font-size: .85em; padding: .1em .6em; }
   .vid-status .kv { font-size: 1em; }
@@ -435,7 +438,7 @@
           <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: offsets are relative to the median of the locked channels (Glass: raw readings).">UNCAL</span>
           <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator)">OFFSETS ACTIVE</span>
           <!-- kept for the page's own bookkeeping (document title, A/V median), not shown -->
-          <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span><span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span></span>
+          <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
           <button type="button" class="fs fs-inbox" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
       <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
     </button>
@@ -447,6 +450,7 @@
         <dt>Source</dt><dd id="source">–</dd>
         <dt>Cycle</dt><dd id="period">–</dd>
         <dt>Video event</dt><dd id="method">–</dd>
+        <dt id="rawmed-dt" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V, all channels</dt><dd id="rawmed-kv" class="rawmed-dd" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it."><b id="rawmed">––.–</b> ms <span class="ctl-note">(+ = audio late)</span></dd>
       </dl>
         <div class="vid-foot"><span id="updated">No data yet.</span> · <span id="health"></span></div>
       </div>
@@ -685,6 +689,7 @@ function render(s) {
   // median raw reading goes in the header, coloured like an offset.
   const showRaw = s.calibrated === false && !glass && chans.length > 0;
   $("rawmed-kv").hidden = !showRaw;
+  $("rawmed-dt").hidden = !showRaw;
   $("uncal-badge").hidden = !(s.calibrated === false && chans.length > 0);
   if (showRaw) {
     const rm = $("rawmed");
