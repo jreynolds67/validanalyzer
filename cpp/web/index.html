@@ -55,7 +55,7 @@
                display: flex; gap: 1em; margin-bottom: .3em; }
   .ovl-title .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
   .ovl-strip { position: absolute; z-index: 1; left: .6em; right: .6em; bottom: .6em; display: grid;
-               grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .5fr); gap: .6em; align-items: end; }
+               grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .62fr); gap: .6em; align-items: end; }
   .ovl-strip > .ovl-panel { position: static; min-width: 0; overflow: hidden; }
   .ovl-strip .tbl-wrap { border-radius: 0; overflow: hidden; }
   .ovl-video { padding: .4em .7em; align-self: stretch; }
@@ -83,7 +83,29 @@
   .ovl-panel th .th-unit { font-size: .85em; }
   .ovl-panel .mt-scale, .ovl-panel .mt-val, .ovl-panel .mt-num { font-size: .7em; }
   .preview.stage .fs { z-index: 2; }
-  footer { padding: 0 14px 6px; }
+  /* No page chrome: the picture stage is the whole page. Status, A/V,
+     Settings and the toggles live in the lower-right panel; banners
+     (UNCAL, connection lost, ...) float over the top left. */
+  body { background: #000; }
+  main.stage-wrap { padding: 0; }
+  .preview.stage { border-radius: 0; }
+  .ovl-banners { position: absolute; z-index: 1; top: .6em; left: .6em; max-width: 56%; display: flex; flex-direction: column; gap: .3em; }
+  .ovl-banners .banner { padding: .35em .7em; border-radius: 4px; font-size: .95em; line-height: 1.3; }
+  .ovl-banners .banner.uncal { background: rgba(61, 46, 0, .88); }
+  .ovl-banners .banner.bad { background: rgba(74, 23, 21, .92); }
+  .ovl-video { display: flex; flex-direction: column; gap: .35em; }
+  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .7em; }
+  .vid-status h1 { font-size: 1.35em; margin: 0; }
+  .vid-status .pill { font-size: .85em; padding: .1em .6em; }
+  .vid-status .kv { font-size: 1em; }
+  .vid-status .rawmed b { font-size: 1.3em; }
+  .vid-status .convention { margin-left: auto; font-size: .95em; }
+  .vid-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .9em; color: var(--dim); }
+  .vid-ctl label { display: inline-flex; align-items: center; gap: .3em; cursor: pointer; }
+  .vid-ctl button.ctl { font-size: .9em; padding: .25em .7em; }
+  .preview .vid-ctl button.gear svg { position: static; inset: auto; width: 1.1em; height: 1.1em; }
+  .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
+  .vid-foot { margin-top: auto; color: var(--dim); font-size: .8em; }
   /* ---- audio meters ---- */
   .mt-wrap { display: flex; gap: 4px; height: 128px; }
   .mt-head { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 4px; font-size: 11px; color: var(--dim);
@@ -346,23 +368,6 @@
 </style>
 </head>
 <body>
-<header>
-  <h1 id="mode">VALID</h1>
-  <span id="state" class="pill">CONNECTING</span>
-  <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
-  <span class="convention">+ = Audio Late</span>
-  <span class="hdr-btns">
-    <button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
-  </span>
-</header>
-<div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
-<div id="b-stale" class="banner bad"></div>
-<div id="b-refused" class="banner bad"></div>
-<div id="b-override" class="banner bad">Profile mismatch OVERRIDDEN by configuration — readings are not trustworthy.</div>
-<div id="b-uncal-glass" class="banner uncal">UNCAL — no Glass calibration for this phone, format and source. Raw readings include the
-  camera path, the phone's own screen and speaker delay, and the sound's travel time (1 ms per 34 cm), not only the A/V offset.</div>
-<div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. The header shows the
-  median raw reading (A/V, includes the capture path's own offset); the rows are relative to that median.</div>
 <main class="stage-wrap">
   <!-- Full-picture layout: the picture fills the stage and the readings
        sit over its lower edge, like a broadcast test-signal monitor. Full
@@ -376,12 +381,15 @@
       <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
     </button>
     <div class="fs-info" id="pv-fs-info"></div>
-    <div class="ovl-panel ovl-tools">
-      <label><input type="checkbox" id="pv-show"> Picture</label>
-      <label><input type="checkbox" id="pv-overlay"> Overlay</label>
-      <label><input type="checkbox" id="mt-show"> Meters</label>
-      <span class="meta" id="pv-meta"></span>
-      <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>ring <i style="color:#d29922"></i>band <i style="color:#ff7b72"></i>event</span>
+    <div class="ovl-banners">
+<div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
+<div id="b-stale" class="banner bad"></div>
+<div id="b-refused" class="banner bad"></div>
+<div id="b-override" class="banner bad">Profile mismatch OVERRIDDEN by configuration — readings are not trustworthy.</div>
+<div id="b-uncal-glass" class="banner uncal">UNCAL — no Glass calibration for this phone, format and source. Raw readings include the
+  camera path, the phone's own screen and speaker delay, and the sound's travel time (1 ms per 34 cm), not only the A/V offset.</div>
+<div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. The A/V figure is the
+  median raw reading (A/V, includes the capture path's own offset); the rows are relative to that median.</div>
     </div>
     <div class="ovl-panel ovl-meters" id="mt-panel">
       <div class="ovl-title">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></div>
@@ -415,7 +423,15 @@
   </table></div>
       </div>
       <div class="ovl-panel ovl-video">
-        <div class="ovl-title">Video</div>
+        <div class="vid-status"><h1 id="mode">VALID</h1>
+          <span id="state" class="pill">CONNECTING</span>
+          <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
+          <span class="convention">+ = Audio Late</span></div>
+        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
+      <label><input type="checkbox" id="pv-show"> Picture</label>
+      <label><input type="checkbox" id="pv-overlay"> Overlay</label>
+      <label><input type="checkbox" id="mt-show"> Meters</label></div>
+        <div class="vid-meta"><span class="meta" id="pv-meta"></span> <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>ring <i style="color:#d29922"></i>band <i style="color:#ff7b72"></i>event</span></div>
       <dl class="info">
         <dt>Input</dt><dd id="format">–</dd>
         <dt>Source</dt><dd id="source">–</dd>
@@ -423,6 +439,7 @@
         <dt>Cycle</dt><dd id="period">–</dd>
         <dt>Video event</dt><dd id="method">–</dd>
       </dl>
+        <div class="vid-foot"><span id="updated">No data yet.</span> · <span id="health"></span></div>
       </div>
     </div>
   </div>
@@ -506,7 +523,6 @@
       <ul id="events"></ul>
     </section>
 </dialog>
-<footer><span id="updated">No data yet.</span> · <span id="health"></span></footer>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
