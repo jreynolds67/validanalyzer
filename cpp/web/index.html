@@ -49,7 +49,12 @@
   .ovl-tools { top: .6em; left: .6em; display: flex; flex-wrap: wrap; gap: .3em 1em; align-items: center; padding: .3em .8em;
                color: var(--dim); max-width: 60%; }
   .ovl-tools label { display: inline-flex; align-items: center; gap: .35em; cursor: pointer; }
-  .ovl-meters { top: .6em; right: 3.6em; width: 34%; padding: .4em .6em; }
+  .ovl-meters { top: .6em; right: .6em; width: 27%; padding: .4em .6em; }
+  /* Meters overlay: bars and channel numbers only (no scale, no peak figures). */
+  .ovl-meters .mt-scale, .ovl-meters .mt-val { display: none; }
+  /* Full-screen button: always visible, in the status line of the lower-right box. */
+  .preview .fs.fs-inbox { position: static; opacity: 1; width: 1.9em; height: 1.9em; margin-left: auto; order: 9; }
+  .preview .fs.fs-inbox svg { width: 1.2em; height: 1.2em; }
   .ovl-meters .mt-wrap { height: 9em; }
   .ovl-title { font-size: .9em; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
                display: flex; gap: 1em; margin-bottom: .3em; }
@@ -94,12 +99,12 @@
   .ovl-banners .banner.uncal { background: rgba(61, 46, 0, .88); }
   .ovl-banners .banner.bad { background: rgba(74, 23, 21, .92); }
   .ovl-video { display: flex; flex-direction: column; gap: .35em; }
-  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .7em; }
+  .vid-status { display: flex; flex-wrap: nowrap; align-items: center; gap: .3em .6em; white-space: nowrap; }
   .vid-status h1 { font-size: 1.35em; margin: 0; }
   .vid-status .pill { font-size: .85em; padding: .1em .6em; }
   .vid-status .kv { font-size: 1em; }
   .vid-status .rawmed b { font-size: 1.3em; }
-  .vid-status .convention { margin-left: auto; font-size: .95em; }
+  .vid-status .convention { font-size: .85em; }
   .vid-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .9em; color: var(--dim); }
   .vid-ctl label { display: inline-flex; align-items: center; gap: .3em; cursor: pointer; }
   .vid-ctl button.ctl { font-size: .9em; padding: .25em .7em; }
@@ -377,9 +382,6 @@
     <img id="pv-img" alt="">
     <svg id="pv-ovl" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
     <div class="msg" id="pv-msg">Preview off</div>
-    <button type="button" class="fs" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
-      <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
-    </button>
     <div class="fs-info" id="pv-fs-info"></div>
     <div class="ovl-banners">
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
@@ -392,7 +394,6 @@
   median raw reading (A/V, includes the capture path's own offset); the rows are relative to that median.</div>
     </div>
     <div class="ovl-panel ovl-meters" id="mt-panel">
-      <div class="ovl-title">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></div>
       <div id="meters">
         <div class="mt-wrap">
           <div class="mt-scale" id="mt-scale"></div>
@@ -424,6 +425,9 @@
       </div>
       <div class="ovl-panel ovl-video">
         <div class="vid-status"><h1 id="mode">VALID</h1>
+          <button type="button" class="fs fs-inbox" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
+      <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
           <span id="state" class="pill">CONNECTING</span>
           <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
           <span class="convention">+ = Audio Late</span></div>
