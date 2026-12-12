@@ -9,7 +9,9 @@
 //   ch 15    a click train (impulsive, no tone segment): must not grow the
 //            channel's audio buffer without bound.
 //   ch 16    a -80 dBFS noise floor: must read NO_TONE, not "not VALID".
-// Then a second run whose picture loses its clock (see lost_picture).
+// Then a second run whose picture loses its clock (see lost_picture), and
+// runs where channels drop out or change tone and must come back
+// (dropout_recovery, tone_switch).
 // Everything is judged before flush(), as a live service never flushes.
 //
 //   test_live_robust <docs/profiles dir>
@@ -86,6 +88,104 @@ static void lost_picture(const std::string& dir) {
     CHECK(!mismatch);
 }
 
+// Channels muted and then restored (a cable, a router take with a short
+// silence): each must re-lock at its own tone. The first f0 estimate after
+// a silence used to span it and read 0.4-61 Hz, leaving the channel at
+// FAMILY_MISMATCH until restart.
+static void dropout_recovery(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    struct Mute { int ch; double from, to; };
+    const Mute mutes[] = {{3, 40, 45}, {5, 40, 60}, {9, 40, 100}};
+    const double end = 135;
+    std::vector<double> buf;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (u.t_s >= end) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            buf.assign(u.audio.begin(), u.audio.end());
+            for (const auto& m : mutes)
+                if (u.t_s >= m.from && u.t_s < m.to)
+                    for (std::size_t i = static_cast<std::size_t>(m.ch - 1); i < buf.size(); i += static_cast<std::size_t>(u.channels)) buf[i] = 0;
+            an.push_audio(buf, u.channels, u.t_s);
+        }
+        an.take_measurements();
+        an.take_events();
+    }
+    const auto s = an.snapshot();
+    const double ref = s.channels[7].headline_ms.value_or(NAN);  // ch 8, never muted
+    for (const auto& m : mutes) {
+        const auto& c = s.channels[static_cast<std::size_t>(m.ch - 1)];
+        const auto& pair = s.channels[static_cast<std::size_t>(m.ch)];  // the other leg, never muted
+        std::printf("dropout ch%d (%.0f s): %s f0 %.3f (pair %.3f) reading %+.4f (ch8 %+.4f)\n", m.ch, m.to - m.from,
+                    analysis::status_name(c.status), c.f0_hz.value_or(NAN), pair.f0_hz.value_or(NAN),
+                    c.headline_ms.value_or(NAN), ref);
+        CHECK(c.status == analysis::Status::Locked);
+        CHECK(c.f0_hz && pair.f0_hz && std::abs(*c.f0_hz - *pair.f0_hz) < 0.05);
+        CHECK(c.headline_ms && std::abs(*c.headline_ms - ref) < 0.01);
+    }
+}
+
+// Channels 1-6 switched VALID -> BLITS -> VALID with no silence of their
+// own, as a generator or router would. Every channel must lock again at its
+// VALID tone and read what the untouched channels read (one locked at a
+// stale 1065 Hz and read 0.13 ms off while showing LOCKED). A BLITS loop
+// must not log "tone lost" on every pause.
+static void tone_switch(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    g.audio.global_offset_ms = 12.5;
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    bool to_blits = false, to_valid = false, mismatch_seen = false;
+    int lost = 0;
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (!to_blits && u.t_s > 30) { src.set_tones(gen::tone_preset("blits")); to_blits = true; }
+            if (u.t_s > 85 && !to_valid)
+                mismatch_seen = an.snapshot().channels[0].status == analysis::Status::FamilyMismatch;
+            if (!to_valid && u.t_s > 87.3) { src.set_tones(gen::tone_preset("valid")); to_valid = true; }
+            if (u.t_s > 150) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            an.push_audio(u.audio, u.channels, u.t_s);
+        }
+        an.take_measurements();
+        for (const auto& e : an.take_events()) lost += e.text.find("tone lost") != std::string::npos;
+    }
+    const auto s = an.snapshot();
+    const double ref = s.channels[7].headline_ms.value_or(NAN);
+    std::printf("tone switch: BLITS read as FAMILY_MISMATCH %d; 'tone lost' events %d; ch8 %+.4f\n", mismatch_seen, lost, ref);
+    CHECK(mismatch_seen);
+    CHECK(lost <= 12);  // once per VALID channel per switch, not per BLITS pause
+    for (int i = 0; i < 6; ++i) {
+        const auto& c = s.channels[static_cast<std::size_t>(i)];
+        const auto& pair = s.channels[static_cast<std::size_t>(i ^ 1)];
+        std::printf("  ch%d %s f0 %.3f reading %+.4f\n", i + 1, analysis::status_name(c.status), c.f0_hz.value_or(NAN),
+                    c.headline_ms.value_or(NAN));
+        CHECK(c.status == analysis::Status::Locked);
+        CHECK(c.f0_hz && pair.f0_hz && std::abs(*c.f0_hz - *pair.f0_hz) < 0.05);
+        CHECK(c.headline_ms && std::abs(*c.headline_ms - ref) < 0.01);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: test_live_robust <profiles dir>\n");
@@ -156,6 +256,8 @@ int main(int argc, char** argv) {
     std::printf("largest channel buffer %.1f s\n", max_buffered / 48000.0);
     CHECK(max_buffered <= static_cast<std::size_t>(14.5 * 48000));
     lost_picture(dir);
+    dropout_recovery(dir);
+    tone_switch(dir);
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("live robustness: all checks passed\n");
     return failures ? 1 : 0;

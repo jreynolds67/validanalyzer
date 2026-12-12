@@ -211,6 +211,12 @@ private:
         int f0_failures = 0;            // first-f0 estimates that found no tone
         int f0_incoherent = 0;          // passes in a row with little energy at f0
         double f0_power = 0;            // power at f0 when first checked (after classification)
+        // First sample of the current run of signal (-1: none since the
+        // last silence or tone change). The first f0 estimate only looks
+        // at audio from here on: a window straddling a silence or the old
+        // tone reads a nonsense frequency (0.4 Hz after a 5 s mute).
+        std::int64_t signal_from = -1;
+        int f0_unclassified = 0;        // passes in a row an unclassified f0 held little of the energy
         std::optional<double> step_pending;  // held-out outlier, ms (see Config)
         bool stepped = false;           // window restarted by a confirmed step
         bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)

@@ -37,6 +37,9 @@ constexpr double kSilenceLevel = 1e-3;
 constexpr double kF0CheckS = 2.0;
 constexpr double kF0Share = 0.25;
 constexpr double kF0Drop = 0.1;  // -10 dB
+// A first f0 estimate outside this range is not a tone this reader can
+// time (VALID carriers are 370-1070 Hz, BLITS idents 880 Hz-2 kHz).
+constexpr double kMinF0Hz = 50.0, kMaxF0Hz = 8000.0;
 // Family gate timers. A VALID channel classifies within ~3 cycles of tone
 // appearing; tone for longer with no VALID leg is another signal. Silences
 // shorter than kToneMemoryS (> one 13.4 s BLITS loop) keep that verdict.
@@ -327,7 +330,8 @@ void Analyzer::maybe_analyze(bool final) {
         for (std::size_t i = 0; i < ch_.size(); ++i) {
             const Channel& c = ch_[i];
             if (c.f0) continue;
-            if (c.ring.size() < need && !final) continue;
+            if (c.signal_from < 0) continue;
+            if (audio_next_ - std::max(c.ring_base, c.signal_from) < static_cast<std::int64_t>(need) && !final) continue;
             const std::size_t n = std::min<std::size_t>(c.ring.size(), static_cast<std::size_t>(fs_));
             double peak = 0;
             for (std::size_t k = c.ring.size() - n; k < c.ring.size(); ++k) peak = std::max(peak, std::abs(c.ring[k]));
@@ -458,7 +462,12 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     {
         const std::int64_t from = std::max(c.ring_base, c.presence_checked);
         double p = 0;
-        for (double v : span_of(from, audio_next_)) p = std::max(p, std::abs(v));
+        const auto scan = span_of(from, audio_next_);
+        for (std::size_t k = 0; k < scan.size(); ++k) {
+            const double a = std::abs(scan[k]);
+            if (a >= kSilenceLevel && c.signal_from < 0) c.signal_from = from + static_cast<std::int64_t>(k);
+            p = std::max(p, a);
+        }
         if (p >= kSilenceLevel) {
             if (!c.tone_since) c.tone_since = audio_time(from);
             c.last_tone = now_;
@@ -473,15 +482,19 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     double peak = 0;
     for (double v : span_of(recent, audio_next_)) peak = std::max(peak, std::abs(v));
     if (peak < kSilenceLevel) {
-        if (!c.silent && c.f0) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
-        auto ring = std::move(c.ring);  // not const: moved back below, never copied
-        const auto base = c.ring_base;
+        // Only a VALID channel's loss is news: a BLITS or other non-VALID
+        // tone goes silent every loop (it was ~50 events a minute).
+        if (!c.silent && c.f0 && c.leg) out.events.push_back(Event{now_, fmt("ch%.0f: tone lost", ci + 1)});
+        // The silent audio is dropped with the rest: the next f0 estimate
+        // must see only the tone that comes back (see signal_from).
+        auto ring = std::move(c.ring);  // reuse the allocation
+        ring.clear();
         const bool mismatch = c.family_mismatch;
         const auto since = c.tone_since;
         const double last = c.last_tone;
         c = Channel{};
         c.ring = std::move(ring);
-        c.ring_base = base;
+        c.ring_base = audio_next_;
         c.presence_checked = audio_next_;
         if (now_ - last <= kToneMemoryS) {
             c.family_mismatch = mismatch;
@@ -497,15 +510,41 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     if (!c.f0) {
         if (avail < static_cast<std::int64_t>(kF0EstimateS * fs_) && !final) return;
         if (!allow_f0) return;  // budgeted per pass; see maybe_analyze
-        const std::int64_t from = std::max(c.ring_base, audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_));
+        const std::int64_t from = std::max({c.ring_base, c.signal_from < 0 ? c.ring_base : c.signal_from,
+                                            audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_)});
+        if (audio_next_ - from < fs_ / 2) return;  // final flush with too little tone
         const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
-        if (!std::isfinite(f0)) {
+        // Implausible, or not where the window's energy is (an estimate
+        // across a change of tone): no f0, try again on later audio.
+        bool ok = std::isfinite(f0) && f0 >= kMinF0Hz && f0 <= kMaxF0Hz;
+        if (ok) {
+            const auto e = audio::tone_energy(span_of(std::max(from, audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_)), audio_next_), fs_, f0);
+            ok = e.at_f0 >= kF0Share * e.total;
+        }
+        if (!ok) {
             ++c.f0_failures;  // no tone segment (impulsive audio): try others first next time
             return;
         }
         c.f0 = f0;
         c.f0_incoherent = 0;
         c.searched_until = c.ring_base;  // search everything already buffered
+    }
+
+    // An f0 on a channel with no VALID leg yet must keep most of the
+    // energy too: a tone that changed (a router take, BLITS -> VALID)
+    // before the channel classified would otherwise keep its old f0, find
+    // no VALID gaps and read FAMILY_MISMATCH for good. Re-estimated from
+    // the audio after the change.
+    if (!c.leg && audio_next_ - std::max(c.ring_base, c.signal_from) >= static_cast<std::int64_t>(kF0CheckS * fs_)) {
+        const auto e = audio::tone_energy(span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_), fs_, *c.f0);
+        c.f0_unclassified = e.at_f0 < kF0Share * e.total ? c.f0_unclassified + 1 : 0;
+        if (c.f0_unclassified >= 2) {
+            c.f0.reset();
+            c.f0_unclassified = 0;
+            c.starts.clear();
+            c.signal_from = audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_);
+            return;
+        }
     }
 
     // Has the tone changed under us? Only for a channel already classified
