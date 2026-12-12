@@ -39,7 +39,12 @@
   main.split .side #meters .mt-wrap { height: 190px; }
   /* Keep the top half to about half the screen: the picture shrinks (and
      centres) rather than pushing the readings below the fold. */
-  main.split .top .preview { width: min(100%, calc((50vh - 120px) * 16 / 9)); margin: 0 auto; }
+  /* The picture sets the left column's width (no side margins): about
+     two thirds of the page, or less if the screen is short, so the top
+     stays within about 70% of the height. The right side gets the rest. */
+  main.split .top { grid-template-columns: max-content minmax(340px, 1fr); }
+  main.split .top .preview { width: min(calc(66vw - 60px), calc((70vh - 130px) * 16 / 9)); }
+  @media (max-width: 1200px) { main.split .top { grid-template-columns: 1fr; } main.split .top .preview { width: 100%; } }
   main.split .top .preview:fullscreen, main.split .top .preview.pseudo-fs { width: 100%; }
   #readout2-wrap[hidden] { display: none; }
   @media (max-width: 1200px) { main.split .top, main.split .bottom { grid-template-columns: 1fr; } }
