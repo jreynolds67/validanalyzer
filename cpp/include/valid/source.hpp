@@ -113,6 +113,9 @@ private:
     std::vector<std::uint8_t> frame_;  // Y rows, then chroma_rows_ rows of Cb|Cr
     int chroma_rows_ = 0;              // 0: no preview chroma (odd size)
     long long k_ = 0;                // frame index within this pass
+    std::vector<double> pts_;        // VFR file: each frame's time from frame 0 (empty: CFR, k/fps)
+    double pass_len_ = 0;            // VFR: one pass's length (last frame + one frame period)
+    double frame_time(long long k) const;
     int pass_ = 0;
     double pass_t0_ = 0;             // stream time of this pass's frame 0
     bool audio_pending_ = false;
