@@ -95,7 +95,8 @@
   .ovl-panel .avnum { width: 4.8cqw; text-align: center; }  /* readings centred under the heading */
   /* The number itself is centred: the unit hangs after it without
      taking part in the centring. */
-  .ovl-panel td .avnum .unit { display: inline-block; width: 1.6em; margin-right: -1.6em; text-align: left; padding-left: .2em; }   /* cqw, not em: the header and the rows have different font sizes */
+  .ovl-panel td .avnum .nv { position: relative; }
+  .ovl-panel td .avnum .unit { position: absolute; left: 100%; bottom: .15em; padding-left: .2em; white-space: nowrap; }   /* cqw, not em: the header and the rows have different font sizes */
   .ovl-panel .av-flex { gap: .4cqw; }
   .ovl-panel .pol-box { min-width: 0; font-size: .75em; padding: .05em .4em; }
   /* Headers: one size, centred over their columns (the AV header's own
@@ -748,6 +749,17 @@ function render(s) {
   // Two tables side by side: first half of the channels left, the rest
   // right (8 + 8 for 16 channels). Eight or fewer use the left one only.
   const body1 = $("rows"), body2 = $("rows2"), half = chans.length > 8 ? Math.ceil(chans.length / 2) : chans.length;
+  // A rebuild can land while a marker is still gliding: start the new one
+  // from where the old one is painted now (computed style mid-transition),
+  // not from its target, or it would jump to the end.
+  for (const tr of [...body1.rows, ...body2.rows]) {
+    const key = Number(tr.id.slice(2)), mk = tr.querySelector(".avbar .mk"), was = avPrev.get(key);
+    if (!mk || !was) continue;
+    const bar = mk.parentElement, w = bar.getBoundingClientRect().width;
+    if (w > 0) was.pos = parseFloat(getComputedStyle(mk).left) / w * 100;
+    const lit = bar.querySelector(".zones:not(.dim)");
+    if (lit) was.clip = getComputedStyle(lit).clipPath;
+  }
   body1.textContent = ""; body2.textContent = "";
   $("readout2-panel").hidden = half >= chans.length;
   for (const [ci, c] of chans.entries()) {
@@ -805,8 +817,11 @@ function render(s) {
     const avb = document.createElement("div"); avb.className = "avbar-box";
     avBar(avb, value, c.status, th, c.channel);
     const col = colour(c, value, th);
-    const o = document.createElement("span"); o.className = "avnum offset " + col; o.textContent = fmtOffset(value);
-    const unit = document.createElement("span"); unit.className = "unit"; unit.textContent = "ms"; o.appendChild(unit);
+    // The number is centred on its own; the unit hangs off its right edge.
+    const o = document.createElement("span"); o.className = "avnum offset " + col;
+    const nv = document.createElement("span"); nv.className = "nv"; nv.textContent = fmtOffset(value);
+    const unit = document.createElement("span"); unit.className = "unit"; unit.textContent = "ms";
+    nv.appendChild(unit); o.appendChild(nv);
     avf.append(avb, o); avc.append(avf);
     o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
