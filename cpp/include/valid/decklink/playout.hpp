@@ -51,6 +51,9 @@ public:
     void set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms) override;
     void set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms,
                      const std::array<bool, gen::kChannels>& invert) override;
+    void set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms,
+                     const std::array<bool, gen::kChannels>& invert,
+                     const std::array<double, gen::kChannels>& carrier_shift_samples) override;
     void set_tones(const std::array<gen::ToneRole, gen::kChannels>& tones) override;
     void set_text(const std::string& font_path, const std::vector<gen::TextLine>& lines, bool default_idents) override;
     gen::GeneratorConfig settings() const override;

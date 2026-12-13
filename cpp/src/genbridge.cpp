@@ -54,6 +54,8 @@ idents::Offsets offsets_of(const gen::AudioConfig& a) {
     o.global_ms = a.global_offset_ms;
     for (int i = 0; i < idents::kChannels; ++i) o.channel_ms[static_cast<std::size_t>(i)] = a.channel_offset_ms[static_cast<std::size_t>(i)];
     for (int i = 0; i < idents::kChannels; ++i) o.invert[static_cast<std::size_t>(i)] = a.invert[static_cast<std::size_t>(i)];
+    for (int i = 0; i < idents::kChannels; ++i)
+        o.phase_samples[static_cast<std::size_t>(i)] = a.carrier_shift_samples[static_cast<std::size_t>(i)];
     return o;
 }
 
@@ -104,6 +106,8 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
             cfg.audio.channel_offset_ms[static_cast<std::size_t>(i)] = offs.channel_ms[static_cast<std::size_t>(i)];
         for (int i = 0; i < idents::kChannels; ++i)
             cfg.audio.invert[static_cast<std::size_t>(i)] = offs.invert[static_cast<std::size_t>(i)];
+        for (int i = 0; i < idents::kChannels; ++i)
+            cfg.audio.carrier_shift_samples[static_cast<std::size_t>(i)] = offs.phase_samples[static_cast<std::size_t>(i)];
         cfg.audio.tone = to_gen(tones);
         gen::FileOutputOptions o;
         o.path = output_path;
@@ -156,7 +160,9 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
             for (int i = 0; i < gen::kChannels; ++i) ch[static_cast<std::size_t>(i)] = o.channel_ms[static_cast<std::size_t>(i)];
             std::array<bool, gen::kChannels> inv{};
             for (int i = 0; i < gen::kChannels; ++i) inv[static_cast<std::size_t>(i)] = o.invert[static_cast<std::size_t>(i)];
-            live->set_offsets(o.global_ms, ch, inv);
+            std::array<double, gen::kChannels> ph{};
+            for (int i = 0; i < gen::kChannels; ++i) ph[static_cast<std::size_t>(i)] = o.phase_samples[static_cast<std::size_t>(i)];
+            live->set_offsets(o.global_ms, ch, inv, ph);
         };
         h.live_tones = [live](const idents::Tones& t) { live->set_tones(to_gen(t)); };
         const gen::GeneratorConfig on_air = live->settings();

@@ -164,6 +164,29 @@ int main(int argc, char** argv) {
         }
     }
 
+    // A phase shift keyed live (the web UI's Phase field), on top of a
+    // large delay on another channel: only the phase shows.
+    {
+        gen::GeneratorConfig c;
+        c.format = gen::find_format("720p59.94");
+        gen::LoopbackOptions opt;
+        opt.realtime = false;
+        gen::LoopbackSource src(c, opt);
+        std::array<double, gen::kChannels> ms{}, ph{};
+        std::array<bool, gen::kChannels> inv{};
+        ms[4] = 34.7;  // ch5
+        ph[2] = 1.2;   // ch3
+        const auto s = run(src, prof, 60 + 10 * 240, [&](long long n) { if (n == 30) src.set_offsets(0.0, ms, inv, ph); });
+        std::printf("live phase shift\n");
+        for (const auto& v : s.channels) {
+            const size_t i = size_t(v.channel - 1);
+            const double got = v.coherence_samples.value_or(NAN);
+            std::printf("  ch %2d coh %+8.4f (want %+8.4f)  ms %+9.4f\n", v.channel, got, ph[i], v.headline_ms.value_or(NAN));
+            CHECK(v.coherence_samples.has_value() && std::abs(got - ph[i]) < 0.01);
+            CHECK(v.inverted.has_value() && !*v.inverted);
+        }
+    }
+
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all coherence tests passed\n");
     return 0;

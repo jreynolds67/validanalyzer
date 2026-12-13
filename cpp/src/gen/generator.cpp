@@ -37,6 +37,12 @@ std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offse
             if (cfg.audio.channel_offset_ms[ch] != 0.0)
                 s += "  ch" + std::to_string(ch + 1) + " " +
                      fmt_ms(cfg.audio.channel_offset_ms[ch]);
+        for (int ch = 0; ch < kChannels; ++ch)
+            if (cfg.audio.carrier_shift_samples[ch] != 0.0) {
+                char b[48];
+                std::snprintf(b, sizeof b, "  ch%d phase %+.2f smp", ch + 1, cfg.audio.carrier_shift_samples[ch]);
+                s += b;
+            }
         // Left side, 600 lines (of 1080) below the ident lines (Jack, Dec 12).
         lines.push_back({s, 0.05, 0.16 + 600.0 / 1080.0, 0.04, 1, 0.25, 0.25});
     }
@@ -144,6 +150,8 @@ void Generator::audio_s32(int64_t first, int64_t count, int32_t* out) {
 bool Generator::offsets_active() const {
     if (cfg_.audio.global_offset_ms != 0.0) return true;
     for (double v : cfg_.audio.channel_offset_ms)
+        if (v != 0.0) return true;
+    for (double v : cfg_.audio.carrier_shift_samples)
         if (v != 0.0) return true;
     return false;
 }

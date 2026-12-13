@@ -49,10 +49,14 @@ struct Text {
 // which must find them from the signal.
 inline constexpr int kChannels = 16;
 inline constexpr double kMaxOffsetMs = 2000.0;
+inline constexpr double kMaxPhaseSamples = 20.0;  // under half the shortest VALID carrier period (~45 samples)
 struct Offsets {
     double global_ms = 0;
     std::array<double, kChannels> channel_ms{};
     std::array<bool, kChannels> invert{};  // polarity inversion (test impairment)
+    // Carrier phase shift in samples, gates left in place (test impairment
+    // for the coherence readout; VALID tones only). |v| <= kMaxPhaseSamples.
+    std::array<double, kChannels> phase_samples{};
     bool active() const;
 };
 

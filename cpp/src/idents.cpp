@@ -145,6 +145,8 @@ bool Offsets::active() const {
         if (c != 0) return true;
     for (bool b : invert)
         if (b) return true;
+    for (double p : phase_samples)
+        if (p != 0) return true;
     return false;
 }
 
@@ -176,6 +178,18 @@ Offsets parse_offsets(const json::Value& v) {
             o.invert[static_cast<std::size_t>(i)] = x.as_bool();
         }
     }
+    // Optional: carrier phase shift per channel, samples.
+    if (const json::Value* ph = v.find("phase_samples")) {
+        if (!ph->is_array() || ph->as_array().size() != static_cast<std::size_t>(kChannels))
+            throw Invalid("offsets: \"phase_samples\" must be an array of " + std::to_string(kChannels) + " numbers");
+        for (int i = 0; i < kChannels; ++i) {
+            const auto& x = ph->as_array()[static_cast<std::size_t>(i)];
+            const double d = x.is_number() ? x.as_number() : NAN;
+            if (!std::isfinite(d) || std::fabs(d) > kMaxPhaseSamples)
+                throw Invalid("offsets: phase shift on channel " + std::to_string(i + 1) + " must be a number between -20 and 20 samples");
+            o.phase_samples[static_cast<std::size_t>(i)] = d;
+        }
+    }
     return o;
 }
 
@@ -193,7 +207,16 @@ std::string to_json(const Offsets& o) {
     std::string inv = "[";
     for (bool b : o.invert) inv += std::string(inv.size() > 1 ? "," : "") + (b ? "true" : "false");
     inv += "]";
+    std::string ph = "[";
+    for (double p : o.phase_samples) {
+        if (ph.size() > 1) ph += ',';
+        char b[32];
+        std::snprintf(b, sizeof b, "%.4f", p);
+        ph += b;
+    }
+    ph += "]";
     return json::Object().add("global_ms", o.global_ms, 7).add_raw("channel_ms", ch).add_raw("invert", inv)
+        .add_raw("phase_samples", ph)
         .add("active", o.active()).str();
 }
 
