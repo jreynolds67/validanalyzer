@@ -195,6 +195,8 @@
   .offset .unit { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
   .c-green { color: var(--green); } .c-amber { color: var(--amber); } .c-red { color: var(--red); }
   .c-gray { color: var(--gray); } .c-blue { color: var(--blue); }
+  /* In-spec numbers are white, not green (Jack, Dec 13). */
+  .c-ok { color: var(--text); }
   .status { font-size: 13px; font-weight: 600; letter-spacing: .03em; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px;
          background: currentColor; vertical-align: 0; }
@@ -604,7 +606,7 @@ function colour(ch, value, th) {
   if (ch.status === "ACQUIRING") return "c-blue";
   if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
   const a = Math.abs(value);
-  if (ch.status === "LOCKED" && a <= th.green_ms) return "c-green";
+  if (ch.status === "LOCKED" && a <= th.green_ms) return "c-ok";
   return a <= th.amber_ms ? "c-amber" : "c-red";
 }
 
@@ -749,7 +751,7 @@ function render(s) {
   if (showRaw) {
     const rm = $("rawmed");
     rm.textContent = fmtOffset(ref);
-    rm.className = ref == null ? "c-gray" : Math.abs(ref) <= th.green_ms ? "c-green" : Math.abs(ref) <= th.amber_ms ? "c-amber" : "c-red";
+    rm.className = ref == null ? "c-gray" : Math.abs(ref) <= th.green_ms ? "c-ok" : Math.abs(ref) <= th.amber_ms ? "c-amber" : "c-red";
     rm.title = ref == null ? "no locked channel yet" : `${ref.toFixed(4)} ms raw (UNCAL)`;
   }
   // Two tables side by side: first half of the channels left, the rest
@@ -834,7 +836,7 @@ function render(s) {
     // Coherence (samples, two decimals, dashes when unavailable) and polarity.
     const coh = c.coherence_samples;
     const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
-                    "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-green"));
+                    "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-ok"));
     cc.title = coh == null ? "No carrier reading yet"
       : `phase offset ${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg; delay not included`
         + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
