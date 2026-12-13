@@ -75,7 +75,7 @@
   .ovl-panel .readout .offset { font-size: 1.15em; }
   .ovl-panel .readout .offset .unit { font-size: .7em; }
   /* cqw, not em: header and rows have different font sizes, and the squares must sit under their labels */
-  .ovl-panel .r51 { grid-template-columns: repeat(3, 1.25cqw); }
+  .ovl-panel .r51 { grid-template-columns: repeat(6, .68cqw); }
   .ovl-panel .glits { grid-template-columns: repeat(2, .95cqw); }
   .ovl-panel td .sq { width: .75em; height: .75em; }
   .ovl-panel th .r51, .ovl-panel th .glits { font-size: .78em; }
@@ -309,12 +309,18 @@
   .tbl-wrap { overflow-x: auto; border-radius: 8px; }
   td.idt { padding-top: 4px; padding-bottom: 4px; }
   .idt-box { display: flex; align-items: center; gap: 8px; }
-  /* Ident area (MatchBox-style): one narrow column per 5.1 pair (L/R,
-     C/LFE, Ls/Rs) and a GLITS area with L and R columns. A channel gets a
+  /* Ident area (MatchBox-style): one narrow column per 5.1 role (L R
+     C LFE Ls Rs) and a GLITS area with L and R columns. A channel gets a
      single small square in the column of what was identified, nothing in
      the others. */
   .r51, .glits { display: grid; gap: 0 2px; justify-items: center; align-items: center; }
-  .r51 { grid-template-columns: repeat(3, 24px); }
+  .r51 { grid-template-columns: repeat(6, 13px); }
+  /* Heading staggered over two lines to save width, as on the MatchBox:
+     L C Ls on top, R LFE Rs below, each over its own column. Labels are
+     wider than a column, so they overflow it centred. */
+  th .r51 span { white-space: nowrap; display: flex; justify-content: center; width: 0; justify-self: center; }
+  th .r51 span:nth-child(odd) { grid-row: 1; } th .r51 span:nth-child(even) { grid-row: 2; }
+  th .r51 span:nth-child(1) { grid-column: 1; } th .r51 span:nth-child(2) { grid-column: 2; } th .r51 span:nth-child(3) { grid-column: 3; } th .r51 span:nth-child(4) { grid-column: 4; } th .r51 span:nth-child(5) { grid-column: 5; } th .r51 span:nth-child(6) { grid-column: 6; }
   .glits { grid-template-columns: repeat(2, 18px); }
   .sq { display: block; width: 10px; height: 10px; border-radius: 1px; }
   th .r51, th .glits { font-size: 10px; line-height: 1.15; text-transform: none; letter-spacing: 0; color: var(--text); font-weight: 600; }
@@ -424,7 +430,7 @@
     <thead><tr>
       <th>Ch</th><th>Label</th>
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). Last, the profile group letter, or the BLITS set number in blue.">
-        <div class="idt-box"><div class="r51"><span>L</span><span>C</span><span>Ls</span><span>R</span><span>LFE</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp">Grp</span></div></th>
+        <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp">Grp</span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span>(+ = audio late)</span><div class="avscale"></div></div><span class="avnum off-hlabel">Offset</span></div></th>
       <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter.">Coherence<div class="th-unit">samples</div></th>
@@ -715,13 +721,13 @@ function render(s) {
     const it = cell(tr, "", "idt"), box = document.createElement("div"); box.className = "idt-box";
     const r51 = document.createElement("div"); r51.className = "r51";
     // Only 5.1 roles are shown; the reader's VALID8 downmix pair (436 Hz
-    // Lo/Ro) is ignored here. One column per pair, a square in the column
-    // of the identified role, coloured for the role.
-    const PAIRS = [["L", "R"], ["C", "LFE"], ["Ls", "Rs"]];
-    const role51 = PAIRS.flat().includes(c.role) ? c.role : null;
-    for (const pair of PAIRS) {
+    // Lo/Ro) is ignored here. One narrow column per role, a square in the
+    // column of the identified role, coloured for the role.
+    const R51 = ["L", "R", "C", "LFE", "Ls", "Rs"];  // column order under the staggered heading
+    const role51 = R51.includes(c.role) ? c.role : null;
+    for (const role of R51) {
       const slot = document.createElement("span");
-      if (pair.includes(role51)) { const q = document.createElement("i"); q.className = "sq " + role51; slot.append(q); }
+      if (role === role51) { const q = document.createElement("i"); q.className = "sq " + role; slot.append(q); }
       r51.append(slot);
     }
     // GLITS area: the leg of a VALID/GLITS channel (not BLITS).
