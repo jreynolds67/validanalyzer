@@ -162,6 +162,20 @@ Generator::Generator(const GeneratorConfig& cfg)
             const double H = f.height;
             const double gap = 338.0 / 1080.0 * H;
             const int outline = std::max(1, int(std::lround(3.0 / 1080.0 * H)));
+            // Vertical centre from the digits' ink, not the whole label: a
+            // descender (the "p" of 1080p59) would otherwise lift one side.
+            // Both labels share the line box, so one measurement serves both.
+            int dtop = -1, dbot = -1;
+            {
+                const Overlay d = tr.render(TextLine{"0123456789", 0.0, 0.0, 0.09, 1, 1, 1}, f.width, f.height);
+                for (int r = 0; r < d.height; ++r)
+                    for (int c = 0; c < d.width; ++c)
+                        if (d.alpha[d.at(c, r)] >= 0.5f) {
+                            if (dtop < 0) dtop = r;
+                            dbot = r;
+                            break;
+                        }
+            }
             for (int side = 0; side < 2; ++side) {
                 TextLine tl{side == 0 ? fmt_name : std::string(lvl), 0.0, 0.0, 0.09, 1, 1, 1};
                 Overlay ov = tr.render(tl, f.width, f.height);
@@ -179,7 +193,8 @@ Generator::Generator(const GeneratorConfig& cfg)
                 const int x_ink = side == 0 ? int(std::lround(cx - gap)) - (right + 1)  // right edge at cx - gap
                                             : int(std::lround(cx + gap)) - left;       // left edge at cx + gap
                 const int x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
-                const int y0 = int(std::lround(cy - 0.5 * (top + bot + 1)));
+                const int y0 = dtop >= 0 ? int(std::lround(cy - 0.5 * (dtop + dbot + 1)))
+                                         : int(std::lround(cy - 0.5 * (top + bot + 1)));
                 // Black outline: the glyph alpha dilated by a disc, drawn
                 // first, on a canvas padded by the outline width.
                 const int pad = outline + (outline & 1);
