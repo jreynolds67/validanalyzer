@@ -1739,7 +1739,8 @@ const COLS = [
   { key: "ch", label: "Ch", fixed: true },
   { key: "label", label: "Label" },
   { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51" },
-  { key: "leg", label: "GLITS L/R", part: "idents", sel: ".glits" },
+  // New key (was "leg"): browsers that hid the old Leg box still see GLITS.
+  { key: "glits", label: "GLITS L/R", part: "idents", sel: ".glits" },
   { key: "grp", label: "Group", part: "idents", sel: ".grp, .h-grp" },
   { key: "av", label: "AV timing bar", part: "av", sel: ".avbar-box" },
   { key: "offset", label: "Offset number", part: "av", sel: ".avnum" },
