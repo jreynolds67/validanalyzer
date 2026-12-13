@@ -168,8 +168,6 @@
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px;
          background: currentColor; vertical-align: 0; }
   .dot.ring { background: none; border: 2px solid currentColor; }
-  tr.pulse .offset { animation: pulse 0.9s ease-out; }
-  @keyframes pulse { from { background: rgba(56,139,253,.25); } to { background: transparent; } }
   aside { display: flex; flex-direction: column; gap: 18px; align-self: start; min-width: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
   .card h2 { margin: 0 0 8px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
@@ -1868,10 +1866,6 @@ function connect() {
     events.push(JSON.parse(m.data));
     while (events.length > 50) events.shift();
     drawEvents();
-  });
-  es.addEventListener("measurement", (m) => {
-    const d = JSON.parse(m.data), tr = $("ch" + d.channel);
-    if (tr) { tr.classList.remove("pulse"); void tr.offsetWidth; tr.classList.add("pulse"); }
   });
   es.addEventListener("error", (m) => {
     if (!m.data) return;

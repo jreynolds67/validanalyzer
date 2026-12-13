@@ -51,6 +51,13 @@ constexpr double kNoValidS = 16.0;
 constexpr double kToneMemoryS = 15.0;
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
 constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the epoch
+// The first f0 estimate is kept for good, but one taken across a jump in
+// the tone (a delay or polarity change upstream, a splice) can be off by
+// a few tenths of a hertz: still close enough to find the gaps, yet over
+// the +/-1.5 s carrier fit the phase walks far enough that every fit is
+// rejected, and the channel never shows polarity or coherence. After this
+// many rejected fits in a row the f0 is measured again on current audio.
+constexpr int kF0RefitRejects = 3;
 // A video epoch is frozen for pairing once this far inside the fit window,
 // and a cycle is paired once the window reaches this far past its pairing
 // range, so every epoch it could pair with is already frozen.
@@ -690,9 +697,31 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.last_carrier = a;
         if (a - kCarrierHalfWindowS < ring_t0) continue;
         const auto ce = audio::carrier_epoch(c.ring, fs_, *c.f0, a - ring_t0, kCarrierHalfWindowS);
-        if (!ce || ce->fit_rms > 0.1 * ce->amplitude) continue;
+        if (!ce || ce->fit_rms > 0.1 * ce->amplitude) {
+            ++c.carrier_rejects;
+            continue;
+        }
+        c.carrier_rejects = 0;
         c.carriers.push_back({ring_t0 + ce->t_s, a, ce->inverted, ce->residual_deg});
         while (c.carriers.size() > kCoherenceCycles) c.carriers.pop_front();
+    }
+    if (c.carrier_rejects >= kF0RefitRejects &&
+        audio_next_ - c.ring_base >= static_cast<std::int64_t>(kF0EstimateS * fs_)) {
+        c.carrier_rejects = 0;
+        const std::int64_t from = audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_);
+        const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
+        bool ok = std::isfinite(f0) && f0 >= kMinF0Hz && f0 <= kMaxF0Hz && std::abs(f0 - *c.f0) > 0.01 &&
+                  std::abs(f0 - *c.f0) < 0.01 * *c.f0;  // a refinement, not a new tone
+        if (ok) {
+            const auto e = audio::tone_energy(span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_), fs_, f0);
+            ok = e.at_f0 >= kF0Share * e.total;
+        }
+        if (ok) {
+            out.events.push_back(Event{now_, fmt("ch%.0f: tone frequency re-measured, %.3f -> %.3f Hz", ci + 1, *c.f0, f0)});
+            c.f0 = f0;
+            c.f0_power = 0;  // re-baselined at the next tone check
+            c.carriers.clear();
+        }
     }
     const double video_latest = video_.empty() ? -1e300 : video_.back().t;
     for (double a : ep.epochs_s) {
