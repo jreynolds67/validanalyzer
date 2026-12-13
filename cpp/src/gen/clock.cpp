@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 
 namespace valid::gen {
@@ -58,7 +59,8 @@ ClockRenderer::ClockRenderer(const VideoFormat& fmt, const ClockConfig& cfg)
                     } else if (r < k0) {
                         s = {kStatic, float(cfg_.white), 1.f, 0, 0};
                     } else if (r < n0 || (r >= n1 && r < o0)) {
-                        s = {kStatic, float(cfg_.keyline), 1.f, 0, 0};
+                        s.kind = kKey;
+                        s.value = float(cfg_.keyline);
                     } else if (r < n1) {
                         s.kind = kBand;
                     } else if (r < o1) {
@@ -71,6 +73,19 @@ ClockRenderer::ClockRenderer(const VideoFormat& fmt, const ClockConfig& cfg)
             }
 
     for (const auto& step : cfg_.crosshair_steps) cross_.push_back(make_crosshair(step));
+}
+
+double ClockRenderer::key_tail_alpha(double behind) const {
+    const auto& k = cfg_.key_tail;
+    constexpr int n = int(std::size(ClockConfig{}.key_tail));
+    if (behind <= k[0].deg) return k[0].alpha;
+    for (int i = 1; i < n; ++i)
+        if (behind <= k[i].deg)
+            return k[i - 1].alpha + (k[i].alpha - k[i - 1].alpha) * (behind - k[i - 1].deg) / (k[i].deg - k[i - 1].deg);
+    // Last knot to zero at key_tail_end_deg.
+    const double end = cfg_.key_tail_end_deg;
+    if (behind >= end) return 0.0;
+    return k[n - 1].alpha * (end - behind) / (end - k[n - 1].deg);
 }
 
 double ClockRenderer::hand_deg(int phase) const {
@@ -108,6 +123,15 @@ Overlay ClockRenderer::render(int phase, int turn) const {
             if (s.kind == kStatic) {
                 v = y10_from_full8(s.value);
                 a = s.alpha;
+            } else if (s.kind == kKey) {
+                // Keyline, whitened by the tail near the hand.
+                const double behind = std::fmod(hand - s.angle + 30.0 + 720.0, 360.0) - 30.0;
+                const double edge = clamp01(0.5 + behind * s.k);
+                const double w = edge * key_tail_alpha(std::max(behind, 0.0));
+                const double top = cfg_.blits_ring ? ring_white10 : white10;
+                const double key10 = y10_from_full8(s.value);
+                v = key10 + (top - key10) * w;
+                a = 1.0;
             } else {
                 // Degrees behind the hand, in [-30, 330): negative is just
                 // ahead of it. The leading edge gets analytic angular

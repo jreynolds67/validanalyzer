@@ -464,7 +464,7 @@
         <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
-      <th class="num" title="Coherence: the phase offset of this channel's tone, in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. A plain delay is not counted (the AV time already shows it), so a channel can be many ms late and still read 0.00; only a phase shift that a delay doesn't explain shows here (EQ, filters, a sample-rate converter). Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
+      <th class="num" title="Coherence: the phase offset of this channel's tone, in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. A plain delay is not counted (the AV time already shows it), so a channel can be many ms late and still read 0.00; only a phase shift that a delay doesn't explain shows here (EQ, filters, a sample-rate converter). White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told."><span class="h1">Polarity</span><span class="h2"></span></th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
     </tr></thead>
@@ -834,9 +834,9 @@ function render(s) {
     o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
     // Coherence (samples, two decimals, dashes when unavailable) and polarity.
-    const coh = c.coherence_samples;
+    const coh = c.coherence_samples, cohShown = coh == null ? 0 : Math.round(Math.abs(coh) * 100);
     const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
-                    "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-ok"));
+                    "coh " + (coh == null ? "c-gray" : cohShown > 5 ? "c-red" : cohShown > 1 ? "c-amber" : "c-ok"));
     cc.title = coh == null ? "No carrier reading yet"
       : `phase offset ${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg; delay not included`
         + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
