@@ -225,7 +225,9 @@ Generator::Generator(const GeneratorConfig& cfg)
                             left = std::min(left, c); right = std::max(right, c);
                         }
                 if (bot < 0) continue;
-                const double cx = clock_.center_x(), cy = clock_.center_y();
+                // Centred on the background's colour split (the picture's
+                // middle line), which the clock centre sits on.
+                const double cx = clock_.center_x(), cy = 0.5 * H;
                 const int x_ink = side == 0 ? int(std::lround(cx - gap)) - (right + 1)  // right edge at cx - gap
                                             : int(std::lround(cx + gap)) - left;       // left edge at cx + gap
                 const int x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
@@ -233,8 +235,34 @@ Generator::Generator(const GeneratorConfig& cfg)
                                          : int(std::lround(cy - 0.5 * (top + bot + 1)));
                 ov.x0 = x0;
                 ov.y0 = y0;
-                composite(base_, outline_of(ov, outline));
-                composite(base_, ov);
+                // A leading minus sits low in most fonts (a hyphen, not a
+                // maths minus), so the split ran above its middle (Jack,
+                // Dec 13). Lift it out and centre its own ink on the split.
+                std::vector<Overlay> parts;
+                if (!tl.text.empty() && tl.text[0] == '-') {
+                    auto col_ink = [&](int c) {
+                        for (int r = 0; r < ov.height; ++r)
+                            if (ov.alpha[ov.at(c, r)] > 0.f) return true;
+                        return false;
+                    };
+                    int c_end = left;
+                    while (c_end < ov.width && col_ink(c_end)) ++c_end;  // the minus: the first run of inked columns
+                    Overlay m(ov.x0, ov.y0, ov.width, ov.height);
+                    int mt = ov.height, mb = -1;
+                    for (int r = 0; r < ov.height; ++r)
+                        for (int c = 0; c < c_end; ++c) {
+                            const size_t i = ov.at(c, r);
+                            if (ov.alpha[i] <= 0.f) continue;
+                            m.alpha[i] = ov.alpha[i]; m.y[i] = ov.y[i]; m.cb[i] = ov.cb[i]; m.cr[i] = ov.cr[i];
+                            ov.alpha[i] = 0.f;
+                            if (m.alpha[i] >= 0.5f) { mt = std::min(mt, r); mb = std::max(mb, r); }
+                        }
+                    if (mb >= 0) m.y0 = int(std::lround(cy - 0.5 * (mt + mb + 1)));
+                    parts.push_back(std::move(m));
+                }
+                parts.push_back(std::move(ov));
+                for (const auto& part : parts) composite(base_, outline_of(part, outline));
+                for (const auto& part : parts) composite(base_, part);
             }
         }
     } else if (!lines.empty()) {

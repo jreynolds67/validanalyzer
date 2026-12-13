@@ -13,6 +13,9 @@ namespace valid::source {
 
 namespace {
 
+// Lag behind real time beyond which pacing re-anchors to now.
+constexpr double kMaxLagS = 0.5;
+
 double wall_now() {
     using namespace std::chrono;
     return duration<double>(steady_clock::now().time_since_epoch()).count();
@@ -255,6 +258,10 @@ Unit FileSource::next() {
     const double t = pass_t0_ + frame_time(k_);
     if (opt_.realtime) {
         if (wall_t0_ < 0) wall_t0_ = wall_now() - t;
+        // Far behind the wall clock (the computer slept, the process was
+        // paused): pick up from now instead of racing through the backlog,
+        // which played the preview at ~3x until it caught up (Jack, Dec 13).
+        if (wall_now() - (wall_t0_ + t) > kMaxLagS) wall_t0_ = wall_now() - t;
         for (double wait; (wait = wall_t0_ + t - wall_now()) > 0;) {
             if (stopped()) { u.text = "stopped"; return u; }
             std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.05)));

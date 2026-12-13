@@ -670,16 +670,19 @@ function avBar(td, value, status, th, key) {
       const l = Math.min(50, pos), r = Math.max(50, pos);
       const clip = `inset(0 ${(100 - r).toFixed(2)}% 0 ${l.toFixed(2)}%)`;
       const was = key != null ? avPrev.get(key) : null;
-      lit.style.clipPath = was && was.clip ? was.clip : clip;
+      // First reading (page load, or a channel just locked): grow out from 0.
+      const from = was && was.clip ? was.clip : "inset(0 50% 0 50%)";
+      lit.style.clipPath = from;
       bar.append(lit);
-      if (was && was.clip && was.clip !== clip) requestAnimationFrame(() => { void lit.offsetWidth; lit.style.clipPath = clip; });
+      if (from !== clip) requestAnimationFrame(() => { void lit.offsetWidth; lit.style.clipPath = clip; });
     }
     const mk = document.createElement("div");
     mk.className = "mk" + (Math.abs(value) > R ? " over " + (value > 0 ? "hi" : "lo") : "") + (live ? "" : " acq");
     const was = key != null ? avPrev.get(key) : null;
-    mk.style.left = `${(was && was.pos != null ? was.pos : pos)}%`;
+    const start = was && was.pos != null ? was.pos : 50;  // first reading slides out from 0
+    mk.style.left = `${start}%`;
     bar.append(mk);
-    if (was && was.pos != null && was.pos !== pos) requestAnimationFrame(() => { void mk.offsetWidth; mk.style.left = `${pos}%`; });
+    if (start !== pos) requestAnimationFrame(() => { void mk.offsetWidth; mk.style.left = `${pos}%`; });
     if (key != null) avPrev.set(key, { pos, clip: live ? `inset(0 ${(100 - Math.max(50, pos)).toFixed(2)}% 0 ${Math.min(50, pos).toFixed(2)}%)` : null });
   }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
