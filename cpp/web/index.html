@@ -75,18 +75,27 @@
   .ovl-panel .readout .offset { font-size: 1.15em; }
   .ovl-panel .readout .offset .unit { font-size: .7em; }
   /* cqw, not em: header and rows have different font sizes, and the squares must sit under their labels */
-  .ovl-panel .r51 { grid-template-columns: repeat(6, .82cqw); }
-  .ovl-panel .glits { grid-template-columns: repeat(2, .95cqw); }
+  .ovl-panel .r51 { grid-template-columns: repeat(6, 1cqw); }
+  .ovl-panel .glits { grid-template-columns: repeat(2, 1.1cqw); }
   /* Thin divider between the role area and the GLITS area, heading and rows alike. */
   .ovl-panel .idt-box { gap: .3cqw; }
-  .ovl-panel .glits { border-left: 1px solid rgba(230,237,243,.35); padding-left: .25cqw; align-self: stretch; }
-  .ovl-panel td .sq { width: .74cqw; height: .74cqw; }  /* as big as the row allows without growing it */
+  /* Divider between the role and GLITS areas: one continuous line down the
+     whole column (heading and every row), drawn on the cells' background at
+     the GLITS area's left edge (--divx, measured by divider()). */
+  .ovl-panel .glits { padding-left: .25cqw; }
+  .ovl-panel .readout .col-idents { background-image: linear-gradient(to right, transparent var(--divx, -10px),
+      rgba(230,237,243,.4) var(--divx, -10px), rgba(230,237,243,.4) calc(var(--divx, -10px) + 1px), transparent calc(var(--divx, -10px) + 1px));
+      background-repeat: no-repeat; }
+  .ovl-panel td .sq { width: .9cqw; height: .9cqw; }  /* as big as the row allows without growing it */
   .ovl-panel th .r51, .ovl-panel th .glits { font-size: .95em; }
   .ovl-panel .grp { font-size: .8em; line-height: 1.3; min-width: 1.4em; width: auto; padding: 0 .25em; }
   .ovl-panel .avbar { height: .95em; }
   .ovl-panel .avscale { height: 1.1em; font-size: .75em; }
   .ovl-panel .avbar-box { min-width: 4em; }
-  .ovl-panel .avnum { width: 4.8cqw; }   /* cqw, not em: the header and the rows have different font sizes */
+  .ovl-panel .avnum { width: 4.8cqw; text-align: center; }  /* readings centred under the heading */
+  /* The number itself is centred: the unit hangs after it without
+     taking part in the centring. */
+  .ovl-panel td .avnum .unit { display: inline-block; width: 1.6em; margin-right: -1.6em; text-align: left; padding-left: .2em; }   /* cqw, not em: the header and the rows have different font sizes */
   .ovl-panel .av-flex { gap: .4cqw; }
   .ovl-panel .pol-box { min-width: 0; font-size: .75em; padding: .05em .4em; }
   /* Headers: one size, centred over their columns (the AV header's own
@@ -348,7 +357,7 @@
      visible on the picture. */
   .sq.L { background: #890000; } .sq.R { background: #018701; } .sq.C { background: #868700; }
   .sq.LFE { background: #5c2463; } .sq.Ls { background: #5a5ca0; } .sq.Rs { background: #000089; }
-  .r51 .sq { box-shadow: 0 0 0 1px rgba(230,237,243,.55); }
+  .sq { box-shadow: 0 0 0 1px rgba(230,237,243,.55); }  /* role and GLITS squares alike */
   /* GLITS legs: red left, green right. */
   .sq.gL { background: #e5302f; } .sq.gR { background: #2ea043; }
   .grp.blits { background: var(--blue); }
@@ -443,7 +452,7 @@
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). Last, the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
-        <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span><div class="avscale"></div></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
+        <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
       <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told."><span class="h1">Polarity</span><span class="h2"></span></th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
@@ -612,6 +621,15 @@ function avZones() {
   return `linear-gradient(to right, var(--red) 0 ${p(-a)}, var(--amber) ${p(-a)} ${p(-g)}, var(--green) ${p(-g)} ${p(g)},`
        + ` var(--amber) ${p(g)} ${p(a)}, var(--red) ${p(a)} 100%)`;
 }
+function divider() {
+  for (const t of [$("readout"), $("readout2")]) {
+    const g = t.querySelector("tbody .glits") || t.querySelector("thead .glits");
+    if (!g || !g.offsetParent) { t.style.removeProperty("--divx"); continue; }
+    const cell = g.closest("td, th");
+    t.style.setProperty("--divx", `${(g.getBoundingClientRect().left - cell.getBoundingClientRect().left).toFixed(1)}px`);
+  }
+}
+window.addEventListener("resize", () => requestAnimationFrame(divider));
 function avScale(th) {
   for (const el of document.querySelectorAll(".readout .avscale")) avScaleOne(el, th);
 }
@@ -697,7 +715,6 @@ function render(s) {
   for (const h of document.querySelectorAll(".readout th .off-hlabel")) h.textContent = s.calibrated ? "Offset" : glass ? "Raw" : "Relative";
 
   const th = s.thresholds || { green_ms: 5, amber_ms: 15 };
-  avScale(th);
   const chans = s.channels || [];
   const ref = s.calibrated || glass ? 0 : median(chans.filter(c => c.status === "LOCKED" && c.raw_ms != null).map(c => c.raw_ms));
   // UNCAL: the relative rows hide an offset common to every channel, so the
@@ -801,6 +818,7 @@ function render(s) {
     colTag(tr);
     body.appendChild(tr);
   }
+  divider();
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
   drawOverlay(s);
   $("health").textContent = s.discontinuities != null ? `${s.discontinuities} discontinuities · stream ${(s.stream_t || 0).toFixed(1)} s` : "";
@@ -1798,6 +1816,7 @@ function colApply() {
   $("col-save").title = !col.server || !col.server.can_save ? "Saving defaults is turned off (web.ui_file)"
     : !col.allowed ? "Only a browser allowed to operate controls can set the default"
     : "Save these columns as the default for every browser; kept on the analyzer across restarts";
+  requestAnimationFrame(divider);
 }
 
 function colSetLocal(hidden) {

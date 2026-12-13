@@ -9,6 +9,34 @@
 namespace valid::gen {
 
 namespace {
+// A black outline for burned-in text: the glyph alpha dilated by a disc of
+// radius px, on a canvas padded by the radius (kept even for 4:2:2). Drawn
+// under the text it was made from.
+Overlay outline_of(const Overlay& ov, int px) {
+    const int pad = px + (px & 1);
+    Overlay ol(ov.x0 - pad, ov.y0 - pad, ov.width + 2 * pad, ov.height + 2 * pad);
+    for (int r = 0; r < ol.height; ++r)
+        for (int c = 0; c < ol.width; ++c) {
+            float a = 0.f;
+            for (int dy = -px; dy <= px; ++dy)
+                for (int dx = -px; dx <= px; ++dx) {
+                    if (dx * dx + dy * dy > px * px + px) continue;
+                    const int sr = r - pad + dy, sc = c - pad + dx;
+                    if (sr < 0 || sc < 0 || sr >= ov.height || sc >= ov.width) continue;
+                    a = std::max(a, ov.alpha[ov.at(sc, sr)]);
+                }
+            const size_t i = ol.at(c, r);
+            ol.alpha[i] = a;
+            ol.y[i] = 64.f;  // 10-bit black
+        }
+    return ol;
+}
+// Outline width for a text size: 3 lines at the reference's 0.09 (1080p),
+// in proportion below that, never under 2.
+int outline_px(double size, int height) {
+    return std::max(2, int(std::lround(size * height * 3.0 / 97.0)));
+}
+
 std::string fmt_ms(double v) {
     char b[32];
     std::snprintf(b, sizeof b, "%+.1f", v);
@@ -139,6 +167,8 @@ Generator::Generator(const GeneratorConfig& cfg)
                 warnings_.push_back("ident \"" + line.text + "\" crosses the clock ring");
             if (ov.x0 + ov.width > f.width || ov.y0 + ov.height > f.height)
                 warnings_.push_back("ident \"" + line.text + "\" runs off the picture");
+            // Every burned-in line gets the black outline (Jack, Dec 13).
+            composite(base_, outline_of(ov, outline_px(line.size, f.height)));
             composite(base_, ov);
         }
 
@@ -195,27 +225,9 @@ Generator::Generator(const GeneratorConfig& cfg)
                 const int x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
                 const int y0 = dtop >= 0 ? int(std::lround(cy - 0.5 * (dtop + dbot + 1)))
                                          : int(std::lround(cy - 0.5 * (top + bot + 1)));
-                // Black outline: the glyph alpha dilated by a disc, drawn
-                // first, on a canvas padded by the outline width.
-                const int pad = outline + (outline & 1);
-                Overlay ol(x0 - pad, y0 - pad, ov.width + 2 * pad, ov.height + 2 * pad);
-                for (int r = 0; r < ol.height; ++r)
-                    for (int c = 0; c < ol.width; ++c) {
-                        float a = 0.f;
-                        for (int dy = -outline; dy <= outline; ++dy)
-                            for (int dx = -outline; dx <= outline; ++dx) {
-                                if (dx * dx + dy * dy > outline * outline + outline) continue;
-                                const int sr = r - pad + dy, sc = c - pad + dx;
-                                if (sr < 0 || sc < 0 || sr >= ov.height || sc >= ov.width) continue;
-                                a = std::max(a, ov.alpha[ov.at(sc, sr)]);
-                            }
-                        const size_t i = ol.at(c, r);
-                        ol.alpha[i] = a;
-                        ol.y[i] = 64.f;  // 10-bit black
-                    }
-                composite(base_, ol);
                 ov.x0 = x0;
                 ov.y0 = y0;
+                composite(base_, outline_of(ov, outline));
                 composite(base_, ov);
             }
         }
