@@ -143,21 +143,27 @@ Generator::Generator(const GeneratorConfig& cfg)
         }
 
         // Format and tone level on the picture's centre line, as the VALID
-        // generator shows them (Jack, Dec 13): the format right-justified
-        // ending left of the clock, the level left-justified starting right
-        // of it, both the same distance from the centre. Always drawn, like
-        // the OFFSETS ACTIVE banner: they say what the signal is.
+        // generator shows them (Jack, Dec 13), sized and placed from the
+        // 1080p reference recording: digits 56 of 1080 lines high, white
+        // with a ~3 px black outline, vertically centred on the clock. The
+        // format is right-justified ending left of the clock and the level
+        // left-justified starting right of it, both inner edges 338 lines
+        // from the centre (the reference's two labels average 338). Both
+        // come from the generator's own settings, so they always say what
+        // it is producing, and are drawn whatever ident text is set.
         {
-            std::string fmt_name;
+            std::string fmt_name;  // "1080p59.94" -> "1080p59", as the reference writes it
             for (char ch : f.name) {
                 if (ch == '.') break;
-                fmt_name += char(std::toupper(static_cast<unsigned char>(ch)));
+                fmt_name += ch;
             }
             char lvl[32];
             std::snprintf(lvl, sizeof lvl, "%.0f dBFS", cfg_.audio.tone_dbfs);
-            const double gap = r_out + 0.02 * f.height;  // just outside the ring
+            const double H = f.height;
+            const double gap = 338.0 / 1080.0 * H;
+            const int outline = std::max(1, int(std::lround(3.0 / 1080.0 * H)));
             for (int side = 0; side < 2; ++side) {
-                TextLine tl{side == 0 ? fmt_name : std::string(lvl), 0.0, 0.0, 0.04, 1, 1, 1};
+                TextLine tl{side == 0 ? fmt_name : std::string(lvl), 0.0, 0.0, 0.09, 1, 1, 1};
                 Overlay ov = tr.render(tl, f.width, f.height);
                 // The ink's extent, so alignment and centring follow the
                 // letters, not the line box.
@@ -172,8 +178,29 @@ Generator::Generator(const GeneratorConfig& cfg)
                 const double cx = clock_.center_x(), cy = clock_.center_y();
                 const int x_ink = side == 0 ? int(std::lround(cx - gap)) - (right + 1)  // right edge at cx - gap
                                             : int(std::lround(cx + gap)) - left;       // left edge at cx + gap
-                ov.x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
-                ov.y0 = int(std::lround(cy - 0.5 * (top + bot + 1)));
+                const int x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
+                const int y0 = int(std::lround(cy - 0.5 * (top + bot + 1)));
+                // Black outline: the glyph alpha dilated by a disc, drawn
+                // first, on a canvas padded by the outline width.
+                const int pad = outline + (outline & 1);
+                Overlay ol(x0 - pad, y0 - pad, ov.width + 2 * pad, ov.height + 2 * pad);
+                for (int r = 0; r < ol.height; ++r)
+                    for (int c = 0; c < ol.width; ++c) {
+                        float a = 0.f;
+                        for (int dy = -outline; dy <= outline; ++dy)
+                            for (int dx = -outline; dx <= outline; ++dx) {
+                                if (dx * dx + dy * dy > outline * outline + outline) continue;
+                                const int sr = r - pad + dy, sc = c - pad + dx;
+                                if (sr < 0 || sc < 0 || sr >= ov.height || sc >= ov.width) continue;
+                                a = std::max(a, ov.alpha[ov.at(sc, sr)]);
+                            }
+                        const size_t i = ol.at(c, r);
+                        ol.alpha[i] = a;
+                        ol.y[i] = 64.f;  // 10-bit black
+                    }
+                composite(base_, ol);
+                ov.x0 = x0;
+                ov.y0 = y0;
                 composite(base_, ov);
             }
         }

@@ -69,16 +69,18 @@
   #readout2-panel[hidden] { display: none; }
   /* Compact readout inside the panels */
   .ovl-panel table { background: none; border: none; border-radius: 0; }
-  .ovl-panel .readout th { font-size: .95em; padding: .45em .45em; letter-spacing: .03em; }
+  .ovl-panel .readout th { font-size: 1.12em; padding: .55em .45em; letter-spacing: .03em; }
   .ovl-panel .readout td { font-size: 1em; padding: .12em .45em; border-bottom-color: rgba(255,255,255,.07); }
   .ovl-panel .readout tr:last-child td { border-bottom: none; }
   .ovl-panel .readout .offset { font-size: 1.15em; }
   .ovl-panel .readout .offset .unit { font-size: .7em; }
   /* cqw, not em: header and rows have different font sizes, and the squares must sit under their labels */
-  .ovl-panel .r51 { grid-template-columns: repeat(6, .68cqw); }
-  .ovl-panel .glits { grid-template-columns: repeat(2, .95cqw); }
-  .ovl-panel td .sq { width: .75em; height: .75em; }
-  .ovl-panel th .r51, .ovl-panel th .glits { font-size: .85em; }
+  .ovl-panel .r51 { grid-template-columns: repeat(6, .95cqw); }
+  .ovl-panel .glits { grid-template-columns: repeat(2, 1.05cqw); }
+  /* Thin divider between the role area and the GLITS area, heading and rows alike. */
+  .ovl-panel .glits { border-left: 1px solid rgba(230,237,243,.35); padding-left: .25cqw; align-self: stretch; }
+  .ovl-panel td .sq { width: .82cqw; height: .82cqw; }  /* as big as the row allows without growing it */
+  .ovl-panel th .r51, .ovl-panel th .glits { font-size: .95em; }
   .ovl-panel .grp { font-size: .8em; line-height: 1.3; min-width: 1.4em; width: auto; padding: 0 .25em; }
   .ovl-panel .avbar { height: .95em; }
   .ovl-panel .avscale { height: 1.1em; font-size: .75em; }
@@ -348,15 +350,9 @@
   .avbar { position: relative; height: 16px; border-radius: 2px; overflow: hidden; background: #0d1117; }
   .avbar .zones { position: absolute; inset: 0; }
   .avbar .zones.dim { opacity: .22; }
-  .avbar .seg { position: absolute; inset: 0;
-                background: repeating-linear-gradient(to right, transparent 0 calc(var(--sw) - 1.5px), var(--panel) calc(var(--sw) - 1.5px) var(--sw));
-                background-position: 50% 0; }
+  /* Solid bar, no gaps between the 1 ms boxes (Jack, Dec 13). */
   .avbar .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.6); }
   .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
-  /* Past the end of the bar: the same white line, held inside the outer
-     edge of the red box (it sits on the edge, so keep it fully visible). */
-  .avbar .mk.over.hi { margin-left: -3px; }
-  .avbar .mk.over.lo { margin-left: 0; }
   .avbar .mk.acq { background: var(--blue); }
   .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
   .avscale span { position: absolute; transform: translateX(-50%); }
@@ -587,10 +583,13 @@ function colour(ch, value, th) {
 // becomes an arrow in the red box beyond 15 ms. These zones are the
 // bar's own; the offset number keeps the configured display thresholds.
 const AVBAR = { green_ms: 10, amber_ms: 15 };
-const AV_N = AVBAR.amber_ms + 1;  // boxes per side: 15 one-ms boxes + the red one
+// Units per side: 15 one-ms boxes, then the red end block, made 2.5 boxes
+// wide so the white marker inside it stays easy to see (Jack, Dec 13).
+const AV_RED = 2.5, AV_N = AVBAR.amber_ms + AV_RED;
 function avKnots() { return { n: AV_N, R: AVBAR.amber_ms }; }
 function avPos(v) {  // percent across the bar, 50 = 0 ms
-  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AV_N;
+  // Past 15 ms the marker sits in the middle of the red end block.
+  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AVBAR.amber_ms + AV_RED / 2;
   return 50 + Math.sign(v) * 50 * seg / AV_N;
 }
 function avZones() {
@@ -628,12 +627,11 @@ function avBar(td, value, status, th) {
       lit.style.clipPath = `inset(0 ${(100 - r).toFixed(2)}% 0 ${l.toFixed(2)}%)`;
       bar.append(lit);
     }
-    const seg = document.createElement("div"); seg.className = "seg"; bar.append(seg);
     const mk = document.createElement("div");
     mk.className = "mk" + (Math.abs(value) > R ? " over " + (value > 0 ? "hi" : "lo") : "") + (live ? "" : " acq");
     mk.style.left = `${pos}%`;
     bar.append(mk);
-  } else { const seg = document.createElement("div"); seg.className = "seg"; bar.append(seg); }
+  }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
   td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: red box)` : "");
   td.append(bar);
