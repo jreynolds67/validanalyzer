@@ -459,7 +459,7 @@
         <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
-      <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
+      <th class="num" title="Coherence: the phase offset of this channel's tone, in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. A plain delay is not counted (the AV time already shows it), so a channel can be many ms late and still read 0.00; only a phase shift that a delay doesn't explain shows here (EQ, filters, a sample-rate converter). Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told."><span class="h1">Polarity</span><span class="h2"></span></th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
     </tr></thead>
@@ -525,7 +525,7 @@
       <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
       <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
         <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label>
-        <span class="ctl-note">+ = audio late. Each channel gets all + its own. Inv flips a channel's polarity.</span></div>
+        <span class="ctl-note">+ = audio late. Each channel gets all + its own. Inv flips a channel's polarity. Phase (always samples, ±20) shifts only the tone's phase, not its timing: coherence should show it while the ms reading stays put.</span></div>
       <div class="off-grid" id="off-grid"></div>
       <div class="gen-actions">
         <button class="ctl" type="button" id="off-zero">Zero all</button>
@@ -830,7 +830,7 @@ function render(s) {
     const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
                     "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-green"));
     cc.title = coh == null ? "No carrier reading yet"
-      : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg`
+      : `phase offset ${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg; delay not included`
         + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
     const pc = cell(tr, "", "");
     if (c.inverted != null) {
@@ -1532,7 +1532,8 @@ const off = { draft: null, dirty: false };
 // for coherence tests where 0.01 samples is 0.0002 ms.
 const SMP_PER_MS = 48;
 function offScale() { return $("off-unit").value === "smp" ? SMP_PER_MS : 1; }
-function offInputs() { return [$("off-global"), ...$("off-grid").querySelectorAll("input[type=number]")]; }
+function offInputs() { return [$("off-global"), ...$("off-grid").querySelectorAll("input[type=number]:not(.ph)")]; }
+function offPhase() { return [...$("off-grid").querySelectorAll("input.ph")]; }
 function offInv() { return [...$("off-grid").querySelectorAll("input[type=checkbox]")]; }
 function offBuild() {
   const grid = $("off-grid");
@@ -1546,7 +1547,16 @@ function offBuild() {
     const cb = document.createElement("input"); cb.type = "checkbox"; cb.dataset.ch = i;
     inv.append(cb, "Inv");
     cb.addEventListener("change", () => { off.draft.invert[i] = cb.checked; off.dirty = true; offShow(false); });
-    lab.append(inp, inv); grid.append(lab);
+    const ph = document.createElement("input");
+    ph.type = "number"; ph.step = "any"; ph.className = "ph"; ph.placeholder = "phase";
+    ph.title = "Phase shift of this channel's tone, in samples (±20), with its timing left alone. VALID tones only.";
+    ph.addEventListener("input", () => {
+      const v = parseFloat(ph.value === "" ? "0" : ph.value), ok = isFinite(v) && Math.abs(v) <= 20;
+      ph.classList.toggle("bad", !ok);
+      if (!ok) return;
+      off.draft.phase_samples[i] = v; off.dirty = true; offShow(false);
+    });
+    lab.append(inp, ph, inv); grid.append(lab);
   }
   for (const inp of offInputs()) inp.addEventListener("input", () => {
     const v = parseFloat(inp.value === "" ? "0" : inp.value) / offScale(), ok = isFinite(v) && Math.abs(v) <= 2000;
@@ -1567,6 +1577,12 @@ function offShow(fill) {
     inp.classList.toggle("nz", v !== 0);
     inp.disabled = !gen.allowed;
   });
+  offPhase().forEach((ph, i) => {
+    const v = d.phase_samples[i];
+    if (fill) { ph.value = v ? String(+v.toFixed(4)) : ""; ph.classList.remove("bad"); }
+    ph.classList.toggle("nz", v !== 0);
+    ph.disabled = !gen.allowed;
+  });
   offInv().forEach((cb, i) => {
     cb.checked = !!d.invert[i]; cb.disabled = !gen.allowed;
     cb.parentElement.classList.toggle("on", cb.checked);
@@ -1575,7 +1591,7 @@ function offShow(fill) {
   const active = !!(srv && srv.active);
   $("gen-offbadge").hidden = !active;
   $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
-  $("off-apply").disabled = !gen.allowed || !off.dirty || ins.some((i) => i.classList.contains("bad"));
+  $("off-apply").disabled = !gen.allowed || !off.dirty || [...ins, ...offPhase()].some((i) => i.classList.contains("bad"));
   $("off-revert").disabled = !off.dirty;
   $("off-zero").disabled = !gen.allowed;
 }
@@ -1583,7 +1599,8 @@ function offFromServer(force) {
   const o = gen.server && gen.server.offsets;
   if (!o) return;
   if (force || !off.dirty) {
-    off.draft = { global_ms: o.global_ms, channel_ms: [...o.channel_ms], invert: o.invert ? [...o.invert] : new Array(16).fill(false) };
+    off.draft = { global_ms: o.global_ms, channel_ms: [...o.channel_ms], invert: o.invert ? [...o.invert] : new Array(16).fill(false),
+                  phase_samples: o.phase_samples ? [...o.phase_samples] : new Array(16).fill(0) };
     off.dirty = false; offShow(true);
   }
   else offShow(false);
@@ -1594,11 +1611,13 @@ $("off-apply").addEventListener("click", async () => {
   if (!d) { offMessage($("gen-msg").textContent, false); return; }
   off.dirty = false;
   offMessage(off.draft.global_ms || off.draft.channel_ms.some((x) => x) || off.draft.invert.some((x) => x)
+             || off.draft.phase_samples.some((x) => x)
              ? "Offsets applied." : "Offsets cleared.", true);
   offShow(false);
 });
 $("off-zero").addEventListener("click", () => {
-  off.draft = { global_ms: 0, channel_ms: new Array(16).fill(0), invert: new Array(16).fill(false) }; off.dirty = true; offShow(true);
+  off.draft = { global_ms: 0, channel_ms: new Array(16).fill(0), invert: new Array(16).fill(false),
+                phase_samples: new Array(16).fill(0) }; off.dirty = true; offShow(true);
 });
 $("off-unit").addEventListener("change", () => { localStorage.setItem("valid.offunit", $("off-unit").value); offShow(true); });
 $("off-unit").value = localStorage.getItem("valid.offunit") === "smp" ? "smp" : "ms";

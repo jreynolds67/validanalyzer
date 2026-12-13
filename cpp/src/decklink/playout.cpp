@@ -230,9 +230,23 @@ void GeneratorOutput::set_tones(const std::array<gen::ToneRole, gen::kChannels>&
 
 void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms,
                                   const std::array<bool, gen::kChannels>& invert) {
+    // Keep the requested carrier shift, as above for the inversion.
+    std::array<double, gen::kChannels> shift;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        shift = requested_.audio.carrier_shift_samples;
+    }
+    set_offsets(global_ms, channel_ms, invert, shift);
+}
+
+void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen::kChannels>& channel_ms,
+                                  const std::array<bool, gen::kChannels>& invert,
+                                  const std::array<double, gen::kChannels>& carrier_shift_samples) {
     for (double v : channel_ms)
         if (!(std::abs(global_ms + v) <= 2000.0))
             throw std::invalid_argument("total channel offset must be within +/-2000 ms");
+    for (double v : carrier_shift_samples)
+        if (!(std::abs(v) <= 20.0)) throw std::invalid_argument("carrier phase shift must be within +/-20 samples");
     gen::GeneratorConfig c;
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -241,6 +255,7 @@ void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen
     c.audio.global_offset_ms = global_ms;
     c.audio.channel_offset_ms = channel_ms;
     c.audio.invert = invert;
+    c.audio.carrier_shift_samples = carrier_shift_samples;
     request(c);
 }
 

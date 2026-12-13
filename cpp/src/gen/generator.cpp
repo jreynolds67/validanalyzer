@@ -56,6 +56,12 @@ std::vector<TextLine> offsets_banner_lines(const GeneratorConfig& cfg) {
     for (int ch = 0; ch < kChannels; ++ch)
         if (cfg.audio.channel_offset_ms[ch] != 0.0)
             items.push_back("ch" + std::to_string(ch + 1) + " " + fmt_ms(cfg.audio.channel_offset_ms[ch]));
+    for (int ch = 0; ch < kChannels; ++ch)
+        if (cfg.audio.carrier_shift_samples[ch] != 0.0) {
+            char b[48];
+            std::snprintf(b, sizeof b, "ch%d phase %+.2f smp", ch + 1, cfg.audio.carrier_shift_samples[ch]);
+            items.push_back(b);
+        }
     std::vector<TextLine> out;
     std::string cur = "OFFSETS ACTIVE  " + fmt_ms(cfg.audio.global_offset_ms) + " ms";
     std::size_t on_line = 0, cap = 4;
@@ -275,6 +281,8 @@ void Generator::audio_s32(int64_t first, int64_t count, int32_t* out) {
 bool Generator::offsets_active() const {
     if (cfg_.audio.global_offset_ms != 0.0) return true;
     for (double v : cfg_.audio.channel_offset_ms)
+        if (v != 0.0) return true;
+    for (double v : cfg_.audio.carrier_shift_samples)
         if (v != 0.0) return true;
     return false;
 }

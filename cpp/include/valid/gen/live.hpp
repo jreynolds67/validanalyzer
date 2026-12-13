@@ -21,6 +21,11 @@ public:
     // Same, plus per-channel polarity inversion.
     virtual void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
                              const std::array<bool, kChannels>& invert) = 0;
+    // Same, plus per-channel carrier phase shift in samples (gates left in
+    // place), the coherence readout's test impairment. All in one change.
+    virtual void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
+                             const std::array<bool, kChannels>& invert,
+                             const std::array<double, kChannels>& carrier_shift_samples) = 0;
     // Per-channel tone family (VALID or a BLITS role).
     virtual void set_tones(const std::array<ToneRole, kChannels>& tones) = 0;
     // Thread-safe. Empty font_path = no text.

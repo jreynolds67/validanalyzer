@@ -195,12 +195,15 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
             render_blits(role, cfg.blits, amp, fs, blits_period, buf);
         } else if (cfg.enabled[ch - 1]) {
             const int64_t cycles = carrier_cycles(fmt, ch, fs);
+            // Test impairment: the carrier's phase moved by `shift`
+            // samples, gates untouched. Reduced mod spc like m below.
+            const double shift = std::fmod(double(cycles) * cfg.carrier_shift_samples[ch - 1], double(spc_));
             for (int64_t n = 0; n < spc_; ++n) {
                 // Rational increment N/spc, never a rounded frequency. The
                 // product is reduced mod spc first so the phase argument
                 // stays small and exact in double precision.
                 const int64_t m = (cycles * n) % spc_;
-                buf[n] = amp * std::sin(2.0 * kPi * double(m) / double(spc_));
+                buf[n] = amp * std::sin(2.0 * kPi * (double(m) - shift) / double(spc_));
             }
             std::vector<int64_t> starts;
             // Spec 3.3 / 15: the reference mutes left legs one sample
