@@ -215,12 +215,12 @@ Server::Server(Options opt) : opt_(std::move(opt)) {
         preview_color_ = opt_.preview_color;
         Control col;
         col.id = kColorControl;
-        col.label = "Preview colour";
+        col.label = "Preview color";
         col.kind = Control::Kind::Choice;
         col.group = "Preview";
-        col.help = "Colour sends the picture as 4:2:0 Y'CbCr; Luma sends the grey picture the analyzer measures. "
-                   "Colour costs about a third more encoding, and only while someone watches.";
-        col.choices = {{"color", "Colour"}, {"luma", "Luma"}};
+        col.help = "Color sends the picture as 4:2:0 Y'CbCr; Luma sends the grey picture the analyzer measures. "
+                   "Color costs about a third more encoding, and only while someone watches.";
+        col.choices = {{"color", "Color"}, {"luma", "Luma"}};
         col.value = opt_.preview_color ? "color" : "luma";
         controls_.push_back(std::move(col));
 
@@ -1028,7 +1028,7 @@ void Server::handle_request(Client& c) {
                     "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 2000\n\n"
                     "event: status\ndata: " + st + "\n\n";
         }
-    } else if (path == "/api/preview.mjpg" || path == "/api/preview.jpg") {
+    } else if (path == "/api/preview.mjpg" || path == "/api/preview.stream" || path == "/api/preview.jpg") {
         if (!opt_.preview || preview_fps_.load() <= 0) {
             c.out = response(503, "Service Unavailable", "text/plain", "preview is off\n");
         } else if (path == "/api/preview.jpg") {
@@ -1040,7 +1040,13 @@ void Server::handle_request(Client& c) {
             c.kind = Client::Kind::Preview;
             c.closing = false;
             ++n_preview_;
-            c.out = std::string("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=") + kBoundary +
+            // preview.stream: the same parts as plain bytes, for the page's
+            // fetch() reader (Safari refuses to stream a multipart/x-mixed-replace
+            // body to fetch(); it only shows one in an <img>).
+            const bool raw = path == "/api/preview.stream";
+            c.out = std::string("HTTP/1.1 200 OK\r\nContent-Type: ") +
+                    (raw ? std::string("application/octet-stream")
+                         : std::string("multipart/x-mixed-replace; boundary=") + kBoundary) +
                     "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
         }
     } else if (path == "/favicon.ico") {

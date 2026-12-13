@@ -11,6 +11,8 @@
 #include "valid/profile.hpp"
 
 #include <algorithm>
+#include <array>
+#include <functional>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -27,7 +29,8 @@ static int failures = 0;
         }                                                                            \
     } while (0)
 
-static live::Snapshot run(gen::LoopbackSource& src, const std::string& profile_path, long long frames) {
+static live::Snapshot run(gen::LoopbackSource& src, const std::string& profile_path, long long frames,
+                          const std::function<void(long long)>& on_frame = {}) {
     live::Config cfg;
     cfg.format = src.format();
     cfg.profile = profile::load(profile_path);
@@ -38,6 +41,7 @@ static live::Snapshot run(gen::LoopbackSource& src, const std::string& profile_p
         if (u.kind == source::Unit::Kind::End) break;
         if (u.kind == source::Unit::Kind::Frame) {
             an.push_frame(u.frame, u.t_s);
+            if (on_frame) on_frame(n);
             if (++n >= frames) break;
         } else if (u.kind == source::Unit::Kind::Audio) {
             an.push_audio(u.audio, u.channels, u.t_s);
@@ -109,6 +113,33 @@ int main(int argc, char** argv) {
 
     // Same with TPDF dither at the 24-bit LSB.
     scenario("skews + inversions, dithered", prof, d, {2, 11}, true, 0.005);
+
+    // Offsets and an inversion changed half a second in, while the first f0
+    // is still being measured (Jack, Dec 12: an inverted channel showed no
+    // polarity). The jump pulls that f0 a few tenths of a hertz off, every
+    // carrier fit is then too rough to use, and the f0 must be re-measured.
+    {
+        gen::GeneratorConfig c;
+        c.format = gen::find_format("720p59.94");
+        gen::LoopbackOptions opt;
+        opt.realtime = false;
+        gen::LoopbackSource src(c, opt);
+        std::array<double, gen::kChannels> ms{};
+        std::array<bool, gen::kChannels> inv{};
+        ms[3] = 3.0; ms[11] = 3.0;  // ch4, ch12
+        inv[13] = true;             // ch14
+        const auto s = run(src, prof, 60 + 10 * 240, [&](long long n) { if (n == 30) src.set_offsets(0.0, ms, inv); });
+        std::printf("settings changed during the first f0 estimate\n");
+        for (const auto& v : s.channels) {
+            const size_t i = size_t(v.channel - 1);
+            const double want = ms[i] * 48.0;  // median delay is 0
+            const double got = v.coherence_samples.value_or(NAN);
+            std::printf("  ch %2d f0 %9.3f coh %+9.4f (want %+9.4f)  %s\n", v.channel, v.f0_hz.value_or(NAN), got, want,
+                        v.inverted ? (*v.inverted ? "INV" : "ok ") : "-- ");
+            CHECK(v.coherence_samples.has_value() && std::abs(got - want) < 0.05);
+            CHECK(v.inverted.has_value() && *v.inverted == inv[i]);
+        }
+    }
 
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all coherence tests passed\n");

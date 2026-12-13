@@ -204,6 +204,7 @@ private:
         struct Carrier { double t, edge; bool inverted; double residual_deg; };
         std::deque<Carrier> carriers;   // most recent cycles, absolute seconds
         double last_carrier = -1e300;   // edge epoch of the last carrier fit
+        int carrier_rejects = 0;        // carrier fits in a row too rough to use (see kF0RefitRejects)
         // Family gate (spec 7.1). These survive the silence reset, because
         // a non-VALID signal such as BLITS has silences longer than 1 s.
         bool family_mismatch = false;   // gaps seen, not VALID-shaped

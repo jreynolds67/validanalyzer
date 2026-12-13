@@ -49,7 +49,12 @@
   .ovl-tools { top: .6em; left: .6em; display: flex; flex-wrap: wrap; gap: .3em 1em; align-items: center; padding: .3em .8em;
                color: var(--dim); max-width: 60%; }
   .ovl-tools label { display: inline-flex; align-items: center; gap: .35em; cursor: pointer; }
-  .ovl-meters { top: .6em; right: 3.6em; width: 34%; padding: .4em .6em; }
+  .ovl-meters { top: .6em; right: .6em; width: 27%; padding: .4em .6em; }
+  /* Meters overlay: bars and channel numbers only (no scale, no peak figures). */
+  .ovl-meters .mt-scale, .ovl-meters .mt-val { display: none; }
+  /* Full-screen button: always visible, in the status line of the lower-right box. */
+  .preview .fs.fs-inbox { position: absolute; top: .4em; right: .4em; opacity: 1; width: 1.9em; height: 1.9em; }
+  .preview .fs.fs-inbox svg { width: 1.2em; height: 1.2em; }
   .ovl-meters .mt-wrap { height: 9em; }
   .ovl-title { font-size: .9em; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
                display: flex; gap: 1em; margin-bottom: .3em; }
@@ -76,10 +81,20 @@
   .ovl-panel .avbar { height: .95em; }
   .ovl-panel .avscale { height: 1.1em; font-size: .75em; }
   .ovl-panel .avbar-box { min-width: 4em; }
-  .ovl-panel .avnum { width: 5.6em; }
-  .ovl-panel .av-flex { gap: .5em; }
+  .ovl-panel .avnum { width: 4.8cqw; }   /* cqw, not em: the header and the rows have different font sizes */
+  .ovl-panel .av-flex { gap: .4cqw; }
   .ovl-panel .pol-box { min-width: 0; font-size: .75em; padding: .05em .4em; }
-  .ovl-panel td.stdot .dot { width: .8em; height: .8em; }
+  /* Headers: one size, centred over their columns (the AV header's own
+     scale numbers stay small). */
+  .ovl-panel .readout th, .ovl-panel .readout th.num { text-align: center; font-size: .82em; }
+  .ovl-panel .readout th { white-space: nowrap; }
+  .ovl-panel .readout th .th-unit, .ovl-panel .readout th .av-hlabel > span { font-size: 1em; font-weight: inherit; text-transform: inherit; letter-spacing: inherit; }
+  .ovl-panel .readout th .th-unit { display: block; text-transform: none; }  /* units stay as written (σ ms, samples) */
+  .ovl-panel .readout th .av-hlabel { text-align: center; white-space: normal; }
+  .ovl-panel .readout th .avnum { font-size: 1em; text-align: center; align-self: center; padding: 0; }
+  .ovl-panel .readout th .idt-box { justify-content: center; }
+  .ovl-panel .readout td.col-ch, .ovl-panel .readout td.col-coh, .ovl-panel .readout td.col-pol, .ovl-panel .readout td.col-std,
+  .ovl-panel .readout td.col-cycles, .ovl-panel .readout td.col-tone { text-align: center; }
   .ovl-panel th .th-unit { font-size: .85em; }
   .ovl-panel .mt-scale, .ovl-panel .mt-val, .ovl-panel .mt-num { font-size: .7em; }
   .preview.stage .fs { z-index: 2; }
@@ -93,13 +108,18 @@
   .ovl-banners .banner { padding: .35em .7em; border-radius: 4px; font-size: .95em; line-height: 1.3; }
   .ovl-banners .banner.uncal { background: rgba(61, 46, 0, .88); }
   .ovl-banners .banner.bad { background: rgba(74, 23, 21, .92); }
-  .ovl-video { display: flex; flex-direction: column; gap: .35em; }
-  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .7em; }
+  .ovl-strip > .ovl-video { display: flex; flex-direction: column; gap: .35em; position: relative; }
+  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .2em .6em; white-space: nowrap; padding-right: 2.3em; min-height: 1.9em; }
+  .vid-status .badge { margin-left: 0; font-size: .85em; padding: .15em .5em; }
+  .vid-status .off-badge { background: var(--red); color: #fff; }
+  .ovl-video dl.info .rawmed-dd b { font-family: var(--mono); font-size: 1.15em; }
+  .ovl-video dl.info .rawmed-dd .ctl-note { font-size: .85em; font-weight: 400; }
+  .ovl-video dl.info [hidden] { display: none; }
   .vid-status h1 { font-size: 1.35em; margin: 0; }
   .vid-status .pill { font-size: .85em; padding: .1em .6em; }
   .vid-status .kv { font-size: 1em; }
   .vid-status .rawmed b { font-size: 1.3em; }
-  .vid-status .convention { margin-left: auto; font-size: .95em; }
+  .vid-status .convention { font-size: .85em; }
   .vid-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .9em; color: var(--dim); }
   .vid-ctl label { display: inline-flex; align-items: center; gap: .3em; cursor: pointer; }
   .vid-ctl button.ctl { font-size: .9em; padding: .25em .7em; }
@@ -148,8 +168,6 @@
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px;
          background: currentColor; vertical-align: 0; }
   .dot.ring { background: none; border: 2px solid currentColor; }
-  tr.pulse .offset { animation: pulse 0.9s ease-out; }
-  @keyframes pulse { from { background: rgba(56,139,253,.25); } to { background: transparent; } }
   aside { display: flex; flex-direction: column; gap: 18px; align-self: start; min-width: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
   .card h2 { margin: 0 0 8px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
@@ -183,7 +201,7 @@
                      stroke-linecap: round; stroke-linejoin: round; }
   .preview .fs-info { position: absolute; left: 10px; bottom: 8px; z-index: 2; display: none; font-size: 12px;
                       color: #e6edf3; background: rgba(13,17,23,.65); padding: 3px 8px; border-radius: 4px; }
-  .preview.is-fs .fs-info { display: block; }
+  .preview.is-fs .fs-info { display: none; }  /* no info line in full screen (Jack, 2026-12-12) */
   .toolbar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px;
              font-size: 12px; color: var(--dim); }
   .toolbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
@@ -192,6 +210,7 @@
   .ctl-group h3 { margin: 10px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim);
                   text-transform: uppercase; letter-spacing: .06em; }
   .ctl-group:first-child h3 { margin-top: 0; }
+  .ctl-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
   .ctl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   button.ctl { background: #21262d; color: var(--text); border: 1px solid #363b42; border-radius: 6px;
                padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
@@ -322,9 +341,10 @@
                 background-position: 50% 0; }
   .avbar .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.6); }
   .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
-  .avbar .mk.over { width: 0; margin: 0; background: none; box-shadow: none; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }
-  .avbar .mk.over.hi { border-left: 8px solid #fff; margin-left: -8px; }
-  .avbar .mk.over.lo { border-right: 8px solid #fff; }
+  /* Past the end of the bar: the same white line, held inside the outer
+     edge of the red box (it sits on the edge, so keep it fully visible). */
+  .avbar .mk.over.hi { margin-left: -3px; }
+  .avbar .mk.over.lo { margin-left: 0; }
   .avbar .mk.acq { background: var(--blue); }
   .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
   .avscale span { position: absolute; transform: translateX(-50%); }
@@ -377,22 +397,14 @@
     <img id="pv-img" alt="">
     <svg id="pv-ovl" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
     <div class="msg" id="pv-msg">Preview off</div>
-    <button type="button" class="fs" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
-      <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
-    </button>
-    <div class="fs-info" id="pv-fs-info"></div>
+    <div class="fs-info" id="pv-fs-info" hidden></div>
     <div class="ovl-banners">
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
 <div id="b-stale" class="banner bad"></div>
 <div id="b-refused" class="banner bad"></div>
 <div id="b-override" class="banner bad">Profile mismatch OVERRIDDEN by configuration — readings are not trustworthy.</div>
-<div id="b-uncal-glass" class="banner uncal">UNCAL — no Glass calibration for this phone, format and source. Raw readings include the
-  camera path, the phone's own screen and speaker delay, and the sound's travel time (1 ms per 34 cm), not only the A/V offset.</div>
-<div id="b-uncal" class="banner uncal">UNCAL — no calibration for this format and source. The A/V figure is the
-  median raw reading (A/V, includes the capture path's own offset); the rows are relative to that median.</div>
     </div>
     <div class="ovl-panel ovl-meters" id="mt-panel">
-      <div class="ovl-title">Audio levels <span class="meta" id="mt-meta">sample peak, dBFS · alignment −20</span></div>
       <div id="meters">
         <div class="mt-wrap">
           <div class="mt-scale" id="mt-scale"></div>
@@ -404,11 +416,11 @@
       <div class="ovl-panel">
   <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
-      <th class="stdot" title="Status: green = locked, blue = acquiring, red = anything else (no tone, no video event, not VALID, out of range, too noisy, mono summed?). Hover a dot for the detail."></th><th>Ch</th><th>Label</th>
+      <th>Ch</th><th>Label</th>
       <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Right: GLITS/VALID leg (L red, R green, from the gap count) and the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span class="L">L</span><span class="C">C</span><span class="Ls">Ls</span><span class="R">R</span><span class="LFE">LFE</span><span class="Rs">Rs</span></div><span>Leg Grp</span></div></th>
-      <th title="AV timing bar, nonlinear: green is 1 ms per segment out to the green threshold (5 ms), amber 2 ms per segment out to the amber threshold (15 ms), red 5 ms per segment out to 30 ms; an arrow at the end means beyond 30 ms. + = audio late.">
-        <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span style="text-transform:none;font-weight:400">(+ = audio late)</span><div class="avscale"></div></div><span class="avnum off-hlabel">Offset</span></div></th>
+      <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
+        <div class="av-flex"><div class="avbar-box av-hlabel">AV timing <span>(+ = audio late)</span><div class="avscale"></div></div><span class="avnum off-hlabel">Offset</span></div></th>
       <th class="num" title="Coherence: how far this channel's tone sits from the other channels', in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter.">Coherence<div class="th-unit">samples</div></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told.">Polarity</th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy.">Jitter<div class="th-unit">σ ms</div></th><th class="num">Cycles</th><th class="num">Tone Hz</th>
@@ -423,21 +435,23 @@
   </table></div>
       </div>
       <div class="ovl-panel ovl-video">
-        <div class="vid-status"><h1 id="mode">VALID</h1>
-          <span id="state" class="pill">CONNECTING</span>
-          <span class="kv rawmed" id="rawmed-kv" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V <b id="rawmed">––.–</b> ms<span class="badge">UNCAL</span></span>
-          <span class="convention">+ = Audio Late</span></div>
-        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS<span class="badge off-badge" id="gen-offbadge" hidden>OFFSETS ACTIVE</span></button>
-      <label><input type="checkbox" id="pv-show"> Picture</label>
-      <label><input type="checkbox" id="pv-overlay"> Overlay</label>
-      <label><input type="checkbox" id="mt-show"> Meters</label></div>
-        <div class="vid-meta"><span class="meta" id="pv-meta"></span> <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>ring <i style="color:#d29922"></i>band <i style="color:#ff7b72"></i>event</span></div>
+        <div class="vid-status">
+          <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: offsets are relative to the median of the locked channels (Glass: raw readings).">UNCAL</span>
+          <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator)">OFFSETS ACTIVE</span>
+          <!-- kept for the page's own bookkeeping (document title, A/V median), not shown -->
+          <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
+          <button type="button" class="fs fs-inbox" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
+      <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
+        </div>
+        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button></div>
+        <span id="pv-meta" hidden></span>
       <dl class="info">
         <dt>Input</dt><dd id="format">–</dd>
         <dt>Source</dt><dd id="source">–</dd>
-        <dt>Profile</dt><dd id="profile">–</dd>
         <dt>Cycle</dt><dd id="period">–</dd>
         <dt>Video event</dt><dd id="method">–</dd>
+        <dt id="rawmed-dt" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V, all channels</dt><dd id="rawmed-kv" class="rawmed-dd" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it."><b id="rawmed">––.–</b> ms <span class="ctl-note">(+ = audio late)</span></dd>
       </dl>
         <div class="vid-foot"><span id="updated">No data yet.</span> · <span id="health"></span></div>
       </div>
@@ -514,9 +528,15 @@
       <div id="col-msg"></div>
     </section>
     <section class="card set-panel" id="tab-controls" role="tabpanel" aria-labelledby="tabb-controls" hidden>
+      <div class="ctl-group"><h3>Picture</h3>
+        <div class="ctl-row"><label class="ctl-check"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
+          <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div>
+        <div class="ctl-note" style="margin-top:4px">Draws what the analyzer measures over the picture. This browser only; O toggles it in full screen.</div></div>
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
+      <h3 class="gen-sub">Analyzer profile</h3>
+      <div class="ctl-note" style="margin-top:0"><b id="profile">–</b><br>Picked automatically from the detected input format.</div>
     </section>
     <section class="card set-panel" id="tab-events" role="tabpanel" aria-labelledby="tabb-events" hidden>
       <h3 class="gen-sub">Events <span class="meta">newest first, last 50</span></h3>
@@ -549,31 +569,20 @@ function colour(ch, value, th) {
 
 // The status cell says whether the lock is valid; only the offset number
 // carries in/out of spec. LOCKED stays green whatever the offset.
-// AV timing bar, nonlinear (Jack, 2026-12-12): the green zone is one
-// segment per ms out to the green threshold (5 ms), the amber zone one
-// segment per 2 ms out to the amber threshold (15 ms), the red zone one
-// segment per 5 ms out to range_ms. Every segment is the same width, so
-// the green zone gets most of the bar. Beyond range_ms the marker becomes
-// an arrow at the end.
-const AVBAR = { range_ms: 30, amber_seg_ms: 2, red_seg_ms: 5 };
-function avKnots(th) {  // [ms, segment index] per side, from the centre out
-  const g = th.green_ms, a = Math.max(th.amber_ms, g), R = Math.max(AVBAR.range_ms, a);
-  const ng = Math.max(1, Math.round(g)), na = Math.max(1, Math.ceil((a - g) / AVBAR.amber_seg_ms)),
-        nr = Math.max(1, Math.ceil((R - a) / AVBAR.red_seg_ms));
-  return { pts: [[0, 0], [g, ng], [a, ng + na], [R, ng + na + nr]], n: ng + na + nr, R };
+// AV timing bar (Jack, 2026-12-12): per side, one green box per ms out
+// to 10 ms, one amber box per ms from 11 to 15 ms, then a single red box
+// for anything beyond 15 ms. All boxes are the same width; the marker
+// becomes an arrow in the red box beyond 15 ms. These zones are the
+// bar's own; the offset number keeps the configured display thresholds.
+const AVBAR = { green_ms: 10, amber_ms: 15 };
+const AV_N = AVBAR.amber_ms + 1;  // boxes per side: 15 one-ms boxes + the red one
+function avKnots() { return { n: AV_N, R: AVBAR.amber_ms }; }
+function avPos(v) {  // percent across the bar, 50 = 0 ms
+  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AV_N;
+  return 50 + Math.sign(v) * 50 * seg / AV_N;
 }
-function avPos(v, th) {  // percent across the bar, 50 = 0 ms
-  const k = avKnots(th), m = Math.min(Math.abs(v), k.R);
-  let seg = k.n;
-  for (let i = 1; i < k.pts.length; i++) {
-    const [x0, s0] = k.pts[i - 1], [x1, s1] = k.pts[i];
-    if (m <= x1) { seg = x1 > x0 ? s0 + (s1 - s0) * (m - x0) / (x1 - x0) : s1; break; }
-  }
-  return 50 + Math.sign(v) * 50 * seg / k.n;
-}
-function avZones(th) {
-  const p = (ms) => `${avPos(ms, th).toFixed(2)}%`;
-  const g = th.green_ms, a = th.amber_ms;
+function avZones() {
+  const p = (seg) => `${(50 + 50 * seg / AV_N).toFixed(3)}%`, g = AVBAR.green_ms, a = AVBAR.amber_ms;
   return `linear-gradient(to right, var(--red) 0 ${p(-a)}, var(--amber) ${p(-a)} ${p(-g)}, var(--green) ${p(-g)} ${p(g)},`
        + ` var(--amber) ${p(g)} ${p(a)}, var(--red) ${p(a)} 100%)`;
 }
@@ -581,12 +590,12 @@ function avScale(th) {
   for (const el of document.querySelectorAll(".readout .avscale")) avScaleOne(el, th);
 }
 function avScaleOne(el, th) {
-  const k = avKnots(th), key = `${k.R}/${th.green_ms}/${th.amber_ms}`;
+  const key = "v2";
   if (el.dataset.key === key) return;
   el.dataset.key = key; el.textContent = "";
-  for (const v of [-k.R, -th.amber_ms, -th.green_ms, 0, th.green_ms, th.amber_ms, k.R]) {
+  for (const v of [-15, -10, -5, 0, 5, 10, 15]) {  // at box edges, so they line up with the boxes
     const sp = document.createElement("span");
-    sp.style.left = `${avPos(v, th)}%`;
+    sp.style.left = `${avPos(v)}%`;
     sp.textContent = v > 0 ? "+" + v : v < 0 ? "−" + -v : "0";
     el.append(sp);
   }
@@ -614,7 +623,7 @@ function avBar(td, value, status, th) {
     bar.append(mk);
   } else { const seg = document.createElement("div"); seg.className = "seg"; bar.append(seg); }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
-  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond the ±${R} ms bar)` : "");
+  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: red box)` : "");
   td.append(bar);
 }
 
@@ -656,14 +665,11 @@ function render(s) {
   $("method").textContent = s.video_method ? s.video_method + (s.hand_fit_rms_deg != null && s.video_method === "hand"
                               ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "")
                               + (s.glass_fade_peak != null ? ` (peak ${s.glass_fade_peak.toFixed(2)})` : "") : "–";
-  $("b-uncal").classList.toggle("show", s.calibrated === false && !!s.channels);
   $("b-override").classList.toggle("show", !!s.profile_overridden);
   // Glass reads one phone, usually on one channel: a median-relative
   // reading would always be 0, so UNCAL Glass shows the raw reading.
   const glass = s.mode === "GLASS";
   for (const h of document.querySelectorAll(".readout th .off-hlabel")) h.textContent = s.calibrated ? "Offset" : glass ? "Raw" : "Relative";
-  $("b-uncal-glass").classList.toggle("show", glass && s.calibrated === false && !!s.channels);
-  if (glass) $("b-uncal").classList.remove("show");
 
   const th = s.thresholds || { green_ms: 5, amber_ms: 15 };
   avScale(th);
@@ -673,6 +679,8 @@ function render(s) {
   // median raw reading goes in the header, coloured like an offset.
   const showRaw = s.calibrated === false && !glass && chans.length > 0;
   $("rawmed-kv").hidden = !showRaw;
+  $("rawmed-dt").hidden = !showRaw;
+  $("uncal-badge").hidden = !(s.calibrated === false && chans.length > 0);
   if (showRaw) {
     const rm = $("rawmed");
     rm.textContent = fmtOffset(ref);
@@ -689,14 +697,11 @@ function render(s) {
     const value = s.calibrated ? c.offset_ms : (c.raw_ms != null && ref != null ? c.raw_ms - ref : null);
     const tr = document.createElement("tr");
     tr.id = "ch" + c.channel;
-    // Status: one dot before the channel. Green locked, blue acquiring, red
-    // anything else; the full status is in the tooltip.
+    // Status (no dot any more): the channel number's tooltip says it.
     const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
-    const stText = isBlits ? "BLITS · NO A/V" : STATUS_TEXT[c.status] || c.status || "–";
-    const stc = cell(tr, "", "stdot " + (c.status === "LOCKED" ? "c-green" : c.status === "ACQUIRING" ? "c-blue" : "c-red"));
-    const dot = document.createElement("span"); dot.className = "dot"; stc.append(dot);
-    stc.title = stText + (isBlits ? ": BLITS ident tones identified. The analyzer measures A/V timing on VALID channels only." : "");
-    cell(tr, String(c.channel).padStart(2, "0"), "ch");
+    const stText = isBlits ? "BLITS · NO A/V (BLITS ident tones identified; A/V timing is measured on VALID channels only)"
+                           : STATUS_TEXT[c.status] || c.status || "–";
+    cell(tr, String(c.channel).padStart(2, "0"), "ch").title = "Status: " + stText;
     cell(tr, c.label || "", "label");
     // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
     // measured tone + leg; never the generator's settings), then the leg
@@ -797,11 +802,81 @@ function tick() {
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 const SVGNS = "http://www.w3.org/2000/svg";
 let previewFps = null, previewColor = null, previewWanted = false, previewRetry = null;
-const pvShow = $("pv-show"), pvOverlay = $("pv-overlay"), pvImg = $("pv-img");
-pvShow.checked = localStorage.getItem("valid.preview") !== "0";
-pvOverlay.checked = localStorage.getItem("valid.overlay") !== "0";
+const pvShow = { checked: true }, pvOverlay = $("pv-overlay"), pvImg = $("pv-img");
+pvOverlay.checked = localStorage.getItem("valid.overlay") === "1";  // off unless turned on in Settings
 
 function previewMessage(text) { $("pv-msg").textContent = text; $("pv-msg").style.display = text ? "flex" : "none"; }
+
+// The stream is read with fetch() rather than handed to <img src>: an
+// aborted fetch really closes its connection (browsers, Safari above all,
+// can keep an <img> MJPEG request open after its src changes, and enough of
+// those leave a new stream queued behind them for good), and each frame's
+// arrival is known, so a stream that stopped while the tab was in the
+// background is noticed and reopened instead of sitting on "Waiting".
+let pvAbort = null, pvGen = 0, pvLastFrame = 0, pvOpened = 0, pvShown = null;
+function stopStream() {
+  if (pvAbort) { pvAbort.abort(); pvAbort = null; }
+  ++pvGen;
+}
+function showFrame(bytes) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  const old = pvShown;
+  pvShown = url;
+  pvImg.src = url;
+  if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+}
+const CRLF2 = [13, 10, 13, 10];
+function indexOfSeq(buf, len, seq, from) {
+  outer: for (let i = from; i + seq.length <= len; ++i) {
+    for (let j = 0; j < seq.length; ++j) if (buf[i + j] !== seq[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+async function readStream(gen, ctl) {
+  const res = await fetch("api/preview.stream?t=" + Date.now(), { cache: "no-store", signal: ctl.signal });
+  if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+  const reader = res.body.getReader();
+  let buf = new Uint8Array(1 << 20), len = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done || gen !== pvGen) throw new Error("stream ended");
+    if (len + value.length > buf.length) {
+      const nb = new Uint8Array(Math.max(buf.length * 2, len + value.length));
+      nb.set(buf.subarray(0, len)); buf = nb;
+    }
+    buf.set(value, len); len += value.length;
+    let pos = 0, latest = null;
+    for (;;) {                                  // parse every whole part in the buffer
+      const he = indexOfSeq(buf, len, CRLF2, pos);
+      if (he < 0) break;
+      const head = new TextDecoder().decode(buf.subarray(pos, he));
+      const m = /content-length:\s*(\d+)/i.exec(head);
+      if (!m) throw new Error("part without length");
+      const start = he + 4, end = start + Number(m[1]);
+      if (end > len) break;
+      latest = buf.slice(start, end);
+      pos = end;
+    }
+    if (pos) { buf.copyWithin(0, pos, len); len -= pos; }
+    if (latest) {                               // show only the newest frame of a burst
+      pvLastFrame = performance.now();
+      showFrame(latest);
+      if (previewWanted) previewMessage("");
+    }
+  }
+}
+function openStream() {
+  stopStream();
+  const gen = pvGen, ctl = new AbortController();
+  pvAbort = ctl;
+  pvOpened = performance.now(); pvLastFrame = 0;
+  readStream(gen, ctl).catch(() => {
+    if (gen !== pvGen || !previewWanted) return;     // replaced or stopped on purpose
+    previewMessage("Preview unavailable — retrying…");
+    previewRetry = setTimeout(startPreview, 3000);
+  });
+}
 
 function startPreview() {
   clearTimeout(previewRetry);
@@ -809,26 +884,25 @@ function startPreview() {
             : !connected ? "No connection to the analyzer" : document.hidden ? "Paused while this tab is hidden" : "";
   previewWanted = !why;
   if (last) drawOverlay(last);
-  if (!previewWanted) { pvImg.src = BLANK; previewMessage(why); return; }
-  previewMessage("Waiting for video…");
-  pvImg.src = "api/preview.mjpg?t=" + Date.now();
+  if (!previewWanted) { stopStream(); pvImg.src = BLANK; previewMessage(why); return; }
+  if (!pvLastFrame) previewMessage("Waiting for video…");   // keep the last picture while reopening
+  openStream();
 }
-pvImg.addEventListener("load", () => { if (previewWanted && !pvImg.src.startsWith("data:")) previewMessage(""); });
-pvImg.addEventListener("error", () => {
-  if (!previewWanted) return;
-  previewMessage("Preview unavailable — retrying…");
-  previewRetry = setTimeout(startPreview, 3000);
-});
-pvShow.addEventListener("change", () => { localStorage.setItem("valid.preview", pvShow.checked ? "1" : "0"); startPreview(); });
+// Watchdog: a stream that has gone quiet (tab throttled or frozen in the
+// background, the server dropping it as a stalled reader, a network blip)
+// is reopened. The limit allows for slow preview rates.
+setInterval(() => {
+  if (!previewWanted || document.hidden) return;
+  const fps = Number(previewFps) || 30, limit = Math.max(6000, 3000 / fps * 3);
+  const now = performance.now(), since = pvLastFrame || pvOpened;
+  if (now - since > limit) { if (pvLastFrame) previewMessage("Video stalled — reconnecting…"); startPreview(); }
+}, 2000);
+// Coming back to the page (bfcache restore, window refocused) checks at once.
+window.addEventListener("pageshow", (e) => { if (e.persisted) startPreview(); });
+window.addEventListener("focus", () => { if (previewWanted && performance.now() - (pvLastFrame || pvOpened) > 2500) startPreview(); });
 // The colour legend only means something while the overlay is drawn.
 const pvLegend = () => { $("pv-legend").hidden = !pvOverlay.checked; };
 pvLegend();
-// Meters panel over the picture: on by default, remembered per browser.
-const mtShow = $("mt-show");
-mtShow.checked = localStorage.getItem("valid.meters") !== "0";
-const mtPanel = () => { $("mt-panel").hidden = !mtShow.checked; };
-mtPanel();
-mtShow.addEventListener("change", () => { localStorage.setItem("valid.meters", mtShow.checked ? "1" : "0"); mtPanel(); });
 pvOverlay.addEventListener("change", () => { localStorage.setItem("valid.overlay", pvOverlay.checked ? "1" : "0"); pvLegend(); if (last) drawOverlay(last); });
 document.addEventListener("visibilitychange", startPreview);
 
@@ -879,7 +953,7 @@ function svg(tag, attrs) {
 function drawOverlay(s) {
   const ov = $("pv-ovl"), g = s.geometry;
   ov.textContent = "";
-  const meta = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + (previewColor === "luma" ? "luma" : "colour")
+  const meta = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + (previewColor === "luma" ? "luma" : "color")
       + (g ? ` · ${g.width}×${g.height}` : "");
   $("pv-meta").textContent = meta;
   $("pv-fs-info").textContent = meta + (pvOverlay.checked ? "" : " · overlay off") + " · O overlay · F/Esc exit";
@@ -1207,7 +1281,7 @@ function genRows() {
       l.text = v; return true;
     });
     txt.title = "What the line says";
-    mk("color", l.color.toLowerCase(), { title: "Colour" }, (v) => { l.color = v.toUpperCase(); return true; });
+    mk("color", l.color.toLowerCase(), { title: "Color" }, (v) => { l.color = v.toUpperCase(); return true; });
     const set = (key, lo, hi) => (v) => { const n = num(lo, hi)(v); if (n === null) return false; l[key] = n; return true; };
     mk("number", genPct(l.size), { min: lim.min_size * 100, max: lim.max_size * 100, step: 0.1, title: "Line height, % of picture height" },
        set("size", lim.min_size, lim.max_size));
@@ -1638,7 +1712,6 @@ function eventsUnread() {
 // config, else everything shown). The idents column is three parts (5.1
 // roles, leg, group) that can be hidden one by one; it goes when all three do.
 const COLS = [
-  { key: "status", label: "Status dot" },
   { key: "ch", label: "Ch", fixed: true },
   { key: "label", label: "Label" },
   { key: "roles", label: "5.1 roles", part: "idents", sel: ".r51" },
@@ -1653,7 +1726,7 @@ const COLS = [
   { key: "tone", label: "Tone Hz" },
 ];
 // Table cells in order (the idents cell holds roles, leg and group).
-const CELL_COLS = ["status", "ch", "label", "idents", "av", "coh", "pol", "std", "cycles", "tone"];
+const CELL_COLS = ["ch", "label", "idents", "av", "coh", "pol", "std", "cycles", "tone"];
 const COL_LOCAL = "valid.columns.hidden";
 const col = { server: null, local: null, allowed: false };
 try { const v = JSON.parse(localStorage.getItem(COL_LOCAL)); if (Array.isArray(v)) col.local = v; } catch (e) { /* none */ }
@@ -1793,10 +1866,6 @@ function connect() {
     events.push(JSON.parse(m.data));
     while (events.length > 50) events.shift();
     drawEvents();
-  });
-  es.addEventListener("measurement", (m) => {
-    const d = JSON.parse(m.data), tr = $("ch" + d.channel);
-    if (tr) { tr.classList.remove("pulse"); void tr.offsetWidth; tr.classList.add("pulse"); }
   });
   es.addEventListener("error", (m) => {
     if (!m.data) return;
