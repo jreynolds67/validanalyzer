@@ -376,6 +376,9 @@
   .avbar .zones.dim { opacity: .22; }
   /* Solid bar, no gaps between the 1 ms boxes (Jack, Dec 13). */
   .avbar .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.6); }
+  /* Shorter than the gap between status updates (~0.4 s), which rebuild the rows. */
+  .avbar .mk { transition: left .3s ease-out; }
+  .avbar .zones:not(.dim) { transition: clip-path .3s ease-out; }
   .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
   .avbar .mk.acq { background: var(--blue); }
   .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
@@ -644,7 +647,12 @@ function avScaleOne(el, th) {
     el.append(sp);
   }
 }
-function avBar(td, value, status, th) {
+// The rows are rebuilt on every status update, so the marker and the lit
+// span would jump. Each channel's last marker position and lit span are
+// kept; a new bar starts there and transitions to the new reading
+// (Jack, Dec 13: move smoothly instead of snapping).
+const avPrev = new Map();
+function avBar(td, value, status, th, key) {
   const bar = document.createElement("div"); bar.className = "avbar";
   const k = avKnots(th), R = k.R;
   bar.style.setProperty("--sw", `${100 / (2 * k.n)}%`);
@@ -657,13 +665,19 @@ function avBar(td, value, status, th) {
     if (live) {  // light the segments from the centre to the reading
       const lit = document.createElement("div"); lit.className = "zones"; lit.style.background = zones;
       const l = Math.min(50, pos), r = Math.max(50, pos);
-      lit.style.clipPath = `inset(0 ${(100 - r).toFixed(2)}% 0 ${l.toFixed(2)}%)`;
+      const clip = `inset(0 ${(100 - r).toFixed(2)}% 0 ${l.toFixed(2)}%)`;
+      const was = key != null ? avPrev.get(key) : null;
+      lit.style.clipPath = was && was.clip ? was.clip : clip;
       bar.append(lit);
+      if (was && was.clip && was.clip !== clip) requestAnimationFrame(() => { void lit.offsetWidth; lit.style.clipPath = clip; });
     }
     const mk = document.createElement("div");
     mk.className = "mk" + (Math.abs(value) > R ? " over " + (value > 0 ? "hi" : "lo") : "") + (live ? "" : " acq");
-    mk.style.left = `${pos}%`;
+    const was = key != null ? avPrev.get(key) : null;
+    mk.style.left = `${(was && was.pos != null ? was.pos : pos)}%`;
     bar.append(mk);
+    if (was && was.pos != null && was.pos !== pos) requestAnimationFrame(() => { void mk.offsetWidth; mk.style.left = `${pos}%`; });
+    if (key != null) avPrev.set(key, { pos, clip: live ? `inset(0 ${(100 - Math.max(50, pos)).toFixed(2)}% 0 ${Math.min(50, pos).toFixed(2)}%)` : null });
   }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
   td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: red box)` : "");
@@ -787,7 +801,7 @@ function render(s) {
     // AV timing: the bar, then the reading right beside it.
     const avc = cell(tr, "", "av"), avf = document.createElement("div"); avf.className = "av-flex";
     const avb = document.createElement("div"); avb.className = "avbar-box";
-    avBar(avb, value, c.status, th);
+    avBar(avb, value, c.status, th, c.channel);
     const col = colour(c, value, th);
     const o = document.createElement("span"); o.className = "avnum offset " + col; o.textContent = fmtOffset(value);
     const unit = document.createElement("span"); unit.className = "unit"; unit.textContent = "ms"; o.appendChild(unit);
