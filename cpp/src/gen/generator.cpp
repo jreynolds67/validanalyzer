@@ -37,8 +37,9 @@ std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offse
             if (cfg.audio.channel_offset_ms[ch] != 0.0)
                 s += "  ch" + std::to_string(ch + 1) + " " +
                      fmt_ms(cfg.audio.channel_offset_ms[ch]);
-        // Left side, 600 lines (of 1080) below the ident lines (Jack, Dec 12).
-        lines.push_back({s, 0.05, 0.16 + 600.0 / 1080.0, 0.04, 1, 0.25, 0.25});
+        // Top left, the top of the text on line 2, in yellow so it stands
+        // out on the pink background (Jack, Dec 13).
+        lines.push_back({s, 0.05, 0.0, 0.0392, 1, 0.92, 0.1});  // y: see the banner pin in Generator()
     }
     return lines;
 }
@@ -87,8 +88,20 @@ Generator::Generator(const GeneratorConfig& cfg)
         // it, so say so.
         const double r_in = cfg_.clock.inner_glow * clock_.ring_radius();
         const double r_out = clock_.outer_radius();
-        for (const auto& line : lines) {
+        // The OFFSETS ACTIVE banner (always the last line when offsets are
+        // set) is pinned by its ink, not its line box: the top of the
+        // letters sits on picture line 2 (row 1), whatever the font.
+        const std::size_t banner = offsets_active() ? lines.size() - 1 : lines.size();
+        for (std::size_t li = 0; li < lines.size(); ++li) {
+            const auto& line = lines[li];
             Overlay ov = tr.render(line, f.width, f.height);
+            if (li == banner) {
+                int top = -1;
+                for (int r = 0; r < ov.height && top < 0; ++r)
+                    for (int c = 0; c < ov.width; ++c)
+                        if (ov.alpha[ov.at(c, r)] >= 0.5f) { top = r; break; }
+                if (top >= 0) ov.y0 = 1 - top;
+            }
             const bool near = overlaps_disc(ov, clock_.center_x(), clock_.center_y(), r_out);
             double far = 0.0;
             for (double x : {double(ov.x0), double(ov.x0 + ov.width)})
