@@ -384,6 +384,9 @@
   .avbar .zones:not(.dim) { transition: clip-path .3s ease-out; }
   .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
   .avbar .mk.acq { background: var(--blue); }
+  /* Pinned at an end: keep the whole line inside the bar. */
+  .avbar .mk.over.hi { margin-left: -3px; }
+  .avbar .mk.over.lo { margin-left: 0; }
   .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
   .avscale span { position: absolute; transform: translateX(-50%); }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
@@ -618,8 +621,8 @@ const AVBAR = { green_ms: 10, amber_ms: 15 };
 const AV_RED = 2.5, AV_N = AVBAR.amber_ms + AV_RED;
 function avKnots() { return { n: AV_N, R: AVBAR.amber_ms }; }
 function avPos(v) {  // percent across the bar, 50 = 0 ms
-  // Past 15 ms the marker sits in the middle of the red end block.
-  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AVBAR.amber_ms + AV_RED / 2;
+  // Past 15 ms the marker pins to the outer end of the red block (Jack, Dec 13).
+  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AV_N;
   return 50 + Math.sign(v) * 50 * seg / AV_N;
 }
 function avZones() {
@@ -686,7 +689,7 @@ function avBar(td, value, status, th, key) {
     if (key != null) avPrev.set(key, { pos, clip: live ? `inset(0 ${(100 - Math.max(50, pos)).toFixed(2)}% 0 ${Math.min(50, pos).toFixed(2)}%)` : null });
   }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
-  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: red box)` : "");
+  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: end of the red block)` : "");
   td.append(bar);
 }
 
