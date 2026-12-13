@@ -78,5 +78,7 @@ private:
 // Default ident lines (spec 15.4/15.6): title, format/level, calibration
 // state, and an OFFSETS ACTIVE banner when any offset is non-zero.
 std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offsets_active);
+// The OFFSETS ACTIVE banner, wrapped over as many lines as the offsets need.
+std::vector<TextLine> offsets_banner_lines(const GeneratorConfig& cfg);
 
 }  // namespace valid::gen

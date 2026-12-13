@@ -1,6 +1,7 @@
 #include "valid/gen/generator.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -8,6 +9,34 @@
 namespace valid::gen {
 
 namespace {
+// A black outline for burned-in text: the glyph alpha dilated by a disc of
+// radius px, on a canvas padded by the radius (kept even for 4:2:2). Drawn
+// under the text it was made from.
+Overlay outline_of(const Overlay& ov, int px) {
+    const int pad = px + (px & 1);
+    Overlay ol(ov.x0 - pad, ov.y0 - pad, ov.width + 2 * pad, ov.height + 2 * pad);
+    for (int r = 0; r < ol.height; ++r)
+        for (int c = 0; c < ol.width; ++c) {
+            float a = 0.f;
+            for (int dy = -px; dy <= px; ++dy)
+                for (int dx = -px; dx <= px; ++dx) {
+                    if (dx * dx + dy * dy > px * px + px) continue;
+                    const int sr = r - pad + dy, sc = c - pad + dx;
+                    if (sr < 0 || sc < 0 || sr >= ov.height || sc >= ov.width) continue;
+                    a = std::max(a, ov.alpha[ov.at(sc, sr)]);
+                }
+            const size_t i = ol.at(c, r);
+            ol.alpha[i] = a;
+            ol.y[i] = 64.f;  // 10-bit black
+        }
+    return ol;
+}
+// Outline width for a text size: 3 lines at the reference's 0.09 (1080p),
+// in proportion below that, never under 2.
+int outline_px(double size, int height) {
+    return std::max(2, int(std::lround(size * height * 3.0 / 97.0)));
+}
+
 std::string fmt_ms(double v) {
     char b[32];
     std::snprintf(b, sizeof b, "%+.1f", v);
@@ -15,10 +44,48 @@ std::string fmt_ms(double v) {
 }
 }  // namespace
 
+std::vector<TextLine> offsets_banner_lines(const GeneratorConfig& cfg) {
+    // Top left, the top of the letters on picture line 2, in yellow so it
+    // stands out on the pink background (Jack, Dec 13). y is relative: the
+    // generator pins the first line's ink to line 2 and moves the rest with
+    // it. Wrapped so the line stays in the left ~70 % of the picture, clear
+    // of the analyzer page's meter overlay: four channels after the global
+    // offset on the first line, six on each line after.
+    constexpr double kSize = 0.0392, kPitch = kSize * 1.15;
+    std::vector<std::string> items;
+    for (int ch = 0; ch < kChannels; ++ch)
+        if (cfg.audio.channel_offset_ms[ch] != 0.0)
+            items.push_back("ch" + std::to_string(ch + 1) + " " + fmt_ms(cfg.audio.channel_offset_ms[ch]));
+    for (int ch = 0; ch < kChannels; ++ch)
+        if (cfg.audio.carrier_shift_samples[ch] != 0.0) {
+            char b[48];
+            std::snprintf(b, sizeof b, "ch%d phase %+.2f smp", ch + 1, cfg.audio.carrier_shift_samples[ch]);
+            items.push_back(b);
+        }
+    std::vector<TextLine> out;
+    std::string cur = "OFFSETS ACTIVE  " + fmt_ms(cfg.audio.global_offset_ms) + " ms";
+    std::size_t on_line = 0, cap = 4;
+    for (const auto& it : items) {
+        if (on_line == cap) {
+            out.push_back({cur, 0.05, kPitch * double(out.size()), kSize, 1, 0.92, 0.1});
+            cur.clear();
+            on_line = 0;
+            cap = 6;
+        }
+        cur += (cur.empty() ? "" : "  ") + it;
+        ++on_line;
+    }
+    out.push_back({cur, 0.05, kPitch * double(out.size()), kSize, 1, 0.92, 0.1});
+    return out;
+}
+
 std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offsets) {
     std::vector<TextLine> lines;
     char buf[160];
-    lines.push_back({"VALIDANALYZER GENERATOR", 0.05, 0.05, 0.055, 1, 1, 1});
+    // A banner wrapped over several lines pushes the title down to clear it.
+    const auto banner = offsets ? offsets_banner_lines(cfg) : std::vector<TextLine>{};
+    const double dy = banner.size() > 1 ? banner.back().y : 0.0;
+    lines.push_back({"VALIDANALYZER GENERATOR", 0.05, 0.05 + dy, 0.055, 1, 1, 1});
     std::snprintf(buf, sizeof buf, "%s  %.0f dBFS  %s", cfg.format.name.c_str(),
                   cfg.audio.tone_dbfs, background_name(cfg.background));
     std::string line2 = buf;
@@ -28,18 +95,10 @@ std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offse
             blits += (blits.empty() ? "" : " ") + std::to_string(ch + 1) + "=" +
                      tone_role_name(cfg.audio.tone[ch]);
     if (!blits.empty()) line2 += "  BLITS " + blits;
-    lines.push_back({line2, 0.05, 0.11, 0.035, 0.85, 0.85, 0.85});
+    lines.push_back({line2, 0.05, 0.11 + dy, 0.035, 0.85, 0.85, 0.85});
     // Spec 15.4: an uncalibrated generator says so on its ident.
     lines.push_back({"UNCAL SOURCE", 0.05, 0.88, 0.04, 1, 0.85, 0.2});
-    if (offsets) {
-        std::string s = "OFFSETS ACTIVE  " + fmt_ms(cfg.audio.global_offset_ms) + " ms";
-        for (int ch = 0; ch < kChannels; ++ch)
-            if (cfg.audio.channel_offset_ms[ch] != 0.0)
-                s += "  ch" + std::to_string(ch + 1) + " " +
-                     fmt_ms(cfg.audio.channel_offset_ms[ch]);
-        // Left side, 600 lines (of 1080) below the ident lines (Jack, Dec 12).
-        lines.push_back({s, 0.05, 0.16 + 600.0 / 1080.0, 0.04, 1, 0.25, 0.25});
-    }
+    lines.insert(lines.end(), banner.begin(), banner.end());
     return lines;
 }
 
@@ -79,16 +138,32 @@ Generator::Generator(const GeneratorConfig& cfg)
         } else if (offsets_active()) {
             // Operator text must never hide that the signal carries
             // deliberate offsets (spec 15.6): the banner is always drawn.
-            auto defaults = default_ident_lines(cfg_, true);
-            lines.push_back(defaults.back());
+            const auto banner = offsets_banner_lines(cfg_);
+            lines.insert(lines.end(), banner.begin(), banner.end());
         }
         // Text inside the ring or outside it is fine (the reference puts
         // idents in both places); text crossing the ring is drawn over by
         // it, so say so.
         const double r_in = cfg_.clock.inner_glow * clock_.ring_radius();
         const double r_out = clock_.outer_radius();
-        for (const auto& line : lines) {
+        // The OFFSETS ACTIVE banner (always the last lines when offsets are
+        // set) is pinned by its ink, not its line box: the top of the first
+        // line's letters sits on picture line 2 (row 1), whatever the font;
+        // its other lines move by the same amount.
+        const std::size_t n_banner = offsets_active() ? offsets_banner_lines(cfg_).size() : 0;
+        const std::size_t banner = lines.size() - n_banner;
+        int banner_dy = 0;
+        for (std::size_t li = 0; li < lines.size(); ++li) {
+            const auto& line = lines[li];
             Overlay ov = tr.render(line, f.width, f.height);
+            if (li == banner) {
+                int top = -1;
+                for (int r = 0; r < ov.height && top < 0; ++r)
+                    for (int c = 0; c < ov.width; ++c)
+                        if (ov.alpha[ov.at(c, r)] >= 0.5f) { top = r; break; }
+                if (top >= 0) banner_dy = 1 - top - ov.y0;
+            }
+            if (li >= banner) ov.y0 += banner_dy;
             const bool near = overlaps_disc(ov, clock_.center_x(), clock_.center_y(), r_out);
             double far = 0.0;
             for (double x : {double(ov.x0), double(ov.x0 + ov.width)})
@@ -98,7 +173,69 @@ Generator::Generator(const GeneratorConfig& cfg)
                 warnings_.push_back("ident \"" + line.text + "\" crosses the clock ring");
             if (ov.x0 + ov.width > f.width || ov.y0 + ov.height > f.height)
                 warnings_.push_back("ident \"" + line.text + "\" runs off the picture");
+            // Every burned-in line gets the black outline (Jack, Dec 13).
+            composite(base_, outline_of(ov, outline_px(line.size, f.height)));
             composite(base_, ov);
+        }
+
+        // Format and tone level on the picture's centre line, as the VALID
+        // generator shows them (Jack, Dec 13), sized and placed from the
+        // 1080p reference recording: digits 56 of 1080 lines high, white
+        // with a ~3 px black outline, vertically centred on the clock. The
+        // format is right-justified ending left of the clock and the level
+        // left-justified starting right of it, both inner edges 338 lines
+        // from the centre (the reference's two labels average 338). Both
+        // come from the generator's own settings, so they always say what
+        // it is producing, and are drawn whatever ident text is set.
+        {
+            std::string fmt_name;  // "1080p59.94" -> "1080p59", as the reference writes it
+            for (char ch : f.name) {
+                if (ch == '.') break;
+                fmt_name += ch;
+            }
+            char lvl[32];
+            std::snprintf(lvl, sizeof lvl, "%.0f dBFS", cfg_.audio.tone_dbfs);
+            const double H = f.height;
+            const double gap = 338.0 / 1080.0 * H;
+            const int outline = std::max(1, int(std::lround(3.0 / 1080.0 * H)));
+            // Vertical centre from the digits' ink, not the whole label: a
+            // descender (the "p" of 1080p59) would otherwise lift one side.
+            // Both labels share the line box, so one measurement serves both.
+            int dtop = -1, dbot = -1;
+            {
+                const Overlay d = tr.render(TextLine{"0123456789", 0.0, 0.0, 0.09, 1, 1, 1}, f.width, f.height);
+                for (int r = 0; r < d.height; ++r)
+                    for (int c = 0; c < d.width; ++c)
+                        if (d.alpha[d.at(c, r)] >= 0.5f) {
+                            if (dtop < 0) dtop = r;
+                            dbot = r;
+                            break;
+                        }
+            }
+            for (int side = 0; side < 2; ++side) {
+                TextLine tl{side == 0 ? fmt_name : std::string(lvl), 0.0, 0.0, 0.09, 1, 1, 1};
+                Overlay ov = tr.render(tl, f.width, f.height);
+                // The ink's extent, so alignment and centring follow the
+                // letters, not the line box.
+                int top = ov.height, bot = -1, left = ov.width, right = -1;
+                for (int r = 0; r < ov.height; ++r)
+                    for (int c = 0; c < ov.width; ++c)
+                        if (ov.alpha[ov.at(c, r)] >= 0.5f) {
+                            top = std::min(top, r); bot = std::max(bot, r);
+                            left = std::min(left, c); right = std::max(right, c);
+                        }
+                if (bot < 0) continue;
+                const double cx = clock_.center_x(), cy = clock_.center_y();
+                const int x_ink = side == 0 ? int(std::lround(cx - gap)) - (right + 1)  // right edge at cx - gap
+                                            : int(std::lround(cx + gap)) - left;       // left edge at cx + gap
+                const int x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
+                const int y0 = dtop >= 0 ? int(std::lround(cy - 0.5 * (dtop + dbot + 1)))
+                                         : int(std::lround(cy - 0.5 * (top + bot + 1)));
+                ov.x0 = x0;
+                ov.y0 = y0;
+                composite(base_, outline_of(ov, outline));
+                composite(base_, ov);
+            }
         }
     } else if (!lines.empty()) {
         throw std::invalid_argument("text lines given but no font (--font)");
@@ -144,6 +281,8 @@ void Generator::audio_s32(int64_t first, int64_t count, int32_t* out) {
 bool Generator::offsets_active() const {
     if (cfg_.audio.global_offset_ms != 0.0) return true;
     for (double v : cfg_.audio.channel_offset_ms)
+        if (v != 0.0) return true;
+    for (double v : cfg_.audio.carrier_shift_samples)
         if (v != 0.0) return true;
     return false;
 }

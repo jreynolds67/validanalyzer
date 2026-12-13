@@ -180,6 +180,10 @@ int main() {
         ac.channel_offset_ms[4] = 20;
         const auto o = genbridge::offsets_of(ac);
         expect(o.global_ms == 3 && o.channel_ms[4] == 20 && o.active(), "offsets_of");
+        gen::AudioConfig ap;
+        ap.carrier_shift_samples[2] = 1.2;
+        const auto op = genbridge::offsets_of(ap);
+        expect(op.phase_samples[2] == 1.2 && op.active(), "offsets_of: carrier phase shift alone is active");
         idents::Tones tn = idents::default_tones();
         tn[0] = "L"; tn[3] = "LFE"; tn[5] = "Rs";
         ac.tone = genbridge::to_gen(tn);
@@ -192,6 +196,23 @@ int main() {
         expect(false, "channel total beyond ±2000 ms refused");
     } catch (const idents::Invalid& e) {
         expect(std::string(e.what()).find("channel 5 totals") != std::string::npos, "channel total beyond ±2000 ms refused");
+    }
+
+    {
+        const auto o = idents::parse_offsets(json::parse(
+            R"({"global_ms":0,"channel_ms":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"phase_samples":[0,0,1.25,0,0,0,0,0,0,0,0,0,0,0,0,-0.5]})"));
+        expect(o.phase_samples[2] == 1.25 && o.phase_samples[15] == -0.5 && o.active(), "phase_samples parsed");
+        const auto back = idents::parse_offsets(json::parse(idents::to_json(o)));
+        expect(back.phase_samples == o.phase_samples, "phase_samples round trip");
+        expect(!idents::parse_offsets(json::parse(R"({"global_ms":0,"channel_ms":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]})"))
+                    .active(), "phase_samples optional");
+        try {
+            idents::parse_offsets(json::parse(
+                R"({"global_ms":0,"channel_ms":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"phase_samples":[0,21,0,0,0,0,0,0,0,0,0,0,0,0,0,0]})"));
+            expect(false, "phase beyond ±20 samples refused");
+        } catch (const idents::Invalid& e) {
+            expect(std::string(e.what()).find("channel 2") != std::string::npos, "phase beyond ±20 samples refused");
+        }
     }
 
     {

@@ -54,6 +54,9 @@ public:
     // Thread-safe. Same, plus per-channel polarity inversion.
     void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
                      const std::array<bool, kChannels>& invert) override;
+    void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
+                     const std::array<bool, kChannels>& invert,
+                     const std::array<double, kChannels>& carrier_shift_samples) override;
     // Thread-safe. Per-channel tone family (VALID or a BLITS role).
     void set_tones(const std::array<ToneRole, kChannels>& tones) override;
     // Thread-safe. Empty font_path = no text.

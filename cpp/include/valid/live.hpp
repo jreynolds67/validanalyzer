@@ -80,9 +80,12 @@ struct ChannelView {
     int n_window = 0;
     long long n_total = 0;
 
-    // Coherence (spec 3.6, 6.5): this channel's carrier delay relative to
-    // the median of all channels with a carrier reading, in samples; + =
-    // later. Median over the last kCoherenceCycles cycles. Absent when the
+    // Coherence (spec 3.6, 6.5): this channel's carrier phase offset in
+    // samples, + = carrier later. Carrier zero minus the channel's own gate
+    // edge, relative to the median of all channels with a carrier reading,
+    // so a plain delay of any size reads 0 (the ms reading already shows
+    // it); only a phase shift without a matching envelope shift shows.
+    // Median over the last kCoherenceCycles cycles. Absent when the
     // channel has no carrier reading yet.
     std::optional<double> coherence_samples;
     // Polarity: true if most recent cycles read the carrier inverted.

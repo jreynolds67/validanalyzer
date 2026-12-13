@@ -458,6 +458,20 @@ over all channels, in samples (median of the last 5 cycles). Polarity: a
 carrier ~180° from where the edge puts it is inverted (the edge fit is
 polarity-blind). Never used for lip sync.
 
+**Redefined 2026-12-13: phase offset only.** Carrier-minus-median-carrier
+included the gross delay, so a leg 12.5 ms late read +600 samples, the ms
+column in another unit. Coherence is now each leg's carrier zero minus its
+*own* gate edge, relative to the median leg. A plain delay moves carrier
+and edge together and reads ~0 however large; only a phase shift with no
+matching envelope shift (EQ, filters, a converter) shows. Range is ±half a
+carrier period by construction (the edge picks the nearest carrier zero).
+Loopback (`ctest -R coherence`): delays of 12.5, 34.7, −20 and 342.6 ms
+and fractional ones read **within 0.006 samples of 0** (the edge fit's
+small fractional-sample bias, below the 0.01 display step); carrier phase
+shifts of 1.2, −0.5, 2.0, 0.1 and 0.02 samples, alone or on top of those
+delays, read back within 0.006 samples, with and without dither; polarity
+unchanged.
+
 - **Blind loopback** (`ctest -R coherence`): keyed skews of 0.01, 0.03,
   0.1, 0.5, −0.25 and 47.3 samples and two inverted legs, with and without
   TPDF dither, read back to **0.0004 samples** worst case; every inversion
@@ -566,7 +580,7 @@ reference media on the Mac.
 |---|---|
 | Offsets ±1601 ms recovered | Exact after the loopback bias below, all 16 channels |
 | Sub-sample steps | Recovered to 0.0002 ms |
-| Coherence / polarity | 0.0002 samples; inversion flagged on every channel |
+| Coherence / polarity | 0.0002 samples (pre-Dec 13 definition; phase-only since, see §6.4); inversion flagged on every channel |
 | Step change settles | 4–8 s |
 | Stream time up to 1e9 s | Within 0.0004 ms |
 | Audio −20 dB | 0.0000 ms change |
