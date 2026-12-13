@@ -43,7 +43,7 @@
                    container-type: inline-size; }
   .preview.stage > .ovl-panel, .ovl-strip { font-size: clamp(9px, 0.74cqw, 22px); }
   .ovl-strip > .ovl-panel { font-size: 1em; }
-  .ovl-panel { position: absolute; z-index: 1; background: rgba(6, 8, 12, .80); border: 1px solid rgba(255,255,255,.14);
+  .ovl-panel { position: absolute; z-index: 1; background: rgba(6, 8, 12, .90);  /* 90 % opaque (Jack, Dec 13) */ border: 1px solid rgba(255,255,255,.14);
                border-radius: 4px; color: var(--text); }
   .ovl-panel[hidden] { display: none; }
   .ovl-tools { top: .6em; left: .6em; display: flex; flex-wrap: wrap; gap: .3em 1em; align-items: center; padding: .3em .8em;
@@ -117,8 +117,10 @@
      GLITS labels keep their own look on the same two lines. The AV scale
      hangs below as a third line of its own. */
   .ovl-panel .readout th { vertical-align: top; line-height: 1.3; }
+  /* Every heading line the same white, subheadings and stacked labels too. */
+  .ovl-panel .readout th, .ovl-panel .readout th * { color: var(--text); }
   .ovl-panel .readout th .h1, .ovl-panel .readout th .h2 { display: block; height: 1.3em; line-height: 1.3em; white-space: nowrap; }
-  .ovl-panel .readout th .h2, .ovl-panel .readout th .av-hlabel > span.h2 { font-weight: 400; text-transform: none; color: var(--dim); }
+  .ovl-panel .readout th .h2, .ovl-panel .readout th .av-hlabel > span.h2 { font-weight: 400; text-transform: none; }
   .ovl-panel .readout th .av-flex, .ovl-panel .readout th .idt-box { align-items: flex-start; }
   .ovl-panel .readout th .avnum { align-self: flex-start; }
   .ovl-panel .readout th .av-hlabel { white-space: nowrap; }
