@@ -200,11 +200,12 @@ add_test(NAME glass_camera COMMAND sh -c
   "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 80 4"
   $<TARGET_FILE:test_glass> "${VALID_GLASS_MEDIA}")
 set_tests_properties(glass_camera PROPERTIES SKIP_RETURN_CODE 77)
-# The app's own screen recording: variable frame rate, decoded to 120 fps
-# CFR, so the fade is timed to ~2 ms here (truth +0.6 ms).
+# The app's own screen recording: variable frame rate, read at its own
+# frame timestamps (every cycle within ~1 ms of truth +0.6 ms; it was read
+# as 120 fps CFR before, which scattered the cycles over 7 ms).
 set(VALID_GLASS_REF "${CMAKE_CURRENT_SOURCE_DIR}/../media/glass_ref.mov")
 add_test(NAME glass_ref COMMAND sh -c
-  "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 0.6 3"
+  "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 0.6 1"
   $<TARGET_FILE:test_glass> "${VALID_GLASS_REF}")
 set_tests_properties(glass_ref PROPERTIES SKIP_RETURN_CODE 77)
 

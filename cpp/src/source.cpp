@@ -55,7 +55,7 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     for (const auto* f : {&opt_.path, &opt_.audio_path})
         if (!std::filesystem::exists(*f)) throw SourceError("file not found: '" + *f + "'");
     const std::string v = run("ffprobe -v error -select_streams v:0 -show_entries "
-                              "stream=width,height,r_frame_rate,field_order,start_time,color_space -of default=nw=1 " + shell_quote(opt_.path));
+                              "stream=width,height,r_frame_rate,avg_frame_rate,field_order,start_time,color_space -of default=nw=1 " + shell_quote(opt_.path));
     const std::string a = run("ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,start_time "
                               "-of default=nw=1 " + shell_quote(opt_.audio_path));
     const std::string tracks = run("ffprobe -v error -select_streams a -show_entries stream=channels -of csv=p=0 " +
@@ -123,6 +123,30 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
         }
     }
     n_samples_ = audio_.size() / static_cast<std::size_t>(fmt_.audio_channels);
+
+    // A variable-frame-rate file (a phone's screen or camera recording)
+    // is read frame by frame at its own timestamps: ffmpeg's constant-rate
+    // conversion would repeat and drop frames onto the r_frame_rate grid,
+    // moving each picture by up to a frame (glass_ref.mov: 735 frames read
+    // as 1900 at 120 fps, and a fade's shape fitted to repeated frames).
+    {
+        int an = 0, ad = 0;
+        const bool avg_ok = std::sscanf(value(v, "avg_frame_rate").c_str(), "%d/%d", &an, &ad) == 2 && an > 0 && ad > 0;
+        if (avg_ok && std::abs(static_cast<double>(an) / ad - fmt_.fps()) > 0.01 * fmt_.fps()) {
+            double vs = 0;
+            std::sscanf(value(v, "start_time").c_str(), "%lf", &vs);
+            const std::string t = run("ffprobe -v error -select_streams v:0 -show_entries frame=best_effort_timestamp_time "
+                                      "-of csv=p=0 " + shell_quote(opt_.path));
+            for (std::size_t pos = 0; pos < t.size();) {
+                double x = 0;
+                if (std::sscanf(t.c_str() + pos, "%lf", &x) == 1) pts_.push_back(x - vs);
+                const auto eol = t.find('\n', pos);
+                if (eol == std::string::npos) break;
+                pos = eol + 1;
+            }
+            if (!pts_.empty()) pass_len_ = pts_.back() + 1.0 / fmt_.fps();
+        }
+    }
     if (n_samples_ == 0) throw SourceError("audio of '" + opt_.audio_path + "' decoded to nothing");
 
     // Preview chroma (4:2:0, stacked under the luma) needs even sizes.
@@ -132,6 +156,12 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
 }
 
 FileSource::~FileSource() { close_video(); }
+
+double FileSource::frame_time(long long k) const {
+    if (pts_.empty() || k < 0) return static_cast<double>(k) / fmt_.fps();
+    if (k < static_cast<long long>(pts_.size())) return pts_[static_cast<std::size_t>(k)];
+    return pass_len_ + static_cast<double>(k - static_cast<long long>(pts_.size())) / fmt_.fps();
+}
 
 void FileSource::open_video() {
     // crop: some decoders (HEVC from iOS) hand over the coded raster, a few
@@ -157,8 +187,8 @@ void FileSource::open_video() {
     // -v fatal: closing the pipe early (stop, or the end of a short audio
     // track) makes ffmpeg report a broken pipe, which is expected. A file
     // that fails to decode simply ends the stream.
-    video_ = proc::open("ffmpeg -nostdin -v fatal -i " + shell_quote(opt_.path) + " " + graph +
-                        " -pix_fmt gray -f rawvideo -", false);
+    video_ = proc::open("ffmpeg -nostdin -v fatal -noautorotate -i " + shell_quote(opt_.path) + " " + graph +
+                        (pts_.empty() ? "" : " -fps_mode passthrough") + " -pix_fmt gray -f rawvideo -", false);
     if (!video_) throw SourceError("cannot start ffmpeg (is it on PATH?)");
 }
 
@@ -197,8 +227,8 @@ Unit FileSource::next() {
     if (audio_pending_) {
         audio_pending_ = false;
         const double fs = fmt_.sample_rate;
-        const auto s0 = static_cast<std::size_t>(std::floor(static_cast<double>(k_ - 1) * fs / fps));
-        const auto s1 = std::min(n_samples_, static_cast<std::size_t>(std::floor(static_cast<double>(k_) * fs / fps)));
+        const auto s0 = static_cast<std::size_t>(std::floor(frame_time(k_ - 1) * fs));
+        const auto s1 = std::min(n_samples_, static_cast<std::size_t>(std::floor(frame_time(k_) * fs)));
         if (s1 > s0) {
             const auto ch = static_cast<std::size_t>(fmt_.audio_channels);
             u.kind = Unit::Kind::Audio;
@@ -214,7 +244,7 @@ Unit FileSource::next() {
         if (!opt_.loop || k_ == 0) { u.text = "end of file"; return u; }
         // Next pass: a new stream as far as measurement is concerned. Its
         // timestamps continue so the stream clock stays monotonic.
-        pass_t0_ += static_cast<double>(k_) / fps;
+        pass_t0_ += pts_.empty() ? static_cast<double>(k_) / fps : pass_len_;
         k_ = 0;
         ++pass_;
         open_video();
@@ -222,7 +252,7 @@ Unit FileSource::next() {
         return next();
     }
 
-    const double t = pass_t0_ + static_cast<double>(k_) / fps;
+    const double t = pass_t0_ + frame_time(k_);
     if (opt_.realtime) {
         if (wall_t0_ < 0) wall_t0_ = wall_now() - t;
         for (double wait; (wait = wall_t0_ + t - wall_now()) > 0;) {
