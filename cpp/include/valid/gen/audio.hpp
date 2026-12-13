@@ -72,6 +72,11 @@ struct AudioConfig {
     // Polarity inversion per channel, a test impairment for the reader's
     // polarity readout.
     std::array<bool, kChannels> invert{};
+    // Carrier phase shift per channel, in samples (+ = carrier later),
+    // with the gates left where they are: a test impairment for the
+    // reader's coherence readout, which must see it while a plain delay
+    // (channel_offset_ms) reads 0. VALID carriers only; not in the UI.
+    std::array<double, kChannels> carrier_shift_samples{};
     std::array<bool, kChannels> enabled = [] {
         std::array<bool, kChannels> a{};
         a.fill(true);

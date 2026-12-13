@@ -858,44 +858,35 @@ Snapshot Analyzer::snapshot() const {
 }
 
 void Analyzer::coherence(Snapshot& s) const {
-    // Pair every channel's carrier zeros with an anchor channel's by cycle
-    // (nearest within half a period), giving each channel one delay
-    // relative to the anchor; the reported value is relative to the median
-    // of those, so one wrong leg stands out and no channel is privileged.
-    const double half = period() / 2.0;
-    const Channel* anchor = nullptr;
-    for (const auto& c : ch_)
-        if (!c.silent && !c.carriers.empty() && (!anchor || c.carriers.size() > anchor->carriers.size())) anchor = &c;
-    if (!anchor) return;
-
-    std::vector<std::optional<double>> rel(ch_.size());
+    // Coherence is the carrier's phase offset only, never the delay the ms
+    // column already shows (Jack, Dec 13). A channel's carrier zero is read
+    // against its own gate edge, which a plain delay moves by the same
+    // amount: carrier minus edge is the same on every leg however far it
+    // is delayed, and moves only when something shifts the carrier's phase
+    // without its envelope (EQ, filters, a phase-shifting converter). The
+    // reported value is relative to the median leg, so the edge fit's
+    // constant +0.5-sample bias cancels and one wrong leg stands out.
     std::vector<double> all;
     for (std::size_t i = 0; i < ch_.size(); ++i) {
         const Channel& c = ch_[i];
         if (c.silent || c.carriers.empty()) continue;
-        std::vector<double> d, edge, res;
+        std::vector<double> edge, res;
         int inv = 0;
         for (const auto& k : c.carriers) {
             edge.push_back((k.t - k.edge) * fs_);
             res.push_back(k.residual_deg);
             inv += k.inverted ? 1 : -1;
-            double best = 1e300;
-            for (const auto& r : anchor->carriers)
-                if (std::abs(k.t - r.t) < std::abs(best)) best = k.t - r.t;
-            if (std::abs(best) < half) d.push_back(best);
         }
         auto& v = s.channels[i];
         v.inverted = inv > 0;
         v.carrier_minus_edge_samples = dsp::median(edge);
         v.carrier_residual_deg = dsp::median(res);
-        if (d.empty()) continue;
-        rel[i] = dsp::median(d) * fs_;
-        all.push_back(*rel[i]);
+        all.push_back(*v.carrier_minus_edge_samples);
     }
     if (all.empty()) return;
     const double ref = dsp::median(all);
-    for (std::size_t i = 0; i < ch_.size(); ++i)
-        if (rel[i]) s.channels[i].coherence_samples = *rel[i] - ref;
+    for (auto& v : s.channels)
+        if (v.carrier_minus_edge_samples) v.coherence_samples = *v.carrier_minus_edge_samples - ref;
 }
 
 std::vector<Measurement> Analyzer::take_measurements() {

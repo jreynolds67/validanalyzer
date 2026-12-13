@@ -1,9 +1,12 @@
 // Coherence and polarity through the in-app loopback, read blind.
 //
-// The generator delays channels by fractions of a sample and inverts some;
-// the reader gets only LoopbackSource units and must report, per channel,
-// the carrier delay relative to the median of all channels (in samples)
-// and the polarity. Nothing about the impairments reaches the reader.
+// Coherence is the carrier's phase offset only (Jack, Dec 13): a plain
+// delay, however large, already shows in the ms reading and must read ~0
+// here. The generator delays channels (whole signal) and separately shifts
+// some carriers' phase with the gates left in place; the reader gets only
+// LoopbackSource units and must report, per channel, the phase shift
+// relative to the median of all channels (in samples) and the polarity.
+// Nothing about the impairments reaches the reader.
 //
 //   test_coherence <docs/profiles dir>
 #include "valid/gen/loopback.hpp"
@@ -55,15 +58,19 @@ static live::Snapshot run(gen::LoopbackSource& src, const std::string& profile_p
     return an.snapshot();
 }
 
-// One scenario: per-channel delays in samples and inversions; the reader
-// must recover delay minus median(delays) to `tol` samples.
+// One scenario: per-channel delays (whole signal) and carrier phase
+// shifts in samples, and inversions. The reader must report shift minus
+// median(shift) to `tol` samples, whatever the delays are.
 static void scenario(const char* name, const std::string& prof, const std::vector<double>& delay_samples,
-                     const std::vector<int>& inverted, bool dither, double tol) {
+                     const std::vector<double>& shift_samples, const std::vector<int>& inverted, bool dither,
+                     double tol) {
     gen::GeneratorConfig c;
     c.format = gen::find_format("720p59.94");
     c.audio.dither = dither;
-    for (int i = 0; i < gen::kChannels; ++i)
+    for (int i = 0; i < gen::kChannels; ++i) {
         c.audio.channel_offset_ms[size_t(i)] = delay_samples[size_t(i)] / c.audio.sample_rate * 1e3;
+        c.audio.carrier_shift_samples[size_t(i)] = shift_samples[size_t(i)];
+    }
     for (int ch : inverted) c.audio.invert[size_t(ch - 1)] = true;
 
     gen::LoopbackOptions opt;
@@ -71,18 +78,18 @@ static void scenario(const char* name, const std::string& prof, const std::vecto
     gen::LoopbackSource src(c, opt);
     const auto s = run(src, prof, 60 + 8 * 240);
 
-    std::vector<double> sorted = delay_samples;
+    std::vector<double> sorted = shift_samples;
     std::sort(sorted.begin(), sorted.end());
     const double med = 0.5 * (sorted[7] + sorted[8]);
     std::printf("%s\n", name);
     double worst = 0;
     for (const auto& v : s.channels) {
         const size_t i = size_t(v.channel - 1);
-        const double want = delay_samples[i] - med;
+        const double want = shift_samples[i] - med;
         const bool want_inv = std::find(inverted.begin(), inverted.end(), v.channel) != inverted.end();
         const double got = v.coherence_samples.value_or(NAN);
-        std::printf("  ch %2d %-5s coh %+9.4f (want %+9.4f, err %+.4f)  %s  carrier-edge %+7.3f smp  resid %+6.2f deg\n",
-                    v.channel, audio::leg_name(v.leg), got, want, got - want,
+        std::printf("  ch %2d %-5s delay %+10.2f smp  coh %+8.4f (want %+8.4f, err %+.4f)  %s  carrier-edge %+7.3f smp  resid %+6.2f deg\n",
+                    v.channel, audio::leg_name(v.leg), delay_samples[i], got, want, got - want,
                     v.inverted ? (*v.inverted ? "INV" : "ok ") : "-- ", v.carrier_minus_edge_samples.value_or(NAN),
                     v.carrier_residual_deg.value_or(NAN));
         CHECK(v.coherence_samples.has_value());
@@ -96,23 +103,39 @@ static void scenario(const char* name, const std::string& prof, const std::vecto
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_coherence <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
+    const std::vector<double> none(16, 0.0);
 
     // Clean: no impairments at all.
-    scenario("clean", prof, std::vector<double>(16, 0.0), {}, false, 0.005);
+    scenario("clean", prof, none, none, {}, false, 0.005);
 
-    // Fractional skews from 0.01 to 47.3 samples, both signs, on both legs
-    // and both carrier families, with two channels inverted.
+    // Keyed offsets, no phase shift: large and fractional delays on both
+    // legs, two channels inverted. The ms column shows these; coherence
+    // must stay ~0 (Hitomi shows 0.0 on a delayed but clean leg).
     std::vector<double> d(16, 0.0);
-    d[2] = 0.01;    // ch3
-    d[5] = 0.1;     // ch6
-    d[8] = 0.5;     // ch9
-    d[11] = -0.25;  // ch12
-    d[13] = 47.3;   // ch14: more than a 1 kHz carrier period would wrap
-    d[0] = 0.03;    // ch1
-    scenario("skews + inversions", prof, d, {5, 16}, false, 0.005);
+    d[0] = 0.03;                // ch1
+    d[2] = 0.01;                // ch3
+    d[3] = 12.5 * 48;           // ch4: +12.5 ms
+    d[5] = 0.1;                 // ch6
+    d[6] = 34.7 * 48;           // ch7: +34.7 ms
+    d[8] = 0.5;                 // ch9
+    d[9] = -20.0 * 48;          // ch10: -20 ms
+    d[11] = -0.25;              // ch12
+    d[12] = 342.6 * 48;         // ch13: +342.6 ms
+    d[13] = 47.3;               // ch14: more than a 1 kHz carrier period
+    scenario("keyed offsets: delay only", prof, d, none, {5, 16}, false, 0.01);
+
+    // Carrier phase shifts with the gates in place, some on delayed legs.
+    std::vector<double> p(16, 0.0);
+    p[1] = 1.2;    // ch2
+    p[3] = 1.2;    // ch4, also +12.5 ms
+    p[6] = -0.5;   // ch7, also +34.7 ms
+    p[10] = 0.1;   // ch11
+    p[12] = 2.0;   // ch13, also +342.6 ms
+    p[14] = 0.02;  // ch15
+    scenario("phase shifts on delayed and undelayed legs", prof, d, p, {5, 16}, false, 0.01);
 
     // Same with TPDF dither at the 24-bit LSB.
-    scenario("skews + inversions, dithered", prof, d, {2, 11}, true, 0.005);
+    scenario("phase shifts, dithered", prof, d, p, {2, 11}, true, 0.01);
 
     // Offsets and an inversion changed half a second in, while the first f0
     // is still being measured (Jack, Dec 12: an inverted channel showed no
@@ -132,7 +155,7 @@ int main(int argc, char** argv) {
         std::printf("settings changed during the first f0 estimate\n");
         for (const auto& v : s.channels) {
             const size_t i = size_t(v.channel - 1);
-            const double want = ms[i] * 48.0;  // median delay is 0
+            const double want = 0.0;  // delays only: no phase offset
             const double got = v.coherence_samples.value_or(NAN);
             std::printf("  ch %2d f0 %9.3f coh %+9.4f (want %+9.4f)  %s\n", v.channel, v.f0_hz.value_or(NAN), got, want,
                         v.inverted ? (*v.inverted ? "INV" : "ok ") : "-- ");
