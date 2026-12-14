@@ -91,19 +91,59 @@ static gen::GeneratorConfig config(double global_ms, int ch = 0, double ch_ms = 
 // Pump `x` until its pending change is on air, then check the next
 // sequence of frames (luma and preview chroma) against a fresh source
 // built from the same settings: reused clock frames must be exact.
+static bool same_frame(const video::Frame& fa, const video::Frame& fb, long long n) {
+    for (int r = 0; r < fa.height; ++r)
+        if (std::memcmp(fa.data + r * fa.stride, fb.data + r * fb.stride, size_t(fa.width))) {
+            int c = 0;
+            while (fa.data[r * fa.stride + c] == fb.data[r * fb.stride + c]) ++c;
+            std::printf("  luma differs: frame %lld after the change, row %d col %d (%d vs %d)\n", n, r, c,
+                        fa.data[r * fa.stride + c], fb.data[r * fb.stride + c]);
+            return false;
+        }
+    if (fa.has_color() != fb.has_color()) return false;
+    if (fa.has_color())
+        for (int r = 0; r < fa.chroma_height; ++r)
+            if (std::memcmp(fa.cb + r * fa.chroma_stride, fb.cb + r * fb.chroma_stride, size_t(fa.chroma_width)) ||
+                std::memcmp(fa.cr + r * fa.chroma_stride, fb.cr + r * fb.chroma_stride, size_t(fa.chroma_width))) {
+                std::printf("  chroma differs: frame %lld after the change, row %d\n", n, r);
+                return false;
+            }
+    return true;
+}
+
+// Pump `x` until its pending change is on air, then check the frame it
+// went on air with and the next sequence of frames (luma and preview
+// chroma) against a fresh source built from the same settings: reused
+// clock frames must be exact, and the swap frame must not glitch.
 static bool same_as_fresh(gen::LoopbackSource& x, const gen::LoopbackOptions& opt) {
     x.set_want_color(true);
     double t = -1;  // x's last frame time: y is brought to the same frame
+    std::vector<std::uint8_t> sy, scb, scr;  // a copy of x's swap frame
+    video::Frame swap;
     while (x.change_pending()) {
         const auto u = x.next();
         if (u.kind == source::Unit::Kind::End) return false;
-        if (u.kind == source::Unit::Kind::Frame) t = u.t_s;
+        if (u.kind != source::Unit::Kind::Frame) continue;
+        t = u.t_s;
+        swap = u.frame;
+        sy.assign(u.frame.data, u.frame.data + size_t(u.frame.stride) * u.frame.height);
+        swap.data = sy.data();
+        if (u.frame.has_color()) {
+            const size_t n = size_t(u.frame.chroma_stride) * u.frame.chroma_height;
+            scb.assign(u.frame.cb, u.frame.cb + n);
+            scr.assign(u.frame.cr, u.frame.cr + n);
+            swap.cb = scb.data();
+            swap.cr = scr.data();
+        }
     }
     gen::LoopbackSource y(x.settings(), opt);
     y.set_want_color(true);
     while (t >= 0) {
         const auto u = y.next();
-        if (u.kind == source::Unit::Kind::Frame && u.t_s >= t - 1e-9) break;
+        if (u.kind == source::Unit::Kind::Frame && u.t_s >= t - 1e-9) {
+            if (!same_frame(swap, u.frame, 0)) return false;
+            break;
+        }
     }
     for (long long n = 0; n < 2 * 240 + 30;) {
         const auto a = x.next();
@@ -111,22 +151,7 @@ static bool same_as_fresh(gen::LoopbackSource& x, const gen::LoopbackOptions& op
         while (b.kind != a.kind) b = y.next();  // both alternate frame, audio
         if (a.kind != source::Unit::Kind::Frame) continue;
         ++n;
-        const auto& fa = a.frame;
-        const auto& fb = b.frame;
-        for (int r = 0; r < fa.height; ++r)
-            if (std::memcmp(fa.data + r * fa.stride, fb.data + r * fb.stride, size_t(fa.width))) {
-                int c = 0;
-                while (fa.data[r * fa.stride + c] == fb.data[r * fb.stride + c]) ++c;
-                std::printf("  luma differs: frame %lld after the change, row %d col %d (%d vs %d)\n", n, r, c,
-                            fa.data[r * fa.stride + c], fb.data[r * fb.stride + c]);
-                return false;
-            }
-        if (fa.has_color() != fb.has_color()) return false;
-        if (fa.has_color())
-            for (int r = 0; r < fa.chroma_height; ++r)
-                if (std::memcmp(fa.cb + r * fa.chroma_stride, fb.cb + r * fb.chroma_stride, size_t(fa.chroma_width)) ||
-                    std::memcmp(fa.cr + r * fa.chroma_stride, fb.cr + r * fb.chroma_stride, size_t(fa.chroma_width)))
-                    return false;
+        if (!same_frame(a.frame, b.frame, n)) return false;
     }
     return true;
 }

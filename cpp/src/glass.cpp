@@ -222,9 +222,14 @@ std::optional<std::array<int, 4>> Analyzer::locate(std::size_t j) const {
     std::vector<double> drop(static_cast<std::size_t>(bw * bh));
     for (int by = 0; by < bh; ++by)
         for (int bx = 0; bx < bw; ++bx)
-            drop[static_cast<std::size_t>(by * bw + bx)] =
-                std::abs(0.5 * (block_mean(frames_[kp], bx, by) + block_mean(frames_[kn], bx, by)) -
-                         block_mean(frames_[j], bx, by));
+        {
+            // A fade dips and comes back: the candidate differs from both
+            // sides the same way. A step (burned-in text appearing or
+            // going, a cut) differs from one side only and is not a phone.
+            const double c = block_mean(frames_[j], bx, by);
+            const double dp = block_mean(frames_[kp], bx, by) - c, dn = block_mean(frames_[kn], bx, by) - c;
+            drop[static_cast<std::size_t>(by * bw + bx)] = (dp > 0) == (dn > 0) ? std::min(std::abs(dp), std::abs(dn)) : 0.0;
+        }
     std::vector<double> sorted = drop;
     std::sort(sorted.begin(), sorted.end());
     const double p99 = sorted[static_cast<std::size_t>(0.99 * static_cast<double>(sorted.size() - 1))];
