@@ -11,7 +11,7 @@
 // Settings can change while running (set_offsets, set_tones, set_text). A change is
 // built on a worker thread, then applied at the next swap_phase() frame. The
 // reader is not told (no Discontinuity unit), as on a real wire: it must
-// find the step in the signal, through its confirmed step reset.
+// find the step in the signal, through its step reset.
 #pragma once
 
 #include "valid/gen/generator.hpp"

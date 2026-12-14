@@ -406,7 +406,7 @@ source::Unit LoopbackSource::next() {
 
     // Settings change: swap at swap_phase(), clear of the gaps. Not announced to the reader:
     // a change on a real wire is not either, so the reader must find the
-    // step from the signal (its confirmed step reset), as it would live.
+    // step from the signal (its step reset), as it would live.
     if (active_->gen.phase_of(k_) == active_->gen.swap_phase()) {
         std::shared_ptr<Engine> e;
         {

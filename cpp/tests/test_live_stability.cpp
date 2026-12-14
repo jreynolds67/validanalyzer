@@ -3,8 +3,9 @@
 // One 720p59.94 loopback run, its audio edited before the reader sees it:
 //   ch 3     ch1 + ch2 summed (a mono-summed pair): the gaps become -6 dB
 //   ch 4     ch5 + ch6 summed   dips. Must read MONO_SUM_SUSPECT, not "not VALID".
-//   ch 7     2 ms late for one 4 s span (one outlier cycle): must not reset
-//            the filter window or leave LOCKED (it used to do both).
+//   ch 7     2 ms late for one 4 s span (one outlier cycle): shown at once
+//            (step out, step back: two events), never leaving LOCKED, and
+//            back on the old reading after.
 //   ch 9     3 ms late from 30 s on (a real retiming): must log one step,
 //            stay LOCKED through it and read the new offset.
 // Every cycle must be paired with the same video epoch on all channels.
@@ -117,12 +118,17 @@ int main(int argc, char** argv) {
     for (int c = 1; c <= 16; ++c)
         if (c != 3 && c != 4) CHECK(ch(c).status == analysis::Status::Locked && mono_events[c] == 0);
 
-    // One outlier cycle: nothing happens.
-    int outliers7 = 0;
-    for (const auto& m : all) if (m.channel == 7 && m.delta_ms > base + 1.0) ++outliers7;
-    std::printf("ch7 outlier cycles: %d\n", outliers7);
-    CHECK(outliers7 == 1);
-    CHECK(steps[7] == 0);
+    // One outlier cycle: shown on that cycle only (Jack, Dec 14: readings
+    // show at once and settle as they go), then the next cycle steps back.
+    int outliers7 = 0, shown7 = 0;
+    for (const auto& m : all)
+        if (m.channel == 7 && m.delta_ms > base + 1.0) {
+            ++outliers7;
+            if (std::abs(m.headline_ms - m.delta_ms) < 1e-9) ++shown7;
+        }
+    std::printf("ch7 outlier cycles: %d, shown at once: %d\n", outliers7, shown7);
+    CHECK(outliers7 == 1 && shown7 == 1);
+    CHECK(steps[7] == 2);
     CHECK(!lost_lock[7]);
     CHECK(std::abs(ch(7).headline_ms.value_or(NAN) - base) < 0.01);
 
