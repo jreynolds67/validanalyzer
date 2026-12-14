@@ -34,7 +34,7 @@ Build a dedicated-PC application that:
 - Decodes **Hitomi Matchbox Glass** signals arriving through a camera chain (screen flash + audio click).
 - **Generates a VALID8-compatible test signal** (video pattern + 16-channel phase-locked tone sequence) out of the DeckLink, genlockable to house reference — readable by this analyzer and by a commercial Hitomi Analyser (§15).
 - Displays the incoming video full-screen with an overlay showing per-channel A/V timing offset in ±milliseconds for up to 16 audio channels.
-- Target measurement precision: **0.1 ms displayed resolution**, matching the commercial Hitomi Analyser convention. Unambiguous measurement range: ± half the sequence period (±2.002 s for the 4.004 s VALID sequence).
+- Target measurement precision: **0.1 ms displayed resolution**, matching the commercial Hitomi Analyser convention. Unambiguous measurement range: ± half the sequence period (±2.002 s for the 4.004 s VALID sequence). Offsets beyond that alias by whole cycles: VALID audio repeats exactly every cycle, so nothing in the signal identifies which cycle the audio belongs to (checked 2026-12-14; only the clock ring's 12 s BLITS map varies, and only in the picture).
 
 ### 1.1 Format tolerance (operator requirement)
 

@@ -46,6 +46,12 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
   packet after a reset, which can fall inside a gap. Not reproduced since.
 - **1080p59.94 profile** is scaled from 720p and not yet checked against a
   native 1080p capture.
+- **Range is ±2.002 s (half a VALID cycle), by design.** VALID audio is
+  identical every 4.004 s, so an offset of a whole cycle reads as about 0 and
+  anything past ±2 s wraps. Only the picture changes from cycle to cycle (the
+  clock ring's 12 s BLITS map), so the cycle can't be resolved from VALID
+  alone. Timing BLITS channels against the ring could reach about ±6 s; not
+  built (Dec 2026, judged not worth it).
 
 Next steps (not yet prioritized):
 
