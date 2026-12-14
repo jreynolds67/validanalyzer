@@ -30,6 +30,7 @@ struct VideoFormat {
     }
     // Hand rotation per frame, degrees (1.5 at 59.94).
     double degrees_per_frame() const { return 360.0 / frames_per_cycle; }
+    bool operator==(const VideoFormat&) const = default;
 };
 
 // Progressive formats only for now; interlaced output needs field-accurate

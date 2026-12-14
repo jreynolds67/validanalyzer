@@ -44,6 +44,12 @@ public:
     Frame video_frame(int64_t k) const;
     // Sequence phase of stream frame k; 0 is an epoch frame.
     int phase_of(int64_t k) const;
+    // The phase where a live settings change goes on air: a quarter second
+    // before the epoch (15/16 of the cycle), clear of every VALID gap (L at
+    // the epoch, R 0.75 and 1.5 s after it) yet still in time for the next
+    // one. Swapping at the epoch spliced the audio right at the L gap's
+    // edge, so the first changed cycle read 0.01-0.02 ms off.
+    int swap_phase() const { return cfg_.format.frames_per_cycle * 15 / 16; }
     // Frames before the picture repeats exactly: one cycle, or three with
     // the clock's BLITS ring map (720 at 59.94). Frame caches key on
     // ring_phase_of(), never phase_of().

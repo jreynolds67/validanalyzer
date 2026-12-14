@@ -71,7 +71,7 @@ struct ClockConfig {
     // flush to both borders (Jack, Dec 13; measured on the 1080p H.264 and
     // ProRes references). White over the keyline, by degrees behind the
     // leading edge; linear between knots, 0 past the last.
-    struct KeyKnot { double deg, alpha; };
+    struct KeyKnot { double deg, alpha; bool operator==(const KeyKnot&) const = default; };
     KeyKnot key_tail[7] = {{0, 1.00}, {2, 1.00}, {10, 0.95}, {30, 0.84},
                            {60, 0.64}, {100, 0.30}, {150, 0.06}};
     double key_tail_end_deg = 180.0;
@@ -89,10 +89,11 @@ struct ClockConfig {
     // and the star is the max of the two arms and the line. L, d0 and the
     // line thickness are pixels at 1080 lines, k is pixels^2 at 1080 lines;
     // all scale with picture height.
-    struct CrosshairArm { double A, L, p, k, d0, s; };
+    struct CrosshairArm { double A, L, p, k, d0, s; bool operator==(const CrosshairArm&) const = default; };
     struct CrosshairStep {
         double line;                 // full-width line thickness (0 = none)
         CrosshairArm h, v;           // horizontal and vertical arms
+        bool operator==(const CrosshairStep&) const = default;
     };
     bool crosshair = true;
     double crosshair_level = 0.0;  // black
@@ -108,6 +109,9 @@ struct ClockConfig {
     };
 
     int supersample = 4;            // per axis (spec 15.2: 4x)
+
+    // Same settings, same rendered clock (the loopback reuses its frames).
+    bool operator==(const ClockConfig&) const = default;
 };
 
 class ClockRenderer {

@@ -63,6 +63,9 @@ constexpr int kF0RefitRejects = 3;
 // range, so every epoch it could pair with is already frozen.
 constexpr double kVideoSettleS = 0.5;
 constexpr std::size_t kKeepPairedVideo = 32;
+// A cycle pairs early (before the whole +/-half-period range has been
+// seen) when a frozen video epoch lies within this fraction of a period.
+constexpr double kEarlyPairFraction = 0.4;
 constexpr double kHandSupportS = 0.5;  // <= kVideoSettleS: a settled epoch has its support
 // Mono-sum check (spec 6.3): over the last kMonoWindowS, every
 // kMonoIntervalS, on a channel with tone but no VALID leg.
@@ -726,8 +729,15 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     const double video_latest = video_.empty() ? -1e300 : video_.back().t;
     for (double a : ep.epochs_s) {
         if (a <= c.last_reported + half) continue;
-        // Wait until every video epoch in the pairing range is frozen.
-        if (!final && video_latest < a + half + kVideoSettleS) break;
+        // Pair as soon as the matching video epoch is frozen. Video epochs
+        // are a period apart, so one frozen within kEarlyPairFraction of a
+        // period is the only candidate: any other is at least
+        // (1 - kEarlyPairFraction) away. Otherwise (a large offset, or the
+        // picture has lost its clock) wait until every video epoch in the
+        // pairing range is frozen.
+        const bool early = std::any_of(paired_video_.begin(), paired_video_.end(),
+                                       [&](double e) { return std::abs(a - e) < kEarlyPairFraction * per; });
+        if (!final && !early && video_latest < a + half + kVideoSettleS) break;
         c.last_reported = a;
         // An audio epoch with no video epoch to pair: the picture has lost
         // its clock (or not found it yet). Shown as NO_VIDEO_EVENT until a

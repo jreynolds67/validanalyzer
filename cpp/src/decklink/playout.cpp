@@ -133,9 +133,9 @@ std::string GeneratorOutput::describe() const {
 
 void GeneratorOutput::schedule(std::int64_t k) {
     gen::Generator& g = active_->gen;
-    // Swap in a pending change at an epoch frame. Formats cannot change: the
+    // Swap in a pending change at swap_phase(), clear of the audio gaps. Formats cannot change: the
     // card's output mode is fixed while playing.
-    if (g.phase_of(k) == 0) {
+    if (g.phase_of(k) == g.swap_phase()) {
         std::shared_ptr<Program> e;
         {
             std::lock_guard<std::mutex> lk(m_);
