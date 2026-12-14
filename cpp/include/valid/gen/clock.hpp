@@ -67,6 +67,14 @@ struct ClockConfig {
     double ring_fade_deg = 180.0;
     double ring_reveal_from_deg = 52.0;
     double ring_reveal_to_deg = 182.0;
+    // The tail also covers the keylines, so near the hand the white runs
+    // flush to both borders (Jack, Dec 13; measured on the 1080p H.264 and
+    // ProRes references). White over the keyline, by degrees behind the
+    // leading edge; linear between knots, 0 past the last.
+    struct KeyKnot { double deg, alpha; };
+    KeyKnot key_tail[7] = {{0, 1.00}, {2, 1.00}, {10, 0.95}, {30, 0.84},
+                           {60, 0.64}, {100, 0.30}, {150, 0.06}};
+    double key_tail_end_deg = 180.0;
 
     // Epoch crosshair: a soft black four-point star at the clock centre
     // that grows over three frames, peaks on the epoch frame and shrinks
@@ -130,10 +138,11 @@ public:
     int frames_from_epoch(int phase) const;
 
 private:
-    enum Kind : uint8_t { kOutside, kStatic, kBand };
+    enum Kind : uint8_t { kOutside, kStatic, kBand, kKey };
     struct Sub { uint8_t kind; float value; float alpha; float angle; float k; };
 
     Overlay make_crosshair(const ClockConfig::CrosshairStep& step) const;
+    double key_tail_alpha(double behind) const;
 
     VideoFormat fmt_;
     ClockConfig cfg_;

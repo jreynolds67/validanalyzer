@@ -195,6 +195,8 @@
   .offset .unit { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
   .c-green { color: var(--green); } .c-amber { color: var(--amber); } .c-red { color: var(--red); }
   .c-gray { color: var(--gray); } .c-blue { color: var(--blue); }
+  /* In-spec numbers are white, not green (Jack, Dec 13). */
+  .c-ok { color: var(--text); }
   .status { font-size: 13px; font-weight: 600; letter-spacing: .03em; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px;
          background: currentColor; vertical-align: 0; }
@@ -384,6 +386,9 @@
   .avbar .zones:not(.dim) { transition: clip-path .3s ease-out; }
   .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
   .avbar .mk.acq { background: var(--blue); }
+  /* Pinned at an end: keep the whole line inside the bar. */
+  .avbar .mk.over.hi { margin-left: -3px; }
+  .avbar .mk.over.lo { margin-left: 0; }
   .avscale { position: relative; height: 12px; margin-top: 2px; font: 9px var(--mono); color: var(--dim); text-transform: none; letter-spacing: 0; }
   .avscale span { position: absolute; transform: translateX(-50%); }
   footer { padding: 0 20px 16px; color: var(--dim); font-size: 12px; }
@@ -459,7 +464,7 @@
         <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
-      <th class="num" title="Coherence: the phase offset of this channel's tone, in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. A plain delay is not counted (the AV time already shows it), so a channel can be many ms late and still read 0.00; only a phase shift that a delay doesn't explain shows here (EQ, filters, a sample-rate converter). Green within ±0.10 samples; amber beyond, where mixing channels starts to comb-filter."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
+      <th class="num" title="Coherence: the phase offset of this channel's tone, in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. A plain delay is not counted (the AV time already shows it), so a channel can be many ms late and still read 0.00; only a phase shift that a delay doesn't explain shows here (EQ, filters, a sample-rate converter). White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told."><span class="h1">Polarity</span><span class="h2"></span></th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
     </tr></thead>
@@ -601,7 +606,7 @@ function colour(ch, value, th) {
   if (ch.status === "ACQUIRING") return "c-blue";
   if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
   const a = Math.abs(value);
-  if (ch.status === "LOCKED" && a <= th.green_ms) return "c-green";
+  if (ch.status === "LOCKED" && a <= th.green_ms) return "c-ok";
   return a <= th.amber_ms ? "c-amber" : "c-red";
 }
 
@@ -618,8 +623,8 @@ const AVBAR = { green_ms: 10, amber_ms: 15 };
 const AV_RED = 2.5, AV_N = AVBAR.amber_ms + AV_RED;
 function avKnots() { return { n: AV_N, R: AVBAR.amber_ms }; }
 function avPos(v) {  // percent across the bar, 50 = 0 ms
-  // Past 15 ms the marker sits in the middle of the red end block.
-  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AVBAR.amber_ms + AV_RED / 2;
+  // Past 15 ms the marker pins to the outer end of the red block (Jack, Dec 13).
+  const m = Math.abs(v), seg = m <= AVBAR.amber_ms ? m : AV_N;
   return 50 + Math.sign(v) * 50 * seg / AV_N;
 }
 function avZones() {
@@ -670,20 +675,23 @@ function avBar(td, value, status, th, key) {
       const l = Math.min(50, pos), r = Math.max(50, pos);
       const clip = `inset(0 ${(100 - r).toFixed(2)}% 0 ${l.toFixed(2)}%)`;
       const was = key != null ? avPrev.get(key) : null;
-      lit.style.clipPath = was && was.clip ? was.clip : clip;
+      // First reading (page load, or a channel just locked): grow out from 0.
+      const from = was && was.clip ? was.clip : "inset(0 50% 0 50%)";
+      lit.style.clipPath = from;
       bar.append(lit);
-      if (was && was.clip && was.clip !== clip) requestAnimationFrame(() => { void lit.offsetWidth; lit.style.clipPath = clip; });
+      if (from !== clip) requestAnimationFrame(() => { void lit.offsetWidth; lit.style.clipPath = clip; });
     }
     const mk = document.createElement("div");
     mk.className = "mk" + (Math.abs(value) > R ? " over " + (value > 0 ? "hi" : "lo") : "") + (live ? "" : " acq");
     const was = key != null ? avPrev.get(key) : null;
-    mk.style.left = `${(was && was.pos != null ? was.pos : pos)}%`;
+    const start = was && was.pos != null ? was.pos : 50;  // first reading slides out from 0
+    mk.style.left = `${start}%`;
     bar.append(mk);
-    if (was && was.pos != null && was.pos !== pos) requestAnimationFrame(() => { void mk.offsetWidth; mk.style.left = `${pos}%`; });
+    if (start !== pos) requestAnimationFrame(() => { void mk.offsetWidth; mk.style.left = `${pos}%`; });
     if (key != null) avPrev.set(key, { pos, clip: live ? `inset(0 ${(100 - Math.max(50, pos)).toFixed(2)}% 0 ${Math.min(50, pos).toFixed(2)}%)` : null });
   }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
-  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: red box)` : "");
+  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: end of the red block)` : "");
   td.append(bar);
 }
 
@@ -743,7 +751,7 @@ function render(s) {
   if (showRaw) {
     const rm = $("rawmed");
     rm.textContent = fmtOffset(ref);
-    rm.className = ref == null ? "c-gray" : Math.abs(ref) <= th.green_ms ? "c-green" : Math.abs(ref) <= th.amber_ms ? "c-amber" : "c-red";
+    rm.className = ref == null ? "c-gray" : Math.abs(ref) <= th.green_ms ? "c-ok" : Math.abs(ref) <= th.amber_ms ? "c-amber" : "c-red";
     rm.title = ref == null ? "no locked channel yet" : `${ref.toFixed(4)} ms raw (UNCAL)`;
   }
   // Two tables side by side: first half of the channels left, the rest
@@ -826,9 +834,9 @@ function render(s) {
     o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
     // Coherence (samples, two decimals, dashes when unavailable) and polarity.
-    const coh = c.coherence_samples;
+    const coh = c.coherence_samples, cohShown = coh == null ? 0 : Math.round(Math.abs(coh) * 100);
     const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
-                    "coh " + (coh == null ? "c-gray" : Math.abs(coh) > 0.1 ? "c-amber" : "c-green"));
+                    "coh " + (coh == null ? "c-gray" : cohShown > 5 ? "c-red" : cohShown > 1 ? "c-amber" : "c-ok"));
     cc.title = coh == null ? "No carrier reading yet"
       : `phase offset ${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg; delay not included`
         + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
