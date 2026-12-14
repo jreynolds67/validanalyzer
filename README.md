@@ -220,9 +220,13 @@ http://127.0.0.1:8080/ in any browser. It shows the input, profile and
 state, the 16 channels (label, group, leg, offset, status, σ, cycles, tone)
 coloured by the `display` thresholds (green ≤ 5 ms, amber ≤ 15 ms), the
 live preview, the controls and the event list. Until K_cal exists for the
-input it is marked UNCAL: the header shows the median raw A/V reading of the
-locked channels (coloured by the thresholds), and each row shows its channel
-*relative to that median*.
+input it is marked UNCAL and each row shows its channel's *raw* reading, which
+includes the capture path's own A/V offset until that is calibrated. The
+built-in generator calibrates itself at start: its offsets go to 0, the
+reader measures three locked cycles of the live stream, and their median is
+the path's K_cal (about 20 s). Until then the page shows "VALID system is
+booting" and offset/tone changes are refused (HTTP 409); the configured
+offsets go back on air afterwards.
 
 **Live preview.** The picture the analyzer is measuring (in colour, 640 px wide,
 30 fps by default — every second frame of a 59.94 input), with the acquired
@@ -321,10 +325,8 @@ test-signal file (FFV1, 3 cycles) with the saved text and the applied
 offsets and tones into `output_dir`. Saving,
 offsets and rendering follow the same access rules as the controls.
 
-Note: until K_cal exists the channel table shows offsets relative to the
-median of the locked channels, so an offset keyed on *all* channels does
-not show there (the raw value is in each offset's tooltip); per-channel
-differences do.
+Note: the loopback calibrates itself at start, so an offset keyed on *all*
+channels shows in every row.
 
 The server binds to `127.0.0.1` by default. To let operators on the plant
 network open it, set `"host": "0.0.0.0"` (and a control token if they
@@ -464,5 +466,6 @@ profiles are marked `verified: false` and must not be trusted in
 production.
 
 `k_cal` stays null until the calibration wizard (spec §8.1) populates it
-against real hardware. Absolute offsets are not displayable before then —
-the app shows `UNCAL` and relative readings only.
+against real hardware. Until then the app shows `UNCAL` and raw readings
+(Jack, Dec 14, 2026: relative readings hid an offset common to every channel),
+except from the built-in generator, which measures its own K_cal at start.

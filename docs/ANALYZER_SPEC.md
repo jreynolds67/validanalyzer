@@ -513,7 +513,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 ### 9.2 Main view
 
-- **Header:** input format, source class, profile (and whether verified), mode (VALID / GLASS), measured cycle period, video event method (hand / flash), global state (acquiring / running / no input / profile mismatch), calibration state. **"+ = Audio Late"** (first-party convention, §3.6). A prominent **UNCAL** banner when no K_cal applies: readings are then shown relative to the median of the locked channels, with raw values available on hover/detail, never as absolute offsets.
+- **Header:** input format, source class, profile (and whether verified), mode (VALID / GLASS), measured cycle period, video event method (hand / flash), global state (acquiring / running / no input / profile mismatch), calibration state. **"+ = Audio Late"** (first-party convention, §3.6). A prominent **UNCAL** banner when no K_cal applies: rows then show raw readings (changed Dec 14, 2026 at Jack's request: median-relative readings hid an offset common to every channel), which include the capture path's own constant. The built-in generator measures its own K_cal at start from the live stream: all offsets at 0, offset/tone changes refused and a "VALID system is booting" screen over the page until three locked cycles are read; their median is K_cal, then the configured offsets return.
 - **16 rows**, one per channel: `CH nn | label | GRP A-H | L/R | ±xx.x ms | status`.
   - Optional 5.1 role labels and per-channel signal-family badge (GLITS letter = green, BLITS set number = blue, surround role coloured as the clock ring block; implemented Dec 2026), per §3.6.
   - **Coherence column (implemented Dec 2026, FINDINGS §6.4): displayed in samples, 2 decimals; `------` when unavailable** for the channel's signal family. **Phase offset only (Dec 13, 2026):** the carrier zero against the channel's own gate edge, relative to the median channel, so a plain delay of any size reads 0.00 (the ms column already shows it); matches the first-party MatchBox behaviour, where legs tens and hundreds of ms apart can read the same small coherence and an aligned clean leg reads 0.0.
@@ -667,7 +667,7 @@ valid-analyzer/
 }
 ```
 
-*(K_cal is null until the §8.1 wizard populates it — the app must refuse to display absolute offsets in an uncalibrated mode and instead show "UNCAL" with relative readings only.)*
+*(K_cal is null until the §8.1 wizard populates it — in an uncalibrated mode the app shows "UNCAL" and raw readings (Dec 14, 2026; was relative-only). The built-in generator self-calibrates at start.)*
 
 ### Predicted 1080p59.94 profile sketch (`valid8_1080p5994.json`)
 

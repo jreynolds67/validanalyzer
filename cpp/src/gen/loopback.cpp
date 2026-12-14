@@ -254,6 +254,7 @@ void LoopbackSource::set_offsets(double global_ms, const std::array<double, kCha
     GeneratorConfig c;
     {
         std::lock_guard<std::mutex> lk(m_);
+        if (held_) throw std::runtime_error("the VALID system is still booting (measuring its path bias); try again in a few seconds");
         c = requested_;
     }
     c.audio.global_offset_ms = global_ms;
@@ -267,6 +268,7 @@ void LoopbackSource::set_tones(const std::array<ToneRole, kChannels>& tones) {
     GeneratorConfig c;
     {
         std::lock_guard<std::mutex> lk(m_);
+        if (held_) throw std::runtime_error("the VALID system is still booting (measuring its path bias); try again in a few seconds");
         c = requested_;
     }
     c.audio.tone = tones;
@@ -284,6 +286,48 @@ void LoopbackSource::set_text(const std::string& font_path, const std::vector<Te
     c.text = lines;
     c.default_idents = default_idents;
     request(c);
+}
+
+void LoopbackSource::begin_hold() {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (held_) return;
+        held_ = true;
+        held_audio_ = requested_.audio;
+        c = requested_;
+    }
+    c.audio.global_offset_ms = 0;
+    c.audio.channel_offset_ms = {};
+    c.audio.invert = {};
+    c.audio.carrier_shift_samples = {};
+    if (c.audio.global_offset_ms != held_audio_.global_offset_ms || c.audio.channel_offset_ms != held_audio_.channel_offset_ms ||
+        c.audio.invert != held_audio_.invert || c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples)
+        request(c);
+}
+
+void LoopbackSource::end_hold() {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!held_) return;
+        held_ = false;
+        c = requested_;
+    }
+    const bool restore = c.audio.global_offset_ms != held_audio_.global_offset_ms ||
+                         c.audio.channel_offset_ms != held_audio_.channel_offset_ms ||
+                         c.audio.invert != held_audio_.invert ||
+                         c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples;
+    c.audio.global_offset_ms = held_audio_.global_offset_ms;
+    c.audio.channel_offset_ms = held_audio_.channel_offset_ms;
+    c.audio.invert = held_audio_.invert;
+    c.audio.carrier_shift_samples = held_audio_.carrier_shift_samples;
+    if (restore) request(c);
+}
+
+bool LoopbackSource::held() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return held_;
 }
 
 void LoopbackSource::worker() {

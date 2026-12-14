@@ -190,6 +190,9 @@ public:
     // refuses render requests while one is running.
     void set_generator_state(std::string json, bool busy);
     std::vector<GeneratorAction> take_generator_actions();
+    // Non-empty: generator offset and tone changes are refused (409) with
+    // this reason (the built-in generator is calibrating itself).
+    void set_generator_lock(std::string reason);
     // Operator notes from other threads (the generator editor): queued here
     // and taken by the measurement loop, which logs each one as an event
     // (JSON log, event history, browsers), so a reading that stepped
@@ -248,6 +251,7 @@ private:
     std::string gen_state_ = "{}";
     bool gen_busy_ = false;
     std::vector<GeneratorAction> gen_actions_;
+    std::string gen_lock_;
     std::vector<std::string> notes_;
     LayoutFn gen_layout_;
     std::mutex layout_mu_;  // held for a layout call (see set_generator_layout)

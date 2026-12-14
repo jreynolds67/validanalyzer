@@ -69,6 +69,13 @@ public:
     std::string last_error() const override;
     std::vector<std::string> warnings() const override;
     std::string live_name() const override { return "loopback input"; }
+    // Calibration hold (service self-calibration): begin_hold() puts every
+    // offset, inversion and phase shift to 0 and makes set_offsets and
+    // set_tones throw until end_hold(), which puts the held offsets back.
+    void begin_hold();
+    void end_hold();
+    bool held() const;
+
     // Builds that reused the last build's clock frames (tests).
     int reused_builds() const { return reused_builds_.load(); }
 
@@ -110,6 +117,8 @@ private:
     std::shared_ptr<Engine> pending_;
     std::shared_ptr<const Engine> last_built_;  // worker only (set before it starts)
     std::atomic<int> reused_builds_{0};
+    bool held_ = false;                  // m_
+    AudioConfig held_audio_;             // m_: offsets to restore at end_hold()
     GeneratorConfig on_air_;
     std::vector<std::string> on_air_warnings_;
     std::string last_error_;

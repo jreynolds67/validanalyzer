@@ -12,7 +12,11 @@
 #include "valid/json.hpp"
 #include "valid/logfile.hpp"
 #include "valid/profile.hpp"
+#include "valid/dsp.hpp"
+#include <set>
+#include "valid/live.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -28,6 +32,11 @@ namespace valid::service {
 namespace {
 
 constexpr double kWebStatusIntervalS = 0.5;  // display model refresh to the web UI
+// Built-in generator self-calibration: cycles of the zero-offset live
+// stream read before its K_cal is set (every channel reads each cycle).
+constexpr int kSelfCalCycles = 3;
+constexpr const char* kSelfCalLock =
+    "the built-in generator is measuring its path bias (all offsets at 0); offsets can be changed once it is done";
 constexpr double kMeterIntervalS = 1.0 / 15;  // audio meters to the web UI (wall clock: display only)
 // Capture queue between the source and the analyzer: about 1 s of 1080p
 // luma. The longest analysis burst measured is the tone re-acquisition after
@@ -464,7 +473,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // K_cal keys: Glass calibrates per phone model (spec 8.3).
     const std::string glass_cal_mode =
         cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
-    const auto kcal_valid = use_valid ? cal.find("VALID", fmt.video_key(), src_class) : std::nullopt;
+    auto kcal_valid = use_valid ? cal.find("VALID", fmt.video_key(), src_class) : std::nullopt;
     const auto kcal_glass = use_glass ? cal.find(glass_cal_mode, fmt.video_key(), src_class) : std::nullopt;
     auto kcal_for = [&](std::string_view mode) { return mode == "GLASS" ? kcal_glass : kcal_valid; };
     const auto& kcal = use_valid ? kcal_valid : kcal_glass;  // the start line's
@@ -487,8 +496,34 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         return fail(kRefused, why);
     }
     if (!no_valid_why.empty()) event(0.0, "VALID reader off (" + no_valid_why + "); reading MatchBox Glass only");
-    if (use_valid && !kcal_valid)
+    // The built-in generator calibrates itself (Jack, Dec 14) from the
+    // live stream: every offset, inversion and phase shift goes to 0 and
+    // offset/tone changes are refused until the reader has measured
+    // kSelfCalCycles cycles of it (LOCKED readings only); the median of those readings is the
+    // path's K_cal. Then the configured offsets go back on air. An entry
+    // in the calibration file still wins.
+    auto* loopback = dynamic_cast<gen::LoopbackSource*>(&src);
+    bool self_cal = use_valid && !kcal_valid && loopback;
+    double self_cal_from = -1;            // stream time the zeroed signal is on air
+    std::vector<double> self_cal_deltas;  // cycle readings since then
+    std::set<long long> self_cal_cycles;
+    struct ReleaseOnExit {
+        gen::LoopbackSource* src;
+        web::Server* web;
+        bool* active;
+        ~ReleaseOnExit() {
+            if (!*active) return;
+            src->end_hold();
+            if (web) web->set_generator_lock("");
+        }
+    } self_cal_guard{loopback, web, &self_cal};
+    if (self_cal) {
+        loopback->begin_hold();
+        if (web) web->set_generator_lock(kSelfCalLock);
+        event(0.0, "built-in generator: calibrating its path bias from the live stream, all offsets at 0; offset changes are locked until done");
+    } else if (use_valid && !kcal_valid) {
         event(0.0, "no K_cal for VALID " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
+    }
     if (use_glass && !kcal_glass)
         event(0.0, "no K_cal for " + glass_cal_mode + " " + fmt.video_key() + " from a " + src_class +
                        " source: Glass readings are UNCAL");
@@ -543,6 +578,11 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (overridden) o.add("profile_overridden", true);
             write(o, "measurement");
+            if (self_cal && self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && m.status == analysis::Status::Locked &&
+                m.audio_epoch_s > self_cal_from) {
+                self_cal_deltas.push_back(m.delta_ms);
+                self_cal_cycles.insert(std::llround(m.audio_epoch_s / prof.cycle_period_s.value_or(4.004)));
+            }
         }
         return any;
     };
@@ -593,7 +633,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         o.add("stream_t", t).add("state", input_stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
             .add("format", fmt.describe()).add("profile", glass_shown ? std::string() : prof.name)
             .add("profile_verified", prof.verified)
-            .add("profile_overridden", overridden).add("calibrated", shown_kcal.has_value())
+            .add("profile_overridden", overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", self_cal)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
         if (s.video_method.empty()) o.add_null("video_method");
@@ -785,6 +825,25 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             }
             check_output();
             apply_controls();
+            if (self_cal && self_cal_from < 0 && !loopback->change_pending()) self_cal_from = stream_t;
+            if (self_cal && static_cast<int>(self_cal_cycles.size()) >= kSelfCalCycles) {
+                const double k = dsp::median(self_cal_deltas);
+                const auto [lo, hi] = std::minmax_element(self_cal_deltas.begin(), self_cal_deltas.end());
+                calibration::Entry e;
+                e.format = fmt.video_key();
+                e.source = src_class;
+                e.k_cal_ms = k;
+                e.note = "built-in generator self-calibration (live stream, offsets 0)";
+                kcal_valid = e;
+                self_cal = false;
+                loopback->end_hold();
+                if (web) web->set_generator_lock("");
+                char buf[200];
+                std::snprintf(buf, sizeof buf,
+                              "built-in generator self-calibrated: K_cal %+.4f ms (%zu readings over %d cycles, spread %.4f ms); offsets unlocked",
+                              k, self_cal_deltas.size(), kSelfCalCycles, *hi - *lo);
+                event(stream_t, buf);
+            }
             if (web && !meters.empty()) {
                 const auto now = std::chrono::steady_clock::now();
                 if (now >= next_meter) {

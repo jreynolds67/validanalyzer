@@ -428,9 +428,20 @@
   .col-list label.fixed { color: var(--dim); cursor: default; }
   #col-msg { font-size: 12px; min-height: 16px; margin-top: 6px; color: var(--dim); }
   #col-msg.err { color: var(--red); } #col-msg.ok { color: var(--green); }
+  /* Boot screen (Jack, Dec 14): covers the whole page until the analyzer
+     reports it is ready -- with the built-in generator, until it has
+     measured its own path bias. */
+  #boot { position: fixed; inset: 0; z-index: 1000; background: #0d1117; color: #e6edf3;
+          display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .8em;
+          font: 600 28px system-ui, -apple-system, sans-serif; letter-spacing: .02em; }
+  #boot[hidden] { display: none; }
+  #boot .sub { font-size: 15px; font-weight: 400; color: #8b949e; }
+  #boot .dots::after { content: ""; animation: boot-dots 1.5s steps(4) infinite; }
+  @keyframes boot-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 </style>
 </head>
 <body>
+<div id="boot"><div>VALID system is booting<span class="dots"></span></div><div class="sub" id="boot-sub">Connecting to the analyzer</div></div>
 <main class="stage-wrap">
   <!-- Full-picture layout: the picture fills the stage and the readings
        sit over its lower edge, like a broadcast test-signal monitor. Full
@@ -479,7 +490,7 @@
       </div>
       <div class="ovl-panel ovl-video">
         <div class="vid-status">
-          <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: offsets are relative to the median of the locked channels (Glass: raw readings).">UNCAL</span>
+          <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: rows show raw readings, which include this capture path's own A/V offset until it is calibrated.">UNCAL</span>
           <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator)">OFFSETS ACTIVE</span>
           <!-- kept for the page's own bookkeeping (document title, A/V median), not shown -->
           <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
@@ -494,7 +505,6 @@
         <dt>Source</dt><dd id="source">–</dd>
         <dt>Cycle</dt><dd id="period">–</dd>
         <dt>Video event</dt><dd id="method">–</dd>
-        <dt id="rawmed-dt" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it.">A/V, all channels</dt><dd id="rawmed-kv" class="rawmed-dd" hidden title="Median raw reading of the locked channels. UNCAL: it includes this capture path's own A/V offset (not yet calibrated), so it is the programme's A/V offset plus an unknown constant. A whole-programme offset shows here; the rows show each channel relative to it."><b id="rawmed">––.–</b> ms <span class="ctl-note">(+ = audio late)</span></dd>
       </dl>
         <div class="vid-foot"><span id="updated">No data yet.</span> · <span id="health"></span></div>
       </div>
@@ -711,6 +721,10 @@ function cell(tr, text, cls) {
 
 function render(s) {
   last = s; lastUpdate = Date.now();
+  // Boot screen until the analyzer is ready (an ERROR/REFUSED state shows
+  // the page, so its banner can be read).
+  $("boot").hidden = !s.calibrating;
+  if (s.calibrating) $("boot-sub").textContent = "Calibrating the built-in generator's path at 0 offsets";
   const st = stopped ? "STOPPED" : s.state || "–";
   const pill = $("state");
   pill.textContent = st.replace(/_/g, " ");
@@ -734,26 +748,15 @@ function render(s) {
                               ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "")
                               + (s.glass_fade_peak != null ? ` (peak ${s.glass_fade_peak.toFixed(2)})` : "") : "–";
   $("b-override").classList.toggle("show", !!s.profile_overridden);
-  // Glass reads one phone, usually on one channel: a median-relative
-  // reading would always be 0, so UNCAL Glass shows the raw reading.
-  const glass = s.mode === "GLASS";
-  for (const h of document.querySelectorAll(".readout th .off-hlabel")) h.textContent = s.calibrated ? "Offset" : glass ? "Raw" : "Relative";
+  // UNCAL rows show each channel's raw reading (Jack, Dec 14): a
+  // median-relative reading hid any offset common to every channel. Raw
+  // includes the capture path's own constant until it is calibrated (the
+  // built-in generator calibrates itself).
+  for (const h of document.querySelectorAll(".readout th .off-hlabel")) h.textContent = s.calibrated ? "Offset" : "Raw";
 
   const th = s.thresholds || { green_ms: 5, amber_ms: 15 };
   const chans = s.channels || [];
-  const ref = s.calibrated || glass ? 0 : median(chans.filter(c => c.status === "LOCKED" && c.raw_ms != null).map(c => c.raw_ms));
-  // UNCAL: the relative rows hide an offset common to every channel, so the
-  // median raw reading goes in the header, coloured like an offset.
-  const showRaw = s.calibrated === false && !glass && chans.length > 0;
-  $("rawmed-kv").hidden = !showRaw;
-  $("rawmed-dt").hidden = !showRaw;
   $("uncal-badge").hidden = !(s.calibrated === false && chans.length > 0);
-  if (showRaw) {
-    const rm = $("rawmed");
-    rm.textContent = fmtOffset(ref);
-    rm.className = ref == null ? "c-gray" : Math.abs(ref) <= th.green_ms ? "c-ok" : Math.abs(ref) <= th.amber_ms ? "c-amber" : "c-red";
-    rm.title = ref == null ? "no locked channel yet" : `${ref.toFixed(4)} ms raw (UNCAL)`;
-  }
   // Two tables side by side: first half of the channels left, the rest
   // right (8 + 8 for 16 channels). Eight or fewer use the left one only.
   const body1 = $("rows"), body2 = $("rows2"), half = chans.length > 8 ? Math.ceil(chans.length / 2) : chans.length;
@@ -772,7 +775,7 @@ function render(s) {
   $("readout2-panel").hidden = half >= chans.length;
   for (const [ci, c] of chans.entries()) {
     const body = ci < half ? body1 : body2;
-    const value = s.calibrated ? c.offset_ms : (c.raw_ms != null && ref != null ? c.raw_ms - ref : null);
+    const value = s.calibrated ? c.offset_ms : c.raw_ms;
     const tr = document.createElement("tr");
     tr.id = "ch" + c.channel;
     // Status (no dot any more): the channel number's tooltip says it.
