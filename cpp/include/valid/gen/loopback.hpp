@@ -9,9 +9,9 @@
 // into the analyzer: blindness is structural, not a convention.
 //
 // Settings can change while running (set_offsets, set_tones, set_text). A change is
-// built on a worker thread, then applied at the next epoch frame. The
+// built on a worker thread, then applied at the next swap_phase() frame. The
 // reader is not told (no Discontinuity unit), as on a real wire: it must
-// find the step in the signal, through its confirmed step reset.
+// find the step in the signal, through its step reset.
 #pragma once
 
 #include "valid/gen/generator.hpp"
@@ -69,12 +69,25 @@ public:
     std::string last_error() const override;
     std::vector<std::string> warnings() const override;
     std::string live_name() const override { return "loopback input"; }
+    // Calibration hold (service self-calibration): begin_hold() puts every
+    // offset, inversion and phase shift to 0 and makes set_offsets and
+    // set_tones throw until end_hold(), which puts the held offsets back.
+    void begin_hold();
+    void end_hold();
+    bool held() const;
+
+    // Builds that reused the last build's clock frames (tests).
+    int reused_builds() const { return reused_builds_.load(); }
 
     struct Box { int x0 = 0, x1 = 0, y0 = 0, y1 = 0; };  // [x0, x1) x [y0, y1)
 
 private:
+public:
     struct Engine;  // a built sequence: generator + pre-rendered luma (+ preview chroma)
-    static std::shared_ptr<Engine> build(const GeneratorConfig& cfg);
+private:
+    // prev: the last build, whose pre-rendered clock frames are reused when
+    // they still fit (see same_patches in loopback.cpp).
+    static std::shared_ptr<Engine> build(const GeneratorConfig& cfg, const std::shared_ptr<const Engine>& prev = nullptr);
     void request(const GeneratorConfig& cfg);
     void worker();
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
@@ -102,6 +115,10 @@ private:
     GeneratorConfig requested_;
     unsigned long long requested_version_ = 0, built_version_ = 0;
     std::shared_ptr<Engine> pending_;
+    std::shared_ptr<const Engine> last_built_;  // worker only (set before it starts)
+    std::atomic<int> reused_builds_{0};
+    bool held_ = false;                  // m_
+    AudioConfig held_audio_;             // m_: offsets to restore at end_hold()
     GeneratorConfig on_air_;
     std::vector<std::string> on_air_warnings_;
     std::string last_error_;

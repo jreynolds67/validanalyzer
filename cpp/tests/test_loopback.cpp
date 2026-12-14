@@ -13,6 +13,9 @@
 #include "valid/profile.hpp"
 
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <optional>
 #include <cstdio>
 #include <string>
@@ -85,6 +88,82 @@ static gen::GeneratorConfig config(double global_ms, int ch = 0, double ch_ms = 
     return c;
 }
 
+// Pump `x` until its pending change is on air, then check the next
+// sequence of frames (luma and preview chroma) against a fresh source
+// built from the same settings: reused clock frames must be exact.
+static bool same_frame(const video::Frame& fa, const video::Frame& fb, long long n) {
+    for (int r = 0; r < fa.height; ++r)
+        if (std::memcmp(fa.data + r * fa.stride, fb.data + r * fb.stride, size_t(fa.width))) {
+            int c = 0;
+            while (fa.data[r * fa.stride + c] == fb.data[r * fb.stride + c]) ++c;
+            std::printf("  luma differs: frame %lld after the change, row %d col %d (%d vs %d)\n", n, r, c,
+                        fa.data[r * fa.stride + c], fb.data[r * fb.stride + c]);
+            return false;
+        }
+    if (fa.has_color() != fb.has_color()) return false;
+    if (fa.has_color())
+        for (int r = 0; r < fa.chroma_height; ++r)
+            if (std::memcmp(fa.cb + r * fa.chroma_stride, fb.cb + r * fb.chroma_stride, size_t(fa.chroma_width)) ||
+                std::memcmp(fa.cr + r * fa.chroma_stride, fb.cr + r * fb.chroma_stride, size_t(fa.chroma_width))) {
+                std::printf("  chroma differs: frame %lld after the change, row %d\n", n, r);
+                return false;
+            }
+    return true;
+}
+
+// Pump `x` until its pending change is on air, then check the frame it
+// went on air with and the next sequence of frames (luma and preview
+// chroma) against a fresh source built from the same settings: reused
+// clock frames must be exact, and the swap frame must not glitch.
+static bool same_as_fresh(gen::LoopbackSource& x, const gen::LoopbackOptions& opt) {
+    x.set_want_color(true);
+    double t = -1;  // x's last frame time: y is brought to the same frame
+    std::vector<std::uint8_t> sy, scb, scr;  // a copy of x's swap frame
+    video::Frame swap;
+    while (x.change_pending()) {
+        const auto u = x.next();
+        if (u.kind == source::Unit::Kind::End) return false;
+        if (u.kind != source::Unit::Kind::Frame) continue;
+        t = u.t_s;
+        swap = u.frame;
+        sy.assign(u.frame.data, u.frame.data + size_t(u.frame.stride) * u.frame.height);
+        swap.data = sy.data();
+        if (u.frame.has_color()) {
+            const size_t n = size_t(u.frame.chroma_stride) * u.frame.chroma_height;
+            scb.assign(u.frame.cb, u.frame.cb + n);
+            scr.assign(u.frame.cr, u.frame.cr + n);
+            swap.cb = scb.data();
+            swap.cr = scr.data();
+        }
+    }
+    gen::LoopbackSource y(x.settings(), opt);
+    y.set_want_color(true);
+    while (t >= 0) {
+        const auto u = y.next();
+        if (u.kind == source::Unit::Kind::Frame && u.t_s >= t - 1e-9) {
+            if (!same_frame(swap, u.frame, 0)) return false;
+            break;
+        }
+    }
+    for (long long n = 0; n < 2 * 240 + 30;) {
+        const auto a = x.next();
+        auto b = y.next();
+        while (b.kind != a.kind) b = y.next();  // both alternate frame, audio
+        if (a.kind != source::Unit::Kind::Frame) continue;
+        ++n;
+        if (!same_frame(a.frame, b.frame, n)) return false;
+    }
+    return true;
+}
+
+static std::string test_font() {
+    if (const char* f = std::getenv("VALID_TEST_FONT")) return f;
+    for (const char* f : {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
+                          "C:/Windows/Fonts/arial.ttf"})
+        if (std::filesystem::exists(f)) return f;
+    return {};
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_loopback <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
@@ -135,8 +214,8 @@ int main(int argc, char** argv) {
     }
 
     // Live change: start at -7.3 ms, key in +15 ms after two cycles. The
-    // source swaps at the next epoch without telling the reader, which
-    // finds the step from the signal (confirmed step reset).
+    // source swaps just before the next epoch without telling the reader, which
+    // finds the step from the signal (step reset).
     gen::LoopbackSource c(config(-7.3), opt);
     std::array<double, gen::kChannels> none{};
     const Run rc = run(c, prof, 60 + 10 * 240, 60 + 2 * 240, [&] { c.set_offsets(15.0, none); });
@@ -149,6 +228,40 @@ int main(int argc, char** argv) {
             std::printf("  live change ch %2zu: delta %+8.4f (want +22.3) %s\n", i + 1, d, rc.status[i].c_str());
         CHECK(std::abs(d - 22.3) < 0.1);
         CHECK(rc.status[i] == "LOCKED");
+    }
+
+    // A live change keeps the pre-rendered clock frames when the clock and
+    // the picture under it are unchanged (an offset change: building them
+    // took seconds), and rebuilds them when not; either way the frames on
+    // air are exactly what a fresh build of the new settings gives.
+    {
+        gen::LoopbackSource x(config(0.0), opt);
+        std::array<double, gen::kChannels> ch{};
+        ch[2] = 4.0;
+        x.set_offsets(0.0, ch);
+        CHECK(same_as_fresh(x, opt));
+        CHECK(x.reused_builds() == 1);
+    }
+    if (const std::string font = test_font(); !font.empty()) {
+        auto cfg = config(0.0);
+        cfg.font_path = font;
+        gen::LoopbackSource x(cfg, opt);
+        std::array<double, gen::kChannels> ch{};
+        ch[10] = -56.0;  // the OFFSETS ACTIVE burn-in appears, away from the clock
+        x.set_offsets(0.0, ch);
+        CHECK(same_as_fresh(x, opt));
+        CHECK(x.reused_builds() == 1);
+        // Text over the clock: its frames must be rendered again.
+        gen::TextLine over;
+        over.text = "OVER THE CLOCK";
+        over.x = 0.40;
+        over.y = 0.45;
+        over.size = 0.08;
+        x.set_text(font, {over}, false);
+        CHECK(same_as_fresh(x, opt));
+        CHECK(x.reused_builds() == 1);
+    } else {
+        std::printf("  (no font found: set VALID_TEST_FONT to check reuse with burn-in text)\n");
     }
 
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }

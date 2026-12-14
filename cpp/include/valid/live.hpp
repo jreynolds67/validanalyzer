@@ -49,10 +49,10 @@ struct Config {
     double video_window_cycles = 4.0;  // hand fit window
     double audio_history_s = 12.0;     // per-channel audio kept (spec 5.2: >= 10 s)
     int filter_window = 5;             // rolling median length (spec 7.3)
-    // Step reset (spec 7.3): a cycle further than max(factor*sigma, floor)
-    // from the window median is held out; a second such cycle in a row that
-    // agrees with it is a real retiming and restarts the window there. One
-    // outlier alone changes nothing.
+    // Step reset: a cycle further than max(factor*sigma, floor) from the
+    // window median restarts the window there at once (shown on its first
+    // cycle, settling as cycles follow); a one-cycle glitch shows for that
+    // cycle and the next steps back. Below three cycles the floor alone.
     double step_sigma_factor = 3.0;
     double step_sigma_floor_ms = 0.5;
     int analysis_threads = 0;          // channels analysed in parallel; 0: one per core, up to 8
@@ -224,8 +224,7 @@ private:
         std::int64_t signal_from = -1;
         double noise_share = 0;         // broadband share of the last 2 s of power (see kNoisyShare)
         int f0_unclassified = 0;        // passes in a row an unclassified f0 held little of the energy
-        std::optional<double> step_pending;  // held-out outlier, ms (see Config)
-        bool stepped = false;           // window restarted by a confirmed step
+        bool stepped = false;           // window restarted by a step
         bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)
         double mono_checked = -1e300;   // stream time of the last mono-sum check
         bool video_missing = false;     // the last classified cycle found no video epoch

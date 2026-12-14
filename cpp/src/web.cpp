@@ -574,6 +574,11 @@ void Server::handle_control(Client& c, const std::string& id, const std::string&
 
 // ---- generator --------------------------------------------------------------
 
+void Server::set_generator_lock(std::string reason) {
+    std::lock_guard<std::mutex> lk(mu_);
+    gen_lock_ = std::move(reason);
+}
+
 void Server::set_generator_state(std::string json, bool busy) {
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -727,6 +732,13 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
     }
     if (path == "/api/generator/offsets" && (method == "PUT" || method == "POST")) {
         if (!authorize(c, content_type, origin, host, auth)) return;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!gen_lock_.empty()) {
+                c.out = json_response(409, "Conflict", error_json(gen_lock_));
+                return;
+            }
+        }
         idents::Offsets o;
         try {
             o = idents::parse_offsets(json::parse(body));
@@ -747,6 +759,13 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
     }
     if (path == "/api/generator/tones" && (method == "PUT" || method == "POST")) {
         if (!authorize(c, content_type, origin, host, auth)) return;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!gen_lock_.empty()) {
+                c.out = json_response(409, "Conflict", error_json(gen_lock_));
+                return;
+            }
+        }
         idents::Tones t;
         try {
             t = idents::parse_tones(json::parse(body));

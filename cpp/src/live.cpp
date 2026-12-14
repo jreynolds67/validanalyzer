@@ -63,6 +63,9 @@ constexpr int kF0RefitRejects = 3;
 // range, so every epoch it could pair with is already frozen.
 constexpr double kVideoSettleS = 0.5;
 constexpr std::size_t kKeepPairedVideo = 32;
+// A cycle pairs early (before the whole +/-half-period range has been
+// seen) when a frozen video epoch lies within this fraction of a period.
+constexpr double kEarlyPairFraction = 0.4;
 constexpr double kHandSupportS = 0.5;  // <= kVideoSettleS: a settled epoch has its support
 // Mono-sum check (spec 6.3): over the last kMonoWindowS, every
 // kMonoIntervalS, on a channel with tone but no VALID leg.
@@ -79,7 +82,7 @@ constexpr double kClockRadiusTolerance = 0.20;
 constexpr double kClockCenterTolerance = 0.25;  // of the expected ring radius
 
 bool locked(const std::deque<double>& window, bool stepped) {
-    return window.size() >= 3 || (stepped && window.size() >= 2);
+    return window.size() >= 3 || (stepped && !window.empty());
 }
 
 std::string fmt(const char* f, double a, double b = 0, double c = 0) {
@@ -726,8 +729,15 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     const double video_latest = video_.empty() ? -1e300 : video_.back().t;
     for (double a : ep.epochs_s) {
         if (a <= c.last_reported + half) continue;
-        // Wait until every video epoch in the pairing range is frozen.
-        if (!final && video_latest < a + half + kVideoSettleS) break;
+        // Pair as soon as the matching video epoch is frozen. Video epochs
+        // are a period apart, so one frozen within kEarlyPairFraction of a
+        // period is the only candidate: any other is at least
+        // (1 - kEarlyPairFraction) away. Otherwise (a large offset, or the
+        // picture has lost its clock) wait until every video epoch in the
+        // pairing range is frozen.
+        const bool early = std::any_of(paired_video_.begin(), paired_video_.end(),
+                                       [&](double e) { return std::abs(a - e) < kEarlyPairFraction * per; });
+        if (!final && !early && video_latest < a + half + kVideoSettleS) break;
         c.last_reported = a;
         // An audio epoch with no video epoch to pair: the picture has lost
         // its clock (or not found it yet). Shown as NO_VIDEO_EVENT until a
@@ -743,38 +753,33 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.last_measured = now_;
         const double delta = (a - v) * 1000.0;
 
-        // Rolling median with confirmed step reset (spec 7.3): a real
-        // retiming shows within two cycles instead of being median-smeared
-        // over the window, and one outlier cycle is dropped, not believed.
-        bool held_out = false;
-        if (c.window.size() >= 3) {
+        // Rolling median with immediate step reset: a cycle further than
+        // max(factor*sigma, floor) from the window median restarts the
+        // window at that cycle, so a change shows on its first cycle and
+        // the median settles as cycles follow (Jack, Dec 14: no hold-back,
+        // no provisional marker). A one-cycle glitch shows for one cycle
+        // and the next cycle steps back. Below three cycles sigma means
+        // nothing, so the floor alone is the limit.
+        if (!c.window.empty()) {
             const std::vector<double> w(c.window.begin(), c.window.end());
             const double med = dsp::median(w);
-            double mean = 0, var = 0;
-            for (double x : w) mean += x;
-            mean /= w.size();
-            for (double x : w) var += (x - mean) * (x - mean);
-            const double sigma = std::sqrt(var / w.size());
-            const double limit = std::max(cfg_.step_sigma_factor * sigma, cfg_.step_sigma_floor_ms);
+            double limit = cfg_.step_sigma_floor_ms;
+            if (w.size() >= 3) {
+                double mean = 0, var = 0;
+                for (double x : w) mean += x;
+                mean /= w.size();
+                for (double x : w) var += (x - mean) * (x - mean);
+                limit = std::max(cfg_.step_sigma_factor * std::sqrt(var / w.size()), limit);
+            }
             if (std::abs(delta - med) > limit) {
-                if (c.step_pending && std::abs(delta - *c.step_pending) <= limit) {
-                    out.events.push_back(Event{a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
-                    c.window.assign(1, *c.step_pending);
-                    c.stepped = true;
-                    c.step_pending.reset();
-                } else {
-                    c.step_pending = delta;
-                    held_out = true;
-                }
-            } else {
-                c.step_pending.reset();
+                out.events.push_back(Event{a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
+                c.window.clear();
+                c.stepped = true;
             }
         }
-        if (!held_out) {
-            c.window.push_back(delta);
-            while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
-            if (c.window.size() >= 3) c.stepped = false;
-        }
+        c.window.push_back(delta);
+        while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
+        if (c.window.size() >= 3) c.stepped = false;
         c.tone_since = now_;  // a VALID measurement: restart the no-VALID timer
         c.instant = delta;
         ++c.n_total;

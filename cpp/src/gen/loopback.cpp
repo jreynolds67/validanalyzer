@@ -1,6 +1,7 @@
 #include "valid/gen/loopback.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -38,13 +39,16 @@ struct LoopbackSource::Engine {
     // Box [x0, x1) x [y0, y1), row-major; chroma patches hold Cb rows then
     // Cr rows of the box in 4:2:0 units.
     struct Patch { int x0 = 0, x1 = 0, y0 = 0, y1 = 0; std::vector<std::uint8_t> rows; };
-    std::vector<Patch> phases;                      // one per ring_phase_of()
+    // Shared with the next build when its clock and the base under every
+    // box are the same (an offset or tone change): rendering them is most
+    // of a build (1.5 s at 720p, 4 s at 1080p on 4 cores).
+    std::shared_ptr<const std::vector<Patch>> phases;  // one per ring_phase_of()
     // Preview colour (display only): the base's chroma at 4:2:0, Cb plane
     // then Cr plane. A phase whose box changes no chroma keeps an empty
     // chroma patch.
     int cw = 0, ch = 0;
     std::vector<std::uint8_t> base_c;
-    std::vector<Patch> phases_c;
+    std::shared_ptr<const std::vector<Patch>> phases_c;
 };
 
 namespace {
@@ -67,7 +71,42 @@ void chroma420(const Frame& f, int cx0, int cx1, int cy0, int cy1, std::vector<s
 
 }  // namespace
 
-std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorConfig& cfg) {
+// prev's patches fit e unchanged: same clock, same epoch alignment, and
+// the same base (luma and preview chroma) under every patch box.
+static bool same_patches(const LoopbackSource::Engine& prev, const LoopbackSource::Engine& e) {
+    const auto& a = prev.gen.config();
+    const auto& b = e.gen.config();
+    if (!(a.format == b.format) || !(a.clock == b.clock) || a.lead_in_frames != b.lead_in_frames) return false;
+    if (prev.base.size() != e.base.size() || prev.base_c.size() != e.base_c.size()) return false;
+    const int W = b.format.width;
+    for (const auto* set : {prev.phases.get(), prev.phases_c.get()}) {
+        const bool chroma = set == prev.phases_c.get();
+        // Boxes repeat (the ring box, the crosshair boxes): check each once.
+        std::vector<std::array<int, 4>> seen;
+        for (const auto& p : *set) {
+            if (p.rows.empty()) continue;
+            const std::array<int, 4> box{p.x0, p.x1, p.y0, p.y1};
+            if (std::find(seen.begin(), seen.end(), box) != seen.end()) continue;
+            seen.push_back(box);
+            const int w = p.x1 - p.x0;
+            if (!chroma) {
+                for (int y = p.y0; y < p.y1; ++y)
+                    if (std::memcmp(prev.base.data() + size_t(y) * W + p.x0, e.base.data() + size_t(y) * W + p.x0, size_t(w)))
+                        return false;
+            } else {
+                for (std::size_t o : {std::size_t(0), std::size_t(e.ch) * e.cw})
+                    for (int y = p.y0; y < p.y1; ++y)
+                        if (std::memcmp(prev.base_c.data() + o + size_t(y) * e.cw + p.x0,
+                                        e.base_c.data() + o + size_t(y) * e.cw + p.x0, size_t(w)))
+                            return false;
+            }
+        }
+    }
+    return true;
+}
+
+std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorConfig& cfg,
+                                                             const std::shared_ptr<const Engine>& prev) {
     auto e = std::make_shared<Engine>(cfg);
     const Generator& g = e->gen;
     const int W = g.format().width, H = g.format().height;
@@ -78,7 +117,13 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
     e->cw = W / 2;
     e->ch = (H + 1) / 2;
     chroma420(g.base(), 0, e->cw, 0, e->ch, e->base_c);
-    e->phases_c.resize(size_t(S));
+    if (prev && same_patches(*prev, *e)) {
+        e->phases = prev->phases;
+        e->phases_c = prev->phases_c;
+        return e;
+    }
+    auto phases = std::make_shared<std::vector<Engine::Patch>>(size_t(S));
+    auto phases_c = std::make_shared<std::vector<Engine::Patch>>(size_t(S));
 
     // The box the ring touches (every phase), widened by the crosshair's
     // (seven phases around each epoch).
@@ -89,7 +134,6 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
     const int ring_x0 = std::max(0, int(std::floor(clk.center_x() - r)) & ~1);
     const int ring_x1 = std::min(W, (int(std::ceil(clk.center_x() + r)) + 1) & ~1);
 
-    e->phases.resize(size_t(S));
     // Phases are independent and Generator::video_frame is const: render
     // them in parallel so a 1080p sequence builds in a few seconds.
     const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
@@ -107,7 +151,7 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
                     y0 = std::min(y0, std::max(0, cross->y0));
                     y1 = std::max(y1, std::min(H, cross->y0 + cross->height));
                 }
-                auto& patch = e->phases[size_t(p)];
+                auto& patch = (*phases)[size_t(p)];
                 patch = {x0, x1, y0, y1, {}};
                 const int w = x1 - x0;
                 patch.rows.resize(size_t(y1 - y0) * w);
@@ -125,10 +169,12 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
                     for (size_t o : {size_t(0), size_t(e->ch) * e->cw})
                         same = same && std::memcmp(c.data() + (o ? size_t(nrow) * cwb : 0) + size_t(cy - cy0) * cwb,
                                                    e->base_c.data() + o + size_t(cy) * e->cw + cx0, size_t(cwb)) == 0;
-                if (!same) e->phases_c[size_t(p)] = {cx0, cx1, cy0, cy1, std::move(c)};
+                if (!same) (*phases_c)[size_t(p)] = {cx0, cx1, cy0, cy1, std::move(c)};
             }
         });
     for (auto& t : pool) t.join();
+    e->phases = std::move(phases);
+    e->phases_c = std::move(phases_c);
     return e;
 }
 
@@ -147,6 +193,7 @@ LoopbackSource::LoopbackSource(const GeneratorConfig& cfg, LoopbackOptions opt)
     on_air_warnings_ = active_->gen.warnings();
     frame_ = active_->base;
     chroma_ = active_->base_c;
+    last_built_ = active_;
     worker_ = std::thread([this] { worker(); });
 }
 
@@ -207,6 +254,7 @@ void LoopbackSource::set_offsets(double global_ms, const std::array<double, kCha
     GeneratorConfig c;
     {
         std::lock_guard<std::mutex> lk(m_);
+        if (held_) throw std::runtime_error("the VALID system is still booting (measuring its path bias); try again in a few seconds");
         c = requested_;
     }
     c.audio.global_offset_ms = global_ms;
@@ -220,6 +268,7 @@ void LoopbackSource::set_tones(const std::array<ToneRole, kChannels>& tones) {
     GeneratorConfig c;
     {
         std::lock_guard<std::mutex> lk(m_);
+        if (held_) throw std::runtime_error("the VALID system is still booting (measuring its path bias); try again in a few seconds");
         c = requested_;
     }
     c.audio.tone = tones;
@@ -239,6 +288,48 @@ void LoopbackSource::set_text(const std::string& font_path, const std::vector<Te
     request(c);
 }
 
+void LoopbackSource::begin_hold() {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (held_) return;
+        held_ = true;
+        held_audio_ = requested_.audio;
+        c = requested_;
+    }
+    c.audio.global_offset_ms = 0;
+    c.audio.channel_offset_ms = {};
+    c.audio.invert = {};
+    c.audio.carrier_shift_samples = {};
+    if (c.audio.global_offset_ms != held_audio_.global_offset_ms || c.audio.channel_offset_ms != held_audio_.channel_offset_ms ||
+        c.audio.invert != held_audio_.invert || c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples)
+        request(c);
+}
+
+void LoopbackSource::end_hold() {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!held_) return;
+        held_ = false;
+        c = requested_;
+    }
+    const bool restore = c.audio.global_offset_ms != held_audio_.global_offset_ms ||
+                         c.audio.channel_offset_ms != held_audio_.channel_offset_ms ||
+                         c.audio.invert != held_audio_.invert ||
+                         c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples;
+    c.audio.global_offset_ms = held_audio_.global_offset_ms;
+    c.audio.channel_offset_ms = held_audio_.channel_offset_ms;
+    c.audio.invert = held_audio_.invert;
+    c.audio.carrier_shift_samples = held_audio_.carrier_shift_samples;
+    if (restore) request(c);
+}
+
+bool LoopbackSource::held() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return held_;
+}
+
 void LoopbackSource::worker() {
     std::unique_lock<std::mutex> lk(m_);
     for (;;) {
@@ -250,7 +341,9 @@ void LoopbackSource::worker() {
         std::shared_ptr<Engine> e;
         std::string err;
         try {
-            e = build(cfg);
+            e = build(cfg, last_built_);
+            if (last_built_ && e->phases == last_built_->phases) ++reused_builds_;
+            last_built_ = e;
         } catch (const std::exception& ex) {
             err = ex.what();
         }
@@ -306,7 +399,7 @@ void restore_box(std::uint8_t* plane, const std::uint8_t* base, int W, const Loo
 
 void LoopbackSource::paint(int phase) {
     const int W = fmt_.width;
-    const auto& patch = active_->phases[size_t(phase)];
+    const auto& patch = (*active_->phases)[size_t(phase)];
     // Restore what the previous frame patched, then patch this one.
     restore_box(frame_.data(), active_->base.data(), W, dirty_);
     const Box pb{patch.x0, patch.x1, patch.y0, patch.y1};
@@ -314,7 +407,7 @@ void LoopbackSource::paint(int phase) {
     dirty_ = pb;
 
     // Preview chroma, the same way.
-    const auto& pc = active_->phases_c[size_t(phase)];
+    const auto& pc = (*active_->phases_c)[size_t(phase)];
     const int cw = active_->cw, ch = active_->ch;
     const size_t plane = size_t(cw) * ch;
     for (size_t o : {size_t(0), plane})
@@ -355,10 +448,10 @@ source::Unit LoopbackSource::next() {
 
     if (opt_.max_frames > 0 && k_ >= opt_.max_frames) { u.text = "end of generator run"; return u; }
 
-    // Settings change: swap at an epoch frame. Not announced to the reader:
+    // Settings change: swap at swap_phase(), clear of the gaps. Not announced to the reader:
     // a change on a real wire is not either, so the reader must find the
-    // step from the signal (its confirmed step reset), as it would live.
-    if (active_->gen.phase_of(k_) == 0) {
+    // step from the signal (its step reset), as it would live.
+    if (active_->gen.phase_of(k_) == active_->gen.swap_phase()) {
         std::shared_ptr<Engine> e;
         {
             std::lock_guard<std::mutex> lk(m_);
