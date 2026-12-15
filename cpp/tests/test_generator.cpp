@@ -422,8 +422,8 @@ static void test_edge_dashes() {
                 if (b.Y(x, y) != plain.base().Y(x, y)) { inner_same = false; break; }
         CHECK(inner_same);
     }
-    CHECK(edge_dash_pattern(1920, 1080).dash == 90);
-    CHECK(edge_dash_pattern(1280, 720).dash == 60);
+    CHECK(edge_dash_pattern(1920, 1080).dash == 60);
+    CHECK(edge_dash_pattern(1280, 720).dash == 40);
 }
 
 int main() {

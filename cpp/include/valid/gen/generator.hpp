@@ -37,8 +37,8 @@ struct GeneratorConfig {
 // edges. The period is H/9, the largest that divides both edges of a 16:9
 // picture (gcd(1920, 1080) = 120, gcd(1280, 720) = 80), so each edge holds
 // a whole number of periods (16 x 9 at 1080, the same counts at 720). Dashes
-// are 3/4 of the period (90 on 30 off at 1080, 60 on 20 off at 720) and are
-// centred on every corner, so each corner is an L of two half dashes and
+// and gaps are equal, half the period (60 on 60 off at 1080, 40/40 at 720),
+// and dashes are centred on every corner, so each corner is an L of two half dashes and
 // the pattern mirrors left/right and top/bottom.
 struct EdgeDashPattern {
     int period = 0;

@@ -277,7 +277,7 @@ EdgeDashPattern edge_dash_pattern(int width, int height) {
         throw std::invalid_argument("edge dashes need a 16:9 picture with height a multiple of 9");
     EdgeDashPattern p;
     p.period = height / 9;
-    p.dash = p.period * 3 / 4;
+    p.dash = p.period / 2;
     p.dash -= p.dash % 2;  // even, so the pattern mirrors exactly
     return p;
 }
