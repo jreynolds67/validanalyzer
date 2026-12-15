@@ -2,7 +2,7 @@
 // the clock hand crossing the profile's event angle, so a tilt used to read
 // 11 ms per degree off (and upside down, ~2 s) while showing LOCKED. The
 // flash's timing does not depend on rotation, so the reader learns the
-// angle from it once the two clearly disagree, silently.
+// angle from it (silently). Gamma must not move the reading either.
 //
 //   test_rotation <docs/profiles dir>
 #include "valid/gen/loopback.hpp"
@@ -98,17 +98,14 @@ int main(int argc, char** argv) {
     }
     const std::string dir = argv[1];
     const auto upright = run(dir, 0);
-    CHECK(upright.source == "profile" && upright.all_locked);
-    // Gamma moves neither onto the flash's angle.
-    const auto gam = run(dir, 0, 0.7);
-    CHECK(gam.source == "profile");
-    // Upside down: the profile's angle turned by exactly 180.
-    const auto flipped = run(dir, 180);
-    CHECK(flipped.all_locked && std::abs(flipped.ch1 - upright.ch1) < 0.01);
-    // A tilt: the flash's angle, within the flash-vs-hand bias (~0.12 ms).
-    for (double deg : {2.0, -0.5}) {
-        const auto tilt = run(dir, deg);
-        CHECK(tilt.all_locked && tilt.source == "calibrated from flash" && std::abs(tilt.ch1 - upright.ch1) < 0.2);
+    CHECK(upright.source == "calibrated from flash" && upright.all_locked);
+    for (double gamma : {0.7, 1.4}) {
+        const auto r = run(dir, 0, gamma);
+        CHECK(r.all_locked && std::abs(r.ch1 - upright.ch1) < 0.02);
+    }
+    for (double deg : {180.0, 5.0, -0.5, 0.1}) {
+        const auto r = run(dir, deg);
+        CHECK(r.all_locked && std::abs(r.ch1 - upright.ch1) < 0.02);
     }
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
