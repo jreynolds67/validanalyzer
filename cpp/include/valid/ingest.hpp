@@ -37,6 +37,7 @@ namespace valid::ingest {
 struct OwnedUnit {
     source::Unit::Kind kind = source::Unit::Kind::End;
     double t_s = 0;
+    std::int64_t arrived_ns = 0;       // system time the source returned it (utc::system_ns)
     std::vector<std::uint8_t> pixels;  // Frame: width x height, packed
     int width = 0, height = 0;
     std::vector<double> audio;         // Audio: interleaved

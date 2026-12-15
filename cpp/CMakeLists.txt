@@ -75,6 +75,15 @@ set_source_files_properties(${VALID_QR_VENDOR} PROPERTIES COMPILE_OPTIONS "$<IF:
 add_library(valid_qr src/qr.cpp ${VALID_QR_VENDOR})
 target_include_directories(valid_qr PUBLIC include PRIVATE third_party)
 
+# Wall-clock time (NTP) for absolute latency, shared by reader and generator.
+add_library(valid_utc src/utc.cpp)
+target_include_directories(valid_utc PUBLIC include)
+find_package(Threads REQUIRED)
+target_link_libraries(valid_utc PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(valid_utc PUBLIC ws2_32)
+endif()
+
 # The generator (spec 15): sequence synthesis, clock and crosshair, RP 198
 # background, ident text (stb_truetype, vendored) and file output.
 add_library(valid_gen
@@ -90,7 +99,7 @@ add_library(valid_gen
   src/gen/loopback.cpp
 )
 target_include_directories(valid_gen PUBLIC include PRIVATE third_party)
-target_link_libraries(valid_gen PUBLIC Threads::Threads valid_qr)
+target_link_libraries(valid_gen PUBLIC Threads::Threads valid_qr valid_utc)
 target_include_directories(valid_core PUBLIC include)
 find_package(Threads REQUIRED)
 
@@ -145,7 +154,7 @@ if(VALID_DECKLINK)
   endif()
 endif()
 
-target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink valid_qr)
+target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink valid_qr valid_utc)
 if(WIN32)
   target_link_libraries(valid_core PUBLIC ws2_32)
 endif()
@@ -297,6 +306,10 @@ set(VALID_QR_LOGS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../QR Reader/Readouts" CAC
     "QR Reader capture logs (QR Notes.md part 8)")
 add_test(NAME qr_logs COMMAND test_qr --logs "${VALID_QR_LOGS_DIR}")
 set_tests_properties(qr_logs PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_utc tests/test_utc.cpp)
+target_link_libraries(test_utc PRIVATE valid_utc)
+add_test(NAME utc COMMAND test_utc)
 
 add_executable(test_jpeg tests/test_jpeg.cpp)
 target_link_libraries(test_jpeg PRIVATE valid_core)

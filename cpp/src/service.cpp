@@ -208,6 +208,15 @@ Config load_config(const std::string& path) {
                                      "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
 
+    if (const auto* k = doc.find("clock")) {
+        if (!k->is_object()) throw std::runtime_error(path + ": \"clock\" must be an object");
+        c.clock.ntp_server = k->string("ntp_server").value_or("");
+        c.clock.interval_s = k->number("interval_s").value_or(64.0);
+        c.clock.max_delay_ms = k->number("max_delay_ms").value_or(250.0);
+        if (c.clock.interval_s < 1 || c.clock.interval_s > 3600 || c.clock.max_delay_ms <= 0)
+            throw std::runtime_error(path + ": clock needs 1 <= interval_s <= 3600 and max_delay_ms > 0");
+    }
+
     c.mode = doc.string("mode").value_or("AUTO");
     if (c.mode != "AUTO" && c.mode != "VALID" && c.mode != "GLASS")
         throw std::runtime_error(path + ": mode must be \"AUTO\", \"VALID\" or \"GLASS\"");
@@ -591,6 +600,34 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // The display model (spec 9.2): header, every channel, recent events.
     // The same object is the log's periodic status line (without events)
     // and the web UI's /api/status.
+    // Wall-clock time (QR Notes part 7): NTP status, and the input's
+    // timeline on UTC, for absolute latency against a QR code's T.
+    utc::Clock clock(cfg.clock);
+    utc::Timeline input_utc;
+    auto clock_json = [&] {
+        const auto c = clock.status();
+        json::Object k;
+        if (c.server.empty()) k.add_null("ntp_server");
+        else k.add("ntp_server", c.server);
+        k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
+            .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
+            .add("stratum", c.stratum).add("input_on_utc", input_utc.to_utc(0).has_value());
+        if (c.error.empty()) k.add_null("error");
+        else k.add("error", c.error);
+        return k.str();
+    };
+    bool clock_was_synced = false;
+    auto check_clock = [&](double t) {
+        if (cfg.clock.ntp_server.empty()) return;
+        const auto c = clock.status();
+        if (c.synced == clock_was_synced) return;
+        clock_was_synced = c.synced;
+        char b[160];
+        if (c.synced) std::snprintf(b, sizeof b, "clock synced to %s (offset %+.1f ms, round trip %.1f ms, stratum %d)",
+                                    c.server.c_str(), c.offset_ms, c.delay_ms, c.stratum);
+        else std::snprintf(b, sizeof b, "clock lost sync with %s%s%s", c.server.c_str(), c.error.empty() ? "" : ": ", c.error.c_str());
+        event(t, b);
+    };
     auto status = [&](double t, bool with_events) {
         const auto s = an.snapshot();
         const auto broles = blits_det.results();
@@ -663,6 +700,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
+            .add_raw("clock", clock_json())
             .add_raw("channels", chans);
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
@@ -808,6 +846,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 switch (u.kind) {
                     case source::Unit::Kind::Frame:
                         ++sum.frames;
+                        input_utc.observe(u.t_s, owned.arrived_ns + clock.offset_ns());
                         an.push_frame(u.frame, u.t_s);
                         break;
                     case source::Unit::Kind::Audio:
@@ -825,6 +864,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 analysis_failed(e.what());
             }
             check_output();
+            check_clock(stream_t);
             apply_controls();
             if (self_cal && self_cal_from < 0 && !loopback->change_pending()) self_cal_from = stream_t;
             if (self_cal && static_cast<int>(self_cal_cycles.size()) >= kSelfCalCycles) {
