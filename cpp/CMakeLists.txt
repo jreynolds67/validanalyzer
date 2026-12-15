@@ -223,6 +223,10 @@ add_executable(test_live_robust tests/test_live_robust.cpp)
 target_link_libraries(test_live_robust PRIVATE valid_core valid_gen)
 add_test(NAME live_robust COMMAND test_live_robust "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 
+add_executable(test_rotation tests/test_rotation.cpp)
+target_link_libraries(test_rotation PRIVATE valid_core valid_gen)
+add_test(NAME rotation COMMAND test_rotation "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
 # Reading stability: a one-cycle outlier, a real step, a mono-summed pair,
 # and one video epoch per cycle across channels.
 add_executable(test_live_stability tests/test_live_stability.cpp)

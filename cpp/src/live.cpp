@@ -15,6 +15,14 @@ namespace valid::live {
 namespace {
 
 constexpr double kNominalPeriod = 4.004;
+// Rotated picture (analyze_video): the flash-learned event angle replaces
+// the profile's once it is this far off (0.25 deg = 2.8 ms), and hands back
+// below the lower figure. Quarter turns are snapped to exactly.
+constexpr double kRotatedOnDeg = 0.25;
+constexpr double kRotatedOffDeg = 0.15;
+constexpr double kQuarterSnapDeg = 0.5;
+constexpr std::size_t kFlashAngleHistory = 5;  // ~20 s of flashes
+constexpr std::size_t kFlashAngleMin = 3;
 constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
 constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
 constexpr double kF0EstimateS = 6.0;      // audio needed before estimating f0
@@ -172,6 +180,8 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     video_epochs_.clear();
     paired_video_.clear();
     flash_times_.clear();
+    flash_angles_.clear();
+    angle_from_flash_ = false;
     ring_.reset();
     for (auto& c : ch_) c = Channel{};
     audio_t0_.reset();
@@ -427,6 +437,7 @@ void Analyzer::analyze_video(bool final) {
     // Flashes: window-relative epochs for calibration; absolute, deduplicated
     // times for the session's cycle-period estimate.
     std::vector<double> flash_rel;
+    bool new_flash = false;
     for (const auto& e : video::detect_flashes(flash)) {
         if (e.vertex_frame < kFlashEdgeFrames || e.vertex_frame > static_cast<double>(n) - 1 - kFlashEdgeFrames) continue;
         flash_rel.push_back(e.vertex_frame / fps_);
@@ -434,6 +445,7 @@ void Analyzer::analyze_video(bool final) {
         const bool seen = std::any_of(flash_times_.begin(), flash_times_.end(),
                                       [&](double x) { return std::abs(x - t) < 0.5; });
         if (seen) continue;
+        new_flash = true;
         if (!flash_times_.empty() && t > flash_times_.back()) {
             const double d = t - flash_times_.back();
             const double nominal = cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
@@ -447,14 +459,45 @@ void Analyzer::analyze_video(bool final) {
     }
 
     const double per = period();
+    std::optional<double> from_flash;
+    if (!flash_rel.empty()) from_flash = video::calibrate_event_angle(polar, fps_, flash_rel, per);
+    if (from_flash && new_flash) {
+        flash_angles_.push_back(*from_flash);
+        if (flash_angles_.size() > kFlashAngleHistory) flash_angles_.pop_front();
+    }
     if (cfg_.profile.event_hand_angle_deg) {
-        event_angle_ = cfg_.profile.event_hand_angle_deg;
-        event_angle_source_ = "profile";
-    } else if (!flash_rel.empty()) {
-        if (auto a = video::calibrate_event_angle(polar, fps_, flash_rel, per)) {
-            event_angle_ = a;
-            event_angle_source_ = "calibrated from flash";
+        // The profile's angle is where the hand points at the event on an
+        // upright picture. A rotated picture (a tilt, or upside down) moves
+        // it by the rotation, and every reading by 11 ms per degree, while
+        // the flash's timing does not move at all. So when the flash puts
+        // the event clearly elsewhere, the picture is rotated: use the angle
+        // learned from the flash. Below the threshold the profile stays, as
+        // it is immune to flash-shape changes (gamma, contrast).
+        const double prof = *cfg_.profile.event_hand_angle_deg;
+        if (auto learned = video::robust_circular_mean_deg(flash_angles_);
+            learned && flash_angles_.size() >= kFlashAngleMin) {
+            const double off = std::abs(video::wrap_deg(*learned - prof));
+            if (off > kRotatedOnDeg) angle_from_flash_ = true;
+            else if (off < kRotatedOffDeg) angle_from_flash_ = false;
+            if (angle_from_flash_) {
+                // Upside down (or a quarter turn): the profile's angle turned
+                // by exactly that much, which keeps its immunity to gamma.
+                const double turn = 90.0 * std::round(video::wrap_deg(*learned - prof) / 90.0);
+                if (turn != 0.0 && std::abs(video::wrap_deg(*learned - prof - turn)) < kQuarterSnapDeg)
+                    learned = video::wrap_deg(prof + turn);
+                event_angle_ = learned;
+                event_angle_source_ = "calibrated from flash";
+            }
+        } else {
+            angle_from_flash_ = false;
         }
+        if (!angle_from_flash_) {
+            event_angle_ = prof;
+            event_angle_source_ = "profile";
+        }
+    } else if (from_flash) {
+        event_angle_ = from_flash;
+        event_angle_source_ = "calibrated from flash";
     }
 
     // The ring's BLITS map: keep the last good read through a window that
