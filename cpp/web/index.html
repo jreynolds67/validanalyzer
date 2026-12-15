@@ -158,6 +158,32 @@
   .preview .vid-ctl button.gear svg { position: static; inset: auto; width: 1.1em; height: 1.1em; }
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
   .vid-foot { margin-top: auto; color: var(--dim); font-size: .8em; }
+  /* Video Timing (ms), after the MatchBox analyser's panel: one row per QR
+     source in the picture (Glass phone or MatchBox generator), up to 4.
+     Latency = picture delay from the code's event time T, whole ms, with
+     how many of the last 5 event times were measured; Content = sound
+     delay minus picture delay. */
+  .vt { border: 1px solid rgba(255,255,255,.14); border-radius: 3px; }
+  .vt-title { text-align: center; background: rgba(230,237,243,.16); font-weight: 600; padding: .1em 0; }
+  .vt table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .vt th { font-weight: 600; text-align: center; padding: .05em .3em; text-transform: none; letter-spacing: 0; }
+  .vt td { text-align: center; padding: .05em .3em; white-space: nowrap; }
+  .vt tbody tr:nth-child(odd) td { background: rgba(255,255,255,.05); }
+  .vt td.vt-n { text-align: right; width: 1%; }
+  .vt td.vt-ck, .vt td.vt-led { width: 1%; }
+  .vt .ck { display: inline-block; width: 1em; height: 1em; line-height: 1em; border: 1px solid rgba(230,237,243,.55);
+            border-radius: 2px; font-size: .85em; font-weight: 700; }
+  .vt .ck.on { background: #1f2fd6; color: #fff; border-color: #1f2fd6; }
+  .vt .led { display: inline-block; width: .8em; height: .8em; border: 1px solid var(--red); vertical-align: -.05em; }
+  .vt .led.good { background: var(--green); border-color: var(--green); }
+  .vt .led.part { background: var(--amber); border-color: var(--amber); }
+  .vt .led.none { background: var(--red); }
+  .vt td.dim { color: var(--dim); }
+  /* Glass: a purple band across the ident area (5.1 roles through GLITS)
+     of every row, saying GLASS (Jack, Dec 15). */
+  .idt-roles { position: relative; display: flex; align-items: center; gap: inherit; }
+  .glass-band { position: absolute; inset: -.12em -.1em; display: flex; align-items: center; justify-content: center;
+                background: #6f2da8; color: #fff; font-weight: 700; letter-spacing: .12em; font-size: .85em; border-radius: 2px; }
   /* ---- audio meters ---- */
   .mt-wrap { display: flex; gap: 4px; height: 128px; --mt-top: 6px; --mt-bot: 28px; }  /* bar-area insets, for the scale */
   .mt-head { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 4px; font-size: 11px; color: var(--dim);
@@ -499,6 +525,9 @@
         </div>
         <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button></div>
         <span id="pv-meta" hidden></span>
+      <div class="vt" id="vt"><div class="vt-title">Video Timing (ms)</div>
+        <table><thead><tr><th></th><th></th><th title="Picture delay from the event time T in the source's QR code to the event's arrival here, in ms, on NTP time. In brackets: how many of the source's last 5 event times were measured.">Latency</th><th title="Content: sound delay minus picture delay for the same event, ms (+ = sound late).">Content</th><th></th></tr></thead>
+        <tbody id="vt-rows"></tbody></table></div>
       <dl class="info">
         <dt>Input</dt><dd id="format">–</dd>
         <dt>Source</dt><dd id="source">–</dd>
@@ -780,6 +809,8 @@ function render(s) {
   const body1 = $("rows"), body2 = $("rows2"), half = chans.length > 8 ? Math.ceil(chans.length / 2) : chans.length;
   body1.textContent = ""; body2.textContent = "";
   $("readout2-panel").hidden = half >= chans.length;
+  // Glass: the reader is in Glass mode, or a Glass phone's code is in the picture.
+  const glass = s.mode === "GLASS" || ((s.qr || {}).sources || []).some(q => q.kind === "GLASS");
   for (const [ci, c] of chans.entries()) {
     const body = ci < half ? body1 : body2;
     const value = s.calibrated ? c.offset_ms : c.raw_ms;
@@ -828,8 +859,14 @@ function render(s) {
     r51.title = !role51 ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
       : c.role_source === "blits" ? `BLITS role ${role51} (from the ident tones heard on this channel)`
       : `VALID8 role ${role51} (from the measured tone and the leg)`;
-    box.append(r51);
-    box.append(leg, grp); it.append(box);
+    const roles = document.createElement("div"); roles.className = "idt-roles";
+    roles.append(r51, leg);
+    if (glass) {
+      const band = document.createElement("span"); band.className = "glass-band"; band.textContent = "GLASS";
+      band.title = "A Glass phone is the source";
+      roles.append(band);
+    }
+    box.append(roles, grp); it.append(box);
     // AV timing: the bar, then the reading right beside it.
     const avc = cell(tr, "", "av"), avf = document.createElement("div"); avf.className = "av-flex";
     const avb = document.createElement("div"); avb.className = "avbar-box";
@@ -867,10 +904,44 @@ function render(s) {
     colTag(tr);
     body.appendChild(tr);
   }
+  videoTiming(s);
   divider();
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
   drawOverlay(s);
   $("health").textContent = s.discontinuities != null ? `${s.discontinuities} discontinuities · stream ${(s.stream_t || 0).toFixed(1)} s` : "";
+}
+
+// Video Timing (ms): QR sources and their latency (rows 1-4 always shown).
+function videoTiming(s) {
+  const body = $("vt-rows");
+  body.textContent = "";
+  const srcs = ((s.qr || {}).sources || []).slice(0, 4);
+  const ntp = s.clock || {};
+  for (let i = 0; i < 4; i++) {
+    const q = srcs[i], tm = q && q.timing;
+    const tr = document.createElement("tr");
+    cell(tr, (i + 1) + ".", "vt-n");
+    const ck = document.createElement("span"); ck.className = "ck" + (q && q.time_usable ? " on" : "");
+    ck.textContent = q && q.time_usable ? "✓" : "";
+    cell(tr, "", "vt-ck").append(ck);
+    const lat = tm && tm.latency_ms != null ? `${Math.round(tm.latency_ms)} (${tm.n}/${tm.of})`
+              : q ? (tm ? `– (${tm.n}/${tm.of})` : "–") : "";
+    cell(tr, lat, q && !(tm && tm.latency_ms != null) ? "dim" : "");
+    cell(tr, tm && tm.content_ms != null ? (Math.abs(tm.content_ms) < 0.05 ? "0.0" : tm.content_ms.toFixed(1)) : q ? "–" : "", q && !(tm && tm.content_ms != null) ? "dim" : "");
+    const led = document.createElement("span");
+    led.className = "led" + (!q ? "" : !tm || !tm.n ? " none" : tm.n >= tm.of - 1 ? " good" : " part");
+    cell(tr, "", "vt-led").append(led);
+    if (q) {
+      const lines = [q.description];
+      lines.push(q.time_usable ? `Clock synced (status ${q.clock_status})` : q.clock_status ? `Clock NOT synced (status ${q.clock_status}): no latency` : "No time code read yet");
+      if (q.network) lines.push(`Network: ${q.network}`);
+      if (q.tilted) lines.push("Tilted too far");
+      if (tm && tm.latency_ms != null) lines.push(`Picture delay ${tm.latency_ms.toFixed(2)} ms` + (tm.audio_ms != null ? `, sound delay ${tm.audio_ms.toFixed(2)} ms` : ""));
+      if (!ntp.synced) lines.push("This analyzer's clock is not synced to NTP: no latency");
+      tr.title = lines.join("\n");
+    } else tr.title = "No QR source";
+    body.append(tr);
+  }
 }
 
 function drawEvents() {

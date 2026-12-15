@@ -169,6 +169,32 @@ void test_monitor() {
     expect(js.find("\"kind\":\"MATCHBOX\"") != std::string::npos && js.find("\"network\":\"wired\"") != std::string::npos,
            "json: kind and network");
 
+    // Latency: this input saw each event 3 ms (picture) and 5 ms (sound,
+    // two channels at 4 and 6) after its T, except the first, unmeasured.
+    if (!srcs.empty()) {
+        const qrmon::Source& s = *srcs[0];
+        for (std::size_t i = 1; i < s.events.size(); ++i) {
+            const std::int64_t t = s.events[i];
+            mon.epoch(t + 3'000'000, t + 4'000'000);
+            mon.epoch(t + 3'000'100, t + 6'000'000);
+        }
+        const std::int64_t last = s.events.back();
+        const auto early = mon.timing(s, last + 1'000'000'000);
+        const auto due = mon.timing(s, last + 10'000'000'000);
+        char b[200];
+        std::snprintf(b, sizeof b, "timing n %d/%d video %.3f audio %.3f content %.3f (events %zu)", due.n, due.of,
+                      due.video_ms.value_or(-1), due.audio_ms.value_or(-1), due.content_ms.value_or(-1), s.events.size());
+        const int want = static_cast<int>(std::min<std::size_t>(s.events.size(), 5)) - (s.events.size() <= 5 ? 1 : 0);
+        expect(due.n == want && due.of == 5 && due.video_ms && std::fabs(*due.video_ms - 3.0) < 0.01 && due.audio_ms &&
+                   std::fabs(*due.audio_ms - 5.0) < 0.01 && due.content_ms && std::fabs(*due.content_ms - 2.0) < 0.01,
+               b);
+        expect(early.n == due.n, "paired events count before they are due");
+        mon.epoch(last + 4'004'000'000 + 9'000'000, std::nullopt);  // the next cycle's picture, T not yet read
+        expect(mon.timing(s, last + 10'000'000'000).n == due.n, "an epoch with no T is not paired with an old T");
+        const auto js2 = mon.json(t_end, last + 10'000'000'000);
+        expect(js2.find("\"latency_ms\":3") != std::string::npos, "json: latency " + js2);
+    }
+
     // Glass: a synced timestamp code, a device code, an NTP-off code and
     // the tilt warning, from the notes, one after another at one place.
     const char* hexes[] = {

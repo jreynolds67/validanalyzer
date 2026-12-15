@@ -578,6 +578,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // BLITS role detector (display only): reads 5.1 roles from the audio.
     blits::Detector blits_det(fmt.sample_rate);
 
+    // Wall-clock time (QR Notes part 7): NTP status, and the input's
+    // timeline on UTC, for absolute latency against a QR code's T.
+    utc::Clock& clock = utc::process_clock();
+    utc::Timeline input_utc;
+    // QR sources in the picture: Glass phones, MatchBox generators (ours too).
+    qrmon::Monitor qr_sources;
     auto drain = [&] {
         bool any = false;
         for (const auto& e : an.take_events()) event(e.t_s, e.text);
@@ -594,6 +600,9 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (overridden) o.add("profile_overridden", true);
             write(o, "measurement");
+            // Absolute latency against QR event times (QR Notes part 7).
+            if (const auto v = input_utc.to_utc(m.video_epoch_s))
+                qr_sources.epoch(*v, input_utc.to_utc(m.audio_epoch_s));
             if (self_cal && self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && m.status == analysis::Status::Locked &&
                 m.audio_epoch_s > self_cal_from) {
                 self_cal_deltas.push_back(m.delta_ms);
@@ -606,12 +615,6 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // The display model (spec 9.2): header, every channel, recent events.
     // The same object is the log's periodic status line (without events)
     // and the web UI's /api/status.
-    // Wall-clock time (QR Notes part 7): NTP status, and the input's
-    // timeline on UTC, for absolute latency against a QR code's T.
-    utc::Clock& clock = utc::process_clock();
-    utc::Timeline input_utc;
-    // QR sources in the picture: Glass phones, MatchBox generators (ours too).
-    qrmon::Monitor qr_sources;
     auto clock_json = [&] {
         const auto c = clock.status();
         json::Object k;
@@ -709,7 +712,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
             .add_raw("clock", clock_json())
-            .add_raw("qr", qr_sources.json(t))
+            .add_raw("qr", qr_sources.json(t, input_utc.to_utc(t)))
             .add_raw("channels", chans);
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);

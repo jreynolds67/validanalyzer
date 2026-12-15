@@ -33,6 +33,7 @@ Monitor::~Monitor() = default;
 
 void Monitor::reset() {
     sources_.clear();
+    epochs_.clear();
     frames_ = 0;
 }
 
@@ -122,6 +123,74 @@ void Monitor::file(const qr::Message& m, const qr::Found& where, double t_s) {
     if (described) events_.emplace_back(t_s, describe(s) + " in picture");
 }
 
+namespace {
+
+// An event seen here this long before T, or this long after, is not T's:
+// clocks a little apart can put the picture slightly ahead, and a chain
+// longer than this is not measured.
+constexpr std::int64_t kEarliestNs = -200'000'000;
+constexpr std::int64_t kLatestNs = 2'500'000'000;
+// T is due (its event should have been measured) this long after it.
+constexpr std::int64_t kDueNs = 3'000'000'000;
+// Channels' epochs of one cycle share the picture's epoch to well within this.
+constexpr std::int64_t kSameEpochNs = 20'000'000;
+
+double median_of(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    const std::size_t n = v.size();
+    return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+}
+
+}  // namespace
+
+void Monitor::epoch(std::int64_t video_ns, std::optional<std::int64_t> audio_ns) {
+    Epoch* e = nullptr;
+    for (auto& x : epochs_)
+        if (std::llabs(x.video_ns - video_ns) < kSameEpochNs) e = &x;
+    if (!e) {
+        epochs_.push_back({video_ns, {}});
+        std::sort(epochs_.begin(), epochs_.end(), [](const Epoch& a, const Epoch& b) { return a.video_ns < b.video_ns; });
+        while (epochs_.size() > 2 * kTimingCycles) epochs_.pop_front();
+        for (auto& x : epochs_)
+            if (x.video_ns == video_ns) e = &x;
+    }
+    if (audio_ns && e->audio_ns.size() < 64) e->audio_ns.push_back(*audio_ns);
+}
+
+Timing Monitor::timing(const Source& s, std::int64_t now_utc_ns) const {
+    Timing out;
+    std::vector<double> video, audio, content;
+    int due = 0;
+    for (auto it = s.events.rbegin(); it != s.events.rend() && due < kTimingCycles; ++it) {
+        const std::int64_t t = *it;
+        const Epoch* best = nullptr;
+        for (const auto& e : epochs_) {
+            const std::int64_t d = e.video_ns - t;
+            if (d >= kEarliestNs && d <= kLatestNs && (!best || d < best->video_ns - t)) best = &e;
+        }
+        if (!best && now_utc_ns - t < kDueNs) continue;  // not measured yet, and not due
+        ++due;
+        if (!best) continue;
+        ++out.n;
+        const double v = static_cast<double>(best->video_ns - t) / 1e6;
+        video.push_back(v);
+        if (!best->audio_ns.empty()) {
+            std::vector<double> a;
+            for (const auto ns : best->audio_ns) a.push_back(static_cast<double>(ns - t) / 1e6);
+            const double am = median_of(std::move(a));
+            audio.push_back(am);
+            content.push_back(am - v);
+        }
+    }
+    out.of = kTimingCycles;
+    if (!video.empty()) out.video_ms = median_of(video);
+    if (!audio.empty()) {
+        out.audio_ms = median_of(audio);
+        out.content_ms = median_of(content);
+    }
+    return out;
+}
+
 std::vector<const Source*> Monitor::sources() const {
     std::vector<const Source*> v;
     for (const auto& [id, s] : sources_) v.push_back(&s);
@@ -135,7 +204,7 @@ std::vector<std::pair<double, std::string>> Monitor::take_events() {
     return e;
 }
 
-std::string Monitor::json(double now_s) const {
+std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns) const {
     std::string arr = "[";
     for (const auto* s : sources()) {
         json::Object o;
@@ -158,6 +227,13 @@ std::string Monitor::json(double now_s) const {
         if (s->field04) o.add("field04", static_cast<long long>(*s->field04));
         o.add("tilted", now_s - s->tilt_seen_s < 2.0).add("x", s->cx, 1).add("y", s->cy, 1).add("codes", s->codes)
             .add("seen_s", now_s - s->first_seen_s, 1);
+        if (now_utc_ns && s->time_usable()) {
+            const Timing tm = timing(*s, *now_utc_ns);
+            o.add_raw("timing", json::Object().add("n", tm.n).add("of", tm.of).add("latency_ms", tm.video_ms, 2)
+                                    .add("audio_ms", tm.audio_ms, 2).add("content_ms", tm.content_ms, 2).str());
+        } else {
+            o.add_null("timing");
+        }
         if (arr.size() > 1) arr += ',';
         arr += o.str();
     }
