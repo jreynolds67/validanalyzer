@@ -462,9 +462,6 @@ void Analyzer::analyze_video(bool final) {
     std::optional<double> from_flash;
     if (!flash_rel.empty()) from_flash = video::calibrate_event_angle(polar, fps_, flash_rel, per);
     if (from_flash && new_flash) {
-        // The robust mean outvotes the first window once there are three
-        // (it is learned before the clock settles; on the 1080p reference it
-        // sat 0.01-0.08 deg off the rest).
         flash_angles_.push_back(*from_flash);
         if (flash_angles_.size() > kFlashAngleHistory) flash_angles_.pop_front();
     }
@@ -476,11 +473,15 @@ void Analyzer::analyze_video(bool final) {
     // gamma, where the profile's fixed angle drifted 0.3-0.7 ms. The
     // profile's angle is only a fallback for a flash that never teaches it.
     if (!learn_since_) learn_since_ = video_.back().t;
-    if (auto learned = video::robust_circular_mean_deg(flash_angles_)) {
-        event_angle_ = learned;
-        event_angle_source_ = "calibrated from flash";
-    } else if (from_flash) {
+    // The window's own flash comes first: the angle and the epochs then
+    // come from the same hand fit, so a fit's bias (a short first window,
+    // the eccentric terms) cancels. A window without a whole flash uses the
+    // recent windows' angles.
+    if (from_flash) {
         event_angle_ = from_flash;
+        event_angle_source_ = "calibrated from flash";
+    } else if (auto learned = video::robust_circular_mean_deg(flash_angles_)) {
+        event_angle_ = learned;
         event_angle_source_ = "calibrated from flash";
     } else if (video_.back().t - *learn_since_ < kLearnGiveUpS && !final) {
         if (auto r = video::read_ring_turn(polar)) ring_ = r;
