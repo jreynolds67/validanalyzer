@@ -282,6 +282,16 @@ void LoopbackSource::set_tones(const std::array<ToneRole, kChannels>& tones) {
     request(c);
 }
 
+void LoopbackSource::set_show_qr(bool show) {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.show_qr = show;
+    request(c);
+}
+
 void LoopbackSource::set_text(const std::string& font_path, const std::vector<TextLine>& lines,
                               bool default_idents) {
     GeneratorConfig c;

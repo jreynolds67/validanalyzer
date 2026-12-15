@@ -163,6 +163,7 @@
      Latency = picture delay from the code's event time T, whole ms, with
      how many of the last 5 event times were measured; Content = sound
      delay minus picture delay. */
+  .qr-show { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
   .vt { border: 1px solid rgba(255,255,255,.14); border-radius: 3px; }
   .vt-title { text-align: center; background: rgba(230,237,243,.16); font-weight: 600; padding: .1em 0; }
   .vt table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -588,6 +589,10 @@
       </div>
       <div class="ctl-note">B· = BLITS role, experimental (EBU Tech 3304). The analyzer measures VALID channels; BLITS channels read NOT VALID.</div>
       <div id="tone-msg" class="ctl-note"></div>
+      <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
+      <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label>
+        <span class="ctl-note">A MatchBox-style code at the top left carrying each cycle's event time from NTP, so the analyzer (or a real MatchBox) can read latency.</span></div>
+      <div id="qr-msg" class="ctl-note"></div>
       <h3 class="gen-sub">Test file</h3>
       <div class="gen-actions" style="margin-top:0">
         <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
@@ -1531,7 +1536,7 @@ function genApplyServer(st, force) {
   }
   gen.lastSaved = { font: st.font, lines: st.lines };
   genEnsureFont(gen.draft.font);
-  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false);
+  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false); qrFromServer();
 }
 
 async function loadGenerator() {
@@ -1750,6 +1755,22 @@ function toneFromServer(force) {
 function toneSet(list) { tone.draft = list; tone.dirty = true; toneShow(true); }
 $("tone-valid").addEventListener("click", () => toneSet(new Array(16).fill("valid")));
 $("tone-blits").addEventListener("click", () => toneSet(["L", "R", "C", "LFE", "Ls", "Rs", ...new Array(10).fill("valid")]));
+function qrFromServer() {
+  const g = gen.server;
+  if (!g || g.show_qr == null) return;
+  const box = $("qr-show");
+  if (!box.dataset.sending) box.checked = !!g.show_qr;
+  box.disabled = !gen.allowed;
+  $("qr-live").textContent = g.live_qr ? `applied live to the ${g.live}` : "";
+}
+$("qr-show").addEventListener("change", async () => {
+  const box = $("qr-show"), m = $("qr-msg");
+  box.dataset.sending = "1";
+  const d = await genSend("PUT", "api/generator/qr", { show: box.checked });
+  delete box.dataset.sending;
+  if (!d) { m.textContent = $("gen-msg").textContent; m.className = "ctl-note err"; box.checked = !box.checked; return; }
+  m.textContent = box.checked ? "QR code shown." : "QR code hidden."; m.className = "ctl-note ok";
+});
 $("tone-revert").addEventListener("click", () => { $("tone-msg").textContent = ""; toneFromServer(true); });
 $("tone-apply").addEventListener("click", async () => {
   const d = await genSend("PUT", "api/generator/tones", { tones: tone.draft });

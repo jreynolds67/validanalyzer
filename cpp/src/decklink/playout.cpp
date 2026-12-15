@@ -268,6 +268,16 @@ void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen
     set_offsets(global_ms, channel_ms, invert);
 }
 
+void GeneratorOutput::set_show_qr(bool show) {
+    gen::GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.show_qr = show;
+    request(c);
+}
+
 void GeneratorOutput::set_tones(const std::array<gen::ToneRole, gen::kChannels>& tones) {
     gen::GeneratorConfig c;
     {
