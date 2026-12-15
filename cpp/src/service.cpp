@@ -121,6 +121,7 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
             }
         }
         g.default_idents = get_bool(in, "default_idents", true, where);
+        g.edge_dashes = get_bool(in, "edge_dashes", true, where);
     } catch (const std::exception& e) {
         throw std::runtime_error(where + ": " + e.what());
     }

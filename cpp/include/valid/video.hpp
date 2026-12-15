@@ -145,6 +145,17 @@ enum class HandModel { Eccentric, Line };
 
 // Hand angle at the flash epochs (circular mean), using the same
 // rate-constrained fit the epochs come from. nullopt if not computable.
+// An angle in degrees wrapped to [-180, 180).
+double wrap_deg(double a);
+// Mean direction of angles in degrees, robust to a few strays: the circular
+// mean, then the median of the angles about it. Empty input gives nullopt.
+std::optional<double> robust_circular_mean_deg(std::span<const double> deg);
+template <class C>
+std::optional<double> robust_circular_mean_deg(const C& c) {
+    std::vector<double> v(c.begin(), c.end());
+    return robust_circular_mean_deg(std::span<const double>(v));
+}
+
 std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
                                             std::span<const double> flash_epochs_s,
                                             std::optional<double> cycle_period_s,

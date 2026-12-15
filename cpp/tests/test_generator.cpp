@@ -226,6 +226,7 @@ static void test_stream_alignment() {
 
 static void test_checkfield_exact() {
     GeneratorConfig cfg;  // pathological by default
+    cfg.edge_dashes = false;  // test_edge_dashes checks they touch only the edge
     Generator gen(cfg);
     const Frame f = gen.video_frame(60 + 120);  // half a cycle from the epoch
     // Corners and just outside the clock: untouched RP 198 words.
@@ -383,6 +384,48 @@ static void test_text() {
     CHECK(f.Y(1270, 20) == 0x198);
 }
 
+static void test_edge_dashes() {
+    for (const char* name : {"1080p59.94", "720p59.94"}) {
+        const auto fmt = find_format(name);
+        const int W = fmt.width, H = fmt.height;
+        const auto pat = edge_dash_pattern(W, H);
+        CHECK(pat.period == H / 9);
+        CHECK(W % pat.period == 0 && H % pat.period == 0);
+        GeneratorConfig cfg;
+        cfg.format = fmt;
+        Generator g(cfg);
+        const Frame& b = g.base();
+        auto white = [&](int x, int y) { return b.Y(x, y) == 940; };
+        // Every corner pixel is lit; mirror symmetry on all four edges.
+        CHECK(white(0, 0) && white(W - 1, 0) && white(0, H - 1) && white(W - 1, H - 1));
+        int lit = 0, runs = 0;
+        for (int x = 0; x < W; ++x) {
+            CHECK(white(x, 0) == pat.on(x));
+            CHECK(white(x, 0) == white(W - 1 - x, 0));
+            CHECK(white(x, 0) == white(x, H - 1));
+            lit += white(x, 0);
+            runs += white(x, 0) && (x == 0 || !white(x - 1, 0));
+        }
+        CHECK(lit == W / pat.period * pat.dash);
+        CHECK(runs == W / pat.period + 1);  // whole dashes plus the two corner halves
+        for (int y = 0; y < H; ++y) {
+            CHECK(white(0, y) == pat.on(y));
+            CHECK(white(0, y) == white(0, H - 1 - y));
+            CHECK(white(0, y) == white(W - 1, y));
+        }
+        // Inside the edge, nothing changes.
+        cfg.edge_dashes = false;
+        Generator plain(cfg);
+        bool inner_same = true;
+        for (int y = 1; y < H - 1 && inner_same; ++y)
+            for (int x = 1; x < W - 1; ++x)
+                if (b.Y(x, y) != plain.base().Y(x, y)) { inner_same = false; break; }
+        CHECK(inner_same);
+    }
+    CHECK(edge_dash_pattern(1920, 1080).dash == 60);
+    CHECK(edge_dash_pattern(1280, 720).dash == 40);
+}
+
 int main() {
     test_formats();
     test_audio_sequence();
@@ -394,6 +437,7 @@ int main() {
     test_checkfield_exact();
     test_clock();
     test_text();
+    test_edge_dashes();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

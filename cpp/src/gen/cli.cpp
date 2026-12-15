@@ -49,6 +49,7 @@ void usage() {
         "  --blits-variant NAME   hitomi (default): the 12 s BLITS the MatchBox clock\n"
         "                         ring maps, locked to three cycles; ebu: EBU Tech\n"
         "                         3304 as published, 13.4 s\n"
+        "  --no-edge-dashes       no white dashed line round the picture edge\n"
         "  --no-blits-ring        plain grey clock band instead of the ring's\n"
         "                         three-turn BLITS colour map\n"
         "  --tail-deg DEG         length of the hand's fading tail (default 105)\n"
@@ -140,6 +141,7 @@ int cli_main(int argc, char** argv) {
             } else if (a == "--no-crosshair") cfg.clock.crosshair = false;
             else if (a == "--text") cfg.text.push_back(parse_text_line(next()));
             else if (a == "--no-default-idents") cfg.default_idents = false;
+            else if (a == "--no-edge-dashes") cfg.edge_dashes = false;
             else if (a == "--cycles") cycles = int(num(a.c_str(), next()));
             else if (a == "--lead-in-frames") cfg.lead_in_frames = int(num(a.c_str(), next()));
             else if (a == "--codec") out.codec = parse_codec(next());

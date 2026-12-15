@@ -515,6 +515,22 @@ std::optional<LineFit> fit_hand(const Polar& polar, double fps, std::optional<do
 
 }  // namespace
 
+double wrap_deg(double a) { return pymod(a + 180.0, 360.0) - 180.0; }
+
+std::optional<double> robust_circular_mean_deg(std::span<const double> deg) {
+    if (deg.empty()) return std::nullopt;
+    double ss = 0, sc = 0;
+    for (double a : deg) {
+        ss += std::sin(a * (kPi / 180.0));
+        sc += std::cos(a * (kPi / 180.0));
+    }
+    const double mean = std::atan2(ss, sc) * (180.0 / kPi);
+    std::vector<double> d;
+    d.reserve(deg.size());
+    for (double a : deg) d.push_back(wrap_deg(a - mean));
+    return wrap_deg(mean + dsp::median(d));
+}
+
 std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
                                             std::span<const double> flash_epochs_s,
                                             std::optional<double> cycle_period_s, HandModel model) {

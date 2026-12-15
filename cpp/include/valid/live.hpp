@@ -274,6 +274,10 @@ private:
     std::deque<double> flash_times_;     // absolute, deduplicated
     std::deque<double> flash_intervals_;
     std::optional<double> event_angle_, hand_rms_;
+    // Event angles calibrated from the flash, one per window that saw a new
+    // flash (newest last; see analyze_video).
+    std::deque<double> flash_angles_;
+    std::optional<double> learn_since_;  // stream time learning began
     std::string event_angle_source_ = "none";
     std::string video_method_;
     std::optional<video::RingTurn> ring_;
