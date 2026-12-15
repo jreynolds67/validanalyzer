@@ -674,8 +674,8 @@ const AV_GLIDE_MS = 300;  // shorter than the gap between status updates
 const avAnim = new Map();  // channel -> { cur, from, to, t0, mk, lit }
 let avRaf = 0;
 function avPaint(a) {
-  if (a.mk && a.mk.isConnected) a.mk.style.left = `${a.cur.toFixed(3)}%`;
-  if (a.lit && a.lit.isConnected) {
+  if (a.mk) a.mk.style.left = `${a.cur.toFixed(3)}%`;
+  if (a.lit) {  // styles set before the bar is in the page still apply
     const l = Math.min(50, a.cur), r = Math.max(50, a.cur);
     a.lit.style.clipPath = `inset(0 ${(100 - r).toFixed(3)}% 0 ${l.toFixed(3)}%)`;
   }
