@@ -58,6 +58,7 @@ add_library(valid_core
   src/blits.cpp
   src/glass.cpp
   src/auto_reader.cpp
+  src/qrmon.cpp
   "${VALID_WEB_ASSETS}"
 )
 

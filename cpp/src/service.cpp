@@ -4,6 +4,7 @@
 #include "valid/blits.hpp"
 #include "valid/auto_reader.hpp"
 #include "valid/glass.hpp"
+#include "valid/qrmon.hpp"
 #include "valid/meter.hpp"
 
 #include "valid/gen/loopback.hpp"
@@ -609,6 +610,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // timeline on UTC, for absolute latency against a QR code's T.
     utc::Clock& clock = utc::process_clock();
     utc::Timeline input_utc;
+    // QR sources in the picture: Glass phones, MatchBox generators (ours too).
+    qrmon::Monitor qr_sources;
     auto clock_json = [&] {
         const auto c = clock.status();
         json::Object k;
@@ -706,6 +709,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
             .add_raw("clock", clock_json())
+            .add_raw("qr", qr_sources.json(t))
             .add_raw("channels", chans);
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
@@ -853,6 +857,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                         ++sum.frames;
                         input_utc.observe(u.t_s, owned.arrived_ns + clock.offset_ns());
                         an.push_frame(u.frame, u.t_s);
+                        qr_sources.push(u.frame, u.t_s);
+                        for (const auto& [et, text] : qr_sources.take_events()) event(et, text);
                         break;
                     case source::Unit::Kind::Audio:
                         an.push_audio(u.audio, u.channels, u.t_s);
