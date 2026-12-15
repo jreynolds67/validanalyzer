@@ -374,6 +374,8 @@ std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
     decklink::PlayoutOptions o;
     o.device = cfg.output_device;
     o.preroll_frames = cfg.output_preroll_frames;
+    o.utc_now = [] { return utc::process_clock().now_ns(); };
+    o.utc_synced = [] { return utc::process_clock().status().synced; };
     try {
         return std::make_unique<decklink::GeneratorOutput>(cfg.output_generator, o);
     } catch (const std::exception& e) {
