@@ -97,6 +97,7 @@ add_library(valid_gen
   src/gen/file_output.cpp
   src/gen/cli.cpp
   src/gen/loopback.cpp
+  src/gen/qr_beacon.cpp
 )
 target_include_directories(valid_gen PUBLIC include PRIVATE third_party)
 target_link_libraries(valid_gen PUBLIC Threads::Threads valid_qr valid_utc)
@@ -306,6 +307,10 @@ set(VALID_QR_LOGS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../QR Reader/Readouts" CAC
     "QR Reader capture logs (QR Notes.md part 8)")
 add_test(NAME qr_logs COMMAND test_qr --logs "${VALID_QR_LOGS_DIR}")
 set_tests_properties(qr_logs PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_qr_beacon tests/test_qr_beacon.cpp)
+target_link_libraries(test_qr_beacon PRIVATE valid_core valid_gen)
+add_test(NAME qr_beacon COMMAND test_qr_beacon)
 
 add_executable(test_utc tests/test_utc.cpp)
 target_link_libraries(test_utc PRIVATE valid_utc)

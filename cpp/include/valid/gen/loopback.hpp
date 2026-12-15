@@ -16,11 +16,13 @@
 
 #include "valid/gen/generator.hpp"
 #include "valid/gen/live.hpp"
+#include "valid/gen/qr_beacon.hpp"
 #include "valid/source.hpp"
 
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,6 +35,9 @@ struct LoopbackOptions {
     bool realtime = true;              // pace delivery to the wall clock
     long long max_frames = 0;          // 0 = run until stopped
     const std::atomic<bool>* stop = nullptr;
+    // UTC for the QR beacon's timestamps: now, and whether it is synced.
+    std::function<std::int64_t()> utc_now;
+    std::function<bool()> utc_synced;
 };
 
 class LoopbackSource final : public source::Source, public LiveGenerator {
@@ -108,6 +113,13 @@ private:
     bool audio_pending_ = false;
     Box dirty_;                        // luma box differing from the base
     double wall_t0_ = -1;
+    // QR beacon: UTC of stream frame 0, re-anchored with wall_t0_.
+    std::unique_ptr<QrBeacon> qr_;
+    std::int64_t utc_frame0_ = 0;
+    bool utc_synced_ = false;
+    double synced_checked_ = -1e9;
+    bool qr_shown_ = false;
+    Box qr_box_;
 
     // Shared with the setters and the worker.
     mutable std::mutex m_;

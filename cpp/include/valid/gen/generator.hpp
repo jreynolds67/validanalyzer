@@ -31,6 +31,9 @@ struct GeneratorConfig {
     // Stream frame at which the first epoch falls. Lets a file start a
     // little before the first flash so a decoder sees it whole.
     int lead_in_frames = 60;
+    // The MatchBox-style QR beacon, top left (qr_beacon.hpp). Drawn by the
+    // output engines over the frames, since it follows wall-clock time.
+    bool show_qr = true;
 };
 
 // The edge dashes: period and dash length in pixels, the same on all four

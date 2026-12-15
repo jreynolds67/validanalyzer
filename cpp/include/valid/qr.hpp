@@ -132,8 +132,10 @@ struct Symbol {
 };
 
 // Byte mode, error correction M exactly (no boost), as Glass uses; the
-// smallest version that fits (a 62-byte Glass payload is version 4).
-Symbol encode(std::span<const std::uint8_t> payload);
+// smallest version that fits from min_version (a 62-byte Glass payload is
+// version 4).
+// min_version: at least this version (a fixed-size box on screen).
+Symbol encode(std::span<const std::uint8_t> payload, int min_version = 1);
 
 // A code found in a picture.
 struct Found {

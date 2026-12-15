@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <memory>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -199,6 +200,22 @@ void Clock::run() {
         const double wait = status_.checked_ns ? cfg_.interval_s : std::min(4.0, cfg_.interval_s);
         cv_.wait_for(lk, std::chrono::duration<double>(wait), [this] { return stop_; });
     }
+}
+
+namespace {
+std::mutex g_clock_mu;
+std::unique_ptr<Clock> g_clock;
+}  // namespace
+
+Clock& process_clock() {
+    std::lock_guard lk(g_clock_mu);
+    if (!g_clock) g_clock = std::make_unique<Clock>(ClockConfig{});
+    return *g_clock;
+}
+
+void start_process_clock(const ClockConfig& cfg) {
+    std::lock_guard lk(g_clock_mu);
+    g_clock = std::make_unique<Clock>(cfg);
 }
 
 void Timeline::observe(double t_s, std::int64_t utc_ns) {

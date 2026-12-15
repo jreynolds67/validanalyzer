@@ -93,6 +93,12 @@ private:
     std::thread thread_;
 };
 
+// The one Clock of the process, shared by the reader and the generator so a
+// loopback measures against itself. NTP off until start_process_clock().
+Clock& process_clock();
+// Replaces the process clock (call once at startup, before anything reads it).
+void start_process_clock(const ClockConfig& cfg);
+
 // A source's seconds onto UTC.
 class Timeline {
 public:

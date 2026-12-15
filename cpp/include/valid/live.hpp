@@ -25,6 +25,7 @@
 #include "valid/analysis.hpp"
 #include "valid/audio.hpp"
 #include "valid/profile.hpp"
+#include "valid/qr.hpp"
 #include "valid/video.hpp"
 
 #include <array>
@@ -257,6 +258,10 @@ private:
 
     // Acquisition
     video::MotionAccumulator motion_;
+    // QR beacons in the picture (MatchBox top left), found during
+    // acquisition and left out of the motion map: [x0, y0, x1, y1].
+    std::unique_ptr<qr::Finder> qr_finder_;
+    std::vector<std::array<int, 4>> qr_boxes_;
     std::optional<video::PolarBandMeter> band_meter_;
     std::optional<video::ClockGeometry> geom_;
     std::optional<video::FeatureExtractor> extractor_;

@@ -154,6 +154,16 @@ void MotionAccumulator::add(const Frame& f) {
     ++count_;
 }
 
+void MotionAccumulator::clear(int x0, int y0, int x1, int y1) {
+    x0 = std::max(0, x0);
+    y0 = std::max(0, y0);
+    x1 = std::min(width_, x1);
+    y1 = std::min(height_, y1);
+    for (int y = y0; y < y1; ++y)
+        std::fill(activity_.begin() + static_cast<std::ptrdiff_t>(y) * width_ + x0,
+                  activity_.begin() + static_cast<std::ptrdiff_t>(y) * width_ + std::max(x0, x1), 0.0f);
+}
+
 std::vector<float> motion_activity(std::span<const Frame> frames) {
     if (frames.empty()) throw std::runtime_error("no frames decoded");
     MotionAccumulator acc;

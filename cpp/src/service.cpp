@@ -122,6 +122,7 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
         }
         g.default_idents = get_bool(in, "default_idents", true, where);
         g.edge_dashes = get_bool(in, "edge_dashes", true, where);
+        g.show_qr = get_bool(in, "show_qr", true, where);
     } catch (const std::exception& e) {
         throw std::runtime_error(where + ": " + e.what());
     }
@@ -349,6 +350,8 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
         o.realtime = cfg.realtime;
         o.max_frames = cfg.generator_max_frames;
         o.stop = stop;
+        o.utc_now = [] { return utc::process_clock().now_ns(); };
+        o.utc_synced = [] { return utc::process_clock().status().synced; };
         try {
             return std::make_unique<gen::LoopbackSource>(cfg.generator, o);
         } catch (const std::exception& e) {
@@ -602,7 +605,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // and the web UI's /api/status.
     // Wall-clock time (QR Notes part 7): NTP status, and the input's
     // timeline on UTC, for absolute latency against a QR code's T.
-    utc::Clock clock(cfg.clock);
+    utc::Clock& clock = utc::process_clock();
     utc::Timeline input_utc;
     auto clock_json = [&] {
         const auto c = clock.status();

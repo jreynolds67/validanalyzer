@@ -164,11 +164,11 @@ std::string hex(std::span<const std::uint8_t> b, const char* sep) {
     return s;
 }
 
-Symbol encode(std::span<const std::uint8_t> payload) {
+Symbol encode(std::span<const std::uint8_t> payload, int min_version) {
     using qrcodegen::QrCode;
     using qrcodegen::QrSegment;
     const std::vector<std::uint8_t> data(payload.begin(), payload.end());
-    const auto code = QrCode::encodeSegments({QrSegment::makeBytes(data)}, QrCode::Ecc::MEDIUM, 1, 40, -1, false);
+    const auto code = QrCode::encodeSegments({QrSegment::makeBytes(data)}, QrCode::Ecc::MEDIUM, min_version, 40, -1, false);
     Symbol s;
     s.size = code.getSize();
     s.version = code.getVersion();
