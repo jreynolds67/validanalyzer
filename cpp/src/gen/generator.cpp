@@ -268,6 +268,37 @@ Generator::Generator(const GeneratorConfig& cfg)
     } else if (!lines.empty()) {
         throw std::invalid_argument("text lines given but no font (--font)");
     }
+    // Last, so nothing burned in covers it.
+    if (cfg_.edge_dashes) draw_edge_dashes(base_);
+}
+
+EdgeDashPattern edge_dash_pattern(int width, int height) {
+    if (height % 9 || width % (height / 9))
+        throw std::invalid_argument("edge dashes need a 16:9 picture with height a multiple of 9");
+    EdgeDashPattern p;
+    p.period = height / 9;
+    p.dash = p.period * 3 / 4;
+    p.dash -= p.dash % 2;  // even, so the pattern mirrors exactly
+    return p;
+}
+
+void draw_edge_dashes(Frame& f) {
+    const auto pat = edge_dash_pattern(f.width, f.height);
+    const int W = f.width, H = f.height;
+    // White, through composite so 4:2:2 chroma is shared like text edges.
+    // The right column sits in a 2 px overlay so x0 stays even.
+    auto white = [](Overlay& ov, int x, int y) {
+        const size_t i = ov.at(x, y);
+        ov.y[i] = 940.f;
+        ov.alpha[i] = 1.f;
+    };
+    Overlay top(0, 0, W, 1), bottom(0, H - 1, W, 1);
+    for (int x = 0; x < W; ++x)
+        if (pat.on(x)) { white(top, x, 0); white(bottom, x, 0); }
+    Overlay left(0, 0, 2, H), right(W - 2, 0, 2, H);
+    for (int y = 0; y < H; ++y)
+        if (pat.on(y)) { white(left, 0, y); white(right, 1, y); }
+    for (const auto* ov : {&top, &bottom, &left, &right}) composite(f, *ov);
 }
 
 int Generator::phase_of(int64_t k) const {

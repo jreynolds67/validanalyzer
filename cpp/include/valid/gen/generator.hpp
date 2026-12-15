@@ -25,10 +25,29 @@ struct GeneratorConfig {
     std::string font_path;            // empty = no text
     std::vector<TextLine> text;       // explicit ident lines
     bool default_idents = true;       // used when a font is given and `text` is empty
+    // 1 px white dashed line on the picture's outermost rows and columns
+    // (see edge_dash_pattern).
+    bool edge_dashes = true;
     // Stream frame at which the first epoch falls. Lets a file start a
     // little before the first flash so a decoder sees it whole.
     int lead_in_frames = 60;
 };
+
+// The edge dashes: period and dash length in pixels, the same on all four
+// edges. The period is H/9, the largest that divides both edges of a 16:9
+// picture (gcd(1920, 1080) = 120, gcd(1280, 720) = 80), so each edge holds
+// a whole number of periods (16 x 9 at 1080, the same counts at 720). Dashes
+// are 3/4 of the period (90 on 30 off at 1080, 60 on 20 off at 720) and are
+// centred on every corner, so each corner is an L of two half dashes and
+// the pattern mirrors left/right and top/bottom.
+struct EdgeDashPattern {
+    int period = 0;
+    int dash = 0;
+    // On or off at distance u (0..edge-1) along an edge from either end.
+    bool on(int u) const { return ((u + dash / 2) % period) < dash; }
+};
+EdgeDashPattern edge_dash_pattern(int width, int height);
+void draw_edge_dashes(Frame& f);
 
 class Generator {
 public:
