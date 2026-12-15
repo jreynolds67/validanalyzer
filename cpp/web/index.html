@@ -381,9 +381,8 @@
   .avbar .zones.dim { opacity: .22; }
   /* Solid bar, no gaps between the 1 ms boxes (Jack, Dec 13). */
   .avbar .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(255,255,255,.6); }
-  /* Shorter than the gap between status updates (~0.4 s), which rebuild the rows. */
-  .avbar .mk { transition: left .3s ease-out; }
-  .avbar .zones:not(.dim) { transition: clip-path .3s ease-out; }
+  /* No CSS transitions: one JS-animated position moves the marker and the
+     lit fill together (avBar). */
   .avbar .mk { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 3px #000; }
   .avbar .mk.acq { background: var(--blue); }
   /* Pinned at an end: keep the whole line inside the bar. */
@@ -665,11 +664,34 @@ function avScaleOne(el, th) {
     el.append(sp);
   }
 }
-// The rows are rebuilt on every status update, so the marker and the lit
-// span would jump. Each channel's last marker position and lit span are
-// kept; a new bar starts there and transitions to the new reading
-// (Jack, Dec 13: move smoothly instead of snapping).
-const avPrev = new Map();
+// The rows are rebuilt on every status update (~0.4 s). Each channel keeps
+// one animated position; the marker and the lit fill are both painted from
+// that single value on every frame, so they always move as one, and a swing
+// from one side to the other shrinks the fill into 0 exactly as the marker
+// crosses it (Jack, Dec 15). A new reading glides from where the bar is
+// painted now; a first reading slides out from 0.
+const AV_GLIDE_MS = 300;  // shorter than the gap between status updates
+const avAnim = new Map();  // channel -> { cur, from, to, t0, mk, lit }
+let avRaf = 0;
+function avPaint(a) {
+  if (a.mk) a.mk.style.left = `${a.cur.toFixed(3)}%`;
+  if (a.lit) {  // styles set before the bar is in the page still apply
+    const l = Math.min(50, a.cur), r = Math.max(50, a.cur);
+    a.lit.style.clipPath = `inset(0 ${(100 - r).toFixed(3)}% 0 ${l.toFixed(3)}%)`;
+  }
+}
+function avTick(now) {
+  avRaf = 0;
+  let busy = false;
+  for (const a of avAnim.values()) {
+    if (a.cur === a.to) continue;
+    const t = Math.min(1, (now - a.t0) / AV_GLIDE_MS), e = 1 - Math.pow(1 - t, 3);  // ease-out
+    a.cur = t >= 1 ? a.to : a.from + (a.to - a.from) * e;
+    avPaint(a);
+    if (a.cur !== a.to) busy = true;
+  }
+  if (busy) avRaf = requestAnimationFrame(avTick);
+}
 function avBar(td, value, status, th, key) {
   const bar = document.createElement("div"); bar.className = "avbar";
   const k = avKnots(th), R = k.R;
@@ -680,25 +702,21 @@ function avBar(td, value, status, th, key) {
   const live = value != null && (status === "LOCKED" || status === "RANGE_WARNING");
   if (value != null && (live || status === "ACQUIRING")) {
     const pos = avPos(value, th);
-    if (live) {  // light the segments from the centre to the reading
-      const lit = document.createElement("div"); lit.className = "zones"; lit.style.background = zones;
-      const l = Math.min(50, pos), r = Math.max(50, pos);
-      const clip = `inset(0 ${(100 - r).toFixed(2)}% 0 ${l.toFixed(2)}%)`;
-      const was = key != null ? avPrev.get(key) : null;
-      // First reading (page load, or a channel just locked): grow out from 0.
-      const from = was && was.clip ? was.clip : "inset(0 50% 0 50%)";
-      lit.style.clipPath = from;
+    let lit = null;
+    if (live) {  // light the segments from the centre to the marker
+      lit = document.createElement("div"); lit.className = "zones"; lit.style.background = zones;
       bar.append(lit);
-      if (from !== clip) requestAnimationFrame(() => { void lit.offsetWidth; lit.style.clipPath = clip; });
     }
     const mk = document.createElement("div");
     mk.className = "mk" + (Math.abs(value) > R ? " over " + (value > 0 ? "hi" : "lo") : "") + (live ? "" : " acq");
-    const was = key != null ? avPrev.get(key) : null;
-    const start = was && was.pos != null ? was.pos : 50;  // first reading slides out from 0
-    mk.style.left = `${start}%`;
     bar.append(mk);
-    if (start !== pos) requestAnimationFrame(() => { void mk.offsetWidth; mk.style.left = `${pos}%`; });
-    if (key != null) avPrev.set(key, { pos, clip: live ? `inset(0 ${(100 - Math.max(50, pos)).toFixed(2)}% 0 ${Math.min(50, pos).toFixed(2)}%)` : null });
+    const a = (key != null && avAnim.get(key)) || { cur: 50 };
+    a.from = a.cur; a.to = pos; a.t0 = performance.now(); a.mk = mk; a.lit = lit;
+    if (key != null) avAnim.set(key, a);
+    avPaint(a);
+    if (a.cur !== a.to && !avRaf) avRaf = requestAnimationFrame(avTick);
+  } else if (key != null && avAnim.has(key)) {
+    const a = avAnim.get(key); a.mk = a.lit = null;
   }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
   td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: end of the red block)` : "");
@@ -760,17 +778,6 @@ function render(s) {
   // Two tables side by side: first half of the channels left, the rest
   // right (8 + 8 for 16 channels). Eight or fewer use the left one only.
   const body1 = $("rows"), body2 = $("rows2"), half = chans.length > 8 ? Math.ceil(chans.length / 2) : chans.length;
-  // A rebuild can land while a marker is still gliding: start the new one
-  // from where the old one is painted now (computed style mid-transition),
-  // not from its target, or it would jump to the end.
-  for (const tr of [...body1.rows, ...body2.rows]) {
-    const key = Number(tr.id.slice(2)), mk = tr.querySelector(".avbar .mk"), was = avPrev.get(key);
-    if (!mk || !was) continue;
-    const bar = mk.parentElement, w = bar.getBoundingClientRect().width;
-    if (w > 0) was.pos = parseFloat(getComputedStyle(mk).left) / w * 100;
-    const lit = bar.querySelector(".zones:not(.dim)");
-    if (lit) was.clip = getComputedStyle(lit).clipPath;
-  }
   body1.textContent = ""; body2.textContent = "";
   $("readout2-panel").hidden = half >= chans.length;
   for (const [ci, c] of chans.entries()) {
