@@ -49,13 +49,14 @@
   .ovl-tools { top: .6em; left: .6em; display: flex; flex-wrap: wrap; gap: .3em 1em; align-items: center; padding: .3em .8em;
                color: var(--dim); max-width: 60%; }
   .ovl-tools label { display: inline-flex; align-items: center; gap: .35em; cursor: pointer; }
-  .ovl-meters { top: .6em; right: .6em; width: 27%; padding: .4em .6em; }
-  /* Meters overlay: bars and channel numbers only (no scale, no peak figures). */
-  .ovl-meters .mt-scale, .ovl-meters .mt-val { display: none; }
+  .ovl-meters { top: .6em; right: .6em; width: 16.2%; padding: .4em .6em; }  /* half of 27 %, then +20 % (Jack, Dec 15) */
+  /* Meters overlay: dBFS scale on the left, bars and channel numbers (no peak figures). */
+  .ovl-meters .mt-val { display: none; }
+  .ovl-meters .mt-wrap { --mt-bot: 14px; }  /* no peak-figure row: 2 px gap + 12 px channel number */
   /* Full-screen button: always visible, in the status line of the lower-right box. */
   .preview .fs.fs-inbox { position: absolute; top: .4em; right: .4em; opacity: 1; width: 1.9em; height: 1.9em; }
   .preview .fs.fs-inbox svg { width: 1.2em; height: 1.2em; }
-  .ovl-meters .mt-wrap { height: 9em; }
+  .ovl-meters .mt-wrap { height: 7.2em; }  /* 9em -20 % (Jack, Dec 15) */
   .ovl-title { font-size: .9em; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
                display: flex; gap: 1em; margin-bottom: .3em; }
   .ovl-title .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
@@ -158,13 +159,12 @@
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
   .vid-foot { margin-top: auto; color: var(--dim); font-size: .8em; }
   /* ---- audio meters ---- */
-  .mt-wrap { display: flex; gap: 4px; height: 128px; }
+  .mt-wrap { display: flex; gap: 4px; height: 128px; --mt-top: 6px; --mt-bot: 28px; }  /* bar-area insets, for the scale */
   .mt-head { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 4px; font-size: 11px; color: var(--dim);
              text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
   .mt-head .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
   .mt-scale { position: relative; width: 24px; font: 10px var(--mono); color: var(--dim); }
   .mt-scale span { position: absolute; right: 2px; transform: translateY(-50%); }
-  .mt-scale span.align { color: var(--text); font-weight: 700; }
   .mt-bars { flex: 1; display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; min-width: 0; }
   .mt-ch { display: flex; flex-direction: column; align-items: stretch; gap: 2px; cursor: pointer; min-width: 0; }
   .mt-clip { height: 4px; border-radius: 2px; background: #2a1414; }
@@ -1703,12 +1703,12 @@ function mtBuild(n) {
   bars.textContent = ""; scale.textContent = ""; mt.ch = [];
   bars.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
   const ticks = [0, -9, -20, -30, -45, -60];
-  // Scale labels sit alongside the bar area (below the clip light, above the numbers).
-  const top = 4 + 2, bottom = 12 + 12 + 4;
+  // Scale labels sit alongside the bar area (below the clip light, above the numbers);
+  // the insets come from CSS (--mt-top / --mt-bot) because the overlay hides the peak row.
   for (const t of ticks) {
     const sp = document.createElement("span");
     sp.textContent = t; if (t === MT.align) sp.className = "align";
-    sp.style.top = `calc(${top}px + (100% - ${top + bottom}px) * ${1 - mtFrac(t)})`;
+    sp.style.top = `calc(var(--mt-top) + (100% - var(--mt-top) - var(--mt-bot)) * ${1 - mtFrac(t)})`;
     scale.append(sp);
   }
   for (let c = 0; c < n; c++) {
