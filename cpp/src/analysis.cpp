@@ -39,7 +39,24 @@ Result analyze(const Features& feats, const Profile& profile, Method method) {
 
     res.event_angle_deg = profile.event_hand_angle_deg;
     res.event_angle_source = res.event_angle_deg ? "profile" : "none";
-    if (!res.event_angle_deg) {
+    if (res.event_angle_deg) {
+        // A rotated picture moves the hand's event angle by the rotation
+        // (11 ms per degree) but not the flash: past 0.25 deg, learn the
+        // angle from the flash instead, snapping quarter turns to the
+        // profile's angle turned exactly (as live::Analyzer does).
+        if (auto learned = video::calibrate_event_angle(feats.polar, feats.fps, res.flash_epochs_s,
+                                                        res.cycle_period_s, profile.hand_model)) {
+            const double prof = *res.event_angle_deg;
+            const double off = video::wrap_deg(*learned - prof);
+            if (std::abs(off) > 0.25) {
+                const double turn = 90.0 * std::round(off / 90.0);
+                if (turn != 0.0 && std::abs(video::wrap_deg(off - turn)) < 0.5)
+                    learned = video::wrap_deg(prof + turn);
+                res.event_angle_deg = learned;
+                res.event_angle_source = "calibrated from flash";
+            }
+        }
+    } else {
         res.event_angle_deg = video::calibrate_event_angle(feats.polar, feats.fps,
                                                            res.flash_epochs_s, res.cycle_period_s,
                                                            profile.hand_model);

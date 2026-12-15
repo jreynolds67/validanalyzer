@@ -15,6 +15,14 @@ namespace valid::live {
 namespace {
 
 constexpr double kNominalPeriod = 4.004;
+// Event angle learned from the flash (analyze_video).
+constexpr std::size_t kFlashAngleHistory = 5;  // ~20 s of flashes
+// Until a flash has taught the angle no video epochs are taken (one taken
+// on the profile's angle would differ by the profile-vs-flash bias, ~0.1 ms
+// on the loopback, and step when the learned angle arrives). A picture
+// whose flash never teaches it (no flash found, or a mirrored clock) falls
+// back to the profile's angle after this long.
+constexpr double kLearnGiveUpS = 24.0;
 constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
 constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
 constexpr double kF0EstimateS = 6.0;      // audio needed before estimating f0
@@ -172,6 +180,8 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     video_epochs_.clear();
     paired_video_.clear();
     flash_times_.clear();
+    flash_angles_.clear();
+    learn_since_.reset();
     ring_.reset();
     for (auto& c : ch_) c = Channel{};
     audio_t0_.reset();
@@ -427,6 +437,7 @@ void Analyzer::analyze_video(bool final) {
     // Flashes: window-relative epochs for calibration; absolute, deduplicated
     // times for the session's cycle-period estimate.
     std::vector<double> flash_rel;
+    bool new_flash = false;
     for (const auto& e : video::detect_flashes(flash)) {
         if (e.vertex_frame < kFlashEdgeFrames || e.vertex_frame > static_cast<double>(n) - 1 - kFlashEdgeFrames) continue;
         flash_rel.push_back(e.vertex_frame / fps_);
@@ -434,6 +445,7 @@ void Analyzer::analyze_video(bool final) {
         const bool seen = std::any_of(flash_times_.begin(), flash_times_.end(),
                                       [&](double x) { return std::abs(x - t) < 0.5; });
         if (seen) continue;
+        new_flash = true;
         if (!flash_times_.empty() && t > flash_times_.back()) {
             const double d = t - flash_times_.back();
             const double nominal = cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
@@ -447,14 +459,38 @@ void Analyzer::analyze_video(bool final) {
     }
 
     const double per = period();
-    if (cfg_.profile.event_hand_angle_deg) {
+    std::optional<double> from_flash;
+    if (!flash_rel.empty()) from_flash = video::calibrate_event_angle(polar, fps_, flash_rel, per);
+    if (from_flash && new_flash) {
+        flash_angles_.push_back(*from_flash);
+        if (flash_angles_.size() > kFlashAngleHistory) flash_angles_.pop_front();
+    }
+    // The event angle is learned from the flash whenever it can be: the
+    // flash's timing does not depend on how the picture is turned, while the
+    // hand's angle at the event moves by any rotation (11 ms per degree;
+    // upside down, ~2 s). Measured on the reference media, the learned
+    // angle wobbles ~0.001 deg (0.01 ms) window to window and holds under
+    // gamma, where the profile's fixed angle drifted 0.3-0.7 ms. The
+    // profile's angle is only a fallback for a flash that never teaches it.
+    if (!learn_since_) learn_since_ = video_.back().t;
+    // The window's own flash comes first: the angle and the epochs then
+    // come from the same hand fit, so a fit's bias (a short first window,
+    // the eccentric terms) cancels. A window without a whole flash uses the
+    // recent windows' angles.
+    if (from_flash) {
+        event_angle_ = from_flash;
+        event_angle_source_ = "calibrated from flash";
+    } else if (auto learned = video::robust_circular_mean_deg(flash_angles_)) {
+        event_angle_ = learned;
+        event_angle_source_ = "calibrated from flash";
+    } else if (video_.back().t - *learn_since_ < kLearnGiveUpS && !final) {
+        if (auto r = video::read_ring_turn(polar)) ring_ = r;
+        video_epochs_.clear();
+        video_method_ = "none";
+        return;
+    } else if (cfg_.profile.event_hand_angle_deg) {
         event_angle_ = cfg_.profile.event_hand_angle_deg;
         event_angle_source_ = "profile";
-    } else if (!flash_rel.empty()) {
-        if (auto a = video::calibrate_event_angle(polar, fps_, flash_rel, per)) {
-            event_angle_ = a;
-            event_angle_source_ = "calibrated from flash";
-        }
     }
 
     // The ring's BLITS map: keep the last good read through a window that
