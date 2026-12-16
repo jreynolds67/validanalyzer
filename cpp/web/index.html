@@ -367,12 +367,14 @@
   th.stdot, td.stdot { width: 18px; padding-left: 12px; padding-right: 0; }
   td.stdot .dot { margin-right: 0; width: 12px; height: 12px; }
   td.stdot.c-green .dot { box-shadow: 0 0 6px var(--green); }
-  /* Polarity: a slot in the ident box, always there so rows line up. */
-  .pol-slot { display: inline-flex; justify-content: center; align-items: center; width: 1em; font-weight: 900; line-height: 1; }
-  .pol-slot.inv { color: var(--red); animation: pol-pulse 1s ease-in-out infinite; }
-  .pol-slot.unsure { color: var(--amber); }
-  @keyframes pol-pulse { 0%, 100% { opacity: 1; transform: translateY(0); } 50% { opacity: .25; transform: translateY(.12em); } }
-  @media (prefers-reduced-motion: reduce) { .pol-slot.inv { animation: none; } }
+  /* Polarity: an arrow inside the lit ident square. */
+  .sq:has(.pol) { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .sq .pol { color: #fff; font-weight: 900; font-size: 10px; line-height: 1; font-style: normal; text-shadow: 0 0 2px #000; }
+  .ovl-panel td .sq .pol { font-size: .9cqw; }
+  .sq .pol.inv { animation: pol-pulse 1s ease-in-out infinite; }
+  .sq .pol.unsure { color: var(--amber); }
+  @keyframes pol-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .15; } }
+  @media (prefers-reduced-motion: reduce) { .sq .pol.inv { animation: none; } }
   .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
   .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
@@ -513,8 +515,8 @@
   <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
       <th><span class="h1">Ch</span><span class="h2"></span></th><th><span class="h1">Label</span><span class="h2"></span></th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). Then polarity: a pulsing red ↓ when the channel is inverted (amber ? when its phase is shifted too far to tell). Last, the profile group letter, or the BLITS set number in blue.">
-        <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="pol-slot"></span><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). A pulsing ↓ inside a lit square: the channel's polarity is inverted (amber ?: its phase is shifted too far to tell). Last, the profile group letter, or the BLITS set number in blue.">
+        <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
       <th class="num coh-th" title="Coherence: this channel's tone timing against the reference channel (the filled “ref” radio button in this column; it reads 0.00), in audio samples (1 sample = 0.021 ms at 48 kHz, finer than the ms column's 0.1 ms step), + = this channel later. A delay shows here as well as in the ms column (10 ms = 480 samples), and so does a phase shift without a delay (EQ, filters). The reference is channel 1 unless it is off the median of channels 1-6, when the next good one in 1-6 takes over (channel 7 or later only when none of 1-6 measures, shown amber). Click a channel's radio button to make it the reference; click the chosen one again to go back to automatic. White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
@@ -880,18 +882,21 @@ function render(s) {
       : c.role_source === "blits" ? `BLITS role ${role51} (from the ident tones heard on this channel)`
       : `VALID8 role ${role51} (from the measured tone and the leg)`;
     const roles = document.createElement("div"); roles.className = "idt-roles";
-    // Polarity (Jack, Dec 16; as on the MatchBox): a pulsing red down arrow
-    // in the ident box when the channel's tone is inverted, an amber ? when
-    // the tone's phase is shifted too far to tell. Nothing when correct.
-    const pol = document.createElement("span"); pol.className = "pol-slot";
-    if (c.inverted != null && c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45) {
-      pol.textContent = "?"; pol.classList.add("unsure");
-      pol.title = `Polarity uncertain: carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge (phase shifted in the plant)`;
-    } else if (c.inverted) {
-      pol.textContent = "↓"; pol.classList.add("inv");
-      pol.title = "Polarity inverted: this channel's tone is upside down";
-    } else if (c.inverted === false) pol.title = "Polarity correct";
-    roles.append(r51, leg, pol);
+    // Polarity (Jack, Dec 16; as on the MatchBox): a pulsing down arrow
+    // inside the channel's lit ident square(s) when its tone is inverted,
+    // a ? when the tone's phase is shifted too far to tell.
+    const unsure = c.inverted != null && c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45;
+    if (unsure || c.inverted) {
+      for (const q of [...r51.querySelectorAll(".sq"), ...leg.querySelectorAll(".sq")]) {
+        const m = document.createElement("span");
+        m.className = "pol " + (unsure ? "unsure" : "inv");
+        m.textContent = unsure ? "?" : "↓";
+        q.append(m);
+        q.title = unsure ? `Polarity uncertain: carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge (phase shifted in the plant)`
+                         : "Polarity inverted: this channel's tone is upside down";
+      }
+    }
+    roles.append(r51, leg);
     if (glass) {
       const band = document.createElement("span"); band.className = "glass-band"; band.textContent = "GLASS";
       band.title = "A Glass phone is the source";
