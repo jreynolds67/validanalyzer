@@ -209,6 +209,7 @@ static void test_qr_out() {
 // the mock's PTP runs 5 s ahead of the system clock), and the codes say
 // PTP (status xx 01).
 static void test_qr_ptp() {
+    const std::int64_t t0 = utc::system_ns();   // before the card's clock starts
     decklink::MockOptions mo;
     mo.realtime = false;
     mo.st2110 = true;
@@ -224,7 +225,6 @@ static void test_qr_ptp() {
     po.card = card;
     po.preroll_frames = 8;
     po.utc_quality = [] { return utc::Quality{utc::Quality::Kind::Ntp, 1e-3}; };
-    const std::int64_t t0 = utc::system_ns();
     decklink::GeneratorOutput out(config(0.0), po);
     qr::Finder finder;
     int frames = 0;
@@ -240,13 +240,15 @@ static void test_qr_ptp() {
                     if (times.empty() || times.back().ns != qr::time_of(*t)->ns) times.push_back(*qr::time_of(*t));
     }
     const auto st = out.stats();
-    // The last code's T is on PTP: 5 s ahead of the system clock, give or
-    // take the (lockstep, faster than real time) run's length.
+    // The last code's T is on PTP: 5 s ahead of the system clock. The card
+    // clock started between t0 and now, and the event is at most the run's
+    // frames into it (lockstep runs faster than real time).
+    const double run_s = static_cast<double>(utc::system_ns() - t0) / 1e9 + frames / 59.94 + 1.0;
     const bool ptp = !times.empty() && times.back().status[1] == 0x01;
     const double ahead_s = times.empty() ? 0 : (static_cast<double>(times.back().ns) - static_cast<double>(t0)) / 1e9;
     std::printf("  QR on PTP: %zu event times, last status %02x %02x, T - start %.3f s, stats ptp %d\n", times.size(),
                 times.empty() ? 0 : times.back().status[0], times.empty() ? 0 : times.back().status[1], ahead_s, st.qr_time_ptp);
-    CHECK(ptp && st.qr_time_ptp && ahead_s > 5.0 && ahead_s < 5.0 + 20.0);
+    CHECK(ptp && st.qr_time_ptp && ahead_s > 5.0 && ahead_s < 5.0 + run_s);
     bool steps = times.size() >= 3;
     for (size_t i = 1; i < times.size(); ++i)
         if (times[i].status[1] == 0x01 && times[i - 1].status[1] == 0x01) steps = steps && times[i].ns - times[i - 1].ns == 4004000000ull;

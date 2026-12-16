@@ -244,8 +244,9 @@ void Clock::run() {
         lk.lock();
         if (generation_ != gen) continue;   // servers changed meanwhile: ask the new ones
         feed_from(s, used);
-        // Every 4 s until the first good reply, then every interval.
-        const double wait = status_.checked_ns ? cfg_.interval_s : std::min(4.0, cfg_.interval_s);
+        // Every 5 s until the first good reply (NIST refuses clients asking
+        // more often than every 4 s), then every interval.
+        const double wait = status_.checked_ns ? cfg_.interval_s : std::min(5.0, cfg_.interval_s);
         cv_.wait_for(lk, std::chrono::duration<double>(wait), [&] { return stop_ || generation_ != gen; });
     }
 }
