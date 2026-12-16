@@ -31,17 +31,28 @@ constexpr std::array<int, 8> kCyclesPerSeq5994 = {
 // offset on those channels, and how a Hitomi analyser treats it is
 // untested.
 //
+// Downmixes, to test the reader's downmix lights (MatchBox lights every
+// stem heard on a downmixed channel):
+//   BlitsLo   -- L + 0.707 C + 0.707 Ls (ITU fold-down, no LFE)
+//   BlitsRo   -- R + 0.707 C + 0.707 Rs
+//   BlitsMono -- (Lo + Ro) / 2
+//   ValidMono -- the channel's VALID group, left and right legs summed and
+//                halved: the gaps become -6 dB dips (spec 6.3 mono sum).
+//
 // BLITS2 (the Blits2* roles) is the MatchBox's second BLITS variant: the
 // same sequence with the last section at 1.5 kHz instead of 2 kHz, so two
 // 5.1 groups can be told apart (MatchBox manual 7.2.1).
 enum class ToneRole {
-    Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs,
+    Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs, BlitsLo, BlitsRo, BlitsMono, ValidMono,
     Blits2L, Blits2R, Blits2C, Blits2LFE, Blits2Ls, Blits2Rs
 };
 
-// 1 or 2 for a BLITS role (BLITS1 ends on 2 kHz, BLITS2 on 1.5 kHz), 0 for
-// VALID; and the role's 5.1 slot, 0..5 in the order L R C LFE Ls Rs (-1 for
-// VALID).
+// True for the BLITS roles (either variant) and BLITS downmixes (12 s / 13.4 s loop).
+constexpr bool is_blits(ToneRole r) { return r != ToneRole::Valid && r != ToneRole::ValidMono; }
+
+// 1 or 2 for a BLITS role or downmix (BLITS1 ends on 2 kHz, BLITS2 on
+// 1.5 kHz), 0 for VALID; and a BLITS stem's 5.1 slot, 0..5 in the order
+// L R C LFE Ls Rs (-1 for VALID and the downmixes).
 int blits_variant_of(ToneRole r);
 int blits_slot_of(ToneRole r);
 inline constexpr double kBlits1EndHz = 2000.0, kBlits2EndHz = 1500.0;
@@ -60,8 +71,8 @@ constexpr double kBlitsPeriodS = 13.4;  // Tech 3304
 // "hitomi" or "ebu" (case-insensitive); throws std::invalid_argument.
 BlitsVariant parse_blits_variant(const std::string& s);
 
-// "valid", "L", "R", "C", "LFE", "Ls", "Rs" (BLITS1) and the same with a
-// "2" suffix, "L2" .. "Rs2" (BLITS2), case-insensitive. Throws
+// "valid", "L", "R", "C", "LFE", "Ls", "Rs" (BLITS1), "L2" .. "Rs2"
+// (BLITS2), "Lo", "Ro", "Mono", "validmono" (case-insensitive). Throws
 // std::invalid_argument on anything else.
 ToneRole parse_tone_role(const std::string& s);
 const char* tone_role_name(ToneRole r);

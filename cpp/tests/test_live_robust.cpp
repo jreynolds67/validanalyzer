@@ -163,7 +163,7 @@ static void tone_switch(const std::string& dir) {
             an.push_frame(u.frame, u.t_s);
             if (!to_blits && u.t_s > 30) { src.set_tones(gen::tone_preset("blits")); to_blits = true; }
             if (u.t_s > 85 && !to_valid)
-                mismatch_seen = an.snapshot().channels[0].status == analysis::Status::FamilyMismatch;
+                mismatch_seen = an.snapshot().channels[0].family == "BLITS";  // read as BLITS (timed on its sequence), not VALID
             if (!to_valid && u.t_s > 87.3) { src.set_tones(gen::tone_preset("valid")); to_valid = true; }
             if (u.t_s > 150) break;
         } else if (u.kind == source::Unit::Kind::Audio) {
@@ -174,7 +174,7 @@ static void tone_switch(const std::string& dir) {
     }
     const auto s = an.snapshot();
     const double ref = s.channels[7].headline_ms.value_or(NAN);
-    std::printf("tone switch: BLITS read as FAMILY_MISMATCH %d; 'tone lost' events %d; ch8 %+.4f\n", mismatch_seen, lost, ref);
+    std::printf("tone switch: BLITS read as BLITS %d; 'tone lost' events %d; ch8 %+.4f\n", mismatch_seen, lost, ref);
     CHECK(mismatch_seen);
     CHECK(lost <= 12);  // once per VALID channel per switch, not per BLITS pause
     for (int i = 0; i < 6; ++i) {

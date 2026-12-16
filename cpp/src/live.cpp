@@ -1,5 +1,6 @@
 #include "valid/live.hpp"
 
+#include "valid/blits_ring.hpp"
 #include "valid/dsp.hpp"
 
 #include <algorithm>
@@ -79,6 +80,10 @@ constexpr double kHandSupportS = 0.5;  // <= kVideoSettleS: a settled epoch has 
 // kMonoIntervalS, on a channel with tone but no VALID leg.
 constexpr double kMonoWindowS = 8.0;
 constexpr double kMonoIntervalS = 2.0;
+// A gap whose envelope floor stays above this (about -10 dB) is a dip, not
+// a break; this many dips in a row with no break is a mono sum.
+constexpr double kDipFloor = 0.3;
+constexpr int kMonoDips = 3;
 // Clock acquisition plausibility against the profile (see implausible_clock).
 // A channel whose last measurement is older than this many cycles is no
 // longer shown LOCKED (its window holds only old readings).
@@ -88,6 +93,14 @@ constexpr double kStaleCycles = 3.0;
 constexpr double kStreamStallS = 1.0;
 constexpr double kClockRadiusTolerance = 0.20;
 constexpr double kClockCenterTolerance = 0.25;  // of the expected ring radius
+// BLITS timing. The Hitomi 12 s sequence is three VALID cycles; its
+// section-3 tone ends at 11.8 s nominal (x period/4 s) and lasts 1.7 s.
+// Tech 3304's 13.4 s sequence does not repeat with the ring and is not
+// timed.
+constexpr double kBlitsSec3LenTol = 0.1;     // s
+constexpr double kBlitsPairFraction = 0.4;   // of a cycle: ring's sequence start to the hand epoch
+constexpr std::size_t kBlitsLockCycles = 2;  // 24 s; one reading per 12 s
+constexpr double kBlitsStaleSeqs = 2.5;      // sequences without a reading: no longer shown
 
 bool locked(const std::deque<double>& window, bool stepped) {
     return window.size() >= 3 || (stepped && !window.empty());
@@ -111,9 +124,10 @@ const char* state_name(State s) {
     return "?";
 }
 
-Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)) {
+Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)), blits_(cfg_.format.sample_rate > 0 ? cfg_.format.sample_rate : 48000) {
     fps_ = cfg_.format.fps();
     fs_ = cfg_.format.sample_rate;
+    bt_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
     workers_ = cfg_.analysis_threads > 0 ? static_cast<std::size_t>(cfg_.analysis_threads)
                                          : std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
     ch_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
@@ -183,7 +197,9 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     flash_angles_.clear();
     learn_since_.reset();
     ring_.reset();
+    ring_seq_.reset();
     for (auto& c : ch_) c = Channel{};
+    for (auto& b : bt_) b = BlitsTiming{};
     audio_t0_.reset();
     audio_next_ = 0;
     last_analysis_t_ = -1e300;
@@ -350,7 +366,11 @@ void Analyzer::video_feature(double flash, std::span<const float> polar, double 
 }
 
 void Analyzer::push_audio(std::span<const double> interleaved, int channels, double t_s) {
-    if (state_ == State::ProfileMismatch || channels <= 0) return;
+    if (channels <= 0) return;
+    if (state_ == State::ProfileMismatch) {  // roles are still read; nothing is timed
+        blits_.push(interleaved, channels);
+        return;
+    }
     const std::size_t n = interleaved.size() / static_cast<std::size_t>(channels);
     if (audio_t0_) {
         const double predicted = audio_time(audio_next_);
@@ -360,7 +380,9 @@ void Analyzer::push_audio(std::span<const double> interleaved, int channels, dou
     if (!audio_t0_) {
         audio_t0_ = t_s;
         audio_next_ = 0;
+        blits_.restart();  // its clock counts samples from audio_t0_, as audio_next_ does
     }
+    blits_.push(interleaved, channels);
     const std::size_t nch = std::min<std::size_t>(ch_.size(), static_cast<std::size_t>(channels));
     for (std::size_t c = 0; c < nch; ++c) {
         auto& r = ch_[c].ring;  // geometric growth: no exact-size reserve per packet
@@ -448,6 +470,94 @@ void Analyzer::maybe_analyze(bool final) {
         for (auto& e : outs[i].events) events_.push_back(std::move(e));
         for (const auto& m : outs[i].measurements) measurements_.push_back(m);
     }
+    analyze_blits(final);
+}
+
+void Analyzer::filter_push(std::deque<double>& window, bool& stepped, double delta, int ci, double t,
+                           std::vector<Event>& events) const {
+    // Rolling median with immediate step reset: a cycle further than
+    // max(factor*sigma, floor) from the window median restarts the window
+    // at that cycle, so a change shows on its first cycle and the median
+    // settles as cycles follow (Jack, Dec 14: no hold-back, no provisional
+    // marker). A one-cycle glitch shows for one cycle and the next cycle
+    // steps back. Below three cycles sigma means nothing, so the floor
+    // alone is the limit.
+    if (!window.empty()) {
+        const std::vector<double> w(window.begin(), window.end());
+        const double med = dsp::median(w);
+        double limit = cfg_.step_sigma_floor_ms;
+        if (w.size() >= 3) {
+            double mean = 0, var = 0;
+            for (double x : w) mean += x;
+            mean /= w.size();
+            for (double x : w) var += (x - mean) * (x - mean);
+            limit = std::max(cfg_.step_sigma_factor * std::sqrt(var / w.size()), limit);
+        }
+        if (std::abs(delta - med) > limit) {
+            events.push_back(Event{t, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
+            window.clear();
+            stepped = true;
+        }
+    }
+    window.push_back(delta);
+    while (static_cast<int>(window.size()) > cfg_.filter_window) window.pop_front();
+}
+
+void Analyzer::analyze_blits(bool final) {
+    if (!audio_t0_) return;
+    const double per = period();
+    const double scale = per / blits::kTurnNominalS;  // 1.001 on the 59.94 family
+    const double seq = blits::kRingTurns * per;
+    for (const auto& e : blits_.take_edges()) {
+        const auto ci = static_cast<std::size_t>(e.channel - 1);
+        if (ci >= bt_.size()) continue;
+        // Hitomi's 12 s sequence only (1.7 s section 3): Tech 3304's 13.4 s
+        // loop drifts against the ring.
+        if (std::abs(e.length - (blits::kSec3EndS - blits::kSec3StartS) * scale) > kBlitsSec3LenTol) continue;
+        bt_[ci].pending.push_back(*audio_t0_ + e.t_end - blits::kSec3EndS * scale);
+    }
+    const double video_latest = video_.empty() ? -1e300 : video_.back().t;
+    for (std::size_t ci = 0; ci < bt_.size(); ++ci) {
+        BlitsTiming& b = bt_[ci];
+        while (!b.pending.empty()) {
+            const double a = b.pending.front();
+            // The picture's sequence start nearest this one (the ring's
+            // turn 1): +/-1.5 cycles = +/-6 s. With no ring map in the
+            // picture, any hand epoch could be the start: +/-half a cycle.
+            double want = a, reach = per / 2.0;
+            if (ring_seq_) {
+                want = *ring_seq_ + std::round((a - *ring_seq_) / seq) * seq;
+                reach = kBlitsPairFraction * per;
+            }
+            const double* v = nullptr;
+            for (const double& p : paired_video_)
+                if (std::abs(p - want) < reach && (!v || std::abs(p - want) < std::abs(*v - want))) v = &p;
+            if (!v) {
+                if (!final && video_latest < want + reach + kVideoSettleS) break;  // not settled yet
+                b.video_missing = true;
+                b.pending.pop_front();
+                continue;
+            }
+            b.pending.pop_front();
+            b.video_missing = false;
+            b.last_measured = now_;
+            const double delta = (a - *v) * 1000.0;
+            filter_push(b.window, b.stepped, delta, static_cast<int>(ci), a, events_);
+            if (b.window.size() >= kBlitsLockCycles) b.stepped = false;
+            b.instant = delta;
+            ++b.n_total;
+            Measurement m;
+            m.family = "BLITS";
+            m.channel = static_cast<int>(ci) + 1;
+            m.audio_epoch_s = a;
+            m.video_epoch_s = *v;
+            m.delta_ms = delta;
+            m.headline_ms = dsp::median(std::vector<double>(b.window.begin(), b.window.end()));
+            m.status = b.window.size() >= kBlitsLockCycles || b.stepped ? analysis::Status::Locked : analysis::Status::Acquiring;
+            if (std::abs(m.headline_ms) > 0.8 * (ring_seq_ ? seq : per) / 2.0 * 1000.0) m.status = analysis::Status::RangeWarning;
+            measurements_.push_back(m);
+        }
+    }
 }
 
 void Analyzer::analyze_video(bool final) {
@@ -529,7 +639,10 @@ void Analyzer::analyze_video(bool final) {
 
     // The ring's BLITS map: keep the last good read through a window that
     // has none (e.g. right after a re-lock), but not across a discontinuity.
-    if (auto r = video::read_ring_turn(polar)) ring_ = r;
+    if (auto r = video::read_ring_turn(polar)) {
+        ring_ = r;
+        ring_seq_ = video_.back().t - (r->turn + r->hand_deg / 360.0) * per;
+    }
 
     // Each epoch needs the hand seen around it (kHandSupportS each side):
     // a picture that loses its clock must not get epochs extrapolated from
@@ -700,15 +813,23 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
 
     // Mono-sum diagnostic (spec 6.3): tone at f0 but no VALID leg yet, and
     // its drops are dips, not breaks.
-    if (c.leg) c.mono_sum = false;
-    else if (now_ - c.mono_checked >= kMonoIntervalS &&
-             audio_next_ - c.ring_base >= static_cast<std::int64_t>(kMonoWindowS * fs_)) {
+    // A classified leg whose breaks have stopped while its tone goes on is
+    // checked too: a pair summed downstream (or switched to a sum) only
+    // dips to half level, which the gap search never sees.
+    const bool breaks_stopped = c.leg && !c.starts.empty() && audio_time(audio_next_) - c.starts.back() > 1.5 * period();
+    if ((!c.leg || breaks_stopped) && c.dip_run < kMonoDips && (now_ - c.mono_checked >= kMonoIntervalS &&
+             audio_next_ - c.ring_base >= static_cast<std::int64_t>(kMonoWindowS * fs_))) {
         c.mono_checked = now_;
         const auto d = audio::gap_depths(span_of(audio_next_ - static_cast<std::int64_t>(kMonoWindowS * fs_), audio_next_), fs_, *c.f0);
         const bool mono = d.dips >= 2 && d.breaks == 0;
         if (mono && !c.mono_sum)
             out.events.push_back(Event{now_, fmt("ch%.0f: tone dips (%.1f dB) instead of breaking; legs look mono-summed", ci + 1, d.dip_db)});
         c.mono_sum = mono;
+        if (mono && c.leg) {  // was a leg: now a sum
+            c.leg.reset();
+            c.window.clear();
+            c.starts.clear();
+        }
     }
 
     // Fit the gaps that have completed since the last search. The window
@@ -717,15 +838,34 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     const std::int64_t from = std::max(c.ring_base, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_));
     if (audio_next_ - from >= static_cast<std::int64_t>(kMinSearchS * fs_) || final) {
         const double t_from = audio_time(from);
-        for (double s : audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0)) {
-            const double t = t_from + s;
+        std::vector<double> floors;
+        const auto found = audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0, floors);
+        for (std::size_t k = 0; k < found.size(); ++k) {
+            const double t = t_from + found[k];
             const bool dup = std::any_of(c.starts.begin(), c.starts.end(),
                                          [&](double x) { return std::abs(x - t) < kDedupS; });
-            if (!dup) c.starts.insert(std::upper_bound(c.starts.begin(), c.starts.end(), t), t);
+            if (dup) continue;
+            c.starts.insert(std::upper_bound(c.starts.begin(), c.starts.end(), t), t);
+            // A dip that only just crosses half level is a mono-summed
+            // pair's (one leg still sounding), not a VALID break.
+            c.dip_run = floors[k] > kDipFloor ? c.dip_run + 1 : 0;
         }
         while (c.starts.size() > kKeepStarts) c.starts.pop_front();
         c.searched_until = audio_next_;
     }
+
+    // Every recent gap only a dip: the legs are summed (spec 6.3). No leg,
+    // no reading: either leg's timing is ambiguous in a sum.
+    if (c.dip_run >= kMonoDips) {
+        if (!c.mono_sum)
+            out.events.push_back(Event{now_, fmt("ch%.0f: tone dips instead of breaking; legs look mono-summed", ci + 1)});
+        c.mono_sum = true;
+        c.leg.reset();
+        c.window.clear();
+        c.tone_since = now_;  // VALID tone, summed: not another family
+        return;
+    }
+    if (c.leg) c.mono_sum = false;
 
     // Leg classification needs three starts (two spacings), as the batch
     // reference; until then the channel is acquiring.
@@ -775,7 +915,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
             continue;
         }
         c.carrier_rejects = 0;
-        c.carriers.push_back({ring_t0 + ce->t_s, a, ce->inverted, ce->residual_deg});
+        c.carriers.push_back({ring_t0 + ce->t_s, a, ce->inverted, ce->residual_deg, ce->amplitude});
         while (c.carriers.size() > kCoherenceCycles) c.carriers.pop_front();
     }
     if (c.carrier_rejects >= kF0RefitRejects &&
@@ -823,32 +963,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.last_measured = now_;
         const double delta = (a - v) * 1000.0;
 
-        // Rolling median with immediate step reset: a cycle further than
-        // max(factor*sigma, floor) from the window median restarts the
-        // window at that cycle, so a change shows on its first cycle and
-        // the median settles as cycles follow (Jack, Dec 14: no hold-back,
-        // no provisional marker). A one-cycle glitch shows for one cycle
-        // and the next cycle steps back. Below three cycles sigma means
-        // nothing, so the floor alone is the limit.
-        if (!c.window.empty()) {
-            const std::vector<double> w(c.window.begin(), c.window.end());
-            const double med = dsp::median(w);
-            double limit = cfg_.step_sigma_floor_ms;
-            if (w.size() >= 3) {
-                double mean = 0, var = 0;
-                for (double x : w) mean += x;
-                mean /= w.size();
-                for (double x : w) var += (x - mean) * (x - mean);
-                limit = std::max(cfg_.step_sigma_factor * std::sqrt(var / w.size()), limit);
-            }
-            if (std::abs(delta - med) > limit) {
-                out.events.push_back(Event{a, fmt("ch%.0f: step %+.3f -> %+.3f ms; filter window reset", ci + 1, med, delta)});
-                c.window.clear();
-                c.stepped = true;
-            }
-        }
-        c.window.push_back(delta);
-        while (static_cast<int>(c.window.size()) > cfg_.filter_window) c.window.pop_front();
+        filter_push(c.window, c.stepped, delta, ci, a, out.events);
         if (c.window.size() >= 3) c.stepped = false;
         c.tone_since = now_;  // a VALID measurement: restart the no-VALID timer
         c.instant = delta;
@@ -887,6 +1002,7 @@ Snapshot Analyzer::snapshot() const {
     }
     s.stream_time_s = now_;
     s.discontinuities = discontinuities_;
+    s.blits = blits_.results();
     const double half = period() / 2.0;
     // Frames have stopped while audio continues.
     const bool video_stalled = state_ == State::Running && last_frame_t_ && now_ - *last_frame_t_ > kStreamStallS;
@@ -926,6 +1042,42 @@ Snapshot Analyzer::snapshot() const {
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
         if (v.status == analysis::Status::FamilyMismatch && !c.leg && c.noise_share > kNoisyShare)
             v.status = analysis::Status::LowSnr;
+        if (c.leg) v.family = "VALID";
+        // Tone level: the carrier fit's amplitude is the tone's true peak.
+        if (c.leg && !c.silent && !c.carriers.empty()) {
+            std::vector<double> db;
+            for (const auto& k : c.carriers)
+                if (k.amplitude > 0) db.push_back(20.0 * std::log10(k.amplitude));
+            if (!db.empty()) v.level_dbfs = dsp::median(db);
+        }
+        // A BLITS channel: roles and level from the BLITS reader; timed on
+        // the BLITS sequence when it has paired recently.
+        const blits::ChannelResult* br = i < s.blits.size() ? &s.blits[i] : nullptr;
+        if (!c.leg && br && (br->set || !br->family.empty())) {
+            v.family = "BLITS";
+            v.level_dbfs = br->level_dbfs;
+            const BlitsTiming& b = i < bt_.size() ? bt_[i] : BlitsTiming{};
+            const double seq = blits::kRingTurns * period();
+            if (state_ == State::Running && !b.window.empty() && now_ - b.last_measured < kBlitsStaleSeqs * seq) {
+                const std::vector<double> w(b.window.begin(), b.window.end());
+                v.headline_ms = dsp::median(w);
+                v.instant_ms = b.instant;
+                v.min_ms = *std::min_element(w.begin(), w.end());
+                v.max_ms = *std::max_element(w.begin(), w.end());
+                double mean = 0, var = 0;
+                for (double x : w) mean += x;
+                mean /= w.size();
+                for (double x : w) var += (x - mean) * (x - mean);
+                v.std_ms = std::sqrt(var / w.size());
+                v.n_window = static_cast<int>(w.size());
+                v.n_total = b.n_total;
+                v.status = b.video_missing || video_stalled ? analysis::Status::NoVideoEvent
+                         : w.size() >= kBlitsLockCycles || b.stepped ? analysis::Status::Locked
+                                                                     : analysis::Status::Acquiring;
+                if (std::abs(*v.headline_ms) > 0.8 * (ring_seq_ ? seq : period()) / 2.0 * 1000.0)
+                    v.status = analysis::Status::RangeWarning;
+            }
+        }
         s.channels.push_back(v);
     }
     coherence(s);

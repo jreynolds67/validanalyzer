@@ -39,7 +39,32 @@ int64_t to_samples(double s, int fs) {
 // from each section's start, so the 1 kHz and 2 kHz sections are coherent
 // across channels.
 void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64_t period,
+                  std::vector<double>& buf);
+
+// A downmix: the weighted sum of the stems' own loops.
+void render_blits_mix(ToneRole role, BlitsVariant variant, double amp, int fs, int64_t period,
+                      std::vector<double>& buf) {
+    constexpr double k = 0.70710678118654752;
+    std::vector<std::pair<ToneRole, double>> parts;
+    if (role == ToneRole::BlitsLo || role == ToneRole::BlitsMono)
+        parts.insert(parts.end(), {{ToneRole::BlitsL, 1.0}, {ToneRole::BlitsC, k}, {ToneRole::BlitsLs, k}});
+    if (role == ToneRole::BlitsRo || role == ToneRole::BlitsMono)
+        parts.insert(parts.end(), {{ToneRole::BlitsR, 1.0}, {ToneRole::BlitsC, k}, {ToneRole::BlitsRs, k}});
+    const double scale = role == ToneRole::BlitsMono ? 0.5 : 1.0;
+    std::vector<double> one(buf.size());
+    for (const auto& [r, w] : parts) {
+        std::fill(one.begin(), one.end(), 0.0);
+        render_blits(r, variant, amp, fs, period, one);
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] += scale * w * one[i];
+    }
+}
+
+void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64_t period,
                   std::vector<double>& buf) {
+    if (role == ToneRole::BlitsLo || role == ToneRole::BlitsRo || role == ToneRole::BlitsMono) {
+        render_blits_mix(role, variant, amp, fs, period, buf);
+        return;
+    }
     const bool hitomi = variant == BlitsVariant::Hitomi12;
     const double nominal_s = hitomi ? blits::kRingSeqNominalS : kBlitsPeriodS;
     const double scale = double(period) / (nominal_s * fs);  // samples per nominal sample
@@ -81,19 +106,24 @@ void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64
 }  // namespace
 
 int blits_variant_of(ToneRole r) {
-    if (r == ToneRole::Valid) return 0;
+    if (!is_blits(r)) return 0;
     return int(r) >= int(ToneRole::Blits2L) ? 2 : 1;
 }
 
 int blits_slot_of(ToneRole r) {
-    if (r == ToneRole::Valid) return -1;
-    return (int(r) - int(ToneRole::BlitsL)) % 6;
+    if (int(r) >= int(ToneRole::Blits2L)) return int(r) - int(ToneRole::Blits2L);
+    if (int(r) >= int(ToneRole::BlitsL) && int(r) <= int(ToneRole::BlitsRs)) return int(r) - int(ToneRole::BlitsL);
+    return -1;
 }
 
 ToneRole parse_tone_role(const std::string& in) {
     std::string s;
     for (char c : in) s += char(std::tolower(static_cast<unsigned char>(c)));
     if (s == "valid") return ToneRole::Valid;
+    if (s == "lo") return ToneRole::BlitsLo;
+    if (s == "ro") return ToneRole::BlitsRo;
+    if (s == "mono") return ToneRole::BlitsMono;
+    if (s == "validmono") return ToneRole::ValidMono;
     int base = int(ToneRole::BlitsL);
     if (s.size() > 1 && s.back() == '2') {
         base = int(ToneRole::Blits2L);
@@ -102,11 +132,11 @@ ToneRole parse_tone_role(const std::string& in) {
     static const char* slots[] = {"l", "r", "c", "lfe", "ls", "rs"};
     for (int i = 0; i < 6; ++i)
         if (s == slots[i]) return ToneRole(base + i);
-    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls, Rs or L2 .. Rs2: " + in);
+    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls, Rs, L2 .. Rs2, Lo, Ro, Mono or validmono: " + in);
 }
 
 const char* tone_role_name(ToneRole r) {
-    static const char* names[] = {"valid", "L", "R", "C", "LFE", "Ls", "Rs",
+    static const char* names[] = {"valid", "L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", "Mono", "validmono",
                                   "L2", "R2", "C2", "LFE2", "Ls2", "Rs2"};
     const int i = int(r);
     return i >= 0 && i < int(std::size(names)) ? names[i] : "?";
@@ -135,7 +165,12 @@ std::array<ToneRole, 16> tone_preset(const std::string& name) {
         }
         return t;
     }
-    throw std::invalid_argument("tone preset must be valid, blits or blits2: " + name);
+    if (name == "downmix") {  // BLITS 5.1 on 1-6, its Lo/Ro/mono fold-downs on 7-9, a GLITS mono sum on 10
+        t = tone_preset("blits");
+        t[6] = ToneRole::BlitsLo; t[7] = ToneRole::BlitsRo; t[8] = ToneRole::BlitsMono; t[9] = ToneRole::ValidMono;
+        return t;
+    }
+    throw std::invalid_argument("tone preset must be valid, blits, blits2 or downmix: " + name);
 }
 
 int carrier_cycles(const VideoFormat& fmt, int channel, int sample_rate) {
@@ -206,12 +241,18 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
 
     for (int ch = 1; ch <= kChannels; ++ch) {
         const ToneRole role = cfg.tone[ch - 1];
-        period_[ch - 1] = role == ToneRole::Valid ? spc_ : blits_period;
+        period_[ch - 1] = is_blits(role) ? blits_period : spc_;
         auto& buf = raw_[ch - 1];
         buf.assign(size_t(period_[ch - 1]), 0.0);
-        if (cfg.enabled[ch - 1] && role != ToneRole::Valid) {
+        if (cfg.enabled[ch - 1] && is_blits(role)) {
             render_blits(role, cfg.blits, amp, fs, blits_period, buf);
         } else if (cfg.enabled[ch - 1]) {
+          // ValidMono: both legs of this channel's group, summed and halved.
+          const int first = role == ToneRole::ValidMono ? (ch - 1) / 2 * 2 + 1 : ch;
+          const int last = role == ToneRole::ValidMono ? first + 1 : ch;
+          std::vector<double> sum(static_cast<std::size_t>(spc_), 0.0);
+          for (int leg = first; leg <= last; ++leg) {
+            std::vector<double> one(static_cast<std::size_t>(spc_));
             const int64_t cycles = carrier_cycles(fmt, ch, fs);
             // Test impairment: the carrier's phase moved by `shift`
             // samples, gates untouched. Reduced mod spc like m below.
@@ -221,7 +262,7 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
                 // product is reduced mod spc first so the phase argument
                 // stays small and exact in double precision.
                 const int64_t m = (cycles * n) % spc_;
-                buf[n] = amp * std::sin(2.0 * kPi * (double(m) - shift) / double(spc_));
+                one[n] = amp * std::sin(2.0 * kPi * (double(m) - shift) / double(spc_));
             }
             std::vector<int64_t> starts;
             // Spec 3.3 / 15: the reference mutes left legs one sample
@@ -229,10 +270,13 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
             // left_gate_lead_samples = 1 assumes it). Muting on the zero
             // itself silences a sample that is already 0, which leaves the
             // edge fit free to read anywhere within that sample.
-            if (is_left_leg(ch)) starts = {spc_ - 1};
+            if (is_left_leg(leg)) starts = {spc_ - 1};
             else starts = {r1, r2};
             for (int64_t s : starts)
-                for (int64_t n = s; n < s + gap; ++n) buf[n % spc_] = 0.0;  // wraps for s = spc - 1
+                for (int64_t n = s; n < s + gap; ++n) one[n % spc_] = 0.0;  // wraps for s = spc - 1
+            for (int64_t n = 0; n < spc_; ++n) sum[n] += one[n] / double(last - first + 1);
+          }
+          buf = sum;
         }
         if (cfg.invert[ch - 1])
             for (auto& v : buf) v = -v;  // polarity inversion, any tone family

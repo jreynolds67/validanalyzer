@@ -24,6 +24,7 @@
 #include "valid/workpool.hpp"
 #include "valid/analysis.hpp"
 #include "valid/audio.hpp"
+#include "valid/blits.hpp"
 #include "valid/profile.hpp"
 #include "valid/qr.hpp"
 #include "valid/video.hpp"
@@ -65,6 +66,10 @@ const char* state_name(State s);
 // One paired audio/video epoch on one channel.
 struct Measurement {
     const char* mode = "VALID";  // "VALID" | "GLASS": the reader that made it
+    // The tone it was timed on: "VALID" (GLITS gaps, one per 4 s cycle) or
+    // "BLITS" (the 12 s BLITS sequence, timed by its section-3 end against
+    // the clock ring's BLITS turn: +/-6 s).
+    const char* family = "VALID";
     int channel = 0;
     double audio_epoch_s = 0, video_epoch_s = 0;
     double delta_ms = 0;     // this cycle's raw offset, + = audio late
@@ -99,6 +104,13 @@ struct ChannelView {
     // (median). Beyond +/-45 the polarity call is unreliable (heavy phase
     // shift in the plant) and is reported as such.
     std::optional<double> carrier_residual_deg;
+
+    // "VALID" (timed on GLITS gaps), "BLITS" (BLITS idents heard; timed on
+    // the BLITS sequence when the ms fields are set) or "" (neither yet).
+    std::string family;
+    // Tone level, true peak in dBFS: the fitted carrier amplitude (VALID),
+    // or the ident burst's (BLITS). Not a meter: gaps and idents excluded.
+    std::optional<double> level_dbfs;
 };
 
 // Cycles each channel's coherence and polarity readings are taken over.
@@ -129,6 +141,9 @@ struct Snapshot {
     std::optional<double> ring_phase_s, ring_score;
     double stream_time_s = 0;
     long long discontinuities = 0;
+    // BLITS roles, group and downmixes read from the audio, per channel
+    // (valid/blits.hpp).
+    std::vector<blits::ChannelResult> blits;
 };
 
 struct Event {
@@ -205,7 +220,7 @@ private:
         std::optional<double> instant;
         long long n_total = 0;
         bool silent = false;            // true once the last second measured silent
-        struct Carrier { double t, edge; bool inverted; double residual_deg; };
+        struct Carrier { double t, edge; bool inverted; double residual_deg; double amplitude; };
         std::deque<Carrier> carriers;   // most recent cycles, absolute seconds
         double last_carrier = -1e300;   // edge epoch of the last carrier fit
         int carrier_rejects = 0;        // carrier fits in a row too rough to use (see kF0RefitRejects)
@@ -227,6 +242,7 @@ private:
         int f0_unclassified = 0;        // passes in a row an unclassified f0 held little of the energy
         bool stepped = false;           // window restarted by a step
         bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)
+        int dip_run = 0;                // gaps in a row that were dips, not breaks
         double mono_checked = -1e300;   // stream time of the last mono-sum check
         bool video_missing = false;     // the last classified cycle found no video epoch
         double last_measured = -1e300;  // stream time of the last paired measurement
@@ -249,6 +265,12 @@ private:
     // far from the profile's geometry); nullopt when plausible.
     std::optional<std::string> implausible_clock(const video::ClockGeometry& g) const;
     void coherence(Snapshot& s) const;
+    // BLITS A/V timing: section-3 ends from blits_ paired with the
+    // picture's BLITS turn (ring_seq_).
+    void analyze_blits(bool final);
+    // Rolling median with immediate step reset (see analyze_channel).
+    void filter_push(std::deque<double>& window, bool& stepped, double delta, int ci, double t,
+                     std::vector<Event>& events) const;
 
     Config cfg_;
     State state_ = State::Acquiring;
@@ -286,6 +308,23 @@ private:
     std::string event_angle_source_ = "none";
     std::string video_method_;
     std::optional<video::RingTurn> ring_;
+    // Stream time of the BLITS sequence start (ring turn 1, hand at 12
+    // o'clock) seen in the last window that read the ring, frame-accurate;
+    // the hand epoch nearest it is the exact time.
+    std::optional<double> ring_seq_;
+
+    // BLITS: roles from the audio, and A/V timing per channel.
+    blits::Detector blits_;
+    struct BlitsTiming {
+        std::deque<double> pending;     // sequence starts heard, absolute s, not yet paired
+        std::deque<double> window;      // filter window, ms
+        std::optional<double> instant;
+        long long n_total = 0;
+        bool stepped = false;
+        bool video_missing = false;
+        double last_measured = -1e300;  // stream time of the last paired measurement
+    };
+    std::vector<BlitsTiming> bt_;
 
     // Audio
     std::vector<Channel> ch_;

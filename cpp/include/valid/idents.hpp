@@ -48,7 +48,10 @@ struct Text {
 // Known only to the generator and the operator -- never to the analyzer,
 // which must find them from the signal.
 inline constexpr int kChannels = 16;
-inline constexpr double kMaxOffsetMs = 2000.0;
+// +/-6 s: half the 12 s BLITS sequence, the range BLITS channels are read
+// over. A VALID channel reads its offset modulo its 4.004 s cycle, so past
+// +/-2 s it aliases (VALID's own range is +/-2 s).
+inline constexpr double kMaxOffsetMs = 6000.0;
 inline constexpr double kMaxPhaseSamples = 20.0;  // under half the shortest VALID carrier period (~45 samples)
 struct Offsets {
     double global_ms = 0;

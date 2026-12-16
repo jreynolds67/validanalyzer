@@ -91,7 +91,7 @@ std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offse
     std::string line2 = buf;
     std::string blits;
     for (int ch = 0; ch < kChannels; ++ch)
-        if (cfg.audio.tone[ch] != ToneRole::Valid)
+        if (is_blits(cfg.audio.tone[ch]))
             blits += (blits.empty() ? "" : " ") + std::to_string(ch + 1) + "=" +
                      tone_role_name(cfg.audio.tone[ch]);
     if (!blits.empty()) line2 += "  BLITS " + blits;
@@ -119,7 +119,7 @@ Generator::Generator(const GeneratorConfig& cfg)
 
     std::string blits;
     for (int ch = 0; ch < kChannels; ++ch)
-        if (cfg_.audio.tone[ch] != ToneRole::Valid)
+        if (is_blits(cfg_.audio.tone[ch]))
             blits += (blits.empty() ? "" : ",") + std::to_string(ch + 1);
     if (!blits.empty())
         warnings_.push_back("channels " + blits +
