@@ -33,7 +33,8 @@ struct Run {
     int blits_measurements = 0;
 };
 
-static Run run(gen::LoopbackSource& src, const std::string& profile_path, long long frames) {
+static Run run(gen::LoopbackSource& src, const std::string& profile_path, long long frames,
+               const std::array<gen::ToneRole, gen::kChannels>* switch_to = nullptr, double switch_at = 0) {
     live::Config cfg;
     cfg.format = src.format();
     cfg.profile = profile::load(profile_path);
@@ -47,6 +48,7 @@ static Run run(gen::LoopbackSource& src, const std::string& profile_path, long l
         if (u.kind == source::Unit::Kind::End) break;
         if (u.kind == source::Unit::Kind::Frame) {
             an.push_frame(u.frame, u.t_s);
+            if (switch_to && u.t_s > switch_at) { src.set_tones(*switch_to); switch_to = nullptr; }
             if (++n >= frames) break;
         } else if (u.kind == source::Unit::Kind::Audio) {
             an.push_audio(u.audio, u.channels, u.t_s);
@@ -166,6 +168,24 @@ int main(int argc, char** argv) {
                 CHECK(v.status == analysis::Status::MonoSumSuspect);
             }
         }
+    }
+
+    // Tones switched to the downmix test live, after every channel has
+    // locked as VALID: channel 10, a right leg until now, becomes a mono sum
+    // and must say so instead of keeping its leg.
+    {
+        gen::GeneratorConfig c;
+        c.format = gen::find_format("720p59.94");
+        gen::LoopbackOptions opt;
+        opt.realtime = false;
+        gen::LoopbackSource src(c, opt);
+        const auto dm = gen::tone_preset("downmix");
+        const auto r = run(src, dir + "/valid8_720p5994.json", static_cast<long long>(80 * c.format.fps()), &dm, 20.0);
+        const auto& v = r.s.channels[9];
+        std::printf("downmix switched in live: ch10 %s leg %s; ch7 %s roles %zu\n", analysis::status_name(v.status),
+                    audio::leg_name(v.leg), analysis::status_name(r.s.channels[6].status), r.s.blits[6].roles.size());
+        CHECK(v.status == analysis::Status::MonoSumSuspect);
+        CHECK(r.s.blits[6].roles.size() == 3);
     }
 
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }

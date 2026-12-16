@@ -656,7 +656,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             if (!glass_shown) {
                 if (c.family == "BLITS" && br && br->variant)
                     o.add("group", std::to_string(br->variant)).add("group_source", "blits");
-                else if (c.f0_hz && c.leg != audio::Leg::None)
+                else if (c.f0_hz && (c.leg != audio::Leg::None || c.status == analysis::Status::MonoSumSuspect))
                     if (const char g = audio::glits_group(*c.f0_hz))
                         o.add("group", std::string(1, g)).add("group_source", "glits");
             }

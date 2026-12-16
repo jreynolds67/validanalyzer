@@ -242,6 +242,7 @@ private:
         int f0_unclassified = 0;        // passes in a row an unclassified f0 held little of the energy
         bool stepped = false;           // window restarted by a step
         bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)
+        int dip_run = 0;                // gaps in a row that were dips, not breaks
         double mono_checked = -1e300;   // stream time of the last mono-sum check
         bool video_missing = false;     // the last classified cycle found no video epoch
         double last_measured = -1e300;  // stream time of the last paired measurement

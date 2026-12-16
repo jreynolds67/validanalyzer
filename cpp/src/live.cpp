@@ -80,6 +80,10 @@ constexpr double kHandSupportS = 0.5;  // <= kVideoSettleS: a settled epoch has 
 // kMonoIntervalS, on a channel with tone but no VALID leg.
 constexpr double kMonoWindowS = 8.0;
 constexpr double kMonoIntervalS = 2.0;
+// A gap whose envelope floor stays above this (about -10 dB) is a dip, not
+// a break; this many dips in a row with no break is a mono sum.
+constexpr double kDipFloor = 0.3;
+constexpr int kMonoDips = 3;
 // Clock acquisition plausibility against the profile (see implausible_clock).
 // A channel whose last measurement is older than this many cycles is no
 // longer shown LOCKED (its window holds only old readings).
@@ -809,15 +813,23 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
 
     // Mono-sum diagnostic (spec 6.3): tone at f0 but no VALID leg yet, and
     // its drops are dips, not breaks.
-    if (c.leg) c.mono_sum = false;
-    else if (now_ - c.mono_checked >= kMonoIntervalS &&
-             audio_next_ - c.ring_base >= static_cast<std::int64_t>(kMonoWindowS * fs_)) {
+    // A classified leg whose breaks have stopped while its tone goes on is
+    // checked too: a pair summed downstream (or switched to a sum) only
+    // dips to half level, which the gap search never sees.
+    const bool breaks_stopped = c.leg && !c.starts.empty() && audio_time(audio_next_) - c.starts.back() > 1.5 * period();
+    if ((!c.leg || breaks_stopped) && c.dip_run < kMonoDips && (now_ - c.mono_checked >= kMonoIntervalS &&
+             audio_next_ - c.ring_base >= static_cast<std::int64_t>(kMonoWindowS * fs_))) {
         c.mono_checked = now_;
         const auto d = audio::gap_depths(span_of(audio_next_ - static_cast<std::int64_t>(kMonoWindowS * fs_), audio_next_), fs_, *c.f0);
         const bool mono = d.dips >= 2 && d.breaks == 0;
         if (mono && !c.mono_sum)
             out.events.push_back(Event{now_, fmt("ch%.0f: tone dips (%.1f dB) instead of breaking; legs look mono-summed", ci + 1, d.dip_db)});
         c.mono_sum = mono;
+        if (mono && c.leg) {  // was a leg: now a sum
+            c.leg.reset();
+            c.window.clear();
+            c.starts.clear();
+        }
     }
 
     // Fit the gaps that have completed since the last search. The window
@@ -826,15 +838,34 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     const std::int64_t from = std::max(c.ring_base, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_));
     if (audio_next_ - from >= static_cast<std::int64_t>(kMinSearchS * fs_) || final) {
         const double t_from = audio_time(from);
-        for (double s : audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0)) {
-            const double t = t_from + s;
+        std::vector<double> floors;
+        const auto found = audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0, floors);
+        for (std::size_t k = 0; k < found.size(); ++k) {
+            const double t = t_from + found[k];
             const bool dup = std::any_of(c.starts.begin(), c.starts.end(),
                                          [&](double x) { return std::abs(x - t) < kDedupS; });
-            if (!dup) c.starts.insert(std::upper_bound(c.starts.begin(), c.starts.end(), t), t);
+            if (dup) continue;
+            c.starts.insert(std::upper_bound(c.starts.begin(), c.starts.end(), t), t);
+            // A dip that only just crosses half level is a mono-summed
+            // pair's (one leg still sounding), not a VALID break.
+            c.dip_run = floors[k] > kDipFloor ? c.dip_run + 1 : 0;
         }
         while (c.starts.size() > kKeepStarts) c.starts.pop_front();
         c.searched_until = audio_next_;
     }
+
+    // Every recent gap only a dip: the legs are summed (spec 6.3). No leg,
+    // no reading: either leg's timing is ambiguous in a sum.
+    if (c.dip_run >= kMonoDips) {
+        if (!c.mono_sum)
+            out.events.push_back(Event{now_, fmt("ch%.0f: tone dips instead of breaking; legs look mono-summed", ci + 1)});
+        c.mono_sum = true;
+        c.leg.reset();
+        c.window.clear();
+        c.tone_since = now_;  // VALID tone, summed: not another family
+        return;
+    }
+    if (c.leg) c.mono_sum = false;
 
     // Leg classification needs three starts (two spacings), as the batch
     // reference; until then the channel is acquiring.
