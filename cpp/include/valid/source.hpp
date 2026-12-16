@@ -13,12 +13,14 @@
 
 #include "valid/profile.hpp"
 #include "valid/transport.hpp"
+#include "valid/st2110.hpp"
 #include "valid/video.hpp"
 
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -53,6 +55,10 @@ public:
         r.why = std::string("no PTP clock on a ") + source_class() + " input";
         return r;
     }
+    // The capture card's ST 2110 report (PTP, flow SDPs) for the
+    // diagnostics line; nullopt for a source that is not a card (file,
+    // in-app loopback). Display only. May be called from any thread.
+    virtual std::optional<st2110::CardReport> ip_report() const { return std::nullopt; }
 
     // Display colour (the web preview): while set, frames carry Cb/Cr
     // planes where the source has them (video::Frame). Off by default so a

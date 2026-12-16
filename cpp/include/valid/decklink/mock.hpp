@@ -23,7 +23,9 @@
 #include "valid/decklink/card.hpp"
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace valid::decklink {
 
@@ -45,6 +47,22 @@ struct MockOptions {
     long long ptp_offset_ns = 0;
 };
 
+// Makes the mock pretend to be an ST 2110 card (DeckLink IP) for the
+// diagnostics line: PTP state and flow SDPs. The SDPs are built from the
+// running mode and channel count unless given here.
+struct MockIp {
+    bool ptp_locked = true;
+    long long margin_ns = 25;          // the mock adds a few ns of wander
+    long long loss_of_lock = 0;
+    std::string grandmaster = "08-00-11-FF-FE-21-E4-74";
+    // Input audio layout when no SDPs are given: one flow of every captured
+    // channel with this ST 2110-30 channel-order ("" = none in the SDP).
+    std::string channel_order;         // default: SMPTE2110.(ST,ST,...) to the channel count
+    double ptime_ms = 1.0;
+    // Real SDP texts to present as the input audio flows instead (in order).
+    std::vector<std::string> audio_sdps;
+};
+
 class MockCard final : public Card {
 public:
     explicit MockCard(MockOptions opt = {});
@@ -55,10 +73,13 @@ public:
     DeviceInfo info() const override;
     std::unique_ptr<Input> open_input() override;
     std::unique_ptr<Output> open_output() override;
+    st2110::CardReport ip_report() override;
 
     // Test hooks. pull_cable(true): capture reports no input source until
     // pull_cable(false). ticks(): card ticks elapsed.
     void pull_cable(bool pulled);
+    // nullopt (the default): an SDI card. Otherwise an ST 2110 card.
+    void set_ip(std::optional<MockIp> ip);
     long long ticks() const;
     // ST 2110 model (MockOptions::ptp): move the source against the grid,
     // or stop stamping frames (as a card that lost its 2110 flow).

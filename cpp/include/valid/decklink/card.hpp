@@ -17,6 +17,8 @@
 // use for measurement (spec 5.4).
 #pragma once
 
+#include "valid/st2110.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -124,6 +126,10 @@ public:
     virtual DeviceInfo info() const = 0;
     virtual std::unique_ptr<Input> open_input() = 0;    // throws CardError
     virtual std::unique_ptr<Output> open_output() = 0;  // throws CardError
+    // ST 2110 state for the diagnostics line: PTP lock, margin of error and
+    // each flow's SDP. An SDI card reports ip = false (the default). May be
+    // called from any thread, about once a second; never throws.
+    virtual st2110::CardReport ip_report() { return {}; }
 };
 
 // True if this build includes the Blackmagic SDK binding.

@@ -146,6 +146,14 @@
   .ovl-video dl.info .rawmed-dd b { font-family: var(--mono); font-size: 1.15em; }
   .ovl-video dl.info .rawmed-dd .ctl-note { font-size: .85em; font-weight: 400; }
   .ovl-video dl.info [hidden] { display: none; }
+  /* 2110 diagnostics line: a lock dot, then PTP and the audio flow layout. */
+  .ip-line::before { content: ""; display: inline-block; width: .6em; height: .6em; border-radius: 50%;
+                     margin-right: .4em; vertical-align: .05em; background: var(--dim); }
+  .ip-line.ip-ok::before { background: var(--green); }
+  .ip-line.ip-bad::before { background: var(--red); }
+  .ip-line.ip-bad { color: var(--red); }
+  .ip-line.ip-warn::before { background: var(--amber, #d29922); }
+  .ip-line.ip-none { color: var(--dim); font-weight: 400; }
   .vid-status h1 { font-size: 1.35em; margin: 0; }
   .vid-status .pill { font-size: .85em; padding: .1em .6em; }
   .vid-status .kv { font-size: 1em; }
@@ -553,6 +561,7 @@
         <dt>Cycle</dt><dd id="period">–</dd>
         <dt>Video event</dt><dd id="method">–</dd>
         <dt title="Transport timing: where this input's frames start against the PTP frame grid (SMPTE ST 2059 house timing), from the card's ST 2110 RTP timestamps. + = late. Needs a PTP-locked ST 2110 input.">Transport</dt><dd id="transport">–</dd>
+        <dt title="ST 2110 diagnostics: the card's PTP lock and margin of error, and how the input audio is split into flows (from each flow's SDP). Hover the line for the grandmaster, channel numbers and addresses.">2110</dt><dd id="st2110" class="ip-line">–</dd>
       </dl>
         <div class="vid-foot"><span id="updated">No data yet.</span> · <span id="health"></span></div>
       </div>
@@ -816,6 +825,14 @@ function render(s) {
     // The clock ring's BLITS map, read from video alone.
     + (s.ring_turn ? ` · ring BLITS ${s.ring_phase_s.toFixed(1)} s (turn ${s.ring_turn}/3)` : "");
   transportTiming(s.transport);
+  // 2110 diagnostics line (display only): PTP lock and margin, audio flows.
+  {
+    const ip = s.st2110 || null, el = $("st2110");
+    el.textContent = ip ? ip.text : "–";
+    el.title = ip ? ip.detail : "";
+    el.className = "ip-line " + (!ip || ip.input !== "ip" ? "ip-none"
+      : !ip.ptp || !ip.ptp.locked ? "ip-bad" : ip.warnings && ip.warnings.length ? "ip-warn" : "ip-ok");
+  }
   $("method").textContent = s.video_method ? s.video_method + (s.hand_fit_rms_deg != null && s.video_method === "hand"
                               ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "")
                               + (s.glass_fade_peak != null ? ` (peak ${s.glass_fade_peak.toFixed(2)})` : "") : "–";

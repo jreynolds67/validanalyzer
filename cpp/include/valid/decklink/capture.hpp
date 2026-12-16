@@ -70,6 +70,7 @@ public:
     // The card's PTP lock and margin, from its status poll; a reading is
     // withheld while unlocked.
     void set_ptp_status(std::optional<bool> locked, std::optional<long long> margin_ns);
+    std::optional<st2110::CardReport> ip_report() const override { return card_->ip_report(); }
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;

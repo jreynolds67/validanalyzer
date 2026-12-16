@@ -11,6 +11,9 @@
 //     "input": { "type": "file", "path": "media/x.mov",
 //                "audio_path": "...", "realtime": true, "loop": false },
 //     // or { "type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16 }
+//     //    device "mock" may add "mock_st2110": true or { "ptp_locked": true,
+//     //    "margin_ns": 25, "grandmaster": "...", "channel_order": "SMPTE2110.(51,ST,...)",
+//     //    "ptime_ms": 1, "audio_sdp_files": ["a.sdp"] } to pretend to be a 2110 card
 //     // or { "type": "generator", ...generator settings...,  (in-app loopback;
 //     //        "max_frames": 0 }  > 0 ends the run after that many frames)
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
@@ -66,6 +69,7 @@
 #pragma once
 
 #include "valid/calibration.hpp"
+#include "valid/decklink/mock.hpp"
 #include "valid/decklink/playout.hpp"
 #include "valid/genpanel.hpp"
 #include "valid/live.hpp"
@@ -102,6 +106,9 @@ struct Config {
     // put the source this far from the PTP frame grid (transport timing
     // demo and tests). Unset: the mock gives no stamps, as an SDI card.
     std::optional<double> mock_ptp_offset_us;
+    // input.mock_st2110 (device "mock" only): the mock card pretends to be
+    // an ST 2110 card for the diagnostics line.
+    std::optional<decklink::MockIp> decklink_mock_ip;
 
     // Top-level "output": the generator played out of a DeckLink (15.3).
     bool output_enabled = false;
