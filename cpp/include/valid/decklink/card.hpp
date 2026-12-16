@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -98,6 +99,7 @@ public:
 };
 
 enum class Completion { Displayed, Late, Dropped, Flushed };
+using CompletionFn = std::function<void(std::int64_t k, Completion c, std::optional<std::uint32_t> rtp90k)>;
 
 class Output {
 public:
@@ -116,7 +118,10 @@ public:
     virtual void stop() = 0;
     virtual std::uint32_t buffered_frames() = 0;
     // Called on the card's thread as each scheduled frame leaves the queue.
-    virtual void on_completion(std::function<void(std::int64_t k, Completion c)> cb) = 0;
+    // rtp90k: on an ST 2110 card, the frame's output RTP timestamp (a
+    // rolling 90 kHz count of PTP time at the start of the frame, see
+    // utc::rtp90k_to_utc_ns); nullopt on SDI or when the card gives none.
+    virtual void on_completion(CompletionFn cb) = 0;
 };
 
 // One DeckLink sub-device (a card exposes each stream it can run as one).

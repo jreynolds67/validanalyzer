@@ -1,6 +1,7 @@
 #include "valid/decklink/mock.hpp"
 
 #include "valid/transport.hpp"
+#include "valid/utc.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -60,7 +61,8 @@ struct MockCard::State {
     std::vector<std::int32_t> audio;  // interleaved, out_channels
     long long audio_base = 0;      // output sample at audio[0]
     long long audio_end = 0;       // one past the last scheduled output sample
-    std::function<void(std::int64_t, Completion)> completion;
+    CompletionFn completion;
+    std::int64_t utc_t0 = 0;       // system UTC at tick 0 (st2110 RTP stamps)
 
     // Tick period over which S(c) is exact.
     long long period() const {
@@ -81,6 +83,7 @@ struct MockCard::State {
         tick = 0;
         t0 = Clock::now();
         grid_n0 = transport::grid_frame_at(transport::host_tai_s(), md.fps_num, md.fps_den);
+        utc_t0 = utc::system_ns();
         clock = std::thread([this] { run(); });
     }
 
@@ -107,6 +110,13 @@ struct MockCard::State {
         if (!frames.count(k) && (frames.empty() || frames.rbegin()->first < k)) return false;
         const long long need = S(c + 1) - S(i0) - opt.audio_skew_samples;
         return audio_end >= need;
+    }
+
+    // The RTP stamp of the frame leaving at tick c (st2110 only). Caller holds m.
+    std::optional<std::uint32_t> rtp_of(long long c) const {
+        if (!opt.st2110) return std::nullopt;
+        const long double ns = static_cast<long double>(c) * 1e9L * mode.fps_den / mode.fps_num;
+        return utc::utc_ns_to_rtp90k(utc_t0 + static_cast<std::int64_t>(ns) + opt.st2110_clock_offset_ns + opt.output_latency_ns);
     }
 
     void run() {
@@ -211,15 +221,16 @@ struct MockCard::State {
                 h->on_frame(f);
                 auto cb = completion;
                 for (auto& [k, r] : done)
-                    if (cb) cb(k, r);
+                    if (cb) cb(k, r, rtp_of(c));
                 lk.lock();
                 in_busy = false;
                 cv.notify_all();
             } else if (!done.empty()) {
                 auto cb = completion;
+                const auto rtp = rtp_of(c);
                 lk.unlock();
                 for (auto& [k, r] : done)
-                    if (cb) cb(k, r);
+                    if (cb) cb(k, r, rtp);
                 lk.lock();
             }
             cv.notify_all();
@@ -346,7 +357,7 @@ public:
         return std::uint32_t(s_->frames.size());
     }
 
-    void on_completion(std::function<void(std::int64_t, Completion)> cb) override {
+    void on_completion(CompletionFn cb) override {
         std::lock_guard<std::mutex> lk(s_->m);
         s_->completion = std::move(cb);
     }

@@ -145,7 +145,30 @@ Sample query(const std::string& server, double timeout_s) {
 
 Clock::Clock(ClockConfig cfg) : cfg_(std::move(cfg)) {
     status_.server = cfg_.ntp_server;
-    if (!cfg_.ntp_server.empty()) thread_ = std::thread([this] { run(); });
+    status_.primary = cfg_.ntp_server;
+    status_.fallback = cfg_.fallback_server;
+    thread_ = std::thread([this] { run(); });
+}
+
+void Clock::set_servers(const std::string& primary, const std::string& fallback) {
+    {
+        std::lock_guard lk(mu_);
+        cfg_.ntp_server = primary;
+        cfg_.fallback_server = fallback;
+        ++generation_;
+        history_.clear();
+        primary_fails_ = 0;
+        // The current correction stays until the new servers answer, so
+        // the time doesn't jump back to the system clock meanwhile.
+        const double off = status_.offset_ms;
+        status_ = Status{};
+        status_.server = primary;
+        status_.primary = primary;
+        status_.fallback = fallback;
+        status_.offset_ms = off;
+        if (primary.empty()) offset_ns_.store(0, std::memory_order_relaxed);
+    }
+    cv_.notify_all();
 }
 
 Clock::~Clock() {
@@ -163,12 +186,20 @@ Status Clock::status() const {
     std::lock_guard lk(mu_);
     Status s = status_;
     s.synced = s.checked_ns != 0 && system_ns() - s.checked_ns < static_cast<std::int64_t>(4 * cfg_.interval_s * 1e9) &&
-               !recent_.empty();
+               history_.count(s.server) && !history_.at(s.server).empty();
     return s;
 }
 
 void Clock::feed(const Sample& s) {
     std::lock_guard lk(mu_);
+    feed_from(s, status_.server);
+}
+
+void Clock::feed_from(const Sample& s, const std::string& server) {
+    // Another server: its offsets are not comparable with the last one's,
+    // so each server keeps its own samples.
+    if (s.ok && server != status_.server) status_.server = server;
+    status_.on_fallback = s.ok && !status_.primary.empty() && server != status_.primary;
     if (!s.ok) {
         status_.error = s.error;
         return;
@@ -178,10 +209,11 @@ void Clock::feed(const Sample& s) {
         status_.error = "round trip too long";
         return;
     }
-    recent_.push_back(s);
-    while (recent_.size() > 8) recent_.pop_front();
+    auto& recent = history_[server];
+    recent.push_back(s);
+    while (recent.size() > 8) recent.pop_front();
     // The shortest round trip has the least room for asymmetry.
-    const auto best = *std::min_element(recent_.begin(), recent_.end(),
+    const auto best = *std::min_element(recent.begin(), recent.end(),
                                         [](const Sample& x, const Sample& y) { return x.delay_s < y.delay_s; });
     offset_ns_.store(static_cast<std::int64_t>(std::llround(best.offset_s * 1e9)), std::memory_order_relaxed);
     status_.offset_ms = best.offset_s * 1000;
@@ -193,12 +225,41 @@ void Clock::feed(const Sample& s) {
 void Clock::run() {
     std::unique_lock lk(mu_);
     while (!stop_) {
+        const unsigned long gen = generation_;
+        const std::string primary = cfg_.ntp_server, fallback = cfg_.fallback_server;
+        const double timeout = cfg_.timeout_s;
+        if (primary.empty()) {   // NTP off: wait for set_servers()
+            cv_.wait(lk, [&] { return stop_ || generation_ != gen; });
+            continue;
+        }
+        const int fails_before = primary_fails_;
+        const bool ever_synced = status_.checked_ns != 0;
         lk.unlock();
-        feed(query(cfg_.ntp_server, cfg_.timeout_s));
+        // The primary every time; the fallback only when it fails.
+        Sample s = query(primary, timeout);
+        std::string used = primary;
+        const int fails = s.ok ? 0 : fails_before + 1;
+        // The fallback only once the primary has missed 3 replies in a row
+        // (or before any sync): one dropped UDP reply is no reason to move.
+        if (!s.ok && !fallback.empty() && (fails >= 3 || !ever_synced)) {
+            Sample f = query(fallback, timeout);
+            if (f.ok) {
+                s = f;
+                used = fallback;
+            } else {
+                s.error = primary + ": " + s.error + "; " + fallback + ": " + f.error;
+            }
+        }
         lk.lock();
-        // Every 4 s until the first good reply, then every interval.
-        const double wait = status_.checked_ns ? cfg_.interval_s : std::min(4.0, cfg_.interval_s);
-        cv_.wait_for(lk, std::chrono::duration<double>(wait), [this] { return stop_; });
+        if (generation_ != gen) continue;   // servers changed meanwhile: ask the new ones
+        primary_fails_ = fails;
+        feed_from(s, used);
+        // Every 5 s (NIST refuses clients asking more often than every 4 s)
+        // until 8 good replies are in, so the shortest round trip among them
+        // (the one used, and what the clock quality is scored on) is found
+        // within a minute of a start or a server change; then every interval.
+        const double wait = history_[used].size() >= 8 ? cfg_.interval_s : std::min(5.0, cfg_.interval_s);
+        cv_.wait_for(lk, std::chrono::duration<double>(wait), [&] { return stop_ || generation_ != gen; });
     }
 }
 
@@ -230,6 +291,52 @@ void Timeline::observe(double t_s, std::int64_t utc_ns) {
 std::optional<std::int64_t> Timeline::to_utc(double t_s) const {
     if (pts_.empty()) return std::nullopt;
     return static_cast<std::int64_t>(std::llround(t_s * 1e9)) + pts_.front().lag_ns;
+}
+
+
+int score(const Quality& q) {
+    if (q.kind == Quality::Kind::None) return 0;
+    int s = q.kind == Quality::Kind::Ptp ? 5 : 4;
+    if (q.error_s) {
+        const double e = std::fabs(*q.error_s);
+        s = std::min(s, e <= 1e-4 ? 5 : e <= 1e-3 ? 4 : e <= 5e-3 ? 3 : e <= 20e-3 ? 2 : e <= 0.1 ? 1 : 0);
+    }
+    return s;
+}
+
+Quality quality(const Status& ntp, const std::optional<PtpLock>& ptp) {
+    Quality q;
+    if (ptp && ptp->locked) {
+        q.kind = Quality::Kind::Ptp;
+        if (ptp->margin_ns) q.error_s = *ptp->margin_ns * 1e-9;
+    } else if (!ntp.server.empty() && ntp.synced) {
+        q.kind = Quality::Kind::Ntp;
+        q.error_s = 0.5 * ntp.delay_ms * 1e-3;
+    }
+    return q;
+}
+
+namespace {
+// 90 kHz ticks of a time in ns, floor.
+std::int64_t ticks_of(std::int64_t ns) {
+    const std::int64_t s = ns >= 0 ? ns / 1'000'000'000 : -((-ns + 999'999'999) / 1'000'000'000);
+    const std::int64_t r = ns - s * 1'000'000'000;   // 0 .. 1e9-1
+    return s * 90'000 + r * 9 / 100'000;
+}
+}  // namespace
+
+std::uint32_t utc_ns_to_rtp90k(std::int64_t utc_ns) {
+    return static_cast<std::uint32_t>(static_cast<std::uint64_t>(ticks_of(utc_ns + kTaiMinusUtcNs)));
+}
+
+std::int64_t rtp90k_to_utc_ns(std::uint32_t rtp, std::int64_t coarse_utc_ns) {
+    const std::int64_t coarse = ticks_of(coarse_utc_ns + kTaiMinusUtcNs);
+    const auto d = static_cast<std::int32_t>(rtp - static_cast<std::uint32_t>(static_cast<std::uint64_t>(coarse)));
+    const std::int64_t full = coarse + d;   // the tick count nearest the coarse time
+    // Ticks to ns (exact for whole seconds, rounded within one).
+    const std::int64_t s = full >= 0 ? full / 90'000 : -((-full + 89'999) / 90'000);
+    const std::int64_t r = full - s * 90'000;
+    return s * 1'000'000'000 + (r * 100'000 + 4) / 9 - kTaiMinusUtcNs;
 }
 
 }  // namespace valid::utc

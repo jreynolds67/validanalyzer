@@ -34,8 +34,11 @@ QrBox qr_box(int width, int height) {
     QrBox b;
     const double s = height / 1080.0;
     const int target = static_cast<int>(std::lround(224 * s));
+    // As on the first-party picture (Jack, Dec 16): a solid black border
+    // about 7 px wide at 1080p, then one module of white, then the code.
+    b.quiet = 1;
     const int modules = 33 + 2 * b.quiet;   // version 4
-    b.outline = std::max(1, static_cast<int>(std::lround(1 * s)));
+    b.outline = std::max(2, static_cast<int>(std::lround(7 * s)));
     b.module = std::max(2, static_cast<int>(std::lround(double(target - 2 * b.outline) / modules)));
     b.size = b.module * modules + 2 * b.outline;
     b.x0 = static_cast<int>(std::lround(10 * width / 1920.0)) & ~1;   // even, for 4:2:2 chroma
@@ -62,6 +65,16 @@ std::array<std::uint8_t, 6> qr_host_device_id() {
     return id;
 }
 
+std::array<std::uint8_t, 2> qr_clock_status(const utc::Quality& q) {
+    if (q.kind == utc::Quality::Kind::None) return {0x00, 0x80};
+    std::uint8_t e = 0x00;   // no estimate
+    if (q.error_s && *q.error_s > 0) {
+        const double l = std::round(std::log2(*q.error_s));
+        e = static_cast<std::uint8_t>(static_cast<std::int8_t>(std::clamp(l, -127.0, -1.0)));
+    }
+    return {e, static_cast<std::uint8_t>(q.kind == utc::Quality::Kind::Ptp ? 0x01 : 0x03)};
+}
+
 QrBeacon::QrBeacon(const VideoFormat& fmt, std::int64_t first_epoch_frame, std::array<std::uint8_t, 6> device_id)
     : fmt_(fmt), e0_(first_epoch_frame), half_(std::llround(0.5 * fmt.fps())), id_(device_id),
       box_(qr_box(fmt.width, fmt.height)) {}
@@ -81,15 +94,14 @@ void QrBeacon::place(std::int64_t k, std::int64_t& n, int& slot) const {
     slot = static_cast<int>(std::min<std::int64_t>(3, (r - n * P) / (P / 4)));
 }
 
-qr::Message QrBeacon::message(std::int64_t k, std::int64_t utc_frame0_ns, bool synced) const {
+qr::Message QrBeacon::message(std::int64_t k, std::int64_t utc_frame0_ns, std::array<std::uint8_t, 2> status) const {
     std::int64_t n;
     int slot;
     place(k, n, slot);
     qr::Message m;
     m.magic = "MB";
     m.device_id = id_;
-    const qr::Time t{static_cast<std::uint64_t>(event_utc(n, utc_frame0_ns)),
-                     {0x00, static_cast<std::uint8_t>(synced ? 0x01 : 0x80)}};
+    const qr::Time t{static_cast<std::uint64_t>(event_utc(n, utc_frame0_ns)), status};
     const qr::Field f05{qr::field::kScreen, {0x09, 0x10, 0x06, 0x23, 0x14}};
     switch (slot) {
         case 0:
@@ -108,14 +120,14 @@ qr::Message QrBeacon::message(std::int64_t k, std::int64_t utc_frame0_ns, bool s
     return m;
 }
 
-const qr::Symbol& QrBeacon::symbol(std::int64_t k, std::int64_t utc_frame0_ns, bool synced) {
+const qr::Symbol& QrBeacon::symbol(std::int64_t k, std::int64_t utc_frame0_ns, std::array<std::uint8_t, 2> status) {
     Key key;
     place(k, key.n, key.slot);
     key.utc0 = utc_frame0_ns;
-    key.synced = synced;
+    key.status = status;
     if (!(key == key_) || sym_.size == 0) {
         const auto seed = static_cast<std::uint8_t>((key.n * 131 + key.slot * 71 + 0x5a) & 0xff);
-        sym_ = qr::encode(qr::build(message(k, utc_frame0_ns, synced), seed, 0), 4);
+        sym_ = qr::encode(qr::build(message(k, utc_frame0_ns, status), seed, 0), 4);
         key_ = key;
     }
     return sym_;

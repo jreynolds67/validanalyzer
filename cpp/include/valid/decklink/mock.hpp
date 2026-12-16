@@ -45,6 +45,12 @@ struct MockOptions {
     // frames sit ptp_offset_ns after the grid (+ = late against house timing).
     bool ptp = false;
     long long ptp_offset_ns = 0;
+    // Act as an ST 2110 card: each output completion carries an RTP
+    // timestamp, PTP being the system clock plus st2110_clock_offset_ns, and each
+    // frame leaving output_latency_ns after its tick.
+    bool st2110 = false;
+    long long st2110_clock_offset_ns = 0;
+    long long output_latency_ns = 0;
 };
 
 // Makes the mock pretend to be an ST 2110 card (DeckLink IP) for the

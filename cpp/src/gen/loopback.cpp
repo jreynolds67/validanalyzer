@@ -14,6 +14,7 @@ namespace {
 
 // Lag behind real time beyond which pacing re-anchors to now.
 constexpr double kMaxLagS = 0.5;
+constexpr std::int64_t kUtcSlackNs = 200'000;   // re-anchor the QR's T past this
 
 double wall_now() {
     using namespace std::chrono;
@@ -196,7 +197,7 @@ LoopbackSource::LoopbackSource(const GeneratorConfig& cfg, LoopbackOptions opt)
     chroma_ = active_->base_c;
     last_built_ = active_;
     if (!opt_.utc_now) opt_.utc_now = utc::system_ns;
-    if (!opt_.utc_synced) opt_.utc_synced = [] { return false; };
+    if (!opt_.utc_quality) opt_.utc_quality = [] { return utc::Quality{}; };
     qr_ = std::make_unique<QrBeacon>(active_->gen.format(), cfg.lead_in_frames);
     utc_frame0_ = opt_.utc_now();
     const auto qb = qr_->box();
@@ -498,19 +499,27 @@ source::Unit LoopbackSource::next() {
             wall_t0_ = wall_now() - t;
             // Frame k goes out at wall_t0_ + k / fps: frame 0's UTC.
             utc_frame0_ = opt_.utc_now() - static_cast<std::int64_t>(std::llround(t * 1e9));
+            utc_sent_.reset();
         }
         for (double wait; (wait = wall_t0_ + t - wall_now()) > 0;) {
             if (stopped()) { u.text = "stopped"; return u; }
             std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.05)));
         }
+        // Frame k leaves now, on the process clock. Pacing runs on the
+        // steady clock, so when the UTC clock steps (a new NTP server) or
+        // slews (the OS's own time sync), frame 0's UTC follows: the
+        // earliest send time over a short window (wake-up delay is never
+        // negative), moved only past kUtcSlackNs so the codes' T stays put.
+        utc_sent_.observe(t, opt_.utc_now());
+        if (const auto f0 = utc_sent_.to_utc(0); f0 && std::llabs(*f0 - utc_frame0_) > kUtcSlackNs) utc_frame0_ = *f0;
     }
     paint(active_->gen.ring_phase_of(k_));
     if (active_->gen.config().show_qr) {
         if (t - synced_checked_ >= 1.0) {
-            utc_synced_ = opt_.utc_synced();
+            utc_status_ = qr_clock_status(opt_.utc_quality());
             synced_checked_ = t;
         }
-        const auto& sym = qr_->symbol(k_, utc_frame0_, utc_synced_);
+        const auto& sym = qr_->symbol(k_, utc_frame0_, utc_status_);
         qr_->draw_luma8(frame_.data(), fmt_.width, sym);
         if (want_color())
             qr_->draw_chroma420_neutral(chroma_.data(), chroma_.data() + size_t(active_->cw) * active_->ch, active_->cw);

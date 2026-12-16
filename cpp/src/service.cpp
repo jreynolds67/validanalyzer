@@ -249,9 +249,17 @@ Config load_config(const std::string& path) {
                                      "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
 
+    // NTP: time.nist.gov, falling back to time.google.com, unless the
+    // config names others ("" turns NTP or the fallback off). Servers saved
+    // from the web UI's Settings (clock.settings_file) win over both.
+    c.clock.ntp_server = utc::kDefaultNtpServer;
+    c.clock.fallback_server = utc::kDefaultNtpFallback;
+    std::string clock_file = resolve(base, "clock_settings.json");
     if (const auto* k = doc.find("clock")) {
         if (!k->is_object()) throw std::runtime_error(path + ": \"clock\" must be an object");
-        c.clock.ntp_server = k->string("ntp_server").value_or("");
+        c.clock.ntp_server = k->string("ntp_server").value_or(c.clock.ntp_server);
+        c.clock.fallback_server = k->string("fallback_server").value_or(c.clock.fallback_server);
+        if (const auto f = k->string("settings_file")) clock_file = resolve(base, *f);
         c.clock.interval_s = k->number("interval_s").value_or(64.0);
         c.clock.max_delay_ms = k->number("max_delay_ms").value_or(250.0);
         if (c.clock.interval_s < 1 || c.clock.interval_s > 3600 || c.clock.max_delay_ms <= 0)
@@ -316,6 +324,18 @@ Config load_config(const std::string& path) {
         c.video_window_cycles = a->number("video_window_cycles").value_or(c.video_window_cycles);
         if (c.filter_window < 1 || c.analysis_interval_s <= 0 || c.video_window_cycles < 1)
             throw std::runtime_error(path + ": analyzer settings out of range");
+    }
+    c.web.clock_file = clock_file;
+    c.web.clock_config_primary = c.clock.ntp_server;
+    c.web.clock_config_fallback = c.clock.fallback_server;
+    if (!clock_file.empty() && fs::exists(clock_file)) {
+        try {
+            const auto saved = json::parse_file(clock_file);
+            c.clock.ntp_server = saved.string("ntp_server").value_or(c.clock.ntp_server);
+            c.clock.fallback_server = saved.string("fallback_server").value_or(c.clock.fallback_server);
+        } catch (const std::exception& e) {
+            throw std::runtime_error(clock_file + ": " + e.what());
+        }
     }
     c.web.ui_file = resolve(base, "web_ui.json");  // web.ui_file: "" turns saving layout defaults off
     if (const auto* w = doc.find("web")) {
@@ -391,7 +411,7 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
         o.max_frames = cfg.generator_max_frames;
         o.stop = stop;
         o.utc_now = [] { return utc::process_clock().now_ns(); };
-        o.utc_synced = [] { return utc::process_clock().status().synced; };
+        o.utc_quality = [] { return utc::quality(utc::process_clock().status()); };
         try {
             return std::make_unique<gen::LoopbackSource>(cfg.generator, o);
         } catch (const std::exception& e) {
@@ -421,7 +441,7 @@ std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
     o.device = cfg.output_device;
     o.preroll_frames = cfg.output_preroll_frames;
     o.utc_now = [] { return utc::process_clock().now_ns(); };
-    o.utc_synced = [] { return utc::process_clock().status().synced; };
+    o.utc_quality = [] { return utc::quality(utc::process_clock().status()); };
     try {
         return std::make_unique<decklink::GeneratorOutput>(cfg.output_generator, o);
     } catch (const std::exception& e) {
@@ -531,11 +551,14 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     } catch (const std::exception& e) {
         return fail(kError, std::string("calibration: ") + e.what());
     }
-    // K_cal keys: Glass calibrates per phone model (spec 8.3).
-    const std::string glass_cal_mode =
+    // K_cal keys: Glass calibrates per phone model (spec 8.3). The model
+    // comes from the phone's own QR code (field 03) once one is read; until
+    // then from the config's glass.phone_model, if any.
+    const std::string glass_cfg_mode =
         cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
+    std::string glass_cal_mode = glass_cfg_mode;
     auto kcal_valid = use_valid ? cal.find("VALID", fmt.video_key(), src_class) : std::nullopt;
-    const auto kcal_glass = use_glass ? cal.find(glass_cal_mode, fmt.video_key(), src_class) : std::nullopt;
+    auto kcal_glass = use_glass ? cal.find(glass_cal_mode, fmt.video_key(), src_class) : std::nullopt;
     auto kcal_for = [&](std::string_view mode) { return mode == "GLASS" ? kcal_glass : kcal_valid; };
     const auto& kcal = use_valid ? kcal_valid : kcal_glass;  // the start line's
 
@@ -629,6 +652,29 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     utc::Timeline input_utc;
     // QR sources in the picture: Glass phones, MatchBox generators (ours too).
     qrmon::Monitor qr_sources;
+    // Auto K_cal key: GLASS:<model> from the Glass phone's QR code. A
+    // model with no entry falls back to the configured key's entry.
+    auto glass_model_from_qr = [&](double t) {
+        const auto* p = qr_sources.primary();
+        if (!p || !p->is_glass() || !p->device || p->device->model.empty()) return;
+        const std::string want = "GLASS:" + p->device->model;
+        if (want == glass_cal_mode) return;
+        glass_cal_mode = want;
+        kcal_glass = cal.find(want, fmt.video_key(), src_class);
+        std::string text = "Glass phone " + p->device->model + " read from its QR code: ";
+        char b[96];
+        if (kcal_glass) {
+            std::snprintf(b, sizeof b, "K_cal %+.4f ms (", kcal_glass->k_cal_ms);
+            text += b + want + ")";
+        } else if (const auto fb = cal.find(glass_cfg_mode, fmt.video_key(), src_class)) {
+            kcal_glass = fb;
+            std::snprintf(b, sizeof b, "no K_cal for %s, using %s's %+.4f ms", want.c_str(), glass_cfg_mode.c_str(), fb->k_cal_ms);
+            text += b;
+        } else {
+            text += "no K_cal for " + want + " " + fmt.video_key() + " from a " + src_class + " source: Glass readings are UNCAL";
+        }
+        event(t, text);
+    };
     auto drain = [&] {
         bool any = false;
         for (const auto& e : an.take_events()) event(e.t_s, e.text);
@@ -665,6 +711,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         json::Object k;
         if (c.server.empty()) k.add_null("ntp_server");
         else k.add("ntp_server", c.server);
+        k.add("primary", c.primary).add("fallback", c.fallback).add("on_fallback", c.on_fallback);
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
             .add("stratum", c.stratum).add("input_on_utc", input_utc.to_utc(0).has_value());
@@ -692,15 +739,52 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         else o.add_null("margin_ns");
         return o.str();
     };
-    bool clock_was_synced = false;
+    // Video Timing (MatchBox manual 8.3.8-8.3.11), one row per input; this
+    // analyzer has one input, which is therefore the reference. Content =
+    // its picture timing against the reference input's (0.0 for the
+    // reference itself). Latency = picture delay from the QR source's T,
+    // with (n/5) the lower of the source's clock score and ours.
+    const std::string format_short = [&] {
+        char b[32];
+        std::snprintf(b, sizeof b, "%d%c%.2f", fmt.height, fmt.progressive ? 'p' : 'i', fmt.fps());
+        std::string r = b;
+        while (r.back() == '0') r.pop_back();
+        if (r.back() == '.') r.pop_back();
+        return r;
+    }();
+    auto video_timing = [&](double t, const utc::Quality& ours) {
+        const auto now_utc = input_utc.to_utc(t);
+        json::Object in;
+        in.add("input", 1).add("ref", true).add("format", format_short)
+            .add("content_ms", qrmon::content_ms(qr_sources, qr_sources), 1);
+        const auto* p = qr_sources.primary();
+        if (p) in.add("source", qrmon::describe(*p)).add("source_id", p->id).add("kind", p->is_glass() ? "GLASS" : "MATCHBOX");
+        else in.add_null("source");
+        std::optional<double> latency;
+        std::optional<int> quality;
+        int n = 0;
+        if (p && p->time_usable() && now_utc) {
+            const auto tm = qr_sources.timing(*p, *now_utc);
+            latency = tm.video_ms;
+            n = tm.n;
+            quality = qrmon::clock_score(*p, ours);
+        }
+        in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours));
+        if (quality) in.add("quality", *quality);
+        else in.add_null("quality");
+        if (p) in.add("source_score", utc::score(qrmon::source_quality(*p, ours)));
+        return json::Object().add("ref", 1).add_raw("inputs", "[" + in.str() + "]").str();
+    };
+    bool clock_was_synced = false, clock_was_fallback = false;
     auto check_clock = [&](double t) {
-        if (cfg.clock.ntp_server.empty()) return;
         const auto c = clock.status();
-        if (c.synced == clock_was_synced) return;
+        if (c.primary.empty() && !clock_was_synced) return;
+        if (c.synced == clock_was_synced && c.on_fallback == clock_was_fallback) return;
         clock_was_synced = c.synced;
-        char b[160];
-        if (c.synced) std::snprintf(b, sizeof b, "clock synced to %s (offset %+.1f ms, round trip %.1f ms, stratum %d)",
-                                    c.server.c_str(), c.offset_ms, c.delay_ms, c.stratum);
+        clock_was_fallback = c.on_fallback;
+        char b[320];
+        if (c.synced) std::snprintf(b, sizeof b, "clock synced to %s%s (offset %+.1f ms, round trip %.1f ms, stratum %d)",
+                                    c.on_fallback ? "fallback " : "", c.server.c_str(), c.offset_ms, c.delay_ms, c.stratum);
         else std::snprintf(b, sizeof b, "clock lost sync with %s%s%s", c.server.c_str(), c.error.empty() ? "" : ": ", c.error.c_str());
         event(t, b);
     };
@@ -740,6 +824,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             event(t, "2110 audio layout changed: " + ip_now.text);
     };
     auto status = [&](double t, bool with_events) {
+        const auto ours = utc::quality(clock.status());
         const auto s = an.snapshot();
         const auto broles = blits_det.results();
         std::optional<double> blits_period;
@@ -796,6 +881,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("profile_verified", prof.verified)
             .add("profile_overridden", overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", self_cal)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
+            .add("k_cal_key", glass_shown ? glass_cal_mode : std::string("VALID"))
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
         if (s.video_method.empty()) o.add_null("video_method");
         else o.add("video_method", s.video_method);
@@ -826,7 +912,8 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add_raw("clock", clock_json())
             .add_raw("transport", transport_json())
             .add_raw("st2110", st2110::to_json(ip_now))
-            .add_raw("qr", qr_sources.json(t, input_utc.to_utc(t)))
+            .add_raw("qr", qr_sources.json(t, input_utc.to_utc(t), ours))
+            .add_raw("video_timing", video_timing(t, ours))
             .add_raw("channels", chans);
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
@@ -993,6 +1080,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                         an.push_frame(u.frame, u.t_s);
                         qr_sources.push(u.frame, u.t_s);
                         for (const auto& [et, text] : qr_sources.take_events()) event(et, text);
+                        if (use_glass) glass_model_from_qr(u.t_s);
                         break;
                     case source::Unit::Kind::Audio:
                         an.push_audio(u.audio, u.channels, u.t_s);

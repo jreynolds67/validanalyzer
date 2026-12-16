@@ -111,6 +111,12 @@ struct Options {
     // page's own; the server only checks they are short identifiers.
     std::vector<std::string> default_hidden_columns;
     std::string ui_file;
+
+    // NTP servers (Settings > Clock): GET/PUT/DELETE /api/clock changes the
+    // process clock's servers and keeps them in clock_file (empty: they
+    // apply until restart only). DELETE goes back to the config's.
+    std::string clock_file;
+    std::string clock_config_primary, clock_config_fallback;
 };
 
 struct WebError : std::runtime_error {
@@ -221,6 +227,8 @@ private:
                           const std::string& auth);
     // Access check shared by every request that changes something; on
     // refusal fills c.out and returns false.
+    void handle_clock(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                      const std::string& origin, const std::string& host, const std::string& auth);
     void handle_ui(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
                    const std::string& origin, const std::string& host, const std::string& auth);
     std::string ui_json(const Client* c);

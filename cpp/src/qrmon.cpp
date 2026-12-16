@@ -1,5 +1,6 @@
 #include "valid/qrmon.hpp"
 
+#include "valid/gen/qr_beacon.hpp"
 #include "valid/json.hpp"
 
 #include <algorithm>
@@ -159,7 +160,7 @@ void Monitor::epoch(std::int64_t video_ns, std::optional<std::int64_t> audio_ns)
 
 Timing Monitor::timing(const Source& s, std::int64_t now_utc_ns) const {
     Timing out;
-    std::vector<double> video, audio, content;
+    std::vector<double> video, audio;
     int due = 0;
     for (auto it = s.events.rbegin(); it != s.events.rend() && due < kTimingCycles; ++it) {
         const std::int64_t t = *it;
@@ -179,16 +180,69 @@ Timing Monitor::timing(const Source& s, std::int64_t now_utc_ns) const {
             for (const auto ns : best->audio_ns) a.push_back(static_cast<double>(ns - t) / 1e6);
             const double am = median_of(std::move(a));
             audio.push_back(am);
-            content.push_back(am - v);
         }
     }
     out.of = kTimingCycles;
     if (!video.empty()) out.video_ms = median_of(video);
-    if (!audio.empty()) {
-        out.audio_ms = median_of(audio);
-        out.content_ms = median_of(content);
-    }
+    if (!audio.empty()) out.audio_ms = median_of(audio);
     return out;
+}
+
+const Source* Monitor::primary() const {
+    const Source* best = nullptr;
+    for (const auto* s : sources())   // most codes first
+        if (!best || (s->time_usable() && !best->time_usable())) best = s;
+    return best;
+}
+
+std::vector<std::int64_t> Monitor::picture_events() const {
+    std::vector<std::int64_t> v;
+    for (const auto& e : epochs_) v.push_back(e.video_ns);
+    return v;
+}
+
+std::optional<double> content_ms(const std::vector<std::int64_t>& input, const std::vector<std::int64_t>& ref) {
+    std::vector<std::int64_t> in = input;
+    std::sort(in.begin(), in.end());
+    std::vector<double> d;
+    for (auto it = in.rbegin(); it != in.rend() && static_cast<int>(d.size()) < kTimingCycles; ++it) {
+        std::optional<std::int64_t> best;
+        for (const auto r : ref)
+            if (std::llabs(*it - r) <= kContentRangeNs && (!best || std::llabs(*it - r) < std::llabs(*it - *best))) best = r;
+        if (best) d.push_back(static_cast<double>(*it - *best) / 1e6);
+    }
+    if (d.empty()) return std::nullopt;
+    return median_of(std::move(d));
+}
+
+std::optional<double> content_ms(const Monitor& input, const Monitor& ref) {
+    const auto a = input.sources(), b = ref.sources();
+    if (!a.empty() || !b.empty()) {
+        bool shared = false;
+        for (const auto* x : a)
+            for (const auto* y : b) shared = shared || x->id == y->id;
+        if (!shared) return std::nullopt;
+    }
+    return content_ms(input.picture_events(), ref.picture_events());
+}
+
+utc::Quality source_quality(const Source& s) {
+    utc::Quality q;
+    if (!s.last_time || s.last_time->ns == 0) return q;
+    const auto st = s.last_time->status;
+    if (st[1] == 0x80) return q;
+    q.kind = st[1] == 0x01 ? utc::Quality::Kind::Ptp : utc::Quality::Kind::Ntp;
+    if (st[0] >= 0x80 && st[0] != 0xff) q.error_s = std::ldexp(1.0, static_cast<std::int8_t>(st[0]));
+    return q;
+}
+
+utc::Quality source_quality(const Source& s, const utc::Quality& ours) {
+    static const std::string own = qr::hex(gen::qr_host_device_id(), ":");
+    return s.id == own ? ours : source_quality(s);
+}
+
+int clock_score(const Source& s, const utc::Quality& ours) {
+    return std::min(utc::score(source_quality(s, ours)), utc::score(ours));
 }
 
 std::vector<const Source*> Monitor::sources() const {
@@ -204,7 +258,7 @@ std::vector<std::pair<double, std::string>> Monitor::take_events() {
     return e;
 }
 
-std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns) const {
+std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns, const utc::Quality& ours) const {
     std::string arr = "[";
     for (const auto* s : sources()) {
         json::Object o;
@@ -220,7 +274,9 @@ std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns) 
         if (s->last_time) {
             char st[8];
             std::snprintf(st, sizeof st, "%02x %02x", s->last_time->status[0], s->last_time->status[1]);
-            o.add("clock_status", st).add("time_usable", s->time_usable());
+            const auto sq = source_quality(*s, ours);
+            o.add("clock_status", st).add("time_usable", s->time_usable())
+                .add("clock", sq.kind == utc::Quality::Kind::Ptp ? "PTP" : sq.kind == utc::Quality::Kind::Ntp ? "NTP" : "none");
         } else {
             o.add_null("clock_status").add("time_usable", false);
         }
@@ -230,7 +286,8 @@ std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns) 
         if (now_utc_ns && s->time_usable()) {
             const Timing tm = timing(*s, *now_utc_ns);
             o.add_raw("timing", json::Object().add("n", tm.n).add("of", tm.of).add("latency_ms", tm.video_ms, 2)
-                                    .add("audio_ms", tm.audio_ms, 2).add("content_ms", tm.content_ms, 2).str());
+                                    .add("audio_ms", tm.audio_ms, 2).add("quality", clock_score(*s, ours))
+                                    .add("source_score", utc::score(source_quality(*s, ours))).add("our_score", utc::score(ours)).str());
         } else {
             o.add_null("timing");
         }

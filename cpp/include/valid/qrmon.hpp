@@ -13,6 +13,7 @@
 #pragma once
 
 #include "valid/qr.hpp"
+#include "valid/utc.hpp"
 #include "valid/video.hpp"
 
 #include <cstdint>
@@ -51,16 +52,35 @@ struct Epoch {
 };
 
 // A source's latency over its last few event times (QR Notes part 7,
-// "Absolute delay"): picture delay = event seen here minus T, sound delay
-// likewise, content = sound minus picture. Medians over the paired cycles.
+// "Absolute delay"; MatchBox manual 8.3.11: latency is video only):
+// picture delay = event seen here minus T; the sound's delay likewise, for
+// information. Medians over the paired cycles.
 struct Timing {
-    int n = 0;                                   // of the last `of` event times, how many were paired
+    int n = 0;                                   // of the last `of` event times due, how many were paired
     int of = 0;
-    std::optional<double> video_ms, audio_ms, content_ms;
+    std::optional<double> video_ms, audio_ms;
 };
 
-// Cycles a source's latency is read over ("n/5" on the panel).
+// Cycles a latency or a Content reading is taken over.
 inline constexpr int kTimingCycles = 5;
+
+// The source's clock, from its codes' clock status bytes (QR Notes part 6):
+//   7f 80, or any xx 80     no working clock (Glass's own unsynced clock;
+//                           generator 2 sends 00 80)
+//   xx 03                   NTP (Glass: synced)
+//   xx 01                   PTP (generator 1; a guess)
+// with xx, when 80 to fe, the clock's error as log2 seconds (Glass's e6 to
+// f2 are 15 ns to 61 us; a guess that fits how it settles after a start).
+// 00 means no estimate. Anything else is taken as NTP without an estimate.
+utc::Quality source_quality(const Source& s);
+// The same, except that our own generator (this machine's QR device ID)
+// shares our clock, so it gets our quality exactly rather than what its
+// status byte can carry (a power of two).
+utc::Quality source_quality(const Source& s, const utc::Quality& ours);
+
+// The "(n/5)" beside a latency (MatchBox manual 6.2.1): the lower of the
+// source's clock score and ours.
+int clock_score(const Source& s, const utc::Quality& ours);
 
 struct Options {
     int every_n_frames = 4;               // search one frame in n
@@ -86,9 +106,15 @@ public:
     // The source's latency, now_utc_ns being the input's current time on
     // UTC: event times newer than about a cycle are not yet due.
     Timing timing(const Source& s, std::int64_t now_utc_ns) const;
+    // The source this input's latency is read from: the one with a usable
+    // time and the most codes, else the one with the most codes.
+    const Source* primary() const;
+    // This input's recent picture events on UTC, oldest first.
+    std::vector<std::int64_t> picture_events() const;
     // {"sources": [...]} for the status line and web model. Latency only
-    // with the input on UTC.
-    std::string json(double now_s, std::optional<std::int64_t> now_utc_ns = std::nullopt) const;
+    // with the input on UTC; its "quality" is clock_score() with `ours`.
+    std::string json(double now_s, std::optional<std::int64_t> now_utc_ns = std::nullopt,
+                     const utc::Quality& ours = {}) const;
 
 private:
     void file(const qr::Message& m, const qr::Found& where, double t_s);
@@ -100,6 +126,19 @@ private:
     std::deque<Epoch> epochs_;
     std::vector<std::pair<double, std::string>> events_;
 };
+
+// Content (MatchBox manual 8.3.8, 8.3.10): the picture timing of `input`
+// against the reference input `ref`, ms, + = later than the reference.
+// Each of the input's last kTimingCycles picture events is paired with the
+// reference's nearest one within half a 4 s cycle (the manual's +-2 s
+// range); the median of the differences. The reference against itself is
+// 0. When either input carries QR sources, the two must share one (the
+// manual matches inputs by the code's source); nullopt otherwise, or with
+// nothing paired. Nothing to do with sound.
+std::optional<double> content_ms(const Monitor& input, const Monitor& ref);
+// The pairing alone, on event times (ns, any order).
+std::optional<double> content_ms(const std::vector<std::int64_t>& input, const std::vector<std::int64_t>& ref);
+inline constexpr std::int64_t kContentRangeNs = 2'000'000'000;
 
 // "Glass iPhone17,1 (iOS 27.2.1, Glass 1.2.16)" / "MatchBox 1.13.2 #4123".
 std::string describe(const Source& s);
