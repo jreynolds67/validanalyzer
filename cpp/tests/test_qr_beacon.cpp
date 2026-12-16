@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 using namespace valid;
 
@@ -42,7 +43,31 @@ void test_schedule() {
     const auto b = gen::qr_box(1920, 1080);
     expect(b.x0 == 10 && b.y0 == 268 && b.size == 224 && b.module == 6, "1080p box: (10, 268), 224 px, 6 px per module");
     const auto b7 = gen::qr_box(1280, 720);
-    expect(b7.module == 4 && std::abs(b7.size - 150) <= 2, "720p box: 4 px per module, " + std::to_string(b7.size) + " px");
+    expect(b.outline == 7 && b.quiet == 1, "1080p border as on the MatchBox: 7 px black, one module of white inside");
+    expect(b7.module == 4 && std::abs(b7.size - 150) <= 2 && b7.outline == 5 && b7.quiet == 1,
+           "720p box: 4 px per module, 5 px border, " + std::to_string(b7.size) + " px");
+    {
+        // Drawn on a grey picture: grey | 7 px black | 6 px white | code.
+        const auto f1080 = gen::find_format("1080p59.94");
+        gen::QrBeacon qb(f1080, 60, {0x02, 1, 2, 3, 4, 5});
+        std::vector<std::uint8_t> luma(1920 * 1080, 114);
+        qb.draw_luma8(luma.data(), 1920, qb.symbol(90, kUtc0, true));
+        auto px = [&](int x, int y) { return luma[static_cast<std::size_t>(y) * 1920 + x]; };
+        bool ok = true;
+        const int mid = 268 + 112;
+        for (int i = 0; i < 7; ++i)   // the border on all four sides
+            ok = ok && px(10 + i, mid) == 0 && px(10 + 223 - i, mid) == 0 && px(10 + 112, 268 + i) == 0 &&
+                 px(10 + 112, 268 + 223 - i) == 0;
+        for (int i = 7; i < 13; ++i)  // one module of white inside it
+            ok = ok && px(10 + i, mid) == 255 && px(10 + 223 - i, mid) == 255 && px(10 + 112, 268 + i) == 255 &&
+                 px(10 + 112, 268 + 223 - i) == 255;
+        ok = ok && px(9, mid) == 114 && px(10 + 224, mid) == 114 && px(10 + 112, 267) == 114 && px(10 + 112, 268 + 224) == 114;
+        ok = ok && px(23, 287) == 0 && px(23 + 41, 287) == 0;   // top-left finder: 7 modules from x 23
+        expect(ok, "drawn: 7 px black border, 6 px white, finder at (23, 281), nothing outside the 224 px");
+        qr::Finder fd;
+        const auto got = fd.find(luma.data(), 1920, 1080, 1920);
+        expect(got.size() == 1, "our reader reads the bordered code (" + std::to_string(got.size()) + " found)");
+    }
 
     const std::array<std::uint8_t, 6> id{0x02, 1, 2, 3, 4, 5};
     gen::QrBeacon q(fmt, 60, id);

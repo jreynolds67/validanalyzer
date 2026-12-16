@@ -36,14 +36,17 @@
 namespace valid::gen {
 
 struct QrBox {
-    int x0 = 0, y0 = 0, size = 0;   // the white square incl. quiet zone, plus outline
+    int x0 = 0, y0 = 0, size = 0;   // the whole element: black border, white quiet zone, code
     int module = 0;                 // px per module
-    int quiet = 2;                  // modules of white around the code
-    int outline = 0;                // px of black around the white
+    int quiet = 1;                  // modules of white around the code
+    int outline = 0;                // px of solid black border around the white
 };
 
-// Where the code goes on a w x h picture (scaled from Valid with QR.png:
-// 224 px square at (10, 268) on 1080p).
+// Where the code goes on a w x h picture, as the MatchBox draws it (measured
+// on Valid with QR.png, 1952x1098, scaled to 1080p): a 224 px element at
+// (10, 267), a solid black border 7 px thick, one module (6 px) of white
+// inside it, then the version 4 code, 33 modules of 6 px. We put it at
+// y 268 (even, for 4:2:0 chroma).
 QrBox qr_box(int width, int height);
 
 // A host-derived locally administered 6-byte ID (first byte 02).
