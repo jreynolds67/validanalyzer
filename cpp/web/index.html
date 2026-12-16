@@ -371,9 +371,9 @@
   .sq:has(.pol) { display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .sq .pol { color: #fff; font-weight: 900; font-size: 10px; line-height: 1; font-style: normal; text-shadow: 0 0 2px #000; }
   .ovl-panel td .sq .pol { font-size: .9cqw; }
-  .sq .pol.inv { animation: pol-pulse 1s ease-in-out infinite; }
+  .sq .pol.inv { animation: pol-pulse 1s steps(1, end) infinite; }
   .sq .pol.unsure { color: var(--amber); }
-  @keyframes pol-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .15; } }
+  @keyframes pol-pulse { 0% { opacity: 1; } 50% { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .sq .pol.inv { animation: none; } }
   .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
