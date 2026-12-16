@@ -49,9 +49,11 @@ std::string take(DLString s) {
     SysFreeString(s);
     return out;
 #elif defined(__APPLE__)
-    char buf[512];
+    // SDPs run past any small fixed buffer: size it from the string.
+    const CFIndex len = CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), kCFStringEncodingUTF8) + 1;
+    std::vector<char> buf(std::size_t(len > 0 ? len : 1), '\0');
     std::string out;
-    if (CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) out = buf;
+    if (CFStringGetCString(s, buf.data(), len, kCFStringEncodingUTF8)) out = buf.data();
     CFRelease(s);
     return out;
 #else
@@ -442,6 +444,68 @@ class SdkCard final : public Card {
 public:
     SdkCard(Ref<IDeckLink> dl, DeviceInfo info) : dl_(std::move(dl)), info_(std::move(info)) {}
     DeviceInfo info() const override { return info_; }
+
+    // ST 2110 diagnostics (SDK manual 2.4.15, 3.86): IDeckLinkIPExtensions
+    // lists the flows, IDeckLinkStatus gives the PTP grandmaster (none = no
+    // lock) and the input channel order, IDeckLinkStatistics the DPLL margin
+    // of error and the loss-of-lock count. Not yet run on a card.
+    st2110::CardReport ip_report() override {
+        st2110::CardReport r;
+        ensure_com();
+        auto ipx = query<IDeckLinkIPExtensions>(dl_.p, IID_IDeckLinkIPExtensions);
+        if (!ipx) return r;  // an SDI card
+        r.ip = true;
+        auto status = query<IDeckLinkStatus>(dl_.p, IID_IDeckLinkStatus);
+        auto stats = query<IDeckLinkStatistics>(dl_.p, IID_IDeckLinkStatistics);
+        if (status) {
+            DLString gm = nullptr;
+            const HRESULT hr = status->GetString(bmdDeckLinkStatusEthernetPTPGrandmasterIdentity, &gm);
+            const std::string g = gm ? take(gm) : std::string();
+            r.ptp.available = hr == S_OK || hr == S_FALSE;
+            r.ptp.locked = hr == S_OK && !g.empty();
+            r.ptp.grandmaster = g;
+            DLString order = nullptr;
+            if (status->GetString(bmdDeckLinkStatusEthernetAudioInputChannelOrder, &order) == S_OK && order)
+                r.audio_channel_order = take(order);
+            else if (order)
+                take(order);
+        }
+        if (stats) {
+            DLInt v = 0;
+            if (stats->GetInt(bmdDeckLinkStatisticPTPLossOfLock, &v) == S_OK) {
+                r.ptp.available = true;
+                r.ptp.loss_of_lock = static_cast<long long>(v);
+            }
+            if (r.ptp.locked && stats->GetInt(bmdDeckLinkStatisticPTPDPLLMarginOfError, &v) == S_OK)
+                r.ptp.margin_ns = static_cast<long long>(v);
+        }
+        Ref<IDeckLinkIPFlowIterator> it;
+        if (ipx->GetDeckLinkIPFlowIterator(it.out()) != S_OK || !it) return r;
+        Ref<IDeckLinkIPFlow> flow;
+        while (it->Next(flow.out()) == S_OK && flow) {
+            st2110::RawFlow f;
+            auto attrs = query<IDeckLinkIPFlowAttributes>(flow.p, IID_IDeckLinkIPFlowAttributes);
+            if (attrs) {
+                DLInt v = 0;
+                if (attrs->GetInt(bmdDeckLinkIPFlowID, &v) == S_OK) f.id = static_cast<long long>(v);
+                if (attrs->GetInt(bmdDeckLinkIPFlowDirection, &v) == S_OK)
+                    f.input = v == static_cast<DLInt>(bmdDeckLinkIPFlowDirectionInput);
+                if (attrs->GetInt(bmdDeckLinkIPFlowType, &v) == S_OK)
+                    f.type = v == static_cast<DLInt>(bmdDeckLinkIPFlowTypeVideo)   ? st2110::FlowType::Video
+                             : v == static_cast<DLInt>(bmdDeckLinkIPFlowTypeAudio) ? st2110::FlowType::Audio
+                             : v == static_cast<DLInt>(bmdDeckLinkIPFlowTypeAncillary) ? st2110::FlowType::Ancillary
+                                                                                      : st2110::FlowType::Unknown;
+            }
+            auto fs = query<IDeckLinkIPFlowStatus>(flow.p, IID_IDeckLinkIPFlowStatus);
+            if (fs) {
+                DLString sdp = nullptr;
+                if (fs->GetString(bmdDeckLinkIPFlowSDP, &sdp) == S_OK && sdp) f.sdp = take(sdp);
+                else if (sdp) take(sdp);
+            }
+            r.flows.push_back(std::move(f));
+        }
+        return r;
+    }
 
     std::unique_ptr<Input> open_input() override {
         ensure_com();

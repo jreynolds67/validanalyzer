@@ -13,6 +13,7 @@
 #include "valid/json.hpp"
 #include "valid/logfile.hpp"
 #include "valid/profile.hpp"
+#include "valid/st2110.hpp"
 #include "valid/dsp.hpp"
 #include <set>
 #include "valid/live.hpp"
@@ -23,6 +24,8 @@
 #include <ctime>
 #include <deque>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string_view>
 
@@ -190,6 +193,35 @@ Config load_config(const std::string& path) {
         }
         if (c.decklink_channels < 1 || c.decklink_channels > 64)
             throw std::runtime_error(path + ": input.channels must be 1-64");
+        if (const auto* m = in->find("mock_st2110")) {
+            if (c.decklink_device != "mock")
+                throw std::runtime_error(path + ": input.mock_st2110 needs device \"mock\"");
+            if (m->type() == json::Value::Type::Bool) {
+                if (m->as_bool()) c.decklink_mock_ip = decklink::MockIp{};
+            } else if (m->is_object()) {
+                decklink::MockIp ip;
+                ip.ptp_locked = get_bool(*m, "ptp_locked", true, path);
+                ip.margin_ns = static_cast<long long>(m->number("margin_ns").value_or(double(ip.margin_ns)));
+                ip.grandmaster = m->string("grandmaster").value_or(ip.grandmaster);
+                ip.channel_order = m->string("channel_order").value_or("");
+                ip.ptime_ms = m->number("ptime_ms").value_or(ip.ptime_ms);
+                if (const auto* files = m->find("audio_sdp_files")) {
+                    if (!files->is_array())
+                        throw std::runtime_error(path + ": input.mock_st2110.audio_sdp_files must be a list");
+                    for (const auto& f : files->as_array()) {
+                        if (!f.is_string())
+                            throw std::runtime_error(path + ": input.mock_st2110.audio_sdp_files must be file names");
+                        const auto file = resolve(base, f.as_string());
+                        std::ifstream is(file, std::ios::binary);
+                        if (!is) throw std::runtime_error(path + ": cannot read SDP file " + file);
+                        ip.audio_sdps.emplace_back(std::istreambuf_iterator<char>(is), std::istreambuf_iterator<char>());
+                    }
+                }
+                c.decklink_mock_ip = std::move(ip);
+            } else {
+                throw std::runtime_error(path + ": input.mock_st2110 must be true/false or an object");
+            }
+        }
     } else {
         throw std::runtime_error(path + ": input.type must be \"file\", \"generator\" or \"decklink\"");
     }
@@ -365,6 +397,11 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
         o.mode = cfg.decklink_mode;
         o.audio_channels = cfg.decklink_channels;
         o.stop = stop;
+        if (cfg.decklink_device == "mock") {
+            auto mock = decklink::shared_mock();
+            mock->set_ip(cfg.decklink_mock_ip);
+            o.card = mock;
+        }
         return std::make_unique<decklink::DeckLinkSource>(std::move(o));
     }
     throw source::SourceError("input type \"" + cfg.input_type + "\" is not implemented yet");
@@ -639,6 +676,41 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         else std::snprintf(b, sizeof b, "clock lost sync with %s%s%s", c.server.c_str(), c.error.empty() ? "" : ": ", c.error.c_str());
         event(t, b);
     };
+    // ST 2110 diagnostics (build plan item 10, display only): the card's
+    // PTP lock and margin of error and the input audio flow layout from its
+    // SDPs, polled about once a second on the wall clock. Not a measurement
+    // input: the reader still learns offsets from the signal alone.
+    const std::string ip_why = src_class == "generator" ? "loopback" : src_class == "file" ? "file input" : src_class;
+    const int ip_channels = cfg.input_type == "decklink" ? cfg.decklink_channels : 0;
+    auto read_ip = [&] {
+        const auto r = src.ip_report();
+        return r ? st2110::summarize(*r, ip_channels) : st2110::no_input(ip_why);
+    };
+    st2110::Status ip_now = read_ip();
+    if (ip_now.input == st2110::InputKind::Ip) event(0.0, "2110 input: " + ip_now.text);
+    auto ip_layout = [](const st2110::Status& s) {
+        std::string k;
+        for (const auto& a : s.audio)
+            k += std::to_string(a.id) + ":" + std::to_string(a.info.channels) + a.info.encoding + "/" +
+                 st2110::compact_order(a.info.groups) + ";";
+        return k;
+    };
+    auto next_ip_check = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    auto check_ip = [&](double t) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_ip_check) return;
+        next_ip_check = now + std::chrono::seconds(1);
+        st2110::Status was = std::move(ip_now);
+        ip_now = read_ip();
+        if (ip_now.input != st2110::InputKind::Ip) return;
+        const auto& p = ip_now.ptp;
+        if (was.input == st2110::InputKind::Ip && was.ptp.locked != p.locked)
+            event(t, p.locked ? "PTP locked to grandmaster " + p.grandmaster : std::string("PTP lock LOST"));
+        else if (was.ptp.locked && p.locked && was.ptp.grandmaster != p.grandmaster)
+            event(t, "PTP grandmaster changed: " + was.ptp.grandmaster + " -> " + p.grandmaster);
+        if (was.input == st2110::InputKind::Ip && ip_layout(was) != ip_layout(ip_now))
+            event(t, "2110 audio layout changed: " + ip_now.text);
+    };
     auto status = [&](double t, bool with_events) {
         const auto s = an.snapshot();
         const auto broles = blits_det.results();
@@ -712,6 +784,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
             .add_raw("clock", clock_json())
+            .add_raw("st2110", st2110::to_json(ip_now))
             .add_raw("qr", qr_sources.json(t, input_utc.to_utc(t)))
             .add_raw("channels", chans);
         if (log_error.empty()) o.add_null("log_error");
@@ -879,6 +952,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             }
             check_output();
             check_clock(stream_t);
+            check_ip(stream_t);
             apply_controls();
             if (self_cal && self_cal_from < 0 && !loopback->change_pending()) self_cal_from = stream_t;
             if (self_cal && static_cast<int>(self_cal_cycles.size()) >= kSelfCalCycles) {

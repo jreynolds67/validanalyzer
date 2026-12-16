@@ -108,6 +108,18 @@ void test_config() {
     write(d / "k.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"time.apple.com","interval_s":32}})");
     const auto k = service::load_config((d / "k.json").string());
     expect(k.clock.ntp_server == "time.apple.com" && k.clock.interval_s == 32 && k.clock.max_delay_ms == 250, "clock settings");
+    write(d / "m1.sdp", "v=0\r\ns=x\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/8\r\n");
+    write(d / "m.json", R"J({"input":{"type":"decklink","device":"mock","mock_st2110":{"ptp_locked":false,
+        "margin_ns":-7,"channel_order":"SMPTE2110.(51,ST)","audio_sdp_files":["m1.sdp"]}},"profile":"p"})J");
+    const auto m = service::load_config((d / "m.json").string());
+    expect(m.decklink_mock_ip && !m.decklink_mock_ip->ptp_locked && m.decklink_mock_ip->margin_ns == -7 &&
+               m.decklink_mock_ip->channel_order == "SMPTE2110.(51,ST)" && m.decklink_mock_ip->audio_sdps.size() == 1 &&
+               m.decklink_mock_ip->audio_sdps[0].find("L24/48000/8") != std::string::npos,
+           "mock_st2110 settings and SDP files");
+    write(d / "m2.json", R"({"input":{"type":"decklink","device":"0","mock_st2110":true},"profile":"p"})");
+    expect(throws(d / "m2.json"), "mock_st2110 on a real device refused");
+    write(d / "m3.json", R"({"input":{"type":"decklink","device":"mock","mock_st2110":{"audio_sdp_files":["none.sdp"]}},"profile":"p"})");
+    expect(throws(d / "m3.json"), "missing SDP file refused");
     write(d / "b9.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"x","interval_s":0}})");
     expect(throws(d / "b9.json"), "clock interval_s 0 refused");
 }
@@ -224,6 +236,10 @@ void test_loopback_end_to_end(const fs::path& root) {
             lo = std::min(lo, v);
             hi = std::max(hi, v);
         }
+    const json::Value* ip = last ? last->find("st2110") : nullptr;
+    expect(ip && ip->string("input") == "none" && ip->string("why") == "loopback" &&
+               ip->string("text") == "No 2110 input (loopback)" && !ip->find("ptp")->find("locked")->as_bool(),
+           "2110 diagnostics: no 2110 input (loopback)");
     char buf[128];
     std::snprintf(buf, sizeof buf, "final status: 16 LOCKED, raw %+.4f..%+.4f ms (within 0.2 ms of zero, 0.02 apart)", lo, hi);
     expect(locked && std::abs(lo) < 0.2 && std::abs(hi) < 0.2 && hi - lo < 0.02, buf);

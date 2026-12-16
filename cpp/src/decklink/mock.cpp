@@ -24,6 +24,7 @@ struct MockCard::State {
     std::condition_variable cv;
     bool quit = false;
     bool cable_pulled = false;
+    std::optional<MockIp> ip;
 
     // Card clock. The mode is fixed by whichever direction starts first.
     bool clock_running = false;
@@ -376,6 +377,57 @@ std::unique_ptr<Output> MockCard::open_output() { return std::make_unique<MockOu
 void MockCard::pull_cable(bool pulled) {
     std::lock_guard<std::mutex> lk(s_->m);
     s_->cable_pulled = pulled;
+}
+
+void MockCard::set_ip(std::optional<MockIp> ip) {
+    std::lock_guard<std::mutex> lk(s_->m);
+    s_->ip = std::move(ip);
+}
+
+st2110::CardReport MockCard::ip_report() {
+    std::lock_guard<std::mutex> lk(s_->m);
+    st2110::CardReport r;
+    if (!s_->ip) return r;
+    const MockIp& ip = *s_->ip;
+    r.ip = true;
+    r.ptp.available = true;
+    r.ptp.locked = ip.ptp_locked;
+    r.ptp.loss_of_lock = ip.loss_of_lock;
+    if (ip.ptp_locked) {
+        r.ptp.grandmaster = ip.grandmaster;
+        // A few ns of DPLL wander, deterministic in the card clock.
+        static const int wander[] = {0, 3, 5, 4, 1, -2, -4, -3};
+        r.ptp.margin_ns = ip.margin_ns + wander[(s_->tick / 60) % 8];
+    }
+    const Mode md = s_->in_active ? s_->in_mode : s_->out_enabled ? s_->out_mode : find_mode("1080p59.94");
+    long long id = 0;
+    r.flows.push_back({id++, true, st2110::FlowType::Video,
+                       st2110::example_video_sdp(md.width, md.height, md.fps_num, md.fps_den, "239.10.1.1", 5004,
+                                                 ip.grandmaster)});
+    if (!ip.audio_sdps.empty()) {
+        for (const auto& sdp : ip.audio_sdps) r.flows.push_back({id++, true, st2110::FlowType::Audio, sdp});
+    } else {
+        const int ch = s_->in_active ? s_->in_channels : s_->opt.max_audio_channels;
+        std::string order = ip.channel_order;
+        if (order.empty()) {
+            order = "SMPTE2110.(";
+            for (int i = 0; i < ch / 2; ++i) order += i ? ",ST" : "ST";
+            if (ch % 2) order += ch > 1 ? ",M" : "M";
+            order += ")";
+        }
+        r.flows.push_back({id++, true, st2110::FlowType::Audio,
+                           st2110::example_audio_sdp(ch, order, "239.10.1.2", 5004, ip.grandmaster, ip.ptime_ms)});
+    }
+    r.flows.push_back({id++, true, st2110::FlowType::Ancillary, ""});
+    if (s_->out_enabled) {
+        r.flows.push_back({id++, false, st2110::FlowType::Video,
+                           st2110::example_video_sdp(s_->out_mode.width, s_->out_mode.height, s_->out_mode.fps_num,
+                                                     s_->out_mode.fps_den, "239.10.2.1", 5004, ip.grandmaster)});
+        r.flows.push_back({id++, false, st2110::FlowType::Audio,
+                           st2110::example_audio_sdp(s_->out_channels, "", "239.10.2.2", 5004, ip.grandmaster,
+                                                     ip.ptime_ms)});
+    }
+    return r;
 }
 
 long long MockCard::ticks() const {

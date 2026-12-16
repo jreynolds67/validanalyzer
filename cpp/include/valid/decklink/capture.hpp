@@ -63,6 +63,7 @@ public:
     // measured through the mock is never applied to a real card (5.2a).
     const char* source_class() const override { return class_; }
     source::Unit next() override;
+    std::optional<st2110::CardReport> ip_report() const override { return card_->ip_report(); }
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;

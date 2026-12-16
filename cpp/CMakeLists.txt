@@ -116,6 +116,11 @@ if(WIN32)
 else()
   set(_valid_decklink_default OFF)
 endif()
+# ST 2110 diagnostics (build plan item 10): SDP parsing and the PTP /
+# audio flow layout line. Plain C++, no SDK types; the cards report into it.
+add_library(valid_st2110 src/st2110.cpp)
+target_include_directories(valid_st2110 PUBLIC include)
+
 option(VALID_DECKLINK "Build the Blackmagic DeckLink SDK binding" ${_valid_decklink_default})
 add_library(valid_decklink
   src/decklink/card.cpp
@@ -125,7 +130,7 @@ add_library(valid_decklink
   src/decklink/playout.cpp
 )
 target_include_directories(valid_decklink PUBLIC include)
-target_link_libraries(valid_decklink PUBLIC valid_gen Threads::Threads)
+target_link_libraries(valid_decklink PUBLIC valid_gen valid_st2110 Threads::Threads)
 if(VALID_DECKLINK)
   set(_dl "${CMAKE_CURRENT_SOURCE_DIR}/third_party/decklink")
   target_sources(valid_decklink PRIVATE src/decklink/sdk_card.cpp)
@@ -156,7 +161,7 @@ if(VALID_DECKLINK)
   endif()
 endif()
 
-target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink valid_qr valid_utc)
+target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink valid_st2110 valid_qr valid_utc)
 if(WIN32)
   target_link_libraries(valid_core PUBLIC ws2_32)
 endif()
@@ -312,6 +317,10 @@ set_tests_properties(qr_logs PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_qr_beacon tests/test_qr_beacon.cpp)
 target_link_libraries(test_qr_beacon PRIVATE valid_core valid_gen)
 add_test(NAME qr_beacon COMMAND test_qr_beacon)
+
+add_executable(test_st2110 tests/test_st2110.cpp)
+target_link_libraries(test_st2110 PRIVATE valid_core)
+add_test(NAME st2110 COMMAND test_st2110)
 
 add_executable(test_utc tests/test_utc.cpp)
 target_link_libraries(test_utc PRIVATE valid_utc)
