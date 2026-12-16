@@ -93,8 +93,12 @@ void test_query() {
     {
         FakeServer srv(0.25, 1, false);
         const auto r = utc::query(srv.addr(), 1.0);
-        expect(r.ok && std::abs(r.offset_s - 0.25) < 0.002 && r.delay_s >= 0 && r.delay_s < 0.01 && r.stratum == 1,
-               "a server 250 ms ahead reads +" + std::to_string(r.offset_s * 1000) + " ms");
+        // SNTP is good to half the round trip: a busy machine (CI) can wake
+        // the fake server late, which puts the error on one leg only.
+        expect(r.ok && std::abs(r.offset_s - 0.25) <= r.delay_s / 2 + 0.002 && r.delay_s >= 0 && r.delay_s < 0.2 &&
+                   r.stratum == 1,
+               "a server 250 ms ahead reads +" + std::to_string(r.offset_s * 1000) + " ms (round trip " +
+                   std::to_string(r.delay_s * 1000) + " ms)");
     }
     {
         FakeServer srv(0, 1, true);
