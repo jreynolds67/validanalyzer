@@ -285,7 +285,7 @@ int cmd_analyze(int argc, char** argv) {
     std::printf("%-4s %-6s %9s %10s %10s %10s %8s %4s  %-9s %8s %4s %9s %8s\n", "ch", "leg", "f0 Hz", "median ms",
                 "min ms", "max ms", "std ms", "n", "status", "coh smp", "pol", "car-edge", "phase");
     for (const auto& c : s.channels) {
-        char coh[16] = "------";
+        char coh[24] = "------";
         if (c.coherence_samples) std::snprintf(coh, sizeof coh, "%+.4f", *c.coherence_samples);
         std::printf("%-4d %-6s %9.3f %+10.4f %+10.4f %+10.4f %8.4f %4lld  %-9s %8s %4s %+9.3f %+8.2f\n", c.channel,
                     audio::leg_name(c.leg), c.f0_hz.value_or(NAN), c.headline_ms.value_or(NAN), c.min_ms.value_or(NAN),
@@ -293,6 +293,9 @@ int cmd_analyze(int argc, char** argv) {
                     c.inverted ? (*c.inverted ? "INV" : "ok") : "--", c.carrier_minus_edge_samples.value_or(NAN),
                     c.carrier_residual_deg.value_or(NAN));
     }
+    if (s.coherence_ref.channel)
+        std::printf("coherence reference ch%d%s%s\n", *s.coherence_ref.channel, s.coherence_ref.fallback ? " (fallback)" : "",
+                    s.coherence_ref.warning.empty() ? "" : ("; " + s.coherence_ref.warning).c_str());
     return service::kOk;
 }
 

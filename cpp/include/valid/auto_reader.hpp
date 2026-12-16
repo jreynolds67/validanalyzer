@@ -42,6 +42,12 @@ public:
     std::vector<Measurement> take_measurements() override;
     std::vector<Event> take_events() override;
 
+    // Coherence reference (Analyzer::set_coherence_ref); ignored without a
+    // VALID reader.
+    void set_coherence_ref(std::optional<int> channel) {
+        if (valid_) valid_->set_coherence_ref(channel);
+    }
+
     // "VALID" | "GLASS": the signal being displayed.
     const std::string& active() const { return active_; }
 

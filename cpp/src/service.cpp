@@ -708,7 +708,19 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             chans += o.str();
         }
         chans += "]";
+        // Coherence reference (spec 3.6): the channel every coherence
+        // reading is measured against.
+        json::Object cref;
+        {
+            const auto& r = s.coherence_ref;
+            if (r.channel) cref.add("channel", *r.channel);
+            else cref.add_null("channel");
+            cref.add("pinned", r.pinned).add("fallback", r.fallback)
+                .add("deviation_samples", r.deviation_samples, 4).add("compared", r.compared)
+                .add("flagged", r.flagged).add("warning", r.warning);
+        }
         auto o = line("status");
+        o.add_raw("coherence_ref", cref.str());
         o.add("stream_t", t).add("state", input_stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
             .add("format", fmt.describe()).add("profile", glass_shown ? std::string() : prof.name)
             .add("profile_verified", prof.verified)
@@ -767,7 +779,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // Operator controls (spec 9.1): declared here, operated from the web UI,
     // applied on this thread between units. Each one is logged.
     if (web) {
-        std::vector<web::Control> cs(2);
+        std::vector<web::Control> cs(3);
         cs[0].id = "restart";
         cs[0].label = "Restart measurement";
         cs[0].group = "Measurement";
@@ -777,6 +789,16 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         cs[1].label = "Insert log marker";
         cs[1].group = "Log";
         cs[1].help = "Write an operator marker into the event list and the JSON log, to find this moment later.";
+        cs[2].id = "coherence_ref";
+        cs[2].label = "Coherence reference";
+        cs[2].kind = web::Control::Kind::Choice;
+        cs[2].group = "Measurement";
+        cs[2].help = "The channel coherence is measured against (it reads 0.00). Automatic uses channel 1, checks it "
+                     "against the median of channels 1-6 and moves to the next good one in 1-6 if it is off; a channel "
+                     "picked here is never moved, only flagged.";
+        cs[2].choices.push_back({"auto", "Auto"});
+        for (int ch = 1; ch <= 16; ++ch) cs[2].choices.push_back({std::to_string(ch), std::to_string(ch)});
+        cs[2].value = "auto";
         web->set_controls(std::move(cs));
     }
     double stream_t = 0;
@@ -791,6 +813,13 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             write(o, "control");
             if (a.id == "restart") an.restart("operator restart (" + a.peer + ")", stream_t);
             else if (a.id == "marker") event(stream_t, "operator marker (" + a.peer + ")");
+            else if (a.id == "coherence_ref") {
+                try {
+                    an.set_coherence_ref(a.value == "auto" ? std::nullopt : std::optional<int>(std::stoi(a.value)));
+                } catch (const std::exception& e) {
+                    event(stream_t, std::string("coherence reference not changed: ") + e.what());
+                }
+            }
             else if (a.id == "preview_fps")
                 event(stream_t, "preview rate set to " + (a.value == "0" ? std::string("off") : a.value + " fps") +
                                     " (" + a.peer + ")");

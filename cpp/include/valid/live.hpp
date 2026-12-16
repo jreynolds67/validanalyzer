@@ -29,6 +29,7 @@
 #include "valid/video.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -81,13 +82,16 @@ struct ChannelView {
     int n_window = 0;
     long long n_total = 0;
 
-    // Coherence (spec 3.6, 6.5): this channel's carrier phase offset in
-    // samples, + = carrier later. Carrier zero minus the channel's own gate
-    // edge, relative to the median of all channels with a carrier reading,
-    // so a plain delay of any size reads 0 (the ms reading already shows
-    // it); only a phase shift without a matching envelope shift shows.
-    // Median over the last kCoherenceCycles cycles. Absent when the
-    // channel has no carrier reading yet.
+    // Coherence (spec 3.6, 6.5): this channel's tone timing against the
+    // coherence reference channel, in samples, + = this channel later.
+    // Each cycle the channel's carrier zero (the gate edge picks the
+    // cycle, the carrier phase the fraction) is compared with the
+    // reference's carrier zero in the same cycle, so a whole-signal delay
+    // shows here as well as in the ms column (1 sample = 0.021 ms at
+    // 48 kHz, below the ms column's step) and a phase shift without an
+    // envelope shift shows too. It never wraps. The reference itself reads
+    // 0. Median over the last kCoherenceCycles shared cycles. Absent when
+    // the channel or the reference has no carrier reading yet.
     std::optional<double> coherence_samples;
     // Polarity: true if most recent cycles read the carrier inverted.
     std::optional<bool> inverted;
@@ -103,6 +107,28 @@ struct ChannelView {
 
 // Cycles each channel's coherence and polarity readings are taken over.
 inline constexpr std::size_t kCoherenceCycles = 5;
+// The coherence reference is checked against the median of channels 1-6
+// (all measuring channels when fewer than 3 of those measure). Further off
+// than this it is flagged; an automatic reference then moves after
+// kCoherenceRefHoldCycles cycles, and back to the preferred channel once
+// that one has been within half this for as long.
+inline constexpr double kCoherenceRefToleranceSamples = 0.1;
+inline constexpr double kCoherenceRefHoldCycles = 2.0;
+// The coherence reference prefers these channels (the 5.1 programme).
+inline constexpr int kCoherenceRefPreferred = 6;
+
+// Which channel coherence is measured against, and how sure we are of it.
+struct CoherenceRef {
+    std::optional<int> channel;      // 1-based; absent: nothing to measure against
+    bool pinned = false;             // the operator chose it (never moved automatically)
+    bool fallback = false;           // channel 7 or later: none of 1-6 measures
+    // Reference minus the median of the comparison group, samples (absent
+    // when fewer than 3 channels can be compared).
+    std::optional<double> deviation_samples;
+    int compared = 0;                // channels in the comparison group
+    bool flagged = false;            // deviation beyond kCoherenceRefToleranceSamples
+    std::string warning;             // operator-facing, empty when all is well
+};
 
 // The display model (spec 7 step 6): what the web UI and the log show.
 struct Snapshot {
@@ -117,6 +143,7 @@ struct Snapshot {
     std::optional<video::ClockGeometry> geometry;
     std::optional<video::PolarBand> band;
     std::vector<ChannelView> channels;
+    CoherenceRef coherence_ref;
     // Glass mode: the region the last fade was timed in, source pixels
     // {x, y, w, h} (absent: whole picture), and its fitted peak blend.
     std::optional<std::array<int, 4>> glass_roi;
@@ -181,6 +208,12 @@ public:
     Snapshot snapshot() const override;
     std::vector<Measurement> take_measurements() override;
     std::vector<Event> take_events() override;
+
+    // Coherence reference chosen by the operator (1-based), or nullopt for
+    // automatic (channel 1, checked against the median of 1-6). Kept across
+    // restarts and discontinuities.
+    void set_coherence_ref(std::optional<int> channel);
+    std::optional<int> coherence_ref_pin() const { return ref_pin_; }
 
     // Audio samples held for one channel (diagnostics and tests: bounded
     // by audio_history_s plus one search window, whatever the input).
@@ -249,6 +282,19 @@ private:
     // far from the profile's geometry); nullopt when plausible.
     std::optional<std::string> implausible_clock(const video::ClockGeometry& g) const;
     void coherence(Snapshot& s) const;
+    // Coherence reference (see CoherenceRef): tone timing of channel a
+    // minus channel b, samples, median over shared cycles.
+    std::optional<double> tone_diff(std::size_t a, std::size_t b) const;
+    bool carrier_usable(std::size_t i) const;
+    // Reference minus the median of its comparison group (and that group's
+    // size); nullopt below 3 channels.
+    std::optional<double> ref_deviation(std::size_t ref, int* compared) const;
+    void update_coherence_ref();
+    std::optional<int> ref_pin_;     // operator's reference, 0-based
+    int ref_auto_ = -1;              // automatic reference, 0-based; -1: none yet
+    double ref_bad_since_ = NAN;     // automatic reference off the median since
+    double ref_home_since_ = NAN;    // preferred channel back within tolerance since
+    double ref_since_ = NAN;         // when the automatic reference was first chosen (or last moved)
 
     Config cfg_;
     State state_ = State::Acquiring;

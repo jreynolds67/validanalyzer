@@ -472,6 +472,28 @@ shifts of 1.2, −0.5, 2.0, 0.1 and 0.02 samples, alone or on top of those
 delays, read back within 0.006 samples, with and without dither; polarity
 unchanged.
 
+**Redefined again 2026-12-16: tone timing against a reference channel.**
+The MatchBox manual measures coherence as the relative delay between
+stems in samples, against a reference input that reads 0.00. The
+phase-only reading hid the case coherence exists for: Ls one sample
+(0.02 ms) late read 0.00 here and 0.0 ms in the ms column. Coherence is now
+each channel's carrier zero minus the reference channel's carrier zero in
+the same cycle (the gate edges pick the cycle, so nothing wraps and it
+works on GLITS), median of the last 5 shared cycles. A delay shows in both
+columns (10 ms = 480 samples). The reference is ch1 by default, checked
+each pass against the median of ch1-6 (all measuring channels when fewer
+than 3 of those measure); more than 0.1 samples off, it is flagged, and an
+automatic reference moves after 2 cycles to the first good channel in 1-6
+(back to ch1 once it is within 0.05 for 2 cycles). An operator-chosen
+reference (web UI ○, or the `coherence_ref` control) is never moved, only
+flagged. With none of ch1-6 measuring, the same rules run over ch7 and up
+(marked fallback). Loopback (`ctest -R coherence`): delays from 0.01
+samples to 342.6 ms (16445 samples), phase shifts and both together read
+back within **0.0005 samples** of delay+shift minus the reference's, with
+and without dither; ch1 one sample late moves the reference to ch2 (ch1
+then reads +1.00), or stays and is flagged when chosen; ch1-6 silent falls
+back to ch8 (ch7 is 34.7 ms off).
+
 - **Blind loopback** (`ctest -R coherence`): keyed skews of 0.01, 0.03,
   0.1, 0.5, −0.25 and 47.3 samples and two inverted legs, with and without
   TPDF dither, read back to **0.0004 samples** worst case; every inversion
@@ -580,7 +602,7 @@ reference media on the Mac.
 |---|---|
 | Offsets ±1601 ms recovered | Exact after the loopback bias below, all 16 channels |
 | Sub-sample steps | Recovered to 0.0002 ms |
-| Coherence / polarity | 0.0002 samples (pre-Dec 13 definition; phase-only since, see §6.4); inversion flagged on every channel |
+| Coherence / polarity | 0.0005 samples (tone timing against the reference channel since Dec 16, see §6.4); inversion flagged on every channel |
 | Step change settles | 4–8 s |
 | Stream time up to 1e9 s | Within 0.0004 ms |
 | Audio −20 dB | 0.0000 ms change |

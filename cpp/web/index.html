@@ -99,7 +99,6 @@
   .ovl-panel td .avnum .nv { position: relative; }
   .ovl-panel td .avnum .unit { position: absolute; left: 100%; bottom: .15em; padding-left: .2em; white-space: nowrap; }   /* cqw, not em: the header and the rows have different font sizes */
   .ovl-panel .av-flex { gap: .4cqw; }
-  .ovl-panel .pol-box { min-width: 0; font-size: .75em; padding: .05em .4em; }
   /* Headers: one size, centred over their columns (the AV header's own
      scale numbers stay small). */
   .ovl-panel .readout th, .ovl-panel .readout th.num { text-align: center; font-size: 1em; }
@@ -109,7 +108,7 @@
   .ovl-panel .readout th .av-hlabel { text-align: center; white-space: normal; }
   .ovl-panel .readout th .avnum { font-size: 1em; text-align: center; align-self: center; padding: 0; }
   .ovl-panel .readout th .idt-box { justify-content: center; }
-  .ovl-panel .readout td.col-ch, .ovl-panel .readout td.col-coh, .ovl-panel .readout td.col-pol, .ovl-panel .readout td.col-std,
+  .ovl-panel .readout td.col-ch, .ovl-panel .readout td.col-coh, .ovl-panel .readout td.col-std,
   .ovl-panel .readout td.col-cycles, .ovl-panel .readout td.col-tone { text-align: center; }
   .ovl-panel th .th-unit { font-size: .85em; }
   .ovl-panel .mt-scale, .ovl-panel .mt-val, .ovl-panel .mt-num { font-size: .7em; }
@@ -349,14 +348,33 @@
   .off-grid .inv input { width: auto; margin: 0; }
   .off-grid .inv.on { color: #ffb3ad; }
   .off-global select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; }
-  td.coh { font-family: var(--mono); text-align: right; }
+  td.coh { font-family: var(--mono); text-align: right; white-space: nowrap; }
+  /* Coherence reference: a radio button per row (Hitomi's Ref column). */
+  td.coh .ref { display: inline-block; box-sizing: border-box; width: 11px; height: 11px; border-radius: 50%;
+                border: 1.5px solid #8b949e; position: relative; }
+  td.coh .ref.on { border-color: var(--text); }
+  td.coh .ref.on::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--text); }
+  td.coh .ref.warn { border-color: var(--amber); }
+  td.coh .ref.warn::after { background: var(--amber); }
+  td.coh .refpick { display: inline-flex; align-items: center; gap: 3px; margin-left: .55em; cursor: pointer; color: #8b949e;
+                    font-family: var(--sans, inherit); font-size: 10px; vertical-align: 1px; }
+  td.coh .refpick .ref { margin-right: 0; }
+  td.coh .refpick:hover .ref { border-color: var(--text); box-shadow: 0 0 0 3px rgba(255,255,255,.18); }
+  td.coh .refpick:hover, td.coh .refpick.on { color: var(--text); }
+  td.coh .refpick.on { cursor: default; } td.coh .refpick.on.pin { cursor: pointer; }
+  td.coh .refpick.warn { color: var(--amber); }
   th .th-unit { font-size: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; }
   th.stdot, td.stdot { width: 18px; padding-left: 12px; padding-right: 0; }
   td.stdot .dot { margin-right: 0; width: 12px; height: 12px; }
   td.stdot.c-green .dot { box-shadow: 0 0 6px var(--green); }
-  .pol-box { display: inline-block; min-width: 76px; text-align: center; font-size: 11px; font-weight: 700; letter-spacing: .04em;
-             padding: 2px 6px; border-radius: 4px; color: #fff; }
-  .pol-box.ok { background: var(--green); } .pol-box.inv { background: var(--red); }
+  /* Polarity: an arrow inside the lit ident square. */
+  .sq:has(.pol) { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .sq .pol { color: #fff; font-weight: 900; font-size: 10px; line-height: 1; font-style: normal; text-shadow: 0 0 2px #000; }
+  .ovl-panel td .sq .pol { font-size: .9cqw; }
+  .sq .pol.inv { animation: pol-pulse 1s steps(1, end) infinite; }
+  .sq .pol.unsure { color: var(--amber); }
+  @keyframes pol-pulse { 0% { opacity: 1; } 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .sq .pol.inv { animation: none; } }
   .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
   .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
@@ -498,12 +516,11 @@
   <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
       <th><span class="h1">Ch</span><span class="h2"></span></th><th><span class="h1">Label</span><span class="h2"></span></th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). Last, the profile group letter, or the BLITS set number in blue.">
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). A pulsing ↓ inside a lit square: the channel's polarity is inverted (amber ?: its phase is shifted too far to tell). Last, the profile group letter, or the BLITS set number in blue.">
         <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
-      <th class="num" title="Coherence: the phase offset of this channel's tone, in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. A plain delay is not counted (the AV time already shows it), so a channel can be many ms late and still read 0.00; only a phase shift that a delay doesn't explain shows here (EQ, filters, a sample-rate converter). White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
-      <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told."><span class="h1">Polarity</span><span class="h2"></span></th>
+      <th class="num coh-th" title="Coherence: this channel's tone timing against the reference channel (the filled “ref” radio button in this column; it reads 0.00), in audio samples (1 sample = 0.021 ms at 48 kHz, finer than the ms column's 0.1 ms step), + = this channel later. A delay shows here as well as in the ms column (10 ms = 480 samples), and so does a phase shift without a delay (EQ, filters). The reference is channel 1 unless it is off the median of channels 1-6, when the next good one in 1-6 takes over (channel 7 or later only when none of 1-6 measures, shown amber). Click a channel's radio button to make it the reference; click the chosen one again to go back to automatic. White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
     </tr></thead>
     <tbody id="rows"></tbody>
@@ -571,7 +588,7 @@
       <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
       <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
         <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label>
-        <span class="ctl-note">+ = audio late. Each channel gets all + its own. Inv flips a channel's polarity. Phase (always samples, ±20) shifts only the tone's phase, not its timing: coherence should show it while the ms reading stays put.</span></div>
+        <span class="ctl-note">+ = audio late. Each channel gets all + its own. Inv flips a channel's polarity. Phase (always samples, ±20) shifts only the tone's phase, not its gates: coherence shows it while the ms reading stays put.</span></div>
       <div class="off-grid" id="off-grid"></div>
       <div class="gen-actions">
         <button class="ctl" type="button" id="off-zero">Zero all</button>
@@ -868,6 +885,24 @@ function render(s) {
       : c.role_source === "blits" ? `BLITS role ${role51} (from the ident tones heard on this channel)`
       : `VALID8 role ${role51} (from the measured tone and the leg)`;
     const roles = document.createElement("div"); roles.className = "idt-roles";
+    // Polarity (Jack, Dec 16; as on the MatchBox): a pulsing down arrow
+    // inside the channel's lit ident square(s) when its tone is inverted,
+    // a ? when the tone's phase is shifted too far to tell.
+    const unsure = c.inverted != null && c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45;
+    if (unsure || c.inverted) {
+      for (const q of [...r51.querySelectorAll(".sq"), ...leg.querySelectorAll(".sq")]) {
+        const m = document.createElement("span");
+        m.className = "pol " + (unsure ? "unsure" : "inv");
+        m.textContent = unsure ? "?" : "↓";
+        // The rows are rebuilt on every status update, which would restart
+        // the pulse at uneven times: start it at the phase the wall clock
+        // says, so it runs on one steady 1 s beat through rebuilds.
+        m.style.animationDelay = `-${Date.now() % 1000}ms`;
+        q.append(m);
+        q.title = unsure ? `Polarity uncertain: carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge (phase shifted in the plant)`
+                         : "Polarity inverted: this channel's tone is upside down";
+      }
+    }
     roles.append(r51, leg);
     if (glass) {
       const band = document.createElement("span"); band.className = "glass-band"; band.textContent = "GLASS";
@@ -888,23 +923,39 @@ function render(s) {
     avf.append(avb, o); avc.append(avf);
     o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
               + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
-    // Coherence (samples, two decimals, dashes when unavailable) and polarity.
+    // Coherence (samples against the reference channel, dashes when
+    // unavailable), with the reference radio: ● the reference, ○ the others.
     const coh = c.coherence_samples, cohShown = coh == null ? 0 : Math.round(Math.abs(coh) * 100);
-    const cc = cell(tr, coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(2),
-                    "coh " + (coh == null ? "c-gray" : cohShown > 5 ? "c-red" : cohShown > 1 ? "c-amber" : "c-ok"));
-    cc.title = coh == null ? "No carrier reading yet"
-      : `phase offset ${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) relative to the median leg; delay not included`
-        + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
-    const pc = cell(tr, "", "");
-    if (c.inverted != null) {
-      const b = document.createElement("span"); b.className = "pol-box " + (c.inverted ? "inv" : "ok");
-      b.textContent = c.inverted ? "INVERTED" : "OK"; pc.appendChild(b);
-      pc.title = c.inverted ? "This channel's polarity is inverted" : "Polarity correct";
-    } else pc.textContent = "–";
-    if (c.inverted != null && c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45) {
-      pc.textContent = "?"; pc.className = "c-amber";
-      pc.title = `Carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge: phase shifted in the plant, polarity uncertain`;
+    const cref = s.coherence_ref || {}, isRef = cref.channel === c.channel;
+    const cohDec = coh == null ? 2 : Math.abs(coh) >= 1000 ? 0 : Math.abs(coh) >= 100 ? 1 : 2;
+    const cc = cell(tr, "", "coh " + (coh == null ? "c-gray" : isRef ? "c-ok" : cohShown > 5 ? "c-red" : cohShown > 1 ? "c-amber" : "c-ok"));
+    cc.append(coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(cohDec));
+    // After the reading: a radio button labelled "ref" (filled on the
+    // reference); click to make this channel the reference.
+    if (cref.channel != null && (coh != null || isRef)) {
+      const pick = document.createElement("span");
+      const warn = isRef && (cref.fallback || cref.flagged);
+      pick.className = "refpick" + (isRef ? " on" : "") + (warn ? " warn" : "") + (isRef && cref.pinned ? " pin" : "");
+      pick.setAttribute("role", "radio"); pick.setAttribute("aria-checked", String(isRef));
+      const rb = document.createElement("span"); rb.className = "ref" + (isRef ? " on" : "");
+      const lab = document.createElement("span"); lab.textContent = "ref";
+      pick.append(rb, lab);
+      pick.title = isRef
+        ? `Coherence reference${cref.pinned ? " (chosen; click to go back to automatic)" : " (automatic)"}`
+          + (cref.deviation_samples != null ? `\n${cref.deviation_samples >= 0 ? "+" : ""}${cref.deviation_samples.toFixed(3)} samples from the median of ${cref.compared} channels` : "")
+          + (cref.warning ? "\n" + cref.warning : "")
+        : `Click to make channel ${c.channel} the coherence reference`;
+      pick.onclick = (ev) => {
+        ev.stopPropagation();
+        if (isRef && !cref.pinned) return;
+        send({ id: "coherence_ref", label: "Coherence reference", choices: [] }, isRef ? "auto" : String(c.channel));
+      };
+      cc.append(pick);
     }
+    cc.title = coh == null ? "No tone timing reading yet"
+      : isRef ? "The coherence reference: every other channel is timed against this one"
+      : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) after channel ${cref.channel}'s tone`
+        + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
     cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num").title =
       c.std_ms != null ? `Readings scatter by ±${c.std_ms.toFixed(3)} ms (1 σ) over the window` : "";
     cell(tr, c.n != null ? String(c.n) : "–", "num");
@@ -1968,13 +2019,12 @@ const COLS = [
   { key: "av", label: "AV timing bar", part: "av", sel: ".avbar-box" },
   { key: "offset", label: "Offset number", part: "av", sel: ".avnum" },
   { key: "coh", label: "Coherence" },
-  { key: "pol", label: "Polarity" },
   { key: "std", label: "Jitter (σ ms)" },
   { key: "cycles", label: "Cycles" },
   { key: "tone", label: "Tone Hz" },
 ];
 // Table cells in order (the idents cell holds roles, leg and group).
-const CELL_COLS = ["ch", "label", "idents", "av", "coh", "pol", "std", "cycles", "tone"];
+const CELL_COLS = ["ch", "label", "idents", "av", "coh", "std", "cycles", "tone"];
 const COL_LOCAL = "valid.columns.hidden";
 const col = { server: null, local: null, allowed: false };
 try { const v = JSON.parse(localStorage.getItem(COL_LOCAL)); if (Array.isArray(v)) col.local = v; } catch (e) { /* none */ }
