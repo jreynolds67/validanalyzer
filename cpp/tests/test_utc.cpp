@@ -167,6 +167,11 @@ void test_timeline() {
 }  // namespace
 
 int main() {
+#ifdef _WIN32
+    // The fake server opens its socket before utc::query starts Winsock.
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
     test_query();
     test_clock();
     test_timeline();
