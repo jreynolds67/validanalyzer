@@ -81,14 +81,27 @@ def ima_encode(x):
 
 
 def trim(y, sr):
-    # Keep from the first to the last 10 ms frame within 38 dB of the
-    # loudest frame: drops the model's lead-in breath and decay tail.
+    # Keep the voiced run around the loudest 10 ms frame: walk out from it
+    # until 80 ms in a row sit 38 dB under it. Drops the model's lead-in
+    # breath, its decay tail and the click it sometimes leaves at the end.
     n = int(0.010 * sr)
     frames = len(y) // n
     rms = np.sqrt(np.mean(y[: frames * n].reshape(frames, n) ** 2, axis=1)) + 1e-12
-    on = np.nonzero(20 * np.log10(rms / rms.max()) > -38)[0]
+    loud = 20 * np.log10(rms / rms.max()) > -38
+    quiet_run = 8
+    top = int(np.argmax(rms))
+    a, run = top, 0
+    for i in range(top, -1, -1):
+        run = 0 if loud[i] else run + 1
+        if loud[i]: a = i
+        if run >= quiet_run: break
+    b, run = top, 0
+    for i in range(top, frames):
+        run = 0 if loud[i] else run + 1
+        if loud[i]: b = i
+        if run >= quiet_run: break
     pad = int(0.010 * sr)
-    y = y[max(0, on[0] * n - pad): min(len(y), (on[-1] + 1) * n + pad)].copy()
+    y = y[max(0, a * n - pad): min(len(y), (b + 1) * n + pad)].copy()
     f = int(0.008 * sr)
     ramp = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, f))
     y[:f] *= ramp
