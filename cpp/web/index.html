@@ -606,6 +606,7 @@
           <select id="voice-len"><option value="24">24 s</option><option value="36">36 s</option><option value="48">48 s</option><option value="60">60 s</option><option value="96">96 s</option><option value="120">120 s</option></select></label>
         <label class="qr-show" title="Play each group's intro on all its channels at once, before the channel idents"><input type="checkbox" id="voice-intro"> Common intro</label>
         <label class="qr-show" title="A group's channels speak one after another, in channel order, so each is heard on its own"><input type="checkbox" id="voice-stagger"> Ident stagger</label>
+        <label class="qr-show" title="A channel whose ident says L F E also carries a 55 Hz tone that follows the words, so the subwoofer idents too"><input type="checkbox" id="voice-sub"> LFE sub ident</label>
       </div>
       <div class="voice-intros" id="voice-intros"></div>
       <div class="off-grid" id="voice-grid"></div>
@@ -1827,6 +1828,7 @@ function voiceBuild() {
   $("voice-on").addEventListener("change", () => { voice.draft.enabled = $("voice-on").checked; voiceDirty(); });
   $("voice-intro").addEventListener("change", () => { voice.draft.common_intro = $("voice-intro").checked; voiceDirty(); });
   $("voice-stagger").addEventListener("change", () => { voice.draft.stagger = $("voice-stagger").checked; voiceDirty(); });
+  $("voice-sub").addEventListener("change", () => { voice.draft.lfe_sub = $("voice-sub").checked; voiceDirty(); });
   $("voice-len").addEventListener("change", () => { voice.draft.tone_length_s = +$("voice-len").value; voiceDirty(); });
 }
 function voiceDirty() { voice.dirty = true; $("voice-msg").textContent = ""; voiceShow(false); }
@@ -1837,6 +1839,7 @@ function voiceShow(fill) {
   const ro = !gen.allowed;
   if (fill) {
     $("voice-on").checked = v.enabled; $("voice-intro").checked = v.common_intro; $("voice-stagger").checked = v.stagger;
+    $("voice-sub").checked = v.lfe_sub !== false;
     const len = $("voice-len");
     if (![...len.options].some(o => +o.value === v.tone_length_s)) {
       const o = document.createElement("option"); o.value = v.tone_length_s; o.textContent = v.tone_length_s + " s"; len.append(o);
@@ -1851,7 +1854,7 @@ function voiceShow(fill) {
     inp.disabled = sel.disabled = ro;
   });
   $("voice-intros").querySelectorAll("input").forEach(inp => { inp.disabled = ro; });
-  for (const id of ["voice-on", "voice-intro", "voice-stagger", "voice-len"]) $(id).disabled = ro;
+  for (const id of ["voice-on", "voice-intro", "voice-stagger", "voice-sub", "voice-len"]) $(id).disabled = ro;
   $("voice-live").textContent = gen.server && gen.server.live_voice && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
   $("voice-apply").disabled = ro || !voice.dirty;
   $("voice-revert").disabled = !voice.dirty;

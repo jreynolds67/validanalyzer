@@ -19,6 +19,11 @@
 //
 // The reader never sees any of this as data: it hears tone stop and
 // speech start, exactly as it would from a real MatchBox.
+//
+// An LFE channel (its ident says "L F E") also idents on a subwoofer: the
+// speech is mixed with a low tone (kVoiceSubHz) that follows the words'
+// loudness, so a sub that hears only the band under ~120 Hz thumps out
+// "L - F - E" in time with the voice.
 #pragma once
 
 #include <array>
@@ -41,6 +46,7 @@ struct VoiceConfig {
     bool enabled = false;      // "Idents"
     bool common_intro = true;  // play the group intros
     bool stagger = true;       // a group's channels speak one after another
+    bool lfe_sub = true;       // LFE idents also carry a low tone for the subwoofer
     int tone_units = 4;        // tone length in BLITS lengths (12 s): 4 = 48 s
     // Intro text per group (MatchBox Intro #1-#4).
     std::array<std::string, kIntroGroups> intro{"stereo main", "stereo C F X", "5.1 main", "5.1 C F X"};
@@ -66,6 +72,14 @@ std::vector<std::string> voice_tokens(const std::string& text);
 // speech's RMS (voiced part) is `rms`. Empty text gives no samples.
 std::vector<float> speak(const std::string& text, int sample_rate, double rms);
 
+// True if the ident text is said as "L F E" (so it gets the sub tone).
+bool is_lfe_ident(const std::string& text);
+
+// `speech` with a kVoiceSubHz tone added that follows its envelope; the
+// tone's RMS over the voiced part is `rms`. Peaks are clamped to +/-1.
+std::vector<float> with_sub(const std::vector<float>& speech, int sample_rate, double rms);
+inline constexpr double kVoiceSubHz = 55.0;
+
 // Every vocabulary entry, sorted (for the UI's hint and tests).
 const std::vector<std::string>& voice_vocabulary();
 
@@ -73,7 +87,7 @@ const std::vector<std::string>& voice_vocabulary();
 // speech are over a second, longer than any VALID gap (375 ms), so a reader
 // sees the tone stop and start again, never a gap it could time.
 inline constexpr double kVoiceLeadS = 1.2;       // block start (tone stops) to the intros
-inline constexpr double kVoiceIntroGapS = 0.4;   // intros' end to the first stem
+inline constexpr double kVoiceIntroGapS = 0.4;   // a group's intro end to its first stem
 inline constexpr double kVoiceStemGapS = 0.2;    // between staggered stems
 inline constexpr double kVoiceTailS = 1.2;       // last word to the block's end (tone back)
 

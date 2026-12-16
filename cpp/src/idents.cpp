@@ -268,6 +268,7 @@ gen::VoiceConfig parse_voice(const json::Value& v) {
     flag("enabled", c.enabled);
     flag("common_intro", c.common_intro);
     flag("stagger", c.stagger);
+    flag("lfe_sub", c.lfe_sub);
     if (const json::Value* t = v.find("tone_length_s")) {
         const double s = t->is_number() ? t->as_number() : NAN;
         if (!(s >= 12.0 * gen::kMinToneUnits && s <= 12.0 * gen::kMaxToneUnits) || std::fmod(s, 12.0) != 0)
@@ -315,7 +316,7 @@ std::string to_json(const gen::VoiceConfig& v) {
         return a + "]";
     };
     return json::Object().add("enabled", v.enabled).add("common_intro", v.common_intro).add("stagger", v.stagger)
-        .add("tone_length_s", 12 * v.tone_units).add_raw("intro", list(v.intro)).add_raw("group", list(v.group))
+        .add("lfe_sub", v.lfe_sub).add("tone_length_s", 12 * v.tone_units).add_raw("intro", list(v.intro)).add_raw("group", list(v.group))
         .add_raw("ident", list(v.ident)).str();
 }
 

@@ -89,7 +89,7 @@ std::string to_json(const Offsets& o);
 Tones parse_tones(const json::Value& v);
 std::string to_json(const Tones& t);
 
-// Voice idents (gen::VoiceConfig): {"enabled", "common_intro", "stagger",
+// Voice idents (gen::VoiceConfig): {"enabled", "common_intro", "stagger", "lfe_sub",
 // "tone_length_s" (12, 24, ... 120), "intro": [4 texts], "group": [16 of
 // 0-4], "ident": [16 texts]}. Missing fields keep their defaults. Throws
 // Invalid naming the bad field.
