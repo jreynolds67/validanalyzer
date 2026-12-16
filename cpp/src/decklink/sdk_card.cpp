@@ -249,6 +249,15 @@ public:
         vf->GetStreamTime(&t, &d, f.timescale);
         f.time = t;
         f.duration = d;
+        // ST 2110: the frame's 90 kHz RTP stamp, locked to PTP (transport
+        // timing). SDI cards and frames with no flow return no value.
+        if (auto md = query<IDeckLinkVideoFrameMetadataExtensions>(vf, IID_IDeckLinkVideoFrameMetadataExtensions)) {
+            DLInt rtp = 0;
+            if (md->GetInt(bmdDeckLinkFrameMetadataInputRTPTimestamp, &rtp) == S_OK) {
+                f.has_rtp = true;
+                f.rtp90k = std::uint32_t(std::uint64_t(rtp) & 0xffffffffULL);
+            }
+        }
         f.sample_rate = 48000;
         f.audio_channels = channels_;
         void* abytes = nullptr;

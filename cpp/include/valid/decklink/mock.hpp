@@ -37,6 +37,12 @@ struct MockOptions {
     // the SDK does at times; its samples arrive with the next frame's.
     int late_audio_every = 0;
     std::string name = "Mock DeckLink (loopback)";
+    // ST 2110 model: stamp every captured frame with the 90 kHz RTP
+    // timestamp a PTP-locked card would give (valid/transport.hpp). Card
+    // tick 0 is put on the PTP frame grid from the host clock; the source's
+    // frames sit ptp_offset_ns after the grid (+ = late against house timing).
+    bool ptp = false;
+    long long ptp_offset_ns = 0;
 };
 
 class MockCard final : public Card {
@@ -54,6 +60,9 @@ public:
     // pull_cable(false). ticks(): card ticks elapsed.
     void pull_cable(bool pulled);
     long long ticks() const;
+    // ST 2110 model (MockOptions::ptp): move the source against the grid,
+    // or stop stamping frames (as a card that lost its 2110 flow).
+    void set_ptp(bool on, long long offset_ns);
 
     struct State;
 

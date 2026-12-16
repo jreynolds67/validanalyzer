@@ -1,5 +1,7 @@
 #include "valid/decklink/mock.hpp"
 
+#include "valid/transport.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -32,6 +34,7 @@ struct MockCard::State {
     long long tick = 0;            // next tick to run
     Clock::time_point t0;
     std::thread clock;
+    long long grid_n0 = 0;         // PTP grid frame of tick 0 (MockOptions::ptp)
 
     // Capture.
     bool in_active = false;
@@ -76,6 +79,7 @@ struct MockCard::State {
         clock_running = true;
         tick = 0;
         t0 = Clock::now();
+        grid_n0 = transport::grid_frame_at(transport::host_tai_s(), md.fps_num, md.fps_den);
         clock = std::thread([this] { run(); });
     }
 
@@ -162,6 +166,10 @@ struct MockCard::State {
                 f.timescale = in_mode.fps_num;
                 f.duration = in_mode.fps_den;
                 f.time = (c - in_c0) * in_mode.fps_den;
+                if (opt.ptp) {
+                    f.has_rtp = true;
+                    f.rtp90k = transport::rtp_at(grid_n0 + c, opt.ptp_offset_ns, in_mode.fps_num, in_mode.fps_den);
+                }
                 f.no_signal = !signal || cable_pulled || mismatch;
                 if (f.no_signal || last_frame.size() < std::size_t(f.row_bytes) * f.height) {
                     last_frame.assign(std::size_t(f.row_bytes) * f.height, 0);
@@ -376,6 +384,12 @@ std::unique_ptr<Output> MockCard::open_output() { return std::make_unique<MockOu
 void MockCard::pull_cable(bool pulled) {
     std::lock_guard<std::mutex> lk(s_->m);
     s_->cable_pulled = pulled;
+}
+
+void MockCard::set_ptp(bool on, long long offset_ns) {
+    std::lock_guard<std::mutex> lk(s_->m);
+    s_->opt.ptp = on;
+    s_->opt.ptp_offset_ns = offset_ns;
 }
 
 long long MockCard::ticks() const {

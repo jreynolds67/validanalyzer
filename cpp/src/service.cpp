@@ -1,6 +1,7 @@
 #include "valid/service.hpp"
 
 #include "valid/decklink/capture.hpp"
+#include "valid/decklink/mock.hpp"
 #include "valid/blits.hpp"
 #include "valid/auto_reader.hpp"
 #include "valid/glass.hpp"
@@ -190,6 +191,12 @@ Config load_config(const std::string& path) {
         }
         if (c.decklink_channels < 1 || c.decklink_channels > 64)
             throw std::runtime_error(path + ": input.channels must be 1-64");
+        if (const auto v = in->number("mock_ptp_offset_us")) {
+            if (c.decklink_device != "mock")
+                throw std::runtime_error(path + ": input.mock_ptp_offset_us is for device \"mock\" only");
+            if (!(std::fabs(*v) <= 1e6)) throw std::runtime_error(path + ": input.mock_ptp_offset_us must be within ±1 s");
+            c.mock_ptp_offset_us = *v;
+        }
     } else {
         throw std::runtime_error(path + ": input.type must be \"file\", \"generator\" or \"decklink\"");
     }
@@ -365,6 +372,9 @@ std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic
         o.mode = cfg.decklink_mode;
         o.audio_channels = cfg.decklink_channels;
         o.stop = stop;
+        if (cfg.decklink_device == "mock")
+            decklink::shared_mock()->set_ptp(cfg.mock_ptp_offset_us.has_value(),
+                                             std::llround(cfg.mock_ptp_offset_us.value_or(0) * 1000));
         return std::make_unique<decklink::DeckLinkSource>(std::move(o));
     }
     throw source::SourceError("input type \"" + cfg.input_type + "\" is not implemented yet");
@@ -627,6 +637,26 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         else k.add("error", c.error);
         return k.str();
     };
+    // Transport timing against the PTP frame grid (valid/transport.hpp).
+    auto transport_json = [&] {
+        const auto r = src.transport();
+        json::Object o;
+        o.add("state", transport::state_name(r.state));
+        if (r.why.empty()) o.add_null("why");
+        else o.add("why", r.why);
+        if (r.state == transport::State::Measuring) {
+            o.add("offset_us", r.offset_us, 1).add("min_us", r.min_us, 1).add("max_us", r.max_us, 1)
+                .add("lines", r.lines).add("pixels", r.pixels);
+        } else {
+            o.add_null("offset_us");
+        }
+        o.add("frames", r.frames).add("resolution_us", r.resolution_us, 2);
+        if (r.ptp_locked) o.add("ptp_locked", *r.ptp_locked);
+        else o.add_null("ptp_locked");
+        if (r.margin_ns) o.add("margin_ns", *r.margin_ns);
+        else o.add_null("margin_ns");
+        return o.str();
+    };
     bool clock_was_synced = false;
     auto check_clock = [&](double t) {
         if (cfg.clock.ntp_server.empty()) return;
@@ -712,6 +742,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
             .add_raw("clock", clock_json())
+            .add_raw("transport", transport_json())
             .add_raw("qr", qr_sources.json(t, input_utc.to_utc(t)))
             .add_raw("channels", chans);
         if (log_error.empty()) o.add_null("log_error");

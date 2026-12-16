@@ -12,6 +12,7 @@
 #pragma once
 
 #include "valid/profile.hpp"
+#include "valid/transport.hpp"
 #include "valid/video.hpp"
 
 #include <atomic>
@@ -44,6 +45,14 @@ public:
     // Blocks until the next unit. Returns End when the input is exhausted
     // or the stop flag given at construction is set.
     virtual Unit next() = 0;
+    // Transport timing against the PTP frame grid (valid/transport.hpp).
+    // Only an ST 2110 card has a PTP clock; every other source says why
+    // not. May be called from any thread.
+    virtual transport::Reading transport() const {
+        transport::Reading r;
+        r.why = std::string("no PTP clock on a ") + source_class() + " input";
+        return r;
+    }
 
     // Display colour (the web preview): while set, frames carry Cb/Cr
     // planes where the source has them (video::Frame). Off by default so a

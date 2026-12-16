@@ -76,6 +76,11 @@ set_source_files_properties(${VALID_QR_VENDOR} PROPERTIES COMPILE_OPTIONS "$<IF:
 add_library(valid_qr src/qr.cpp ${VALID_QR_VENDOR})
 target_include_directories(valid_qr PUBLIC include PRIVATE third_party)
 
+# Transport timing against the PTP frame grid (valid/transport.hpp):
+# used by every Source and by the DeckLink binding and mock card.
+add_library(valid_transport src/transport.cpp)
+target_include_directories(valid_transport PUBLIC include)
+
 # Wall-clock time (NTP) for absolute latency, shared by reader and generator.
 add_library(valid_utc src/utc.cpp)
 target_include_directories(valid_utc PUBLIC include)
@@ -125,7 +130,7 @@ add_library(valid_decklink
   src/decklink/playout.cpp
 )
 target_include_directories(valid_decklink PUBLIC include)
-target_link_libraries(valid_decklink PUBLIC valid_gen Threads::Threads)
+target_link_libraries(valid_decklink PUBLIC valid_gen valid_transport Threads::Threads)
 if(VALID_DECKLINK)
   set(_dl "${CMAKE_CURRENT_SOURCE_DIR}/third_party/decklink")
   target_sources(valid_decklink PRIVATE src/decklink/sdk_card.cpp)
@@ -156,7 +161,7 @@ if(VALID_DECKLINK)
   endif()
 endif()
 
-target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink valid_qr valid_utc)
+target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink valid_transport valid_qr valid_utc)
 if(WIN32)
   target_link_libraries(valid_core PUBLIC ws2_32)
 endif()
@@ -273,6 +278,10 @@ set_tests_properties(generator_roundtrip PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_decklink tests/test_decklink.cpp)
 target_link_libraries(test_decklink PRIVATE valid_core valid_decklink)
 add_test(NAME decklink COMMAND test_decklink "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
+add_executable(test_transport tests/test_transport.cpp)
+target_link_libraries(test_transport PRIVATE valid_core valid_decklink)
+add_test(NAME transport COMMAND test_transport)
 
 add_executable(test_service tests/test_service.cpp)
 target_link_libraries(test_service PRIVATE valid_core valid_gen)
