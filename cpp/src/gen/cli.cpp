@@ -51,7 +51,7 @@ void usage() {
         "  --blits-variant NAME   hitomi (default): the 12 s BLITS the MatchBox clock\n"
         "                         ring maps, locked to three cycles; ebu: EBU Tech\n"
         "                         3304 as published, 13.4 s\n"
-        "  --no-edge-markers      no castellated black/white markers round the edge\n"
+        "  --no-edge-markers      no white dashed line round the picture edge\n"
         "  --circle MODE          blits (default): the ring paints the 12 s BLITS map;\n"
         "                         glits: the ring paints the 4 s GLITS gaps; blank:\n"
         "                         plain comet; bounce: a small bouncing ball (no\n"

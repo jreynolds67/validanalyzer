@@ -214,12 +214,9 @@ until hardware arrives.
   - `off`: no circle. The epoch crosshair stays in every mode.
   The reader times the hand, so it measures video in `blits`, `glits` and
   `blank` only.
-- **Edge markers** (MatchBox manual 7.1.5): castellated black and white
-  blocks round the picture edge, 16 along the top and bottom and 8 down each
-  side, alternating all the way round, 1 px deep (the outermost row and
-  column). On by
-  default; `--no-edge-markers` / config `edge_markers: false` / the Settings
-  checkbox turns them off. The OFFSETS ACTIVE banner sits just under them.
+- **Edge markers:** a 1 px white dashed line round the picture edge (60 on,
+  60 off at 1080). On by default; `--no-edge-markers` / config
+  `edge_markers: false` / the Settings checkbox turns it off.
 - **Text:** `--font` with any TTF/OTF font draws default idents (title,
   format, `UNCAL SOURCE`); `--text "x,y,size,#RRGGBB,TEXT"` places lines
   (fractions of the picture). Text crossing the ring is warned about.
