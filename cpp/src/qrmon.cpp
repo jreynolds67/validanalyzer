@@ -1,5 +1,6 @@
 #include "valid/qrmon.hpp"
 
+#include "valid/gen/qr_beacon.hpp"
 #include "valid/json.hpp"
 
 #include <algorithm>
@@ -235,8 +236,13 @@ utc::Quality source_quality(const Source& s) {
     return q;
 }
 
+utc::Quality source_quality(const Source& s, const utc::Quality& ours) {
+    static const std::string own = qr::hex(gen::qr_host_device_id(), ":");
+    return s.id == own ? ours : source_quality(s);
+}
+
 int clock_score(const Source& s, const utc::Quality& ours) {
-    return std::min(utc::score(source_quality(s)), utc::score(ours));
+    return std::min(utc::score(source_quality(s, ours)), utc::score(ours));
 }
 
 std::vector<const Source*> Monitor::sources() const {
@@ -268,7 +274,7 @@ std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns, 
         if (s->last_time) {
             char st[8];
             std::snprintf(st, sizeof st, "%02x %02x", s->last_time->status[0], s->last_time->status[1]);
-            const auto sq = source_quality(*s);
+            const auto sq = source_quality(*s, ours);
             o.add("clock_status", st).add("time_usable", s->time_usable())
                 .add("clock", sq.kind == utc::Quality::Kind::Ptp ? "PTP" : sq.kind == utc::Quality::Kind::Ntp ? "NTP" : "none");
         } else {
@@ -281,7 +287,7 @@ std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns, 
             const Timing tm = timing(*s, *now_utc_ns);
             o.add_raw("timing", json::Object().add("n", tm.n).add("of", tm.of).add("latency_ms", tm.video_ms, 2)
                                     .add("audio_ms", tm.audio_ms, 2).add("quality", clock_score(*s, ours))
-                                    .add("source_score", utc::score(source_quality(*s))).add("our_score", utc::score(ours)).str());
+                                    .add("source_score", utc::score(source_quality(*s, ours))).add("our_score", utc::score(ours)).str());
         } else {
             o.add_null("timing");
         }

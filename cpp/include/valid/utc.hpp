@@ -24,6 +24,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -99,7 +100,10 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     bool stop_ = false;
-    std::deque<Sample> recent_;   // last 8 good samples
+    // Last 8 good samples of each server, kept across switches so a dropped
+    // reply doesn't throw away the best round trip found so far.
+    std::map<std::string, std::deque<Sample>> history_;
+    int primary_fails_ = 0;       // in a row
     Status status_;
     std::atomic<std::int64_t> offset_ns_{0};
     std::thread thread_;

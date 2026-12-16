@@ -156,7 +156,8 @@ void Clock::set_servers(const std::string& primary, const std::string& fallback)
         cfg_.ntp_server = primary;
         cfg_.fallback_server = fallback;
         ++generation_;
-        recent_.clear();
+        history_.clear();
+        primary_fails_ = 0;
         // The current correction stays until the new servers answer, so
         // the time doesn't jump back to the system clock meanwhile.
         const double off = status_.offset_ms;
@@ -185,7 +186,7 @@ Status Clock::status() const {
     std::lock_guard lk(mu_);
     Status s = status_;
     s.synced = s.checked_ns != 0 && system_ns() - s.checked_ns < static_cast<std::int64_t>(4 * cfg_.interval_s * 1e9) &&
-               !recent_.empty();
+               history_.count(s.server) && !history_.at(s.server).empty();
     return s;
 }
 
@@ -195,11 +196,9 @@ void Clock::feed(const Sample& s) {
 }
 
 void Clock::feed_from(const Sample& s, const std::string& server) {
-    // Another server: its offsets are not comparable with the last one's.
-    if (s.ok && server != status_.server) {
-        recent_.clear();
-        status_.server = server;
-    }
+    // Another server: its offsets are not comparable with the last one's,
+    // so each server keeps its own samples.
+    if (s.ok && server != status_.server) status_.server = server;
     status_.on_fallback = s.ok && !status_.primary.empty() && server != status_.primary;
     if (!s.ok) {
         status_.error = s.error;
@@ -210,10 +209,11 @@ void Clock::feed_from(const Sample& s, const std::string& server) {
         status_.error = "round trip too long";
         return;
     }
-    recent_.push_back(s);
-    while (recent_.size() > 8) recent_.pop_front();
+    auto& recent = history_[server];
+    recent.push_back(s);
+    while (recent.size() > 8) recent.pop_front();
     // The shortest round trip has the least room for asymmetry.
-    const auto best = *std::min_element(recent_.begin(), recent_.end(),
+    const auto best = *std::min_element(recent.begin(), recent.end(),
                                         [](const Sample& x, const Sample& y) { return x.delay_s < y.delay_s; });
     offset_ns_.store(static_cast<std::int64_t>(std::llround(best.offset_s * 1e9)), std::memory_order_relaxed);
     status_.offset_ms = best.offset_s * 1000;
@@ -232,11 +232,16 @@ void Clock::run() {
             cv_.wait(lk, [&] { return stop_ || generation_ != gen; });
             continue;
         }
+        const int fails_before = primary_fails_;
+        const bool ever_synced = status_.checked_ns != 0;
         lk.unlock();
         // The primary every time; the fallback only when it fails.
         Sample s = query(primary, timeout);
         std::string used = primary;
-        if (!s.ok && !fallback.empty()) {
+        const int fails = s.ok ? 0 : fails_before + 1;
+        // The fallback only once the primary has missed 3 replies in a row
+        // (or before any sync): one dropped UDP reply is no reason to move.
+        if (!s.ok && !fallback.empty() && (fails >= 3 || !ever_synced)) {
             Sample f = query(fallback, timeout);
             if (f.ok) {
                 s = f;
@@ -247,12 +252,13 @@ void Clock::run() {
         }
         lk.lock();
         if (generation_ != gen) continue;   // servers changed meanwhile: ask the new ones
+        primary_fails_ = fails;
         feed_from(s, used);
         // Every 5 s (NIST refuses clients asking more often than every 4 s)
         // until 8 good replies are in, so the shortest round trip among them
         // (the one used, and what the clock quality is scored on) is found
         // within a minute of a start or a server change; then every interval.
-        const double wait = recent_.size() >= 8 ? cfg_.interval_s : std::min(5.0, cfg_.interval_s);
+        const double wait = history_[used].size() >= 8 ? cfg_.interval_s : std::min(5.0, cfg_.interval_s);
         cv_.wait_for(lk, std::chrono::duration<double>(wait), [&] { return stop_ || generation_ != gen; });
     }
 }

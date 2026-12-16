@@ -202,8 +202,9 @@ void test_monitor() {
         // own clock at 3 (NTP, 4 ms) the shown quality is 3; none is 0.
         using Q = utc::Quality;
         expect(utc::score(qrmon::source_quality(s)) == 4 && qrmon::clock_score(s, Q{Q::Kind::Ntp, 4e-3}) == 3 &&
-                   qrmon::clock_score(s, Q{}) == 0 && qrmon::clock_score(s, Q{Q::Kind::Ptp, 50e-9}) == 4,
-               "quality: lower of source (4) and ours");
+                   qrmon::clock_score(s, Q{}) == 0 && qrmon::clock_score(s, Q{Q::Kind::Ptp, 50e-9}) == 5 &&
+                   utc::score(qrmon::source_quality(s, Q{Q::Kind::Ntp, 6.7e-3})) == 2 && qrmon::clock_score(s, Q{Q::Kind::Ntp, 4.5e-3}) == 3,
+               "quality: our own generator shares our clock, so it scores as ours (not its rounded status byte)");
         const auto js3 = mon.json(t_end, last + 10'000'000'000, Q{Q::Kind::Ntp, 4e-3});
         expect(js3.find("\"quality\":3") != std::string::npos && js3.find("\"clock\":\"NTP\"") != std::string::npos,
                "json: quality 3, clock NTP");

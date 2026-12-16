@@ -73,6 +73,10 @@ inline constexpr int kTimingCycles = 5;
 // f2 are 15 ns to 61 us; a guess that fits how it settles after a start).
 // 00 means no estimate. Anything else is taken as NTP without an estimate.
 utc::Quality source_quality(const Source& s);
+// The same, except that our own generator (this machine's QR device ID)
+// shares our clock, so it gets our quality exactly rather than what its
+// status byte can carry (a power of two).
+utc::Quality source_quality(const Source& s, const utc::Quality& ours);
 
 // The "(n/5)" beside a latency (MatchBox manual 6.2.1): the lower of the
 // source's clock score and ours.

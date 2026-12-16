@@ -707,7 +707,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours));
         if (quality) in.add("quality", *quality);
         else in.add_null("quality");
-        if (p) in.add("source_score", utc::score(qrmon::source_quality(*p)));
+        if (p) in.add("source_score", utc::score(qrmon::source_quality(*p, ours)));
         return json::Object().add("ref", 1).add_raw("inputs", "[" + in.str() + "]").str();
     };
     bool clock_was_synced = false, clock_was_fallback = false;
