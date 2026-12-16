@@ -110,7 +110,8 @@ struct Config {
     std::optional<std::array<int, 4>> glass_roi;
     std::string glass_phone_model;
 
-    // "clock": NTP for absolute latency (valid/utc.hpp). Off by default.
+    // "clock": NTP for absolute latency (valid/utc.hpp): time.nist.gov, then
+    // time.google.com, unless configured or saved from Settings.
     utc::ClockConfig clock;
 
     std::string profile_path, profile_dir;  // at most one (exactly one in VALID mode)

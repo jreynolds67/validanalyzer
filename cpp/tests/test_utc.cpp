@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -134,6 +135,25 @@ void test_clock() {
     expect(std::abs((c.now_ns() - utc::system_ns()) - 12000000) < 2000000, "now() is corrected by +12 ms");
     c.feed(sample(0.5, 0.6));
     expect(std::abs(c.status().offset_ms - 12) < 1e-9 && !c.status().error.empty(), "a 600 ms round trip is not used");
+
+    // Primary unreachable: the fallback answers, and the status says so.
+    {
+        FakeServer fb(0.1, 2, false);
+        utc::ClockConfig cc;
+        cc.ntp_server = "no-such-host.invalid";
+        cc.fallback_server = fb.addr();
+        cc.timeout_s = 0.3;
+        utc::Clock f(cc);
+        for (int i = 0; i < 100 && !f.status().synced; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const auto st = f.status();
+        expect(st.synced && st.on_fallback && st.server == fb.addr() && st.primary == "no-such-host.invalid" &&
+                   std::abs(st.offset_ms - 100) < st.delay_ms / 2 + 2,
+               "primary fails: synced to the fallback (" + st.server + ", " + std::to_string(st.offset_ms) + " ms)");
+        // Settings change the servers while running: samples are dropped.
+        f.set_servers("", "");
+        const auto off = f.status();
+        expect(!off.synced && off.primary.empty() && f.offset_ns() == 0, "set_servers(\"\"): NTP off, offset cleared");
+    }
 }
 
 void test_timeline() {

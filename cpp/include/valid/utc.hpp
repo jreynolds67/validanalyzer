@@ -49,7 +49,9 @@ struct Sample {
 Sample query(const std::string& server, double timeout_s = 1.0);
 
 struct Status {
-    std::string server;          // empty = NTP off, system time as it is
+    std::string server;          // the server in use; empty = NTP off, system time as it is
+    std::string primary, fallback;   // as configured
+    bool on_fallback = false;    // the primary failed its last query; the fallback answered
     bool synced = false;         // a good reply within the last 4 intervals
     double offset_ms = 0;        // correction being applied
     double delay_ms = 0;         // round trip of the reply it came from
@@ -58,8 +60,13 @@ struct Status {
     std::string error;           // last failure, empty if the last query worked
 };
 
+// The default time servers (Jack, Dec 16): NIST, then Google.
+inline constexpr const char* kDefaultNtpServer = "time.nist.gov";
+inline constexpr const char* kDefaultNtpFallback = "time.google.com";
+
 struct ClockConfig {
-    std::string ntp_server;      // empty = NTP off
+    std::string ntp_server;      // the primary; empty = NTP off
+    std::string fallback_server; // asked when the primary fails; empty = none
     double interval_s = 64;      // between queries (faster until the first reply)
     double timeout_s = 1.0;
     double max_delay_ms = 250;   // replies with a longer round trip are not used
@@ -79,11 +86,16 @@ public:
     Status status() const;
     // For tests: apply a sample as if it had come from the server.
     void feed(const Sample& s);
+    // Changes the servers while running (the web UI's Settings). The
+    // samples so far are dropped and the primary is asked at once.
+    void set_servers(const std::string& primary, const std::string& fallback);
 
 private:
     void run();
+    void feed_from(const Sample& s, const std::string& server);   // mu_ held
 
     ClockConfig cfg_;
+    unsigned long generation_ = 0;   // set_servers() count
     mutable std::mutex mu_;
     std::condition_variable cv_;
     bool stop_ = false;

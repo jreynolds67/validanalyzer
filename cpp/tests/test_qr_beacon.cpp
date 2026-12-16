@@ -41,7 +41,8 @@ void test_schedule() {
     std::printf("Schedule (59.94, first event at frame 60)\n");
     const auto fmt = gen::find_format("1080p59.94");
     const auto b = gen::qr_box(1920, 1080);
-    expect(b.x0 == 10 && b.y0 == 268 && b.size == 224 && b.module == 6, "1080p box: (10, 268), 224 px, 6 px per module");
+    expect(b.x0 == 10 && b.y0 == 268 && b.size == 224 && b.module == 6 && b.outline == 7 && b.quiet == 1,
+           "1080p box: (10, 268), 224 px, 6 px per module, 7 px black border, 1 module quiet zone");
     const auto b7 = gen::qr_box(1280, 720);
     expect(b7.module == 4 && std::abs(b7.size - 150) <= 2, "720p box: 4 px per module, " + std::to_string(b7.size) + " px");
 

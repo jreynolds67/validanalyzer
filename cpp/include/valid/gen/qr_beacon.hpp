@@ -46,8 +46,8 @@ namespace valid::gen {
 struct QrBox {
     int x0 = 0, y0 = 0, size = 0;   // the white square incl. quiet zone, plus outline
     int module = 0;                 // px per module
-    int quiet = 2;                  // modules of white around the code
-    int outline = 0;                // px of black around the white
+    int quiet = 1;                  // modules of white around the code
+    int outline = 0;                // px of solid black border around the white
 };
 
 // Where the code goes on a w x h picture (scaled from Valid with QR.png:

@@ -173,6 +173,8 @@
   .vt td { text-align: center; padding: .05em .3em; white-space: nowrap; }
   .vt tbody tr:nth-child(odd) td { background: rgba(255,255,255,.05); }
   .vt td.vt-n { text-align: right; width: 1%; }
+  .ntp-grid { display: grid; grid-template-columns: max-content minmax(0, 22em); gap: 6px 12px; align-items: center; margin: 6px 0; }
+  .ntp-grid input { font: inherit; padding: 2px 6px; }
   .vt td.vt-ref { width: 1%; }
   .vt input[type=radio] { margin: 0; width: .9em; height: .9em; vertical-align: -.1em; accent-color: var(--text, #e6edf3); }
   .vt td.vt-fmt { text-align: left; }
@@ -624,6 +626,15 @@
       <div id="ctl-msg"></div>
       <h3 class="gen-sub">Analyzer profile</h3>
       <div class="ctl-note" style="margin-top:0"><b id="profile">–</b><br>Picked automatically from the detected input format.</div>
+      <h3 class="gen-sub">Time servers (NTP) <span class="meta" id="ntp-live"></span></h3>
+      <div class="ntp-grid">
+        <label for="ntp-primary">Primary</label><input type="text" id="ntp-primary" spellcheck="false" autocomplete="off">
+        <label for="ntp-fallback">Fallback</label><input type="text" id="ntp-fallback" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="gen-actions"><button type="button" class="ctl" id="ntp-save">Save</button>
+        <button type="button" class="ctl" id="ntp-reset">Reset</button></div>
+      <div class="ctl-note" id="ntp-note">Used for latency against QR event times. The fallback is asked only when the primary fails. Enter your own server here if you have one (host or address, optional :port); leave Primary empty to turn NTP off.</div>
+      <div id="ntp-msg" class="ctl-note"></div>
     </section>
     <section class="card set-panel" id="tab-events" role="tabpanel" aria-labelledby="tabb-events" hidden>
       <h3 class="gen-sub">Events <span class="meta">newest first, last 50</span></h3>
@@ -911,6 +922,11 @@ function render(s) {
     body.appendChild(tr);
   }
   videoTiming(s);
+  if (s.clock) {
+    const k = s.clock;
+    $("ntp-live").textContent = !k.primary ? "off" : k.synced ? `in use: ${k.ntp_server}${k.on_fallback ? " (fallback)" : ""}` : `not synced${k.error ? ": " + k.error : ""}`;
+    if (k.synced && /Syncing/.test($("ntp-msg").textContent)) $("ntp-msg").textContent = "";
+  }
   divider();
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
   drawOverlay(s);
@@ -1895,6 +1911,42 @@ const setDlg = $("set-dlg");
 const TABS = ["generator", "columns", "controls", "events"];
 let setTab = null, evSeen = null;
 function tabAvailable(t) { return !$("tabb-" + t).hidden; }
+
+// Time servers (Settings > Controls): GET/PUT/DELETE /api/clock.
+async function ntpLoad() {
+  try {
+    const r = await fetch("api/clock", { cache: "no-store" });
+    if (r.ok) ntpShow(await r.json(), true);
+  } catch (e) { /* retried when the tab opens again */ }
+}
+function ntpShow(d, fill) {
+  if (fill) { $("ntp-primary").value = d.ntp_server || ""; $("ntp-fallback").value = d.fallback_server || ""; }
+  $("ntp-primary").placeholder = d.default_ntp_server || "";
+  $("ntp-fallback").placeholder = d.default_fallback_server || "";
+  $("ntp-live").textContent = !d.ntp_server ? "off" : d.synced ? `in use: ${d.in_use}${d.on_fallback ? " (fallback)" : ""}` : `not synced${d.error ? ": " + d.error : ""}`;
+  $("ntp-reset").title = `Back to the config's servers: ${d.config_ntp_server || "none"}, then ${d.config_fallback_server || "none"}`;
+  if (!d.can_save) $("ntp-msg").textContent = "No settings file is configured: changes last until the analyzer restarts.";
+}
+async function ntpSend(method, body, retried) {
+  const headers = { "Content-Type": "application/json" };
+  const token = sessionStorage.getItem("valid.token");
+  if (token) headers.Authorization = "Bearer " + token;
+  let r;
+  try { r = await fetch("api/clock", { method, headers, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { $("ntp-msg").textContent = "Not sent: no connection to the analyzer."; return; }
+  if (r.status === 401 && !retried) {
+    const t = prompt("Control token for this analyzer:");
+    if (!t) return;
+    sessionStorage.setItem("valid.token", t);
+    return ntpSend(method, body, true);
+  }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { $("ntp-msg").textContent = `Refused: ${d.error || r.status}`; return; }
+  ntpShow(d, true);
+  $("ntp-msg").textContent = method === "DELETE" ? "Back to the default servers. Syncing…" : "Saved. Syncing…";
+}
+$("ntp-save").addEventListener("click", () => ntpSend("PUT", { ntp_server: $("ntp-primary").value.trim(), fallback_server: $("ntp-fallback").value.trim() }));
+$("ntp-reset").addEventListener("click", () => ntpSend("DELETE"));
 function showTab(t) {
   if (!TABS.includes(t) || !tabAvailable(t)) t = TABS.find(tabAvailable);
   setTab = t;
@@ -1907,6 +1959,7 @@ function showTab(t) {
   try { localStorage.setItem("valid.settings.tab", t); } catch (e) { /* private mode */ }
   if (t === "generator") genDraw();
   else if (t === "columns") loadColumns();
+  else if (t === "controls") ntpLoad();
   else if (t === "events") eventsSeen();
 }
 function openSettings(t) {

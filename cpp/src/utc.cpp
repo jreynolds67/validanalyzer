@@ -145,7 +145,25 @@ Sample query(const std::string& server, double timeout_s) {
 
 Clock::Clock(ClockConfig cfg) : cfg_(std::move(cfg)) {
     status_.server = cfg_.ntp_server;
-    if (!cfg_.ntp_server.empty()) thread_ = std::thread([this] { run(); });
+    status_.primary = cfg_.ntp_server;
+    status_.fallback = cfg_.fallback_server;
+    thread_ = std::thread([this] { run(); });
+}
+
+void Clock::set_servers(const std::string& primary, const std::string& fallback) {
+    {
+        std::lock_guard lk(mu_);
+        cfg_.ntp_server = primary;
+        cfg_.fallback_server = fallback;
+        ++generation_;
+        recent_.clear();
+        status_ = Status{};
+        status_.server = primary;
+        status_.primary = primary;
+        status_.fallback = fallback;
+        offset_ns_.store(0, std::memory_order_relaxed);
+    }
+    cv_.notify_all();
 }
 
 Clock::~Clock() {
@@ -169,6 +187,16 @@ Status Clock::status() const {
 
 void Clock::feed(const Sample& s) {
     std::lock_guard lk(mu_);
+    feed_from(s, status_.server);
+}
+
+void Clock::feed_from(const Sample& s, const std::string& server) {
+    // Another server: its offsets are not comparable with the last one's.
+    if (s.ok && server != status_.server) {
+        recent_.clear();
+        status_.server = server;
+    }
+    status_.on_fallback = s.ok && !status_.primary.empty() && server != status_.primary;
     if (!s.ok) {
         status_.error = s.error;
         return;
@@ -193,12 +221,32 @@ void Clock::feed(const Sample& s) {
 void Clock::run() {
     std::unique_lock lk(mu_);
     while (!stop_) {
+        const unsigned long gen = generation_;
+        const std::string primary = cfg_.ntp_server, fallback = cfg_.fallback_server;
+        const double timeout = cfg_.timeout_s;
+        if (primary.empty()) {   // NTP off: wait for set_servers()
+            cv_.wait(lk, [&] { return stop_ || generation_ != gen; });
+            continue;
+        }
         lk.unlock();
-        feed(query(cfg_.ntp_server, cfg_.timeout_s));
+        // The primary every time; the fallback only when it fails.
+        Sample s = query(primary, timeout);
+        std::string used = primary;
+        if (!s.ok && !fallback.empty()) {
+            Sample f = query(fallback, timeout);
+            if (f.ok) {
+                s = f;
+                used = fallback;
+            } else {
+                s.error = primary + ": " + s.error + "; " + fallback + ": " + f.error;
+            }
+        }
         lk.lock();
+        if (generation_ != gen) continue;   // servers changed meanwhile: ask the new ones
+        feed_from(s, used);
         // Every 4 s until the first good reply, then every interval.
         const double wait = status_.checked_ns ? cfg_.interval_s : std::min(4.0, cfg_.interval_s);
-        cv_.wait_for(lk, std::chrono::duration<double>(wait), [this] { return stop_; });
+        cv_.wait_for(lk, std::chrono::duration<double>(wait), [&] { return stop_ || generation_ != gen; });
     }
 }
 

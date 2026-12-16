@@ -210,9 +210,17 @@ Config load_config(const std::string& path) {
                                      "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
 
+    // NTP: time.nist.gov, falling back to time.google.com, unless the
+    // config names others ("" turns NTP or the fallback off). Servers saved
+    // from the web UI's Settings (clock.settings_file) win over both.
+    c.clock.ntp_server = utc::kDefaultNtpServer;
+    c.clock.fallback_server = utc::kDefaultNtpFallback;
+    std::string clock_file = resolve(base, "clock_settings.json");
     if (const auto* k = doc.find("clock")) {
         if (!k->is_object()) throw std::runtime_error(path + ": \"clock\" must be an object");
-        c.clock.ntp_server = k->string("ntp_server").value_or("");
+        c.clock.ntp_server = k->string("ntp_server").value_or(c.clock.ntp_server);
+        c.clock.fallback_server = k->string("fallback_server").value_or(c.clock.fallback_server);
+        if (const auto f = k->string("settings_file")) clock_file = resolve(base, *f);
         c.clock.interval_s = k->number("interval_s").value_or(64.0);
         c.clock.max_delay_ms = k->number("max_delay_ms").value_or(250.0);
         if (c.clock.interval_s < 1 || c.clock.interval_s > 3600 || c.clock.max_delay_ms <= 0)
@@ -277,6 +285,18 @@ Config load_config(const std::string& path) {
         c.video_window_cycles = a->number("video_window_cycles").value_or(c.video_window_cycles);
         if (c.filter_window < 1 || c.analysis_interval_s <= 0 || c.video_window_cycles < 1)
             throw std::runtime_error(path + ": analyzer settings out of range");
+    }
+    c.web.clock_file = clock_file;
+    c.web.clock_config_primary = c.clock.ntp_server;
+    c.web.clock_config_fallback = c.clock.fallback_server;
+    if (!clock_file.empty() && fs::exists(clock_file)) {
+        try {
+            const auto saved = json::parse_file(clock_file);
+            c.clock.ntp_server = saved.string("ntp_server").value_or(c.clock.ntp_server);
+            c.clock.fallback_server = saved.string("fallback_server").value_or(c.clock.fallback_server);
+        } catch (const std::exception& e) {
+            throw std::runtime_error(clock_file + ": " + e.what());
+        }
     }
     c.web.ui_file = resolve(base, "web_ui.json");  // web.ui_file: "" turns saving layout defaults off
     if (const auto* w = doc.find("web")) {
@@ -646,6 +666,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         json::Object k;
         if (c.server.empty()) k.add_null("ntp_server");
         else k.add("ntp_server", c.server);
+        k.add("primary", c.primary).add("fallback", c.fallback).add("on_fallback", c.on_fallback);
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
             .add("stratum", c.stratum).add("input_on_utc", input_utc.to_utc(0).has_value());
@@ -689,15 +710,16 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         if (p) in.add("source_score", utc::score(qrmon::source_quality(*p)));
         return json::Object().add("ref", 1).add_raw("inputs", "[" + in.str() + "]").str();
     };
-    bool clock_was_synced = false;
+    bool clock_was_synced = false, clock_was_fallback = false;
     auto check_clock = [&](double t) {
-        if (cfg.clock.ntp_server.empty()) return;
         const auto c = clock.status();
-        if (c.synced == clock_was_synced) return;
+        if (c.primary.empty() && !clock_was_synced) return;
+        if (c.synced == clock_was_synced && c.on_fallback == clock_was_fallback) return;
         clock_was_synced = c.synced;
-        char b[160];
-        if (c.synced) std::snprintf(b, sizeof b, "clock synced to %s (offset %+.1f ms, round trip %.1f ms, stratum %d)",
-                                    c.server.c_str(), c.offset_ms, c.delay_ms, c.stratum);
+        clock_was_fallback = c.on_fallback;
+        char b[320];
+        if (c.synced) std::snprintf(b, sizeof b, "clock synced to %s%s (offset %+.1f ms, round trip %.1f ms, stratum %d)",
+                                    c.on_fallback ? "fallback " : "", c.server.c_str(), c.offset_ms, c.delay_ms, c.stratum);
         else std::snprintf(b, sizeof b, "clock lost sync with %s%s%s", c.server.c_str(), c.error.empty() ? "" : ": ", c.error.c_str());
         event(t, b);
     };

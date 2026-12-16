@@ -104,10 +104,19 @@ void test_config() {
     write(d / "g.json", R"({"input":{"type":"generator","format":"720p59.94","level_dbfs":-24,"max_frames":600},"profile":"p"})");
     const auto g = service::load_config((d / "g.json").string());
     expect(g.generator.audio.tone_dbfs == -24 && g.generator_max_frames == 600, "generator level and max_frames");
-    expect(c.clock.ntp_server.empty(), "NTP off unless configured");
+    expect(c.clock.ntp_server == "time.nist.gov" && c.clock.fallback_server == "time.google.com",
+           "NTP by default: time.nist.gov, falling back to time.google.com");
     write(d / "k.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"time.apple.com","interval_s":32}})");
     const auto k = service::load_config((d / "k.json").string());
     expect(k.clock.ntp_server == "time.apple.com" && k.clock.interval_s == 32 && k.clock.max_delay_ms == 250, "clock settings");
+    write(d / "k0.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"","fallback_server":""}})");
+    expect(service::load_config((d / "k0.json").string()).clock.ntp_server.empty(), "ntp_server \"\" turns NTP off");
+    write(d / "clock_settings.json", R"({"ntp_server":"ntp.plant.local","fallback_server":""})");
+    const auto ks = service::load_config((d / "k.json").string());
+    expect(ks.clock.ntp_server == "ntp.plant.local" && ks.clock.fallback_server.empty() &&
+               ks.web.clock_config_primary == "time.apple.com" && ks.web.clock_file == (d / "clock_settings.json").string(),
+           "servers saved from Settings win over the config's");
+    fs::remove(d / "clock_settings.json");
     write(d / "b9.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"x","interval_s":0}})");
     expect(throws(d / "b9.json"), "clock interval_s 0 refused");
 }

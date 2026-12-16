@@ -34,8 +34,11 @@ QrBox qr_box(int width, int height) {
     QrBox b;
     const double s = height / 1080.0;
     const int target = static_cast<int>(std::lround(224 * s));
+    // As on the first-party picture (Jack, Dec 16): a solid black border
+    // about 7 px wide at 1080p, then one module of white, then the code.
+    b.quiet = 1;
     const int modules = 33 + 2 * b.quiet;   // version 4
-    b.outline = std::max(1, static_cast<int>(std::lround(1 * s)));
+    b.outline = std::max(2, static_cast<int>(std::lround(7 * s)));
     b.module = std::max(2, static_cast<int>(std::lround(double(target - 2 * b.outline) / modules)));
     b.size = b.module * modules + 2 * b.outline;
     b.x0 = static_cast<int>(std::lround(10 * width / 1920.0)) & ~1;   // even, for 4:2:2 chroma
