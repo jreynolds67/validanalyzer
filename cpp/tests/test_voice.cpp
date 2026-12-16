@@ -84,14 +84,18 @@ static void test_plan() {
         if (p.clips[ch].size() != 2) continue;
         CHECK(p.clips[ch][0].start == int64_t(kVoiceLeadS * 48000));
     }
-    // All intros start together; stems after the longest intro.
-    int64_t intro_end = 0;
-    for (int ch = 0; ch < 16; ++ch)
-        intro_end = std::max<int64_t>(intro_end, p.clips[ch][0].start + int64_t(p.clips[ch][0].samples.size()));
-    // Stagger: within a group, channel order, no overlap; first of each group together.
-    const int64_t first = p.clips[0][1].start;
-    CHECK(first >= intro_end);
-    CHECK(p.clips[2][1].start == first && p.clips[4][1].start == first && p.clips[10][1].start == first);
+    // All intros start together; each group's stems follow its own intro
+    // (a short intro does not wait for a longer one in another group).
+    std::array<int64_t, 5> intro_end{};
+    for (int ch = 0; ch < 16; ++ch) {
+        auto& e = intro_end[std::size_t(v.group[ch])];
+        e = std::max<int64_t>(e, p.clips[ch][0].start + int64_t(p.clips[ch][0].samples.size()));
+    }
+    const int64_t gap = std::llround(kVoiceIntroGapS * 48000);
+    for (int ch : {0, 2, 4, 10}) CHECK(p.clips[ch][1].start == intro_end[std::size_t(v.group[ch])] + gap);
+    // "5.1 main" is shorter than "5.1 C F X": group 3 starts first.
+    CHECK(p.clips[4][1].start < p.clips[10][1].start);
+    // Stagger: within a group, channel order, no overlap.
     for (int ch = 1; ch < 16; ++ch)
         if (v.group[ch] == v.group[ch - 1]) {
             const auto& a = p.clips[ch - 1][1];
@@ -100,6 +104,31 @@ static void test_plan() {
     // Everything fits in the block.
     for (int ch = 0; ch < 16; ++ch)
         for (const auto& c : p.clips[ch]) CHECK(c.start + int64_t(c.samples.size()) <= p.block_len);
+
+    // LFE idents carry the sub tone; others are speech only.
+    CHECK(is_lfe_ident("L F E") && is_lfe_ident("lfe") && is_lfe_ident("LFE 2") && !is_lfe_ident("left"));
+    {
+        const auto plain = speak("L F E", 48000, 0.07);
+        CHECK(p.clips[7][1].samples.size() == plain.size());
+        CHECK(p.clips[7][1].samples != plain);
+        CHECK(p.clips[6][1].samples == speak("centre", 48000, 0.07));
+        // Energy at 55 Hz (sub band) vs plain speech: Goertzel over the clip.
+        auto band = [](const std::vector<float>& x, double f) {
+            const double w = 2 * 3.141592653589793 * f / 48000, c = 2 * std::cos(w);
+            double s1 = 0, s2 = 0;
+            for (float v : x) { const double s0 = v + c * s1 - s2; s2 = s1; s1 = s0; }
+            return std::sqrt(s1 * s1 + s2 * s2 - c * s1 * s2) / double(x.size());
+        };
+        const double sub = band(p.clips[7][1].samples, kVoiceSubHz), dry = band(plain, kVoiceSubHz);
+        std::printf("lfe: 55 Hz %.5f with sub, %.5f speech only\n", sub, dry);
+        CHECK(sub > 10 * dry);
+        float pk = 0;
+        for (float v : p.clips[7][1].samples) pk = std::max(pk, std::abs(v));
+        CHECK(pk < 0.9f);
+        VoiceConfig ns = v;
+        ns.lfe_sub = false;
+        CHECK(plan_voice(ns, spc, 48000, 0.07, en).clips[7][1].samples == plain);
+    }
 
     // No stagger: all stems together. No intro: stems at the lead.
     VoiceConfig w = v;

@@ -138,7 +138,7 @@ common settings. Settings it leaves out:
   default true), `invert_channels` (`[2, 5]`); `output.preroll_frames`.
 - Generator `voice`: spoken idents between runs of tone, as on a MatchBox
   (manual §7.2.2-7.2.4). `{"enabled": true, "tone_length_s": 48,
-  "common_intro": true, "stagger": true, "intro": [4 texts], "group": [16 of
+  "common_intro": true, "stagger": true, "lfe_sub": true, "intro": [4 texts], "group": [16 of
   0-4], "ident": [16 texts]}`; missing fields keep the defaults (the manual's
   figure 8 layout). See "Voice idents" below.
 - `allow_profile_mismatch` (top level): measure even when the input format
@@ -226,7 +226,11 @@ ident block of whole 12 s BLITS lengths, so the clock ring's BLITS map stays
 in step: the group intros play on all channels at once (`--voice-intro
 G=TEXT`, `--voice-group CH=G`; skip with `--voice-no-intro`), then each
 channel says its name (`--voice-ident CH=TEXT`), one after another in channel
-order within its group (`--voice-no-stagger`: all at once). Speech sits about
+order within its group (`--voice-no-stagger`: all at once). Each group starts
+its channels as soon as its own intro ends, not when the longest intro does.
+A channel whose ident says "L F E" also carries a 55 Hz tone that swells with
+each word, so a subwoofer, which hears only the band under ~120 Hz, thumps
+out L-F-E in time with the voice (`--voice-no-lfe-sub`: speech only). Speech sits about
 4 dB over the tone's peak, as in the manual's figure 9. The voice is a set of
 word clips compiled into the program (`cpp/assets/voice/`, Kokoro-82M,
 Apache-2.0; re-rendered with `cpp/tools/render_voice.py`); words outside its

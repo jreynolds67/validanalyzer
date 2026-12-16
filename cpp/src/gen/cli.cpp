@@ -59,6 +59,7 @@ void usage() {
         "  --voice-intro G=TEXT   intro text for group G (1-4)\n"
         "  --voice-no-intro       skip the group intros\n"
         "  --voice-no-stagger     every channel speaks at once\n"
+        "  --voice-no-lfe-sub     LFE idents are speech only (no 55 Hz sub tone)\n"
         "  --no-edge-dashes       no white dashed line round the picture edge\n"
         "  --no-blits-ring        plain grey clock band instead of the ring's\n"
         "                         three-turn BLITS colour map\n"
@@ -148,6 +149,7 @@ int cli_main(int argc, char** argv) {
             else if (a == "--voice") cfg.audio.voice.enabled = true;
             else if (a == "--voice-no-intro") cfg.audio.voice.common_intro = false;
             else if (a == "--voice-no-stagger") cfg.audio.voice.stagger = false;
+            else if (a == "--voice-no-lfe-sub") cfg.audio.voice.lfe_sub = false;
             else if (a == "--voice-tone-s") {
                 const double s = num(a.c_str(), next());
                 if (s < 12.0 * kMinToneUnits || s > 12.0 * kMaxToneUnits || std::fmod(s, 12.0) != 0)

@@ -252,6 +252,44 @@ std::vector<float> speak(const std::string& text, int sample_rate, double rms) {
     return y;
 }
 
+bool is_lfe_ident(const std::string& text) {
+    std::string flat;
+    for (const auto& t : voice_tokens(text)) flat += (flat.empty() ? "" : " ") + t;
+    return flat.find("l f e") != std::string::npos;
+}
+
+std::vector<float> with_sub(const std::vector<float>& speech, int sample_rate, double rms) {
+    if (speech.empty()) return speech;
+    // Envelope: rectified speech, 15 ms attack / 60 ms release, so the tone
+    // swells and dies with each word and adds no clicks above the sub band.
+    const double att = 1 - std::exp(-1.0 / (0.015 * sample_rate));
+    const double rel = 1 - std::exp(-1.0 / (0.060 * sample_rate));
+    std::vector<double> env(speech.size());
+    double e = 0, peak = 0;
+    for (std::size_t i = 0; i < speech.size(); ++i) {
+        const double x = std::abs(speech[i]);
+        e += (x > e ? att : rel) * (x - e);
+        env[i] = e;
+        peak = std::max(peak, e);
+    }
+    if (peak <= 0) return speech;
+    std::vector<double> sub(speech.size());
+    const double w = 2 * std::numbers::pi * kVoiceSubHz / sample_rate;
+    double sum = 0;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < speech.size(); ++i) {
+        const double g = std::clamp((env[i] / peak - 0.05) / 0.95, 0.0, 1.0);  // quiet between words
+        sub[i] = g * std::sin(w * double(i));
+        if (g > 0.1) { sum += sub[i] * sub[i]; ++n; }
+    }
+    if (n == 0 || sum <= 0) return speech;
+    const double k = rms / std::sqrt(sum / double(n));
+    std::vector<float> out(speech.size());
+    for (std::size_t i = 0; i < speech.size(); ++i)
+        out[i] = float(std::clamp(double(speech[i]) + k * sub[i], -1.0, 1.0));
+    return out;
+}
+
 void validate(const VoiceConfig& v) {
     if (v.tone_units < kMinToneUnits || v.tone_units > kMaxToneUnits)
         throw std::invalid_argument("tone length must be 24, 36, ... 120 s (" + std::to_string(kMinToneUnits) + " to " +
@@ -278,36 +316,48 @@ VoicePlan plan_voice(const VoiceConfig& v, int64_t cycle, int sample_rate, doubl
     const auto at = [&](double s) { return int64_t(std::llround(s * sample_rate)); };
 
     std::map<std::string, std::vector<float>> said;  // each distinct text rendered once
-    const auto say = [&](const std::string& t) -> const std::vector<float>& {
-        auto it = said.find(t);
-        if (it == said.end()) it = said.emplace(t, speak(t, sample_rate, rms)).first;
+    const auto say = [&](const std::string& t, bool sub = false) -> const std::vector<float>& {
+        const std::string key = (sub ? "\x01" : "") + t;
+        auto it = said.find(key);
+        if (it == said.end()) {
+            std::vector<float> s = speak(t, sample_rate, rms);
+            if (sub) s = with_sub(s, sample_rate, rms);
+            it = said.emplace(key, std::move(s)).first;
+        }
         return it->second;
     };
 
-    // Phase 1: the group intros, all at once.
-    int64_t intro_end = 0;
+    // Phase 1: the group intros, all at once. Each group then goes straight
+    // on to its own channels (Phase 2) once its intro is over -- it does not
+    // wait for a longer intro in another group.
+    std::array<int64_t, kIntroGroups + 1> intro_end{};  // per group; [0] = no group
     if (v.common_intro)
         for (int ch = 0; ch < kVoiceChannels; ++ch) {
             if (!enabled[ch] || v.group[ch] == 0) continue;
             const auto& s = say(v.intro[v.group[ch] - 1]);
             if (s.empty()) continue;
             p.clips[ch].push_back({at(kVoiceLeadS), s});
-            intro_end = std::max<int64_t>(intro_end, at(kVoiceLeadS) + int64_t(s.size()));
+            auto& e = intro_end[std::size_t(v.group[ch])];
+            e = std::max<int64_t>(e, at(kVoiceLeadS) + int64_t(s.size()));
         }
-    // Phase 2: the stems, in channel order within each group.
-    const int64_t stems = intro_end ? intro_end + at(kVoiceIntroGapS) : at(kVoiceLeadS);
+    int64_t any_intro = 0;
+    for (auto e : intro_end) any_intro = std::max(any_intro, e);
+    // Phase 2: the stems, in channel order within each group. Channels in
+    // no group follow the longest intro, so they never talk over one.
     std::array<int64_t, kIntroGroups + 1> cursor;
-    cursor.fill(stems);
-    int64_t end = intro_end;
+    for (int g = 0; g <= kIntroGroups; ++g) {
+        const int64_t e = g ? intro_end[std::size_t(g)] : any_intro;
+        cursor[std::size_t(g)] = e ? e + at(kVoiceIntroGapS) : at(kVoiceLeadS);
+    }
+    int64_t end = any_intro;
     for (int ch = 0; ch < kVoiceChannels; ++ch) {
         if (!enabled[ch]) continue;
-        const auto& s = say(v.ident[ch]);
+        const auto& s = say(v.ident[ch], v.lfe_sub && is_lfe_ident(v.ident[ch]));
         if (s.empty()) continue;
         int64_t& c = cursor[std::size_t(v.group[ch])];
-        const int64_t start = v.stagger ? c : stems;
-        p.clips[ch].push_back({start, s});
-        c = start + int64_t(s.size()) + at(kVoiceStemGapS);
-        end = std::max<int64_t>(end, start + int64_t(s.size()));
+        p.clips[ch].push_back({c, s});
+        if (v.stagger) c += int64_t(s.size()) + at(kVoiceStemGapS);
+        end = std::max<int64_t>(end, p.clips[ch].back().start + int64_t(s.size()));
     }
     const int64_t need = end + at(kVoiceTailS);
     p.block_len = std::max<int64_t>(1, (need + p.unit - 1) / p.unit) * p.unit;
