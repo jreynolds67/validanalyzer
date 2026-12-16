@@ -102,6 +102,7 @@ ClockRenderer::ClockRenderer(const VideoFormat& fmt, const ClockConfig& cfg)
                         s.value = float(cfg_.keyline);
                     } else if (r < n1) {
                         s.kind = kBand;
+                        s.value = float((r - n0) / (n1 - n0));  // across the band, 0 inner .. 1 outer
                     } else if (r < o1) {
                         s = {kStatic, float(cfg_.white), 1.f, 0, 0};
                     } else {  // outer glow, fading outward
@@ -202,6 +203,15 @@ Overlay ClockRenderer::render(int phase, int turn) const {
     const bool mapped = cfg_.circle != CircleMode::Blank;  // a colour map under the hand
     const bool glits = cfg_.circle == CircleMode::Glits;
     const double cycle_s = double(fmt_.frames_per_cycle) * fmt_.fps_den / fmt_.fps_num;
+    // Slight emboss: toward each band edge the block darkens (luma toward
+    // black, chroma toward neutral) by up to ring_emboss_depth, over the
+    // outer ring_emboss_width of the band.
+    auto emboss = [&](blits::RingYcc c, double u) {
+        const double w = cfg_.ring_emboss_width;
+        const double near = w > 0 ? std::max(0.0, 1.0 - std::min(u, 1.0 - u) / w) : 0.0;
+        const double k = 1.0 - cfg_.ring_emboss_depth * near * near;
+        return blits::RingYcc{64.0 + (c.y - 64.0) * k, 512.0 + (c.cb - 512.0) * k, 512.0 + (c.cr - 512.0) * k};
+    };
     // Block colour at `deg` degrees behind the hand's position this frame.
     auto block = [&](double s_hand, double deg) {
         if (glits) return glits_ycc((s_hand - blits::kTurnNominalS * deg / 360.0) * cycle_s / blits::kTurnNominalS, cycle_s);
@@ -252,8 +262,11 @@ Overlay ClockRenderer::render(int phase, int turn) const {
                     // Ahead of it (and in the edge's anti-aliasing): the
                     // block the last turn left, fully revealed.
                     const double b = std::max(behind, 0.0);
-                    const auto now = block(s_hand, b);
-                    const auto old = block(s_hand, behind + 360.0);
+                    // The blocks are shaded towards both band edges, a slight
+                    // emboss (Jack, Dec 16). Only the block colours: the
+                    // hand's white ramp stays flat, so its timing is untouched.
+                    const auto now = emboss(block(s_hand, b), s.value);
+                    const auto old = emboss(block(s_hand, behind + 360.0), s.value);
                     const double f = clamp01((b - cfg_.ring_reveal_from_deg) /
                                              (cfg_.ring_reveal_to_deg - cfg_.ring_reveal_from_deg));
                     const double ramp = ring_white10 + (64.0 - ring_white10) * std::min(1.0, b / cfg_.ring_fade_deg);

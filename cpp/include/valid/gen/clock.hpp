@@ -91,6 +91,13 @@ struct ClockConfig {
     double ring_fade_deg = 180.0;
     double ring_reveal_from_deg = 52.0;
     double ring_reveal_to_deg = 182.0;
+    // A slight emboss on the coloured blocks (Jack, Dec 16: the real
+    // inlay looks a little embossed): each block darkens towards both band
+    // edges, by up to ring_emboss_depth (fraction of its level above black)
+    // over the outer ring_emboss_width of the band on each side,
+    // quadratically. Blits and Glits modes; 0 = flat.
+    double ring_emboss_depth = 0.35;
+    double ring_emboss_width = 0.35;
     // The tail also covers the keylines, so near the hand the white runs
     // flush to both borders (Jack, Dec 13; measured on the 1080p H.264 and
     // ProRes references). White over the keyline, by degrees behind the
