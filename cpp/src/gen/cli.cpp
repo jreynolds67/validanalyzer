@@ -181,7 +181,7 @@ int cli_main(int argc, char** argv) {
                     cfg.audio.global_offset_ms,
                     gen.offsets_active() ? "  [OFFSETS ACTIVE]" : "");
         for (int ch = 0; ch < kChannels; ++ch)
-            if (cfg.audio.tone[ch] != ToneRole::Valid)
+            if (is_blits(cfg.audio.tone[ch]))
                 std::printf("  ch%d BLITS %s (%s)\n", ch + 1, tone_role_name(cfg.audio.tone[ch]),
                             cfg.audio.blits == BlitsVariant::Hitomi12
                                 ? "Hitomi 12 s, three cycles"

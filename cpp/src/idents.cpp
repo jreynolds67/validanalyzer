@@ -227,7 +227,7 @@ Tones default_tones() {
 }
 
 const std::vector<std::string>& tone_names() {
-    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs"};
+    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", "Mono", "validmono"};
     return n;
 }
 

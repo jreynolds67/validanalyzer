@@ -137,6 +137,37 @@ int main(int argc, char** argv) {
     scenario("keyed offsets out to +/-6 s", dir + "/valid8_720p5994.json", "720p59.94", -18.0, ms, 90, false);
     scenario("keyed offsets, 50 Hz", dir + "/valid8_720p5994.json", "720p50", -20.0, ms, 90, false);
 
+    // The generator's downmix test: BLITS 5.1 on 1-6, Lo/Ro/mono fold-downs
+    // on 7-9, a GLITS mono sum on 10. Each fold-down lights every stem in
+    // it and is timed like a stem; the mono-summed GLITS pair reads as such.
+    {
+        gen::GeneratorConfig c;
+        c.format = gen::find_format("720p59.94");
+        c.audio.tone = gen::tone_preset("downmix");
+        gen::LoopbackOptions opt;
+        opt.realtime = false;
+        gen::LoopbackSource src(c, opt);
+        const auto r = run(src, dir + "/valid8_720p5994.json", static_cast<long long>(70 * c.format.fps()));
+        const double bias = r.s.channels[10].headline_ms.value_or(NAN);  // ch11, VALID
+        std::printf("downmix test (loopback constant %+.4f ms)\n", bias);
+        const char* want[] = {"L+C+Ls", "R+C+Rs", "L+R+C+Ls+Rs"};
+        for (int i = 6; i < 10; ++i) {
+            const auto& v = r.s.channels[size_t(i)];
+            const auto& b = r.s.blits[size_t(i)];
+            std::string mx;
+            for (const auto& x : b.roles) mx += (mx.empty() ? "" : "+") + x;
+            std::printf("  ch %2d %-5s %-17s roles %-14s read %+.4f level %+.2f\n", i + 1, v.family.c_str(),
+                        analysis::status_name(v.status), mx.c_str(), v.headline_ms.value_or(NAN), v.level_dbfs.value_or(NAN));
+            if (i < 9) {
+                CHECK(mx == want[i - 6]);
+                CHECK(v.family == "BLITS" && v.status == analysis::Status::Locked);
+                CHECK(std::abs(v.headline_ms.value_or(NAN) - bias) < 0.02);
+            } else {
+                CHECK(v.status == analysis::Status::MonoSumSuspect);
+            }
+        }
+    }
+
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all BLITS live tests passed\n");
     return 0;
