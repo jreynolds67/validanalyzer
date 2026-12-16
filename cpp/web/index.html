@@ -497,12 +497,13 @@
   <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
       <th><span class="h1">Ch</span><span class="h2"></span></th><th><span class="h1">Label</span><span class="h2"></span></th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). Last, the profile group letter, or the BLITS set number in blue.">
+      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). Last, the group, measured: GLITS A-H from the tone frequency, or BLITS 1/2 in blue from the sequence's last tone (2 kHz / 1.5 kHz). A downmixed channel lights every stem heard in it.">
         <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
       <th class="num" title="Coherence: the phase offset of this channel's tone, in audio samples (1 sample = 0.021 ms at 48 kHz), relative to the median of all channels. A plain delay is not counted (the AV time already shows it), so a channel can be many ms late and still read 0.00; only a phase shift that a delay doesn't explain shows here (EQ, filters, a sample-rate converter). White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
       <th title="Polarity: OK, or INVERTED when the channel's tone is upside down. ? when the tone's phase has been shifted so polarity can't be told."><span class="h1">Polarity</span><span class="h2"></span></th>
+      <th class="num" title="Level: the true peak of the line-up tone in dBFS, to 0.01 dB (fitted, not the highest sample). BLITS channels: the stem ident burst; GLITS channels: the tone between gaps. The meters at the top right show everything on the channel instead."><span class="h1">Level</span><span class="h2 th-unit">dBFS</span></th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
     </tr></thead>
     <tbody id="rows"></tbody>
@@ -587,7 +588,7 @@
         <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
         <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
       </div>
-      <div class="ctl-note">B· = BLITS role, experimental (EBU Tech 3304). The analyzer measures VALID channels; BLITS channels read NOT VALID.</div>
+      <div class="ctl-note">B· = BLITS role (MatchBox 12 s sequence). BLITS channels are timed on the 12 s sequence against the clock ring, ±6 s; offsets up to ±6000 ms (VALID channels alias past ±2000).</div>
       <div id="tone-msg" class="ctl-note"></div>
       <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
       <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label>
@@ -823,8 +824,9 @@ function render(s) {
     tr.id = "ch" + c.channel;
     // Status (no dot any more): the channel number's tooltip says it.
     const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
-    const stText = isBlits ? "BLITS · NO A/V (BLITS ident tones identified; A/V timing is measured on VALID channels only)"
-                           : STATUS_TEXT[c.status] || c.status || "–";
+    const stText = (isBlits ? "BLITS · NO A/V yet (BLITS idents heard; timed once the 12 s sequence pairs with the clock ring)"
+                            : STATUS_TEXT[c.status] || c.status || "–")
+                   + (c.family === "BLITS" && c.raw_ms != null ? " · timed on the 12 s BLITS sequence (±6 s)" : "");
     cell(tr, String(c.channel).padStart(2, "0"), "ch").title = "Status: " + stText;
     cell(tr, c.label || "", "label");
     // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
@@ -837,31 +839,37 @@ function render(s) {
     // column of the identified role, coloured for the role.
     const R51 = ["L", "R", "C", "LFE", "Ls", "Rs"];  // column order under the staggered heading
     const role51 = R51.includes(c.role) ? c.role : null;
+    // A downmix lights every stem heard in it (MatchBox does the same).
+    const lit = Array.isArray(c.roles) && c.roles.length ? c.roles.filter(r => R51.includes(r)) : role51 ? [role51] : [];
     for (const role of R51) {
       const slot = document.createElement("span");
-      if (role === role51) { const q = document.createElement("i"); q.className = "sq " + role; slot.append(q); }
+      if (lit.includes(role)) { const q = document.createElement("i"); q.className = "sq " + role; slot.append(q); }
       r51.append(slot);
     }
     // GLITS area: the leg of a VALID/GLITS channel (not BLITS).
     const blits = !!(c.blits_set || c.blits_family || c.role_source === "blits");
-    const lg = blits ? "" : c.leg === "left" ? "L" : c.leg === "right" ? "R" : "";
+    // A mono-summed GLITS pair (dips, not breaks) carries both legs: both lit.
+    const mono = !blits && c.status === "MONO_SUM_SUSPECT";
+    const lg = blits ? "" : mono ? "LR" : c.leg === "left" ? "L" : c.leg === "right" ? "R" : "";
     const leg = document.createElement("div"); leg.className = "glits";
     for (const side of ["L", "R"]) {
       const slot = document.createElement("span");
-      if (lg === side) { const q = document.createElement("i"); q.className = "sq g" + side; slot.append(q); }
+      if (lg.includes(side)) { const q = document.createElement("i"); q.className = "sq g" + side; slot.append(q); }
       leg.append(slot);
     }
-    leg.title = blits ? "BLITS channel (no GLITS leg)"
+    leg.title = blits ? "BLITS channel (no GLITS leg)" : mono ? "GLITS left and right summed (mono downmix)"
       : lg ? `GLITS ${lg === "L" ? "left" : "right"} leg (${lg === "L" ? "one gap" : "two gaps"} per cycle)` : "Leg not identified yet";
     const grp = document.createElement("span");
-    if (c.blits_set) {  // BLITS set number, blue (from the signal: channels sharing one sequence)
-      grp.className = "grp blits"; grp.textContent = String(c.blits_set);
-      grp.title = `BLITS set ${c.blits_set}`;
+    // Group, measured: GLITS A-H from the tone frequency; BLITS 1 or 2 (in
+    // blue) from the last tone of the sequence, 2 kHz or 1.5 kHz.
+    if (c.group_source === "blits") {
+      grp.className = "grp blits"; grp.textContent = c.group;
+      grp.title = `BLITS${c.group} (${c.group === "2" ? "1.5" : "2"} kHz final tone)` + (c.blits_set ? `, sequence set ${c.blits_set}` : "");
     } else {
       grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
-      grp.title = c.group ? `Group ${c.group} (from the profile)` : "No group";
+      grp.title = c.group ? `GLITS group ${c.group} (from the measured tone, ${c.f0_hz != null ? c.f0_hz.toFixed(1) + " Hz" : ""})` : "No group";
     }
-    r51.title = !role51 ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
+    r51.title = lit.length > 1 ? `Downmix: ${lit.join(" + ")} heard on this channel` : !role51 ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
       : c.role_source === "blits" ? `BLITS role ${role51} (from the ident tones heard on this channel)`
       : `VALID8 role ${role51} (from the measured tone and the leg)`;
     const roles = document.createElement("div"); roles.className = "idt-roles";
@@ -902,6 +910,9 @@ function render(s) {
       pc.textContent = "?"; pc.className = "c-amber";
       pc.title = `Carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge: phase shifted in the plant, polarity uncertain`;
     }
+    const lv = cell(tr, c.level_dbfs != null ? c.level_dbfs.toFixed(2) : "–", "num");
+    lv.title = c.level_dbfs == null ? "No tone level yet"
+      : `True peak of the ${c.family === "BLITS" ? "BLITS stem ident" : "GLITS"} tone, ${c.level_dbfs.toFixed(3)} dBFS (gaps and idents left out; the meters show everything)`;
     cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num").title =
       c.std_ms != null ? `Readings scatter by ±${c.std_ms.toFixed(3)} ms (1 σ) over the window` : "";
     cell(tr, c.n != null ? String(c.n) : "–", "num");
@@ -1937,12 +1948,13 @@ const COLS = [
   { key: "offset", label: "Offset number", part: "av", sel: ".avnum" },
   { key: "coh", label: "Coherence" },
   { key: "pol", label: "Polarity" },
+  { key: "level", label: "Level (dBFS)" },
   { key: "std", label: "Jitter (σ ms)" },
   { key: "cycles", label: "Cycles" },
   { key: "tone", label: "Tone Hz" },
 ];
 // Table cells in order (the idents cell holds roles, leg and group).
-const CELL_COLS = ["ch", "label", "idents", "av", "coh", "pol", "std", "cycles", "tone"];
+const CELL_COLS = ["ch", "label", "idents", "av", "coh", "pol", "level", "std", "cycles", "tone"];
 const COL_LOCAL = "valid.columns.hidden";
 const col = { server: null, local: null, allowed: false };
 try { const v = JSON.parse(localStorage.getItem(COL_LOCAL)); if (Array.isArray(v)) col.local = v; } catch (e) { /* none */ }

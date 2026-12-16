@@ -575,8 +575,6 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         return raw - k->k_cal_ms;
     };
     const bool overridden = !check.ok;
-    // BLITS role detector (display only): reads 5.1 roles from the audio.
-    blits::Detector blits_det(fmt.sample_rate);
 
     // Wall-clock time (QR Notes part 7): NTP status, and the input's
     // timeline on UTC, for absolute latency against a QR code's T.
@@ -591,7 +589,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             ++sum.measurements;
             any = true;
             auto o = line("measurement");
-            o.add("stream_t", m.audio_epoch_s).add("mode", m.mode).add("source", src_class)
+            o.add("stream_t", m.audio_epoch_s).add("mode", m.mode).add("family", m.family).add("source", src_class)
                 .add("format", fmt.video_key()).add("channel", m.channel);
             if (const auto l = label(m.channel); !l.empty()) o.add("label", l);
             o.add("status", analysis::status_name(m.status)).add("calibrated", kcal_for(m.mode).has_value())
@@ -603,7 +601,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             // Absolute latency against QR event times (QR Notes part 7).
             if (const auto v = input_utc.to_utc(m.video_epoch_s))
                 qr_sources.epoch(*v, input_utc.to_utc(m.audio_epoch_s));
-            if (self_cal && self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && m.status == analysis::Status::Locked &&
+            if (self_cal && self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && std::string_view(m.family) == "VALID" && m.status == analysis::Status::Locked &&
                 m.audio_epoch_s > self_cal_from) {
                 self_cal_deltas.push_back(m.delta_ms);
                 self_cal_cycles.insert(std::llround(m.audio_epoch_s / prof.cycle_period_s.value_or(4.004)));
@@ -641,7 +639,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     };
     auto status = [&](double t, bool with_events) {
         const auto s = an.snapshot();
-        const auto broles = blits_det.results();
+        const auto& broles = s.blits;  // BLITS roles, groups and downmixes (live reader)
         std::optional<double> blits_period;
         const bool glass_shown = s.mode == "GLASS";
         const auto shown_kcal = kcal_for(s.mode);
@@ -651,20 +649,35 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             json::Object o;
             o.add("channel", c.channel);
             if (const auto l = label(c.channel); !l.empty()) o.add("label", l);
-            if (const auto g = prof.group_of.find(c.channel); !glass_shown && g != prof.group_of.end())
-                o.add("group", std::string(1, g->second));
+            // Group, measured as MatchBox does: GLITS A-H from the carrier
+            // frequency, BLITS 1/2 from the section-3 tone (2 / 1.5 kHz).
+            const auto bi = static_cast<std::size_t>(c.channel - 1);
+            const blits::ChannelResult* br = bi < broles.size() ? &broles[bi] : nullptr;
+            if (!glass_shown) {
+                if (c.family == "BLITS" && br && br->variant)
+                    o.add("group", std::to_string(br->variant)).add("group_source", "blits");
+                else if (c.f0_hz && c.leg != audio::Leg::None)
+                    if (const char g = audio::glits_group(*c.f0_hz))
+                        o.add("group", std::string(1, g)).add("group_source", "glits");
+            }
             // 5.1 role, read from the signal only (never from config): a
             // BLITS ident if one is heard, else the VALID8 pair from the
             // measured tone and leg.
-            const auto bi = static_cast<std::size_t>(c.channel - 1);
-            const blits::ChannelResult* br = bi < broles.size() ? &broles[bi] : nullptr;
             if (br && br->role) o.add("role", *br->role).add("role_source", "blits");
             else if (c.f0_hz && c.status != analysis::Status::FamilyMismatch)
                 if (const char* r = audio::valid8_role(*c.f0_hz, c.leg))
                     o.add("role", std::string(r)).add("role_source", "valid8");
+            if (br && br->roles.size() >= 2) {  // a downmix: every stem heard on this channel
+                std::string rs = "[";
+                for (const auto& r : br->roles) rs += (rs.size() > 1 ? ",\"" : "\"") + r + "\"";
+                o.add_raw("roles", rs + "]");
+            }
             if (br && br->set) o.add("blits_set", br->set);
+            if (br && br->variant) o.add("blits_variant", br->variant);
             if (br && !br->family.empty()) o.add("blits_family", br->family);
             if (br && br->period_s && !blits_period) blits_period = br->period_s;
+            if (!c.family.empty()) o.add("family", c.family);
+            if (!glass_shown) o.add("level_dbfs", c.level_dbfs, 2);
             o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
                 .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms, s.mode) : std::nullopt, 4)
                 .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
@@ -806,7 +819,6 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             throw std::runtime_error(std::string("analysis failed ") + std::to_string(kMaxAnalysisErrors) +
                                      " times within 60 s; last: " + what);
         an.restart("analysis error", stream_t);
-        blits_det.reset();
     };
     publish_status(0);
     try {
@@ -829,8 +841,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                 if (!input_stalled && idle >= kInputStallS) {
                     input_stalled = true;
                     an.discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", stream_t);
-                    blits_det.reset();
-                    drain();
+                                drain();
                 }
                 if (input_stalled) publish_status(stream_t);
                 continue;
@@ -866,12 +877,10 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                     case source::Unit::Kind::Audio:
                         an.push_audio(u.audio, u.channels, u.t_s);
                         if (web) meters.push(u.audio, u.channels);
-                        blits_det.push(u.audio, u.channels);
                         break;
                     case source::Unit::Kind::Discontinuity:
                         an.discontinuity(u.text, u.t_s);
-                        blits_det.reset();
-                        break;
+                                        break;
                     case source::Unit::Kind::End: break;
                 }
             } catch (const std::exception& e) {

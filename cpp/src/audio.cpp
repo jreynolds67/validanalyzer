@@ -349,6 +349,15 @@ const char* valid8_role(double f0_hz, Leg leg) {
     return nullptr;
 }
 
+char glits_group(double f0_hz) {
+    static constexpr double hz[] = {979.520, 432.568, 989.510, 436.564, 1005.245, 444.306, 1013.986, 448.552};
+    constexpr double tol_hz = 1.5;  // nearest two groups are 4 Hz apart; x1.001 moves <= 1 Hz
+    if (!(f0_hz > 0)) return 0;
+    for (int i = 0; i < 8; ++i)
+        if (std::abs(f0_hz - hz[i]) <= tol_hz) return static_cast<char>('A' + i);
+    return 0;
+}
+
 GapDepths gap_depths(std::span<const double> x, int fs, double f0) {
     GapDepths out;
     if (x.size() < static_cast<std::size_t>(fs)) return out;

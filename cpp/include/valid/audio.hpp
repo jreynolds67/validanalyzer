@@ -78,6 +78,12 @@ const char* leg_name(Leg leg);
 // the frequency is not one of these pairs or the leg is unknown.
 const char* valid8_role(double f0_hz, Leg leg);
 
+// GLITS / VALID8 group letter from the measured carrier, as MatchBox reads
+// it (A-H, the eight group frequencies in order: 979.5, 432.6, 989.5,
+// 436.6, 1005.2, 444.3, 1014.0, 448.6 Hz at 59.94). A 1.001 rate scale
+// (the 50 Hz family) stays inside the tolerance. 0 when f0 is none of them.
+char glits_group(double f0_hz);
+
 struct ChannelEpochs {
     std::vector<double> epochs_s;
     Leg leg = Leg::None;
