@@ -9,7 +9,7 @@
 //     applied by the panel (saved, published as a "generator" event); a
 //     PUT obeys the same access rules as the controls; fonts are served by
 //     name only (no path tricks)
-//   - offsets: validated (±2000 ms, 16 channels), applied to the live
+//   - offsets: validated (±6000 ms, 16 channels), applied to the live
 //     generator, shown as active, not saved
 //   - render: the renderer gets the saved text and the font's path on a
 //     worker thread; a second render while one runs is refused (409); a
@@ -192,10 +192,10 @@ int main() {
                "tones: names <-> gen::ToneRole round trip");
     }
     try {
-        idents::parse_offsets(json::parse(R"({"global_ms":1500,"channel_ms":[0,0,0,0,800,0,0,0,0,0,0,0,0,0,0,0]})"));
-        expect(false, "channel total beyond ±2000 ms refused");
+        idents::parse_offsets(json::parse(R"({"global_ms":5500,"channel_ms":[0,0,0,0,800,0,0,0,0,0,0,0,0,0,0,0]})"));
+        expect(false, "channel total beyond ±6000 ms refused");
     } catch (const idents::Invalid& e) {
-        expect(std::string(e.what()).find("channel 5 totals") != std::string::npos, "channel total beyond ±2000 ms refused");
+        expect(std::string(e.what()).find("channel 5 totals") != std::string::npos, "channel total beyond ±6000 ms refused");
     }
 
     {
@@ -315,8 +315,8 @@ int main() {
     st = json::parse(body_of(request(port, "GET", "/api/generator")));
     expect(st.find("offsets")->find("active")->as_bool() && st.find("offsets")->number("global_ms") == 12.5,
            "GET shows the offsets as active");
-    expect(code_of(request(port, "PUT", "/api/generator/offsets", R"({"global_ms":2500,"channel_ms":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]})", jh)) == 400,
-           "offset beyond ±2000 ms -> 400");
+    expect(code_of(request(port, "PUT", "/api/generator/offsets", R"({"global_ms":6500,"channel_ms":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]})", jh)) == 400,
+           "offset beyond ±6000 ms -> 400");
     expect(code_of(request(port, "PUT", "/api/generator/offsets", R"({"global_ms":0,"channel_ms":[0,0]})", jh)) == 400,
            "wrong channel count -> 400");
     expect(code_of(request(port, "PUT", "/api/generator/offsets", offs, "Host: evil.example\r\nContent-Type: application/json\r\n")) == 403,

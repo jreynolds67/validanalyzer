@@ -111,8 +111,8 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
             }
         }
         for (double v : g.audio.channel_offset_ms)
-            if (!(std::abs(v + g.audio.global_offset_ms) <= 2000.0))
-                throw std::runtime_error("total channel offset must be within +/-2000 ms");
+            if (!(std::abs(v + g.audio.global_offset_ms) <= 6000.0))
+                throw std::runtime_error("total channel offset must be within +/-6000 ms");
         g.font_path = resolve(base, in.string("font").value_or(""));
         if (const auto* t = in.find("text")) {
             if (!t->is_array()) throw std::runtime_error("text must be an array of \"x,y,size,#RRGGBB,TEXT\"");

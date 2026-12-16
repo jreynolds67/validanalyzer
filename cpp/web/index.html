@@ -1653,7 +1653,7 @@ function offBuild() {
     lab.append(inp, ph, inv); grid.append(lab);
   }
   for (const inp of offInputs()) inp.addEventListener("input", () => {
-    const v = parseFloat(inp.value === "" ? "0" : inp.value) / offScale(), ok = isFinite(v) && Math.abs(v) <= 2000;
+    const v = parseFloat(inp.value === "" ? "0" : inp.value) / offScale(), ok = isFinite(v) && Math.abs(v) <= 6000;  // BLITS reads ±6 s; VALID aliases past ±2 s
     inp.classList.toggle("bad", !ok);
     if (!ok) return;
     if (inp.dataset.ch === undefined) off.draft.global_ms = v; else off.draft.channel_ms[+inp.dataset.ch] = v;
