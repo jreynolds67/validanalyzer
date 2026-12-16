@@ -18,8 +18,15 @@
 // ID is a locally administered address derived from the host name, so it
 // stays the same across restarts of one machine and is no real address.
 // Field 08 (the unit's own network address) is left out, as generator 2
-// does. Clock status 00 01 when synced, 00 80 when not; what the real
-// units mean by these is unknown (a guess, see the notes).
+// does. Clock status (qr_clock_status): 00 80 with no working clock, as
+// generator 2 sends; xx 03 on NTP and xx 01 on PTP, xx being the clock's
+// error estimate as log2 seconds (Glass sends e6 to f2 with 03, which fits
+// this reading; generator 1 sends 00 01). The reader scores these into
+// the (n/5) clock quality (qrmon::source_quality).
+//
+// T is the UTC at which the event frame starts leaving: on a DeckLink
+// ST 2110 card, from the card's output RTP timestamps (PTP); otherwise
+// from the NTP-corrected process clock.
 //
 // The code changes with wall-clock time, so it is drawn by the output
 // engine over the cached frames, not by Generator::video_frame().
@@ -28,6 +35,7 @@
 #include "valid/gen/format.hpp"
 #include "valid/gen/frame.hpp"
 #include "valid/qr.hpp"
+#include "valid/utc.hpp"
 
 #include <array>
 #include <cstdint>
@@ -46,6 +54,9 @@ struct QrBox {
 // 224 px square at (10, 268) on 1080p).
 QrBox qr_box(int width, int height);
 
+// The 2 clock status bytes the beacon sends for a clock of this quality.
+std::array<std::uint8_t, 2> qr_clock_status(const utc::Quality& q);
+
 // A host-derived locally administered 6-byte ID (first byte 02).
 std::array<std::uint8_t, 6> qr_host_device_id();
 
@@ -57,9 +68,9 @@ public:
 
     // The message shown on stream frame k, when frame 0 was (or will be)
     // presented at utc_frame0_ns.
-    qr::Message message(std::int64_t k, std::int64_t utc_frame0_ns, bool synced) const;
+    qr::Message message(std::int64_t k, std::int64_t utc_frame0_ns, std::array<std::uint8_t, 2> status) const;
     // Its payload (a deterministic seed per message) and symbol, cached.
-    const qr::Symbol& symbol(std::int64_t k, std::int64_t utc_frame0_ns, bool synced);
+    const qr::Symbol& symbol(std::int64_t k, std::int64_t utc_frame0_ns, std::array<std::uint8_t, 2> status);
     // UTC of event n's frame.
     std::int64_t event_utc(std::int64_t n, std::int64_t utc_frame0_ns) const;
 
@@ -82,7 +93,7 @@ private:
     struct Key {
         std::int64_t n = -1, utc0 = 0;
         int slot = -1;
-        bool synced = false;
+        std::array<std::uint8_t, 2> status{};
         bool operator==(const Key&) const = default;
     } key_;
     qr::Symbol sym_;

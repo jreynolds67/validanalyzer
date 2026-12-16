@@ -392,7 +392,7 @@ public:
         return n;
     }
 
-    void on_completion(std::function<void(std::int64_t, Completion)> cb) override {
+    void on_completion(CompletionFn cb) override {
         std::lock_guard<std::mutex> lk(m_);
         cb_ = std::move(cb);
     }
@@ -407,7 +407,7 @@ public:
     ULONG STDMETHODCALLTYPE Release() override { return --refs_; }
 
     HRESULT STDMETHODCALLTYPE ScheduledFrameCompleted(IDeckLinkVideoFrame* frame, BMDOutputFrameCompletionResult r) override {
-        std::function<void(std::int64_t, Completion)> cb;
+        CompletionFn cb;
         std::int64_t k = -1;
         {
             std::lock_guard<std::mutex> lk(m_);
@@ -419,7 +419,16 @@ public:
         if (r == bmdOutputFrameDisplayedLate) c = Completion::Late;
         else if (r == bmdOutputFrameDropped) c = Completion::Dropped;
         else if (r == bmdOutputFrameFlushed) c = Completion::Flushed;
-        if (cb) cb(k, c);
+        // ST 2110: the PTP time the frame started leaving (SDK 15.3+).
+        std::optional<std::uint32_t> rtp;
+        if (frame && c != Completion::Flushed && c != Completion::Dropped) {
+            if (auto md = query<IDeckLinkVideoFrameMetadataExtensions>(frame, IID_IDeckLinkVideoFrameMetadataExtensions)) {
+                DLInt v = 0;
+                if (md->GetInt(bmdDeckLinkFrameMetadataOutputRTPTimestamp, &v) == S_OK)
+                    rtp = static_cast<std::uint32_t>(static_cast<std::uint64_t>(v));
+            }
+        }
+        if (cb) cb(k, c, rtp);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE ScheduledPlaybackHasStopped() override { return S_OK; }
@@ -432,7 +441,7 @@ private:
     bool enabled_ = false, playing_ = false;
     std::mutex m_;
     std::vector<Pending> index_;  // scheduled frames, by pointer (the SDK holds the reference)
-    std::function<void(std::int64_t, Completion)> cb_;
+    CompletionFn cb_;
     std::atomic<ULONG> refs_{1};
 };
 

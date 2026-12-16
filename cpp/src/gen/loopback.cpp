@@ -196,7 +196,7 @@ LoopbackSource::LoopbackSource(const GeneratorConfig& cfg, LoopbackOptions opt)
     chroma_ = active_->base_c;
     last_built_ = active_;
     if (!opt_.utc_now) opt_.utc_now = utc::system_ns;
-    if (!opt_.utc_synced) opt_.utc_synced = [] { return false; };
+    if (!opt_.utc_quality) opt_.utc_quality = [] { return utc::Quality{}; };
     qr_ = std::make_unique<QrBeacon>(active_->gen.format(), cfg.lead_in_frames);
     utc_frame0_ = opt_.utc_now();
     const auto qb = qr_->box();
@@ -507,10 +507,10 @@ source::Unit LoopbackSource::next() {
     paint(active_->gen.ring_phase_of(k_));
     if (active_->gen.config().show_qr) {
         if (t - synced_checked_ >= 1.0) {
-            utc_synced_ = opt_.utc_synced();
+            utc_status_ = qr_clock_status(opt_.utc_quality());
             synced_checked_ = t;
         }
-        const auto& sym = qr_->symbol(k_, utc_frame0_, utc_synced_);
+        const auto& sym = qr_->symbol(k_, utc_frame0_, utc_status_);
         qr_->draw_luma8(frame_.data(), fmt_.width, sym);
         if (want_color())
             qr_->draw_chroma420_neutral(chroma_.data(), chroma_.data() + size_t(active_->cw) * active_->ch, active_->cw);

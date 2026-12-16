@@ -32,6 +32,7 @@ std::vector<int> types(const qr::Message& m) {
     return t;
 }
 
+constexpr std::array<std::uint8_t, 2> kSynced{0xf6, 0x03};   // NTP, ~1 ms
 constexpr std::int64_t kUtc0 = 1797310000000000000ll;   // 2026-12-15T04:46:40Z
 
 std::int64_t frame_ns(std::int64_t k) { return static_cast<std::int64_t>(std::llround(k * 1e9 * 1001 / 60000)); }
@@ -50,34 +51,37 @@ void test_schedule() {
     expect(q.event_utc(0, kUtc0) == T0 && q.event_utc(1, kUtc0) == T1, "T is the UTC of the event frame");
 
     auto time_in = [&](std::int64_t k, std::uint8_t type) -> std::int64_t {
-        const auto m = q.message(k, kUtc0, true);
+        const auto m = q.message(k, kUtc0, kSynced);
         const auto* f = m.find(type);
         return f ? static_cast<std::int64_t>(qr::time_of(*f)->ns) : -1;
     };
-    expect(types(q.message(30, kUtc0, true)) == std::vector<int>{5, 7} && time_in(30, 7) == T0 &&
-               types(q.message(89, kUtc0, true)) == std::vector<int>{5, 7},
+    expect(types(q.message(30, kUtc0, kSynced)) == std::vector<int>{5, 7} && time_in(30, 7) == T0 &&
+               types(q.message(89, kUtc0, kSynced)) == std::vector<int>{5, 7},
            "0.5 s before the event to 0.5 s after: 05, 07 = T");
-    expect(types(q.message(90, kUtc0, true)) == std::vector<int>{5, 2, 11} && time_in(90, 2) == T0 &&
-               q.message(149, kUtc0, true).find(qr::field::kCounter)->data[0] == 0,
+    expect(types(q.message(90, kUtc0, kSynced)) == std::vector<int>{5, 2, 11} && time_in(90, 2) == T0 &&
+               q.message(149, kUtc0, kSynced).find(qr::field::kCounter)->data[0] == 0,
            "then 05, 02 = T, counter 0");
-    expect(types(q.message(150, kUtc0, true)) == std::vector<int>{3, 4, 9, 10} &&
-               types(q.message(269, kUtc0, true)) == std::vector<int>{3, 4, 9, 10},
+    expect(types(q.message(150, kUtc0, kSynced)) == std::vector<int>{3, 4, 9, 10} &&
+               types(q.message(269, kUtc0, kSynced)) == std::vector<int>{3, 4, 9, 10},
            "then two seconds of 03, 04, 09, 0a");
-    expect(time_in(270, 7) == T1 && q.message(330, kUtc0, true).find(qr::field::kCounter)->data[0] == 1,
+    expect(time_in(270, 7) == T1 && q.message(330, kUtc0, kSynced).find(qr::field::kCounter)->data[0] == 1,
            "next cycle: 07 = T1, counter 1");
-    expect(types(q.message(0, kUtc0, true)) == std::vector<int>{3, 4, 9, 10} &&
-               q.message(90 - 240, kUtc0, true).find(qr::field::kTime) &&
+    expect(types(q.message(0, kUtc0, kSynced)) == std::vector<int>{3, 4, 9, 10} &&
+               q.message(90 - 240, kUtc0, kSynced).find(qr::field::kTime) &&
                time_in(90 - 240, 2) == kUtc0 + frame_ns(60 - 240),
            "before the first event: the previous cycle's slots");
-    const auto m = q.message(150, kUtc0, true);
+    const auto m = q.message(150, kUtc0, kSynced);
     const auto d = qr::device_of(*m.find(qr::field::kDevice));
     expect(m.magic == "MB" && d && d->model == "MatchBox" && m.device_id == id, "MB, MatchBox, our device ID");
-    const auto st = qr::time_of(*q.message(90, kUtc0, false).find(qr::field::kTime))->status;
-    expect(st == std::array<std::uint8_t, 2>{0x00, 0x80} &&
-               qr::time_of(*q.message(90, kUtc0, true).find(qr::field::kTime))->status == std::array<std::uint8_t, 2>{0x00, 0x01},
-           "status 00 01 synced, 00 80 not");
+    using Q = utc::Quality;
+    auto st_of = [&](std::array<std::uint8_t, 2> st) { return qr::time_of(*q.message(90, kUtc0, st).find(qr::field::kTime))->status; };
+    expect(st_of(gen::qr_clock_status(Q{})) == std::array<std::uint8_t, 2>{0x00, 0x80} &&
+               st_of(gen::qr_clock_status(Q{Q::Kind::Ntp, 0.004})) == std::array<std::uint8_t, 2>{0xf8, 0x03} &&
+               st_of(gen::qr_clock_status(Q{Q::Kind::Ptp, std::nullopt})) == std::array<std::uint8_t, 2>{0x00, 0x01} &&
+               st_of(gen::qr_clock_status(Q{Q::Kind::Ptp, 50e-9})) == std::array<std::uint8_t, 2>{0xe8, 0x01},
+           "status: 00 80 no clock, f8 03 NTP at 4 ms, 00 01 PTP, e8 01 PTP at 50 ns");
     for (std::int64_t k : {0, 90, 150})
-        expect(q.symbol(k, kUtc0, true).version == 4, "slot at frame " + std::to_string(k) + " is version 4");
+        expect(q.symbol(k, kUtc0, kSynced).version == 4, "slot at frame " + std::to_string(k) + " is version 4");
     const auto host = gen::qr_host_device_id();
     expect(host[0] == 0x02 && host == gen::qr_host_device_id(), "host ID: locally administered and stable");
 }
@@ -90,7 +94,7 @@ void test_loopback(const char* format) {
     o.realtime = false;
     o.max_frames = 600;
     o.utc_now = [] { return kUtc0; };
-    o.utc_synced = [] { return true; };
+    o.utc_quality = [] { return utc::Quality{utc::Quality::Kind::Ntp, 1e-3}; };
     gen::LoopbackSource src(cfg, o);
     qr::Finder finder;
     int frames = 0, read = 0, timed = 0, bad = 0, changes = 0;
@@ -136,7 +140,7 @@ void test_monitor() {
     o.realtime = false;
     o.max_frames = 60 + 3 * 240;
     o.utc_now = [] { return kUtc0; };
-    o.utc_synced = [] { return true; };
+    o.utc_quality = [] { return utc::Quality{utc::Quality::Kind::Ntp, 1e-3}; };
     gen::LoopbackSource src(cfg, o);
     qrmon::Monitor mon;
     std::vector<std::string> events;
@@ -182,17 +186,42 @@ void test_monitor() {
         const auto early = mon.timing(s, last + 1'000'000'000);
         const auto due = mon.timing(s, last + 10'000'000'000);
         char b[200];
-        std::snprintf(b, sizeof b, "timing n %d/%d video %.3f audio %.3f content %.3f (events %zu)", due.n, due.of,
-                      due.video_ms.value_or(-1), due.audio_ms.value_or(-1), due.content_ms.value_or(-1), s.events.size());
+        std::snprintf(b, sizeof b, "timing n %d/%d video %.3f audio %.3f (events %zu)", due.n, due.of,
+                      due.video_ms.value_or(-1), due.audio_ms.value_or(-1), s.events.size());
         const int want = static_cast<int>(std::min<std::size_t>(s.events.size(), 5)) - (s.events.size() <= 5 ? 1 : 0);
         expect(due.n == want && due.of == 5 && due.video_ms && std::fabs(*due.video_ms - 3.0) < 0.01 && due.audio_ms &&
-                   std::fabs(*due.audio_ms - 5.0) < 0.01 && due.content_ms && std::fabs(*due.content_ms - 2.0) < 0.01,
+                   std::fabs(*due.audio_ms - 5.0) < 0.01,
                b);
         expect(early.n == due.n, "paired events count before they are due");
         mon.epoch(last + 4'004'000'000 + 9'000'000, std::nullopt);  // the next cycle's picture, T not yet read
         expect(mon.timing(s, last + 10'000'000'000).n == due.n, "an epoch with no T is not paired with an old T");
         const auto js2 = mon.json(t_end, last + 10'000'000'000);
         expect(js2.find("\"latency_ms\":3") != std::string::npos, "json: latency " + js2);
+        // Our generator on NTP at ~1 ms (status f6 03) scores 4; with our
+        // own clock at 3 (NTP, 4 ms) the shown quality is 3; none is 0.
+        using Q = utc::Quality;
+        expect(utc::score(qrmon::source_quality(s)) == 4 && qrmon::clock_score(s, Q{Q::Kind::Ntp, 4e-3}) == 3 &&
+                   qrmon::clock_score(s, Q{}) == 0 && qrmon::clock_score(s, Q{Q::Kind::Ptp, 50e-9}) == 4,
+               "quality: lower of source (4) and ours");
+        const auto js3 = mon.json(t_end, last + 10'000'000'000, Q{Q::Kind::Ntp, 4e-3});
+        expect(js3.find("\"quality\":3") != std::string::npos && js3.find("\"clock\":\"NTP\"") != std::string::npos,
+               "json: quality 3, clock NTP");
+        // Content: this input is its own reference (0.0), and a second input
+        // seeing the same source 20 ms later reads +20.0.
+        qrmon::Monitor other;
+        gen::LoopbackSource src2(cfg, o);
+        for (int i = 0; i < 400; ++i) {
+            const auto u = src2.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind == source::Unit::Kind::Frame) other.push(u.frame, u.t_s);
+        }
+        for (const auto ns : mon.picture_events()) other.epoch(ns + 20'000'000, std::nullopt);
+        const auto c_self = qrmon::content_ms(mon, mon), c_other = qrmon::content_ms(other, mon);
+        expect(c_self && *c_self == 0.0 && c_other && std::fabs(*c_other - 20.0) < 1e-6,
+               "content: ref 0.0, other input +20.0 (" + std::to_string(c_other.value_or(-1)) + ")");
+        qrmon::Monitor no_qr;
+        for (const auto ns : mon.picture_events()) no_qr.epoch(ns - 5'000'000, std::nullopt);
+        expect(!qrmon::content_ms(no_qr, mon), "content: no reading for an input without the reference's QR source");
     }
 
     // Glass: a synced timestamp code, a device code, an NTP-off code and
@@ -234,7 +263,64 @@ void test_monitor() {
 
 }  // namespace
 
+
+// Clock quality, RTP timestamps and Content pairing, on their own.
+void test_clock() {
+    std::printf("Clock quality, RTP, Content pairing\n");
+    using Q = utc::Quality;
+    expect(utc::score(Q{}) == 0 && utc::score(Q{Q::Kind::Ptp, std::nullopt}) == 5 && utc::score(Q{Q::Kind::Ptp, 1e-6}) == 5 &&
+               utc::score(Q{Q::Kind::Ntp, std::nullopt}) == 4 && utc::score(Q{Q::Kind::Ntp, 1e-5}) == 4 &&
+               utc::score(Q{Q::Kind::Ntp, 3e-3}) == 3 && utc::score(Q{Q::Kind::Ntp, 15e-3}) == 2 &&
+               utc::score(Q{Q::Kind::Ntp, 60e-3}) == 1 && utc::score(Q{Q::Kind::Ntp, 0.2}) == 0,
+           "scores: none 0, PTP 5, NTP 4/3/2/1/0 by error");
+    utc::Status ntp;
+    ntp.server = "time.example";
+    ntp.synced = true;
+    ntp.delay_ms = 8;
+    expect(utc::score(utc::quality(ntp)) == 3 && utc::score(utc::quality(ntp, utc::PtpLock{true, 40.0})) == 5 &&
+               utc::score(utc::quality(ntp, utc::PtpLock{false, std::nullopt})) == 3,
+           "ours: NTP 8 ms round trip 3, PTP locked 5, PTP unlocked falls back to NTP");
+    ntp.synced = false;
+    expect(utc::score(utc::quality(ntp)) == 0 && utc::score(utc::quality(utc::Status{})) == 0, "ours: unsynced or NTP off 0");
+
+    // Glass status bytes (QR Notes part 6).
+    auto src = [](std::uint8_t a, std::uint8_t b, bool glass) {
+        qrmon::Source s;
+        s.magic = glass ? "GL" : "MB";
+        s.last_time = qr::Time{1797120398491801407ull, {a, b}};
+        return s;
+    };
+    expect(utc::score(qrmon::source_quality(src(0xeb, 0x03, true))) == 4 &&
+               utc::score(qrmon::source_quality(src(0x7f, 0x80, true))) == 0 &&
+               utc::score(qrmon::source_quality(src(0x00, 0x01, false))) == 5 &&
+               utc::score(qrmon::source_quality(src(0x00, 0x80, false))) == 0 &&
+               qrmon::source_quality(src(0xf8, 0x03, false)).error_s == 1.0 / 256,
+           "sources: Glass eb 03 4, 7f 80 0; MatchBox 00 01 5, 00 80 0; f8 = 2^-8 s");
+
+    // RTP: 90 kHz of TAI, unwrapped from a coarse clock hours away.
+    const std::int64_t t = kUtc0 + 123'456'789;
+    const auto r = utc::utc_ns_to_rtp90k(t);
+    const auto back = utc::rtp90k_to_utc_ns(r, t + 3'600'000'000'000ll);
+    const auto back2 = utc::rtp90k_to_utc_ns(r, t - 5 * 3'600'000'000'000ll);
+    expect(std::llabs(back - t) < 11'112 && back == back2,
+           "RTP round trip within one tick, unwrapped 1 h and -5 h away (" + std::to_string(back - t) + " ns)");
+    expect(static_cast<std::uint32_t>(utc::utc_ns_to_rtp90k(1'000'000'000) - utc::utc_ns_to_rtp90k(0)) == 90000,
+           "one second is 90000 ticks");
+
+    // Content pairing: nearest within 2 s, median of the last 5.
+    const std::vector<std::int64_t> ref{0, 4'004'000'000, 8'008'000'000, 12'012'000'000};
+    std::vector<std::int64_t> in;
+    for (auto x : ref) in.push_back(x + 1'500'000'000);
+    const auto c = qrmon::content_ms(in, ref);
+    std::vector<std::int64_t> late;
+    for (auto x : ref) late.push_back(x + 1'904'000'000);   // 2.1 s before the next event: nearer this one
+    const auto c2 = qrmon::content_ms(late, ref);
+    expect(c && *c == 1500.0 && c2 && std::fabs(*c2 - 1904.0) < 1e-6 && !qrmon::content_ms(in, {}),
+           "pairing: +1500 ms; 2.1 s early pairs with the previous event at +1904 ms; none without a reference");
+}
+
 int main() {
+    test_clock();
     test_monitor();
     test_schedule();
     test_loopback("1080p59.94");

@@ -317,6 +317,11 @@ bool test_end_to_end(const fs::path& root) {
         const auto* k = m.find("clock");
         model_ok = model_ok && k && k->find("ntp_server")->is_null() && !k->find("synced")->as_bool() &&
                    k->find("input_on_utc")->as_bool();
+        // Video Timing: one input, the reference, Content 0.0 against itself.
+        const auto* vt = m.find("video_timing");
+        const auto& in0 = vt->find("inputs")->as_array().at(0);
+        model_ok = model_ok && vt->number("ref") == 1.0 && in0.find("ref")->as_bool() && in0.string("format") == "720p59.94" &&
+                   in0.number("content_ms") == 0.0 && in0.find("latency_ms")->is_null() && in0.number("our_score") == 0.0;
         for (const auto& c : m.find("channels")->as_array()) {
             groups += c.string("group").value_or("?");
             model_ok = model_ok && c.string("status") == "LOCKED" && c.number("f0_hz") && c.string("leg") != "none";

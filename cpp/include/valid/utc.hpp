@@ -93,6 +93,41 @@ private:
     std::thread thread_;
 };
 
+// How good a clock's time is, for the "(n/5)" beside a latency (the
+// MatchBox manual, 6.2.1 and 8.3.11: "the confidence in the results based
+// on the clock source accuracies, with 5/5 being the best"; 0/5 when the
+// analyser has no working clock). A latency is only as good as the worse
+// of the two clocks, the source's and ours, so the shown score is the
+// lower of the two.
+struct Quality {
+    enum class Kind { None, Ntp, Ptp };
+    Kind kind = Kind::None;
+    std::optional<double> error_s;   // the clock's own error estimate, if it gives one
+};
+// 0-5. By error: <=0.1 ms 5, <=1 ms 4, <=5 ms 3, <=20 ms 2, <=100 ms 1,
+// else 0. NTP is at most 4 (PTP at both ends is the manual's best case);
+// without an error estimate NTP scores 4 and PTP 5. None is 0.
+int score(const Quality& q);
+
+// A PTP lock as a card reports it (ST 2110): locked, and the margin of
+// error of its PLL if known.
+struct PtpLock {
+    bool locked = false;
+    std::optional<double> margin_ns;
+};
+// Our own clock's quality: PTP when the card is locked, else NTP while
+// synced (error = half the round trip of the reply in use), else None.
+Quality quality(const Status& ntp, const std::optional<PtpLock>& ptp = std::nullopt);
+
+// ST 2110 RTP timestamps (SMPTE 2059-1): a 32-bit count of 90 kHz ticks of
+// PTP time (TAI since 1970), rolling over every ~13.3 h. Unwraps one onto
+// the full time line using a coarse UTC within a few hours of it, and
+// returns that instant in UTC ns. TAI - UTC is 37 s (since 2017).
+inline constexpr std::int64_t kTaiMinusUtcNs = 37'000'000'000;
+std::int64_t rtp90k_to_utc_ns(std::uint32_t rtp, std::int64_t coarse_utc_ns);
+// The inverse, for tests and a mock card.
+std::uint32_t utc_ns_to_rtp90k(std::int64_t utc_ns);
+
 // The one Clock of the process, shared by the reader and the generator so a
 // loopback measures against itself. NTP off until start_process_clock().
 Clock& process_clock();

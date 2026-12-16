@@ -93,7 +93,8 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     on_air_warnings_ = active_->gen.warnings();
     frame_ = active_->base;
     out_ = card_->open_output();
-    out_->on_completion([this](std::int64_t, Completion c) {
+    out_->on_completion([this](std::int64_t k, Completion c, std::optional<std::uint32_t> rtp) {
+        if (rtp && k >= 0) note_rtp(k, *rtp);
         {
             std::lock_guard<std::mutex> lk(m_);
             switch (c) {
@@ -107,7 +108,7 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     });
     out_->enable(mode_, gen::kChannels);
     if (!opt_.utc_now) opt_.utc_now = utc::system_ns;
-    if (!opt_.utc_synced) opt_.utc_synced = [] { return false; };
+    if (!opt_.utc_quality) opt_.utc_quality = [] { return utc::Quality{}; };
     qr_ = std::make_unique<gen::QrBeacon>(cfg.format, cfg.lead_in_frames);
     {
         const auto b = qr_->box();
@@ -196,6 +197,19 @@ void GeneratorOutput::schedule(std::int64_t k) {
     ++stats_.scheduled;
 }
 
+void GeneratorOutput::note_rtp(std::int64_t k, std::uint32_t rtp) {
+    // Frame k started leaving at this PTP time: frame 0's UTC follows. RTP
+    // ticks are 11 us, so the anchor moves only past kPtpSlackNs (a real
+    // step), keeping the codes' T steady frame to frame.
+    const std::int64_t now = opt_.utc_now();
+    const auto k_ns = static_cast<std::int64_t>(
+        std::llround(static_cast<long double>(k) * 1e9L * mode_.fps_den / mode_.fps_num));
+    const std::int64_t f0 = utc::rtp90k_to_utc_ns(rtp, now) - k_ns;
+    const std::int64_t was = ptp_frame0_.load();
+    if (was == 0 || std::llabs(f0 - was) > kPtpSlackNs) ptp_frame0_.store(f0);
+    ptp_seen_ns_.store(now);
+}
+
 void GeneratorOutput::draw_qr(std::int64_t k) {
     const long rb = active_->row_bytes;
     const long pb = long(qr_g1_ - qr_g0_) * 16;
@@ -209,10 +223,23 @@ void GeneratorOutput::draw_qr(std::int64_t k) {
         return;
     }
     if (k - synced_checked_k_ >= 60) {
-        utc_synced_ = opt_.utc_synced();
+        // Once a second: PTP from the card's RTP stamps while they keep
+        // coming, else the process clock (NTP).
+        const std::int64_t seen = ptp_seen_ns_.load();
+        qr_ptp_ = seen != 0 && opt_.utc_now() - seen < kPtpStaleNs;
+        if (qr_ptp_) {
+            qr_frame0_ = ptp_frame0_.load();
+            qr_status_ = gen::qr_clock_status({utc::Quality::Kind::Ptp, std::nullopt});
+        } else {
+            qr_frame0_ = utc_frame0_;
+            qr_status_ = gen::qr_clock_status(opt_.utc_quality());
+        }
         synced_checked_k_ = k;
+        std::lock_guard<std::mutex> lk(m_);
+        stats_.qr_time_ptp = qr_ptp_;
+        stats_.qr_utc_frame0_ns = qr_frame0_;
     }
-    const qr::Symbol& sym = qr_->symbol(k, utc_frame0_, utc_synced_);
+    const qr::Symbol& sym = qr_->symbol(k, qr_frame0_, qr_status_);
     // symbol() returns the same object; re-pack only when its content changed.
     if (qr_canvas_.width == 0) qr_canvas_ = active_->gen.base();
     if (qr_last_ != &sym || qr_bytes_.empty() || qr_sym_copy_.dark != sym.dark) {

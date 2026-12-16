@@ -158,11 +158,13 @@
   .preview .vid-ctl button.gear svg { position: static; inset: auto; width: 1.1em; height: 1.1em; }
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
   .vid-foot { margin-top: auto; color: var(--dim); font-size: .8em; }
-  /* Video Timing (ms), after the MatchBox analyser's panel: one row per QR
-     source in the picture (Glass phone or MatchBox generator), up to 4.
-     Latency = picture delay from the code's event time T, whole ms, with
-     how many of the last 5 event times were measured; Content = sound
-     delay minus picture delay. */
+  /* Video Timing (ms), as on the MatchBox analyser (manual 8.3.8-8.3.11):
+     one row per input (this analyzer has one), a Ref radio marking the
+     reference input, the format, and one timing column that a dropdown
+     switches between Content (the picture's timing against the reference
+     input, matched by QR source; 0.0 on the reference) and Latency (picture
+     delay from the QR source's event time T, whole ms, with (n/5) the
+     clock quality: the lower of the source's clock and ours). */
   .qr-show { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
   .vt { border: 1px solid rgba(255,255,255,.14); border-radius: 3px; }
   .vt-title { text-align: center; background: rgba(230,237,243,.16); font-weight: 600; padding: .1em 0; }
@@ -171,14 +173,13 @@
   .vt td { text-align: center; padding: .05em .3em; white-space: nowrap; }
   .vt tbody tr:nth-child(odd) td { background: rgba(255,255,255,.05); }
   .vt td.vt-n { text-align: right; width: 1%; }
-  .vt td.vt-ck, .vt td.vt-led { width: 1%; }
-  .vt .ck { display: inline-block; width: 1em; height: 1em; line-height: 1em; border: 1px solid rgba(230,237,243,.55);
-            border-radius: 2px; font-size: .85em; font-weight: 700; }
-  .vt .ck.on { background: #1f2fd6; color: #fff; border-color: #1f2fd6; }
-  .vt .led { display: inline-block; width: .8em; height: .8em; border: 1px solid var(--red); vertical-align: -.05em; }
-  .vt .led.good { background: var(--green); border-color: var(--green); }
-  .vt .led.part { background: var(--amber); border-color: var(--amber); }
-  .vt .led.none { background: var(--red); }
+  .vt td.vt-ref { width: 1%; }
+  .vt input[type=radio] { margin: 0; width: .9em; height: .9em; vertical-align: -.1em; accent-color: var(--text, #e6edf3); }
+  .vt td.vt-fmt { text-align: left; }
+  .vt td.vt-time { text-align: right; min-width: 4.5em; }
+  .vt select { font: inherit; font-weight: 600; color: inherit; background: transparent; border: 1px solid rgba(230,237,243,.35);
+               border-radius: 2px; padding: 0 .2em; }
+  .vt select option { color: #000; }
   .vt td.dim { color: var(--dim); }
   /* Glass: a purple band across the ident area (5.1 roles through GLITS)
      of every row, saying GLASS (Jack, Dec 15). */
@@ -527,7 +528,7 @@
         <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button></div>
         <span id="pv-meta" hidden></span>
       <div class="vt" id="vt"><div class="vt-title">Video Timing (ms)</div>
-        <table><thead><tr><th></th><th></th><th title="Picture delay from the event time T in the source's QR code to the event's arrival here, in ms, on NTP time. In brackets: how many of the source's last 5 event times were measured.">Latency</th><th title="Content: sound delay minus picture delay for the same event, ms (+ = sound late).">Content</th><th></th></tr></thead>
+        <table><thead><tr><th title="Reference input">Ref</th><th></th><th class="vt-fmt">Format</th><th class="vt-time"><select id="vt-mode" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0). Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours."><option value="content">Content</option><option value="latency">Latency</option></select></th></tr></thead>
         <tbody id="vt-rows"></tbody></table></div>
       <dl class="info">
         <dt>Input</dt><dd id="format">–</dd>
@@ -916,35 +917,55 @@ function render(s) {
   $("health").textContent = s.discontinuities != null ? `${s.discontinuities} discontinuities · stream ${(s.stream_t || 0).toFixed(1)} s` : "";
 }
 
-// Video Timing (ms): QR sources and their latency (rows 1-4 always shown).
+// Video Timing (ms), MatchBox style: one row per input (rows 1-4 shown;
+// this analyzer has one input, the reference), Ref radio, format, and
+// Content or Latency as the dropdown picks.
+const vtMode = $("vt-mode");
+vtMode.value = localStorage.getItem("valid.vtmode") === "latency" ? "latency" : "content";
+vtMode.addEventListener("change", () => { try { localStorage.setItem("valid.vtmode", vtMode.value); } catch (e) {} if (last) videoTiming(last); });
 function videoTiming(s) {
   const body = $("vt-rows");
   body.textContent = "";
-  const srcs = ((s.qr || {}).sources || []).slice(0, 4);
+  const vt = s.video_timing || {};
+  const inputs = vt.inputs || [];
   const ntp = s.clock || {};
+  const latency = vtMode.value === "latency";
   for (let i = 0; i < 4; i++) {
-    const q = srcs[i], tm = q && q.timing;
+    const v = inputs.find(x => x.input === i + 1);
     const tr = document.createElement("tr");
+    const rb = document.createElement("input");
+    rb.type = "radio"; rb.name = "vt-ref"; rb.checked = !!(v && vt.ref === v.input); rb.disabled = !v;
+    rb.title = v ? (rb.checked ? "Reference input" : "") : "No input";
+    cell(tr, "", "vt-ref").append(rb);
     cell(tr, (i + 1) + ".", "vt-n");
-    const ck = document.createElement("span"); ck.className = "ck" + (q && q.time_usable ? " on" : "");
-    ck.textContent = q && q.time_usable ? "✓" : "";
-    cell(tr, "", "vt-ck").append(ck);
-    const lat = tm && tm.latency_ms != null ? `${Math.round(tm.latency_ms)} (${tm.n}/${tm.of})`
-              : q ? (tm ? `– (${tm.n}/${tm.of})` : "–") : "";
-    cell(tr, lat, q && !(tm && tm.latency_ms != null) ? "dim" : "");
-    cell(tr, tm && tm.content_ms != null ? (Math.abs(tm.content_ms) < 0.05 ? "0.0" : tm.content_ms.toFixed(1)) : q ? "–" : "", q && !(tm && tm.content_ms != null) ? "dim" : "");
-    const led = document.createElement("span");
-    led.className = "led" + (!q ? "" : !tm || !tm.n ? " none" : tm.n >= tm.of - 1 ? " good" : " part");
-    cell(tr, "", "vt-led").append(led);
-    if (q) {
-      const lines = [q.description];
-      lines.push(q.time_usable ? `Clock synced (status ${q.clock_status})` : q.clock_status ? `Clock NOT synced (status ${q.clock_status}): no latency` : "No time code read yet");
-      if (q.network) lines.push(`Network: ${q.network}`);
-      if (q.tilted) lines.push("Tilted too far");
-      if (tm && tm.latency_ms != null) lines.push(`Picture delay ${tm.latency_ms.toFixed(2)} ms` + (tm.audio_ms != null ? `, sound delay ${tm.audio_ms.toFixed(2)} ms` : ""));
-      if (!ntp.synced) lines.push("This analyzer's clock is not synced to NTP: no latency");
+    cell(tr, v ? v.format || "" : "", "vt-fmt");
+    let text = "", dim = false;
+    if (v && latency) {
+      if (v.latency_ms != null) text = `${Math.round(v.latency_ms)} (${v.quality}/5)`;
+      else { text = v.quality != null ? `– (${v.quality}/5)` : "–"; dim = true; }
+    } else if (v) {
+      if (v.content_ms != null) text = Math.abs(v.content_ms) < 0.05 ? "0.0" : v.content_ms.toFixed(1);
+      else { text = "–"; dim = true; }
+    }
+    cell(tr, text, "vt-time" + (dim ? " dim" : ""));
+    if (v) {
+      const lines = [`Input ${v.input}${v.ref ? " (reference)" : ""}, ${v.format}`];
+      lines.push(v.source ? `Source: ${v.source}` : "No QR source in the picture");
+      const q = ((s.qr || {}).sources || []).find(x => x.id === v.source_id);
+      if (q) {
+        lines.push(q.time_usable ? `Source clock: ${q.clock} (status ${q.clock_status}), ${v.source_score}/5`
+                   : q.clock_status ? `Source clock NOT synced (status ${q.clock_status}): no latency` : "No time code read yet");
+        if (q.network) lines.push(`Network: ${q.network}`);
+        if (q.tilted) lines.push("Tilted too far");
+      }
+      lines.push(ntp.synced ? `Our clock: NTP ${ntp.ntp_server}, ${v.our_score}/5` : `Our clock: not synced (${v.our_score}/5)`);
+      if (v.latency_ms != null) {
+        const tm = q && q.timing;
+        lines.push(`Picture delay ${v.latency_ms.toFixed(2)} ms over ${v.n} events` + (tm && tm.audio_ms != null ? `; sound ${tm.audio_ms.toFixed(2)} ms` : ""));
+      }
+      if (v.content_ms != null) lines.push(`Content ${v.content_ms.toFixed(1)} ms against input ${vt.ref}`);
       tr.title = lines.join("\n");
-    } else tr.title = "No QR source";
+    } else tr.title = "No input";
     body.append(tr);
   }
 }

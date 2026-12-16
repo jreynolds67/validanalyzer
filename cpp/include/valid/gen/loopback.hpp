@@ -35,9 +35,10 @@ struct LoopbackOptions {
     bool realtime = true;              // pace delivery to the wall clock
     long long max_frames = 0;          // 0 = run until stopped
     const std::atomic<bool>* stop = nullptr;
-    // UTC for the QR beacon's timestamps: now, and whether it is synced.
+    // UTC for the QR beacon's timestamps: now, and the clock's quality
+    // (sent as the code's clock status).
     std::function<std::int64_t()> utc_now;
-    std::function<bool()> utc_synced;
+    std::function<utc::Quality()> utc_quality;
 };
 
 class LoopbackSource final : public source::Source, public LiveGenerator {
@@ -117,7 +118,7 @@ private:
     // QR beacon: UTC of stream frame 0, re-anchored with wall_t0_.
     std::unique_ptr<QrBeacon> qr_;
     std::int64_t utc_frame0_ = 0;
-    bool utc_synced_ = false;
+    std::array<std::uint8_t, 2> utc_status_{0x00, 0x80};
     double synced_checked_ = -1e9;
     bool qr_shown_ = false;
     Box qr_box_;

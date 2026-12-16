@@ -37,10 +37,12 @@ struct PlayoutOptions {
     std::string device = "0";           // see open_card()
     std::shared_ptr<Card> card;         // use this card instead of opening `device`
     int preroll_frames = 60;            // ~1 s at 59.94 (spec 15.3)
-    // UTC for the QR beacon (gen/qr_beacon.hpp): now, and whether synced.
-    // Frame k is taken to leave at playback start + k frames.
+    // UTC for the QR beacon (gen/qr_beacon.hpp): now, and the clock's
+    // quality. Frame k is taken to leave at playback start + k frames,
+    // unless the card gives output RTP timestamps (ST 2110): then from
+    // those, on PTP.
     std::function<std::int64_t()> utc_now;
-    std::function<bool()> utc_synced;
+    std::function<utc::Quality()> utc_quality;
 };
 
 class GeneratorOutput final : public gen::LiveGenerator {
@@ -72,6 +74,10 @@ public:
     struct Stats {
         long long scheduled = 0, displayed = 0, late = 0, dropped = 0;
         std::string error;  // the feeder stopped on this card error
+        // The QR beacon's T: from the card's output RTP timestamps (PTP),
+        // or the process clock; and frame 0's UTC either way.
+        bool qr_time_ptp = false;
+        std::int64_t qr_utc_frame0_ns = 0;
     };
     Stats stats() const;
 
@@ -101,6 +107,9 @@ private:
     std::int64_t next_k_ = 0;
     // QR beacon: drawn on a copy of the program's base, packed over the box.
     void draw_qr(std::int64_t k);
+    void note_rtp(std::int64_t k, std::uint32_t rtp);   // card thread
+    static constexpr std::int64_t kPtpStaleNs = 2'000'000'000;   // RTP stamps stopped: back to NTP
+    static constexpr std::int64_t kPtpSlackNs = 200'000;        // re-anchor past this
     std::unique_ptr<gen::QrBeacon> qr_;
     gen::Frame qr_canvas_;
     const qr::Symbol* qr_last_ = nullptr;
@@ -108,9 +117,14 @@ private:
     std::vector<std::uint8_t> qr_bytes_;
     int qr_y0_ = 0, qr_y1_ = 0, qr_g0_ = 0, qr_g1_ = 0;
     bool qr_shown_ = false;
-    std::int64_t utc_frame0_ = 0;
-    bool utc_synced_ = false;
+    std::int64_t utc_frame0_ = 0;          // from the process clock at start
+    std::array<std::uint8_t, 2> qr_status_{0x00, 0x80};
+    std::int64_t qr_frame0_ = 0;           // what the codes now use
+    bool qr_ptp_ = false;
     std::int64_t synced_checked_k_ = -1000000;
+    // From the card's output RTP timestamps (card thread): frame 0's UTC on
+    // PTP, and the process-clock time of the last stamp (0 = none yet).
+    std::atomic<std::int64_t> ptp_frame0_{0}, ptp_seen_ns_{0};
 
     mutable std::mutex m_;
     std::condition_variable cv_;

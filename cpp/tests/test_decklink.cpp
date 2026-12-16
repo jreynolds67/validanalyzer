@@ -182,7 +182,7 @@ static void test_qr_out() {
     po.card = card;
     po.preroll_frames = 8;
     po.utc_now = [] { return std::int64_t{1797310000000000000}; };
-    po.utc_synced = [] { return true; };
+    po.utc_quality = [] { return utc::Quality{utc::Quality::Kind::Ntp, 1e-3}; };
     decklink::GeneratorOutput out(config(0.0), po);
     qr::Finder finder;
     int frames = 0, read = 0;
@@ -205,6 +205,54 @@ static void test_qr_out() {
     CHECK(read == frames && steps);
 }
 
+// ST 2110: with output RTP timestamps the beacon's T comes from PTP (here
+// the mock's PTP runs 5 s ahead of the system clock), and the codes say
+// PTP (status xx 01).
+static void test_qr_ptp() {
+    decklink::MockOptions mo;
+    mo.realtime = false;
+    mo.st2110 = true;
+    mo.ptp_offset_ns = 5'000'000'000;
+    mo.output_latency_ns = 3'000'000;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    decklink::CaptureOptions co;
+    co.card = card;
+    co.mode = "720p59.94";
+    co.block_when_full = true;
+    decklink::DeckLinkSource src(co);
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    po.utc_quality = [] { return utc::Quality{utc::Quality::Kind::Ntp, 1e-3}; };
+    const std::int64_t t0 = utc::system_ns();
+    decklink::GeneratorOutput out(config(0.0), po);
+    qr::Finder finder;
+    int frames = 0;
+    std::vector<qr::Time> times;
+    while (frames < 60 + 4 * 240) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind != source::Unit::Kind::Frame) continue;
+        ++frames;
+        for (const auto& f : finder.find(u.frame.data, u.frame.width, u.frame.height, static_cast<int>(u.frame.stride)))
+            if (const auto m = qr::parse(f.payload); m && m->magic == "MB")
+                if (const auto* t = m->find(qr::field::kTime))
+                    if (times.empty() || times.back().ns != qr::time_of(*t)->ns) times.push_back(*qr::time_of(*t));
+    }
+    const auto st = out.stats();
+    // The last code's T is on PTP: 5 s ahead of the system clock, give or
+    // take the (lockstep, faster than real time) run's length.
+    const bool ptp = !times.empty() && times.back().status[1] == 0x01;
+    const double ahead_s = times.empty() ? 0 : (static_cast<double>(times.back().ns) - static_cast<double>(t0)) / 1e9;
+    std::printf("  QR on PTP: %zu event times, last status %02x %02x, T - start %.3f s, stats ptp %d\n", times.size(),
+                times.empty() ? 0 : times.back().status[0], times.empty() ? 0 : times.back().status[1], ahead_s, st.qr_time_ptp);
+    CHECK(ptp && st.qr_time_ptp && ahead_s > 5.0 && ahead_s < 5.0 + 20.0);
+    bool steps = times.size() >= 3;
+    for (size_t i = 1; i < times.size(); ++i)
+        if (times[i].status[1] == 0x01 && times[i - 1].status[1] == 0x01) steps = steps && times[i].ns - times[i - 1].ns == 4004000000ull;
+    CHECK(steps);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
@@ -214,6 +262,7 @@ int main(int argc, char** argv) {
     test_program("720p59.94", 1);
     test_program("1080p59.94", 7);
     test_qr_out();
+    test_qr_ptp();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);
     CHECK(decklink::list_devices().back().id == "mock");

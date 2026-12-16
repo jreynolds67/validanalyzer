@@ -232,4 +232,50 @@ std::optional<std::int64_t> Timeline::to_utc(double t_s) const {
     return static_cast<std::int64_t>(std::llround(t_s * 1e9)) + pts_.front().lag_ns;
 }
 
+
+int score(const Quality& q) {
+    if (q.kind == Quality::Kind::None) return 0;
+    int s = q.kind == Quality::Kind::Ptp ? 5 : 4;
+    if (q.error_s) {
+        const double e = std::fabs(*q.error_s);
+        s = std::min(s, e <= 1e-4 ? 5 : e <= 1e-3 ? 4 : e <= 5e-3 ? 3 : e <= 20e-3 ? 2 : e <= 0.1 ? 1 : 0);
+    }
+    return s;
+}
+
+Quality quality(const Status& ntp, const std::optional<PtpLock>& ptp) {
+    Quality q;
+    if (ptp && ptp->locked) {
+        q.kind = Quality::Kind::Ptp;
+        if (ptp->margin_ns) q.error_s = *ptp->margin_ns * 1e-9;
+    } else if (!ntp.server.empty() && ntp.synced) {
+        q.kind = Quality::Kind::Ntp;
+        q.error_s = 0.5 * ntp.delay_ms * 1e-3;
+    }
+    return q;
+}
+
+namespace {
+// 90 kHz ticks of a time in ns, floor.
+std::int64_t ticks_of(std::int64_t ns) {
+    const std::int64_t s = ns >= 0 ? ns / 1'000'000'000 : -((-ns + 999'999'999) / 1'000'000'000);
+    const std::int64_t r = ns - s * 1'000'000'000;   // 0 .. 1e9-1
+    return s * 90'000 + r * 9 / 100'000;
+}
+}  // namespace
+
+std::uint32_t utc_ns_to_rtp90k(std::int64_t utc_ns) {
+    return static_cast<std::uint32_t>(static_cast<std::uint64_t>(ticks_of(utc_ns + kTaiMinusUtcNs)));
+}
+
+std::int64_t rtp90k_to_utc_ns(std::uint32_t rtp, std::int64_t coarse_utc_ns) {
+    const std::int64_t coarse = ticks_of(coarse_utc_ns + kTaiMinusUtcNs);
+    const auto d = static_cast<std::int32_t>(rtp - static_cast<std::uint32_t>(static_cast<std::uint64_t>(coarse)));
+    const std::int64_t full = coarse + d;   // the tick count nearest the coarse time
+    // Ticks to ns (exact for whole seconds, rounded within one).
+    const std::int64_t s = full >= 0 ? full / 90'000 : -((-full + 89'999) / 90'000);
+    const std::int64_t r = full - s * 90'000;
+    return s * 1'000'000'000 + (r * 100'000 + 4) / 9 - kTaiMinusUtcNs;
+}
+
 }  // namespace valid::utc
