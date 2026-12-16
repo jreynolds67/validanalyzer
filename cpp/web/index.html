@@ -379,6 +379,8 @@
     0% { background: #fff; box-shadow: 0 0 0 1.5px #ff3b30, 0 0 8px 3px rgba(255, 59, 48, .9); }
     50% { box-shadow: 0 0 0 1.5px #ff3b30, 0 0 4px 1px rgba(255, 59, 48, .5); }
   }
+  td.polinv-ch { animation: pol-ch 1s steps(1, end) infinite; font-weight: 700; }
+  @keyframes pol-ch { 0% { color: #ff3b30; } 50% { color: inherit; } }
   @keyframes pol-arrow { 0% { color: #d00; } 50% { color: #fff; } }
   @media (prefers-reduced-motion: reduce) {
     .sq.polinv { animation: none; background: #fff; box-shadow: 0 0 0 1.5px #ff3b30, 0 0 6px 2px rgba(255, 59, 48, .8); }
@@ -851,7 +853,14 @@ function render(s) {
     const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
     const stText = isBlits ? "BLITS · NO A/V (BLITS ident tones identified; A/V timing is measured on VALID channels only)"
                            : STATUS_TEXT[c.status] || c.status || "–";
-    cell(tr, String(c.channel).padStart(2, "0"), "ch").title = "Status: " + stText;
+    const chCell = cell(tr, String(c.channel).padStart(2, "0"), "ch");
+    chCell.title = "Status: " + stText;
+    // Inverted polarity also turns the channel number red on the same beat,
+    // so it shows even with the ident columns hidden.
+    if (c.inverted && !(c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45)) {
+      chCell.classList.add("polinv-ch"); chCell.style.animationDelay = `-${Date.now() % 1000}ms`;
+      chCell.title += "\nPolarity inverted";
+    }
     cell(tr, c.label || "", "label");
     // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
     // measured tone + leg; never the generator's settings), then the leg
