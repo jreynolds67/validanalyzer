@@ -1,6 +1,7 @@
 #include "valid/decklink/playout.hpp"
 
 #include "valid/decklink/v210.hpp"
+#include "valid/utc.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -105,8 +106,22 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
         cv_.notify_all();
     });
     out_->enable(mode_, gen::kChannels);
+    if (!opt_.utc_now) opt_.utc_now = utc::system_ns;
+    if (!opt_.utc_synced) opt_.utc_synced = [] { return false; };
+    qr_ = std::make_unique<gen::QrBeacon>(cfg.format, cfg.lead_in_frames);
+    {
+        const auto b = qr_->box();
+        qr_y0_ = b.y0;
+        qr_y1_ = std::min(cfg.format.height, b.y0 + b.size);
+        qr_g0_ = b.x0 / 6;
+        qr_g1_ = std::min(int(active_->row_bytes / 16), (b.x0 + b.size + 5) / 6);
+    }
+    // Frame 0 leaves when playback starts. The pre-roll (under a second of
+    // codes) is stamped from just before it is queued, the rest from start.
+    utc_frame0_ = opt_.utc_now();
     // Pre-roll, then start on the card clock (spec 15.3).
     for (int i = 0; i < std::max(1, opt_.preroll_frames); ++i) schedule(next_k_++);
+    utc_frame0_ = opt_.utc_now();
     out_->start(0);
     worker_ = std::thread([this] { worker(); });
     feeder_ = std::thread([this] { feeder(); });
@@ -149,6 +164,8 @@ void GeneratorOutput::schedule(std::int64_t k) {
             active_ = std::move(e);
             frame_ = active_->base;
             dirty_y0_ = dirty_y1_ = 0;
+            qr_canvas_ = gen::Frame{};
+            qr_last_ = nullptr;
         }
     }
     gen::Generator& gg = active_->gen;
@@ -173,9 +190,42 @@ void GeneratorOutput::schedule(std::int64_t k) {
     dirty_y1_ = patch.y1;
     dirty_g0_ = patch.g0;
     dirty_g1_ = patch.g1;
+    draw_qr(k);
     out_->schedule_frame(frame_.data(), rb, k);
     std::lock_guard<std::mutex> lk(m_);
     ++stats_.scheduled;
+}
+
+void GeneratorOutput::draw_qr(std::int64_t k) {
+    const long rb = active_->row_bytes;
+    const long pb = long(qr_g1_ - qr_g0_) * 16;
+    if (!active_->gen.config().show_qr) {
+        if (qr_shown_)
+            for (int y = qr_y0_; y < qr_y1_; ++y) {
+                const std::size_t at = std::size_t(rb) * y + std::size_t(qr_g0_) * 16;
+                std::memcpy(frame_.data() + at, active_->base.data() + at, std::size_t(pb));
+            }
+        qr_shown_ = false;
+        return;
+    }
+    if (k - synced_checked_k_ >= 60) {
+        utc_synced_ = opt_.utc_synced();
+        synced_checked_k_ = k;
+    }
+    const qr::Symbol& sym = qr_->symbol(k, utc_frame0_, utc_synced_);
+    // symbol() returns the same object; re-pack only when its content changed.
+    if (qr_canvas_.width == 0) qr_canvas_ = active_->gen.base();
+    if (qr_last_ != &sym || qr_bytes_.empty() || qr_sym_copy_.dark != sym.dark) {
+        qr_->draw(qr_canvas_, sym);
+        qr_bytes_.resize(std::size_t(pb) * (qr_y1_ - qr_y0_));
+        decklink::pack_region(qr_canvas_, qr_y0_, qr_y1_, qr_g0_, qr_g1_, qr_bytes_.data(), pb, qr_y0_, qr_g0_);
+        qr_last_ = &sym;
+        qr_sym_copy_ = sym;
+    }
+    for (int y = qr_y0_; y < qr_y1_; ++y)
+        std::memcpy(frame_.data() + std::size_t(rb) * y + std::size_t(qr_g0_) * 16,
+                    qr_bytes_.data() + std::size_t(pb) * (y - qr_y0_), std::size_t(pb));
+    qr_shown_ = true;
 }
 
 void GeneratorOutput::feeder() {
@@ -216,6 +266,16 @@ void GeneratorOutput::set_offsets(double global_ms, const std::array<double, gen
         invert = requested_.audio.invert;
     }
     set_offsets(global_ms, channel_ms, invert);
+}
+
+void GeneratorOutput::set_show_qr(bool show) {
+    gen::GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.show_qr = show;
+    request(c);
 }
 
 void GeneratorOutput::set_tones(const std::array<gen::ToneRole, gen::kChannels>& tones) {

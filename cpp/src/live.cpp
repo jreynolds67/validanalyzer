@@ -258,9 +258,43 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
     switch (state_) {
         case State::Acquiring:
             motion_.add(f);
+            // A QR code changes every second: find it now and then (a code
+            // may be mid-change on any one frame) and keep it out of the map.
+            if (motion_.frames() % 20 == 1) {
+                if (!qr_finder_) qr_finder_ = std::make_unique<qr::Finder>();
+                for (const auto& q : qr_finder_->find(f.data, f.width, f.height, static_cast<int>(f.stride))) {
+                    int x0 = f.width, y0 = f.height, x1 = 0, y1 = 0;
+                    for (const auto& c : q.corners) {
+                        x0 = std::min(x0, c[0]);
+                        y0 = std::min(y0, c[1]);
+                        x1 = std::max(x1, c[0]);
+                        y1 = std::max(y1, c[1]);
+                    }
+                    // Quiet zone and outline: a quarter of the code each side.
+                    const int m = std::max(x1 - x0, y1 - y0) / 4 + 2;
+                    const std::array<int, 4> box{x0 - m, y0 - m, x1 + m, y1 + m};
+                    if (std::find(qr_boxes_.begin(), qr_boxes_.end(), box) == qr_boxes_.end() && qr_boxes_.size() < 16)
+                        qr_boxes_.push_back(box);
+                }
+            }
             if (motion_.frames() >= video::kAcquireFrames) {
+                for (const auto& b : qr_boxes_) motion_.clear(b[0], b[1], b[2], b[3]);
+                qr_boxes_.clear();
                 try {
-                    const auto g = video::locate_clock(motion_.activity(), f.width, f.height);
+                    auto g = video::locate_clock(motion_.activity(), f.width, f.height);
+                    // Something else moved more than the clock (a QR code
+                    // the finder could not read, cut by the frame edge):
+                    // leave that region out and look again, twice at most.
+                    for (int tries = 0; tries < 2 && implausible_clock(g); ++tries) {
+                        const double r = g.ring_radius * 1.4 + 8;
+                        motion_.clear(static_cast<int>(g.center_x - r), static_cast<int>(g.center_y - r),
+                                      static_cast<int>(g.center_x + r) + 1, static_cast<int>(g.center_y + r) + 1);
+                        try {
+                            g = video::locate_clock(motion_.activity(), f.width, f.height);
+                        } catch (const std::exception&) {
+                            break;
+                        }
+                    }
                     if (const auto why = implausible_clock(g)) throw std::runtime_error(*why);
                     geom_ = g;
                     band_meter_.emplace(*geom_);

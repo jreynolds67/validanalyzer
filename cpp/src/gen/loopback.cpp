@@ -1,4 +1,5 @@
 #include "valid/gen/loopback.hpp"
+#include "valid/utc.hpp"
 
 #include <algorithm>
 #include <array>
@@ -194,6 +195,12 @@ LoopbackSource::LoopbackSource(const GeneratorConfig& cfg, LoopbackOptions opt)
     frame_ = active_->base;
     chroma_ = active_->base_c;
     last_built_ = active_;
+    if (!opt_.utc_now) opt_.utc_now = utc::system_ns;
+    if (!opt_.utc_synced) opt_.utc_synced = [] { return false; };
+    qr_ = std::make_unique<QrBeacon>(active_->gen.format(), cfg.lead_in_frames);
+    utc_frame0_ = opt_.utc_now();
+    const auto qb = qr_->box();
+    qr_box_ = {qb.x0, qb.x0 + qb.size, qb.y0, qb.y0 + qb.size};
     worker_ = std::thread([this] { worker(); });
 }
 
@@ -272,6 +279,16 @@ void LoopbackSource::set_tones(const std::array<ToneRole, kChannels>& tones) {
         c = requested_;
     }
     c.audio.tone = tones;
+    request(c);
+}
+
+void LoopbackSource::set_show_qr(bool show) {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.show_qr = show;
     request(c);
 }
 
@@ -474,17 +491,33 @@ source::Unit LoopbackSource::next() {
 
     const double t = static_cast<double>(k_) / fps;
     if (opt_.realtime) {
-        if (wall_t0_ < 0) wall_t0_ = wall_now() - t;
         // Far behind the wall clock (the computer slept, the process was
         // paused): pick up from now instead of racing through the backlog,
         // which played the preview at ~3x until it caught up (Jack, Dec 13).
-        if (wall_now() - (wall_t0_ + t) > kMaxLagS) wall_t0_ = wall_now() - t;
+        if (wall_t0_ < 0 || wall_now() - (wall_t0_ + t) > kMaxLagS) {
+            wall_t0_ = wall_now() - t;
+            // Frame k goes out at wall_t0_ + k / fps: frame 0's UTC.
+            utc_frame0_ = opt_.utc_now() - static_cast<std::int64_t>(std::llround(t * 1e9));
+        }
         for (double wait; (wait = wall_t0_ + t - wall_now()) > 0;) {
             if (stopped()) { u.text = "stopped"; return u; }
             std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.05)));
         }
     }
     paint(active_->gen.ring_phase_of(k_));
+    if (active_->gen.config().show_qr) {
+        if (t - synced_checked_ >= 1.0) {
+            utc_synced_ = opt_.utc_synced();
+            synced_checked_ = t;
+        }
+        const auto& sym = qr_->symbol(k_, utc_frame0_, utc_synced_);
+        qr_->draw_luma8(frame_.data(), fmt_.width, sym);
+        if (want_color())
+            qr_->draw_chroma420_neutral(chroma_.data(), chroma_.data() + size_t(active_->cw) * active_->ch, active_->cw);
+    } else if (qr_shown_) {
+        restore_box(frame_.data(), active_->base.data(), fmt_.width, qr_box_);
+    }
+    qr_shown_ = active_->gen.config().show_qr;
     ++k_;
     audio_pending_ = true;
     u.kind = source::Unit::Kind::Frame;

@@ -72,6 +72,7 @@
 #include "valid/gen/generator.hpp"
 #include "valid/source.hpp"
 #include "valid/web.hpp"
+#include "valid/utc.hpp"
 
 #include <array>
 #include <atomic>
@@ -108,6 +109,9 @@ struct Config {
     double glass_distance_m = 0, glass_shutter_fraction = 0.5;
     std::optional<std::array<int, 4>> glass_roi;
     std::string glass_phone_model;
+
+    // "clock": NTP for absolute latency (valid/utc.hpp). Off by default.
+    utc::ClockConfig clock;
 
     std::string profile_path, profile_dir;  // at most one (exactly one in VALID mode)
     bool allow_profile_mismatch = false;

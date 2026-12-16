@@ -46,7 +46,7 @@ Build a dedicated-PC application that:
 
 **Scope (decision 2026-12-06): progressive ST 2110 inputs only.** Interlaced and scanned (SDI) sources are out of scope; the format check refuses interlaced input, and no raster-position correction is applied (§3.5, §6.6 step 6). Other progressive rasters and rates (720p, 50 Hz) remain in scope per the rules above.
 
-**Explicitly out of scope:** decoding or generating the Glass QR payload (Hitomi's licensed latency feature — the payload is deliberately scrambled; do not attempt to decrypt or emulate it), and generating Hitomi's proprietary "advanced signature" patterns. The generator emits only the documented legacy VALID/GLITS-compatible structure. Relative camera-to-camera latency (no decode required) is a supported future feature.
+**Changed 2026-12-15 (Jack's decision):** the Glass and MatchBox QR payload is now decoded and generated, in the format worked out from captured codes in `QR Notes.md` (§4.3). It gives absolute latency and the phone model. **Still out of scope:** generating Hitomi's proprietary "advanced signature" patterns. The generator emits only the documented legacy VALID/GLITS-compatible structure. Relative camera-to-camera latency (no decode required) is a supported future feature.
 
 ---
 
@@ -175,7 +175,7 @@ A screenshot of the commercial MatchBox Analyser overlay confirms and extends th
 - **Per-channel signal-family badges:** green blocks with group letters (A, B, …) for GLITS-family; numbered badges = **BLITS sequence number (BLITS1 / BLITS2 — confirmed by the generator web UI, §3.7)**; blue badges marking surround roles (Ls/Rs). Column headers carry 5.1 role labels (`L C Ls / R LFE Rs`) over each 8-channel block.
 - **The generator pattern at 1080i/25 renders the clock fill in red/white** — our grayscale reference is a monochrome render of the same element. **Decode on luma only**; never assume chroma content.
 - **Tone level is regional:** −18 dBFS on the EBU-style 1080i/25 pattern vs. −20 dBFS on our reference. Level is a profile field; detection stays level-normalized (§6.2).
-- **The SDI generator pattern carries a QR beacon too** (top-left), not only Glass — reinforcing §15's rule that our generator must NOT emulate it.
+- **The SDI generator pattern carries a QR beacon too** (top-left), not only Glass. Since 2026-12-15 our generator draws one in the same place, in the MatchBox format (§4.3, §15).
 - **A "Video Timing (ms)" panel** shows per-input `Latency` with an `(n/5)` confidence-style annotation and a `Content` match metric across 4 inputs — first-party precedent for the multi-input relative-latency future feature (§13), including a content-identity check between inputs.
 - 1080i/25 as a first-party format re-confirms the 50 Hz warning: 4 s = exactly 100 frames — hand tracking is mandatory for sub-frame video timing at 50 Hz.
 
@@ -187,7 +187,7 @@ Screenshots of the MatchBox generator's web configuration pages reveal how varia
 - **Tone Length is configurable (observed: 12 s option)** — sequence periods vary by configuration, not just by frame rate. The §6.3 measured-period tracking (never assume 4.004 s / 4.000 s) is load-bearing.
 - **Tone Level dropdown (observed −18 dBFS)** — level is operator-set; level-normalized detection (§6.2) is load-bearing.
 - **Ident Stagger: On** and **Common Intro: On** with named intro groups ("Stereo Main", "Stereo C.F.X.", "5.1 Main", "5.1 C.F.X.") assigned via per-channel radio columns 1–4 — **voice announcements are interleaved with the tones as standard practice.** The narrowband quadrature detection (§6.2) that rejects speech is load-bearing, not defensive over-engineering.
-- **Show QR: On/Off toggle** — the SDI QR beacon is optional; the analyzer must never depend on its presence (it doesn't).
+- **Show QR: On/Off toggle** — the SDI QR beacon is optional; lip-sync must never depend on its presence (it doesn't). Only the absolute latency reading needs it.
 - **Circle Enable dropdown (observed value: BLITS)** — the clock/circle is not merely on/off: **the dropdown selects which tone family the circle is phase-locked to.** Implications: (a) on mixed-family feeds the video epoch belongs to ONE family's sequence; channels of other families are directly measurable against it only if the generator aligns sequence epochs across families internally — plausible (the §3.6 screenshot shows GLITS and BLITS rows reporting AV timing simultaneously) but **unverified; see §13**; (b) ~~the cycle period follows the locked family~~ **superseded (FINDINGS §6.6, 2026-12-11):** in the references the hand still turns once per 4 s cycle, and the 12 s BLITS phase is painted into the ring band as coloured blocks over three turns (720 frames at 59.94). Hand-tracker rate constraints and sub-frame error math must still derive from the *measured* period; (c) a feed may carry a different family's clock or no clock at all — decoder confidence states (§7.4) must handle video-element absence gracefully (`NO_VIDEO_EVENT`, audio-only diagnostics still available).
 - **Video Format Style: EBU/SMPTE** — regional text/label styling (explains −18 vs −20 dBFS and format-caption differences between our references).
 - **Multi-output:** 4 independently configured outputs per generator (tabs 1–4, per-output pattern/idents); pattern base observed: SMPTE 219 bars; SMPTE 352 payload ID and EDH insertion options; genlock configuration page.
@@ -226,7 +226,7 @@ Times are from the first click `C`:
 | Element | Timing | Detail |
 |---|---|---|
 | Click train | C + 0, 25 … 150 ms (7 clicks) | each a ~0.5 ms bipolar wavelet around 3–5 kHz, near full scale |
-| Burst | C + 200 … 1000 ms | continuous multitone: 32 slots of 25 ms, each ~3 tones from a ~140 Hz grid between 0.8 and 7.1 kHz; mostly the same every cycle |
+| Burst | C + 200 … 1000 ms | continuous multitone: 32 slots of 25 ms, each ~3 tones from a ~140 Hz grid between 0.8 and 7.1 kHz; identical every cycle and on every device, so it carries no data (QR Notes §4) |
 
 - **Audio epoch = the first click's onset.** It is taken as the robust mean of the 7 click onsets, each referred back to click 1.
 - On the phone (ReplayKit) the first click sits **at the fade centre**, at +0.6 ms mean (range 0.0 to +1.1 ms). Display, speaker and ReplayKit latencies are not visible in a screen recording, so K_cal is still per phone model (§8.3).
@@ -235,10 +235,16 @@ Times are from the first click `C`:
 
 ### 4.3 QR beacon
 
-- 1 Hz update (exactly 1.000 s cadence), QR Code byte-mode, **62-byte payload**: ASCII magic `GL` + 60 scrambled bytes (whitened; observed invariant: byte[3] = byte[2] ⊕ 0x2F; shift-register-style motifs).
-- Purpose: NTP-derived wall-clock timestamp for Hitomi's **licensed** latency (time-of-flight) feature. Glass devices sync via NTP; MatchBox Analysers via PTP/NTP to the same grandmaster; measurements are relative so absolute time-source accuracy is unimportant.
-- **Do not decode.** The analyzer detects QR *presence and change instants* only (optional diagnostic). Lip-sync needs neither the payload nor NTP.
-- *Checked 2026-12-11 at the operator's request:* a standard QR reader returns `GL` + 60 bytes that change completely every second, with no counter or timestamp field visible. It is not a usable plain timestamp, and it was not analysed further.
+> **Rewritten 2026-12-15.** The payload was decoded from about 3,700 captured codes (four iOS devices, two MatchBox generators). The full account, with confidence labels and the evidence, is `QR Notes.md` at the repository root; this section is the part the code relies on. `cpp/include/valid/qr.hpp` implements it, and `test_qr` checks it against the notes' test vectors and every logged code.
+
+- Byte mode, error correction M. Glass payloads are 62 bytes (version 4), generator payloads 36 to 55 bytes. Each source shows four messages in turn, about one second each; the code changes about 0.5 s after each Glass event, and on a MatchBox generator at no particular point of the cycle.
+- Payload: magic `GL` (Glass) or `MB` (generator), a random seed byte, then scrambled plain bytes. The scrambler is a 16-bit Galois shift register, mask `0xAB23`, seeded `0x092E ^ seed`; each plain byte is XORed with the state's low byte and fed back into it.
+- Plain bytes: header `01 00 0c`, a 6-byte device ID, then type-length-value fields (length counts the type and length bytes), then zero padding. No checksum: fields and padding account for every byte and are checked strictly.
+- Fields used: **02** time, u64 little-endian ns since 1970 UTC plus 2 status bytes (Glass `xx 03` synced, `7f 80` no time server, so not usable for latency); **03** model, OS, software version, serial, model release week; **07** generators: the next 02's time, a second early; **0a** network; **0b** generator cycle counter. 04, 05, 06 and 09 are per-model constants of unknown meaning, passed through unchanged.
+- **Glass: T (field 02) is close to the first click, by a model-dependent amount** (−1 ms on an iPad Pro 10.5 to about +72 ms on an iPhone 16 Pro). The fade centre and first click remain the lip-sync epochs (§4.1, §4.2); T gives absolute delay on an NTP/PTP-synced analyzer, and field 03's model selects K_cal.
+- A device ID of all `ff` with only field 04 is Glass's tilt warning: no time, no identity.
+- **The analyzer's own clock** (`cpp/include/valid/utc.hpp`, config `clock.ntp_server`): system time corrected by SNTP, taking the offset of the shortest recent round trip, as Glass corrects its own. Each input frame is stamped with the system time it arrived, and the input's timeline is mapped onto UTC by the smallest arrival-minus-timestamp over 10 s (a frame cannot arrive before it happened). The status line's `clock` object shows server, sync, offset, round trip and stratum. On ST 2110 the DeckLink's RTP timestamp (`bmdDeckLinkFrameMetadataInputRTPTimestamp`, 90 kHz, PTP-locked) is a better source and can replace the arrival mapping later.
+- The burst (§4.2) is identical every cycle and on every device; it carries no data.
 
 ### 4.4 Glass-mode measurement rules
 
@@ -255,7 +261,7 @@ Times are from the first click `C`:
 - **Language:** C++20 for the measurement pipeline (capture, DSP, timing). The DeckLink SDK is C++.
 - **Capture:** Blackmagic DeckLink SDK — `IDeckLinkInput` with `IDeckLinkInputCallback` for video frames + audio packets. Enable input format detection.
 - **DSP:** hand-rolled Goertzel/FIR + KissFFT (or FFTW) where needed. No heavyweight frameworks in the hot path.
-- **Video analysis:** raw pixel access on captured frames; OpenCV optional for the Glass QR-presence detector only.
+- **Video analysis:** raw pixel access on captured frames; QR codes are found and read with vendored quirc and drawn with vendored qrcodegen (`cpp/src/qr.cpp`).
 - **UI:** **no desktop GUI** (decided 2026-12). The operator interface is a **web UI served by the appliance itself** (§9; decided 2026-12-06, replacing the earlier video Monitor out): any browser on the plant network can pull it up, it costs the appliance no video rendering or DeckLink output, and it is quick to change. Plus a command-line front end for control, logging and scripting. Display latency is cosmetic and does not affect measurement.
 - **OS:** **Windows** for the appliance (changed from Linux: DeckLink IP / SMPTE ST 2110 networking proved troublesome on Linux). Windows 10/11 IoT Enterprise LTSC preferred; Pro acceptable with update deferral and controlled restart windows. The code stays portable — the measurement pipeline and UI are platform-neutral, and all platform-specific code lives in the CaptureEngine's DeckLink binding (§5.2b). macOS remains a development/test platform for file mode.
 - **Config/profiles:** JSON or TOML files for signal profiles (frequency tables, sequence geometry), calibration constants, and app settings.
@@ -456,7 +462,7 @@ Per frame:
 - **Status:** LOCKED after 3 cycles, NO_VIDEO_EVENT after 2 unpaired trains, NO_TONE after 9 s without a train.
 - **K_cal key:** `GLASS:<phone_model>` (`glass.phone_model`), or `GLASS`.
 - **Auto-detection (`mode` AUTO, the default; `cpp/src/auto_reader.cpp`):** the VALID and Glass readers both read every input, and the display, status and readings follow whichever signal is present. VALID wins when any channel has a VALID tone. Glass is chosen when any channel has had a Glass click train in the last 9 s and none has a VALID tone. A fade alone never counts, because the VALID flash is a similar pulse. Switches are logged as events, and measurement lines carry `mode`. An input that no VALID profile covers, such as a 720p30 camera, is read as Glass only. `mode` VALID or GLASS pins one reader. Tested: a Glass scene at 720p59.94 with the VALID reader alongside shows Glass, and the VALID loopback stays VALID with no Glass train.
-- **Out of scope:** the QR payload and the burst's content. QR *change timing* is a candidate phase reference for sequential camera-to-camera latency (FINDINGS §6.5); it is not implemented.
+- **Out of scope:** the burst's content (it carries no data). The QR payload is decoded (§4.3). QR *change timing* is a candidate phase reference for sequential camera-to-camera latency (FINDINGS §6.5); it is not implemented.
 
 ---
 
@@ -597,9 +603,9 @@ Must pass before production use:
 | DeckLink IP stream count | **Confirmed by the operator (2026-12-06):** the plant's DeckLink IP card can run 1 capture + 2 playout ST 2110 streams simultaneously (§5.2c); the appliance now needs only 1 + 1 since Monitor out was dropped for the web UI. The CLI still refuses at startup, naming the missing stream, if a configured stream cannot be opened. |
 | Interlaced sources | Out of scope (decision 2026-12-06: progressive ST 2110 only); refused by the format check. |
 | Glass phone-model emission latency | Per-model K_cal profiles (§8.3). |
-| Glass QR payload | Out of scope; deliberately scrambled licensed feature. Detect presence only. |
+| Glass QR payload | Decoded since 2026-12-15 (§4.3). Fields 04, 05, 06 and 09 and the generator status bytes are still not understood; they are passed through, never interpreted. Not yet tested against a real Hitomi Analyser. |
 | Audio embedded groups 3–4 mangled by upstream gear | Per-channel presence detection + status display handles gracefully. |
-| Legal posture | Interoperating with legacy VALID/GLITS tone structure and detecting flash/click events: standard interop. No circumvention of the licensed QR latency feature. If Hitomi offers documentation/licensing, prefer it. |
+| Legal posture | Interoperating with legacy VALID/GLITS tone structure and detecting flash/click events: standard interop. Since 2026-12-15, at the operator's decision, the QR payload is also read and generated, from a format worked out from captured codes alone (no Hitomi documentation or software used, QR Notes.md). If Hitomi offers documentation/licensing, prefer it. |
 
 ---
 
@@ -749,7 +755,7 @@ Simultaneous generate + analyze requires independent capture and playback sub-de
 
 ### 15.6 UI additions
 
-Generator settings (config file + CLI, shown on a web UI page): output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. Deliberately absent vs. first-party: QR beacon (licensed feature, not emulated) and voice idents (optional future; if added, they must be gated outside detection windows).
+Generator settings (config file + CLI, shown on a web UI page): output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. The QR beacon is added in the MatchBox format (§4.3), top left as on the first-party pattern, with a Show QR switch (decision 2026-12-15). Deliberately absent vs. first-party: voice idents (optional future; if added, they must be gated outside detection windows).
 
 --- 
 

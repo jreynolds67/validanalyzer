@@ -43,7 +43,7 @@ std::string json_list(const std::vector<std::string>& v) {
 }  // namespace
 
 Panel::Panel(Options opt, web::Server& web, Hooks hooks)
-    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets), tones_(hooks_.initial_tones) {}
+    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets), tones_(hooks_.initial_tones), show_qr_(hooks_.initial_show_qr) {}
 
 Panel::~Panel() { stop(); }
 
@@ -106,7 +106,8 @@ std::string Panel::state_json() const {
     extra.add_raw("fonts", json_list(fonts_)).add("warning", warning_).add_raw("render", render.str())
         .add_raw("limits", limits.str()).add("can_render", static_cast<bool>(hooks_.render))
         .add_raw("offsets", idents::to_json(offsets_)).add_raw("tones", idents::to_json(tones_))
-        .add_raw("tone_names", json_list(idents::tone_names())).add("live_tones", static_cast<bool>(hooks_.live_tones)).add("live", hooks_.live_name);
+        .add_raw("tone_names", json_list(idents::tone_names())).add("live_tones", static_cast<bool>(hooks_.live_tones)).add("live", hooks_.live_name)
+        .add("show_qr", show_qr_).add("live_qr", static_cast<bool>(hooks_.live_qr));
     const std::string e = extra.str();
     return body + "," + e.substr(1);
 }
@@ -168,6 +169,21 @@ void Panel::loop() {
                 } catch (const std::exception& e) {
                     std::lock_guard<std::mutex> lk(mu_);
                     warning_ = std::string("generator tones not applied: ") + e.what();
+                }
+                changed = true;
+            } else if (a.kind == web::GeneratorAction::Kind::Qr) {
+                try {
+                    const auto v = json::parse(a.text_json);
+                    const bool show = v.find("show")->as_bool();
+                    if (hooks_.live_qr) hooks_.live_qr(show);
+                    {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        show_qr_ = show;
+                    }
+                    event(std::string("generator QR code ") + (show ? "shown" : "hidden") + " (" + a.peer + ")");
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    warning_ = std::string("generator QR setting not applied: ") + e.what();
                 }
                 changed = true;
             } else if (a.kind == web::GeneratorAction::Kind::Render) {

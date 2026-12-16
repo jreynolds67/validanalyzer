@@ -37,6 +37,10 @@
     "stdout": true,
     "file": "../logs/valid-loopback.jsonl"
   },
+  "clock": {
+    "ntp_server": "time.apple.com",
+    "interval_s": 64
+  },
   "status_interval_s": 10,
   "analyzer": {
     "filter_window": 5,

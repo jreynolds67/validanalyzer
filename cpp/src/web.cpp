@@ -784,6 +784,29 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("tones", idents::to_json(t)).str());
         return;
     }
+    if (path == "/api/generator/qr" && (method == "PUT" || method == "POST")) {
+        if (!authorize(c, content_type, origin, host, auth)) return;
+        bool show = true;
+        try {
+            const auto v = json::parse(body);
+            const auto* s = v.is_object() ? v.find("show") : nullptr;
+            if (!s || s->type() != json::Value::Type::Bool) {
+                c.out = json_response(400, "Bad Request", error_json("expected {\"show\": true|false}"));
+                return;
+            }
+            show = s->as_bool();
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+            return;
+        }
+        const std::string norm = json::Object().add("show", show).str();
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            gen_actions_.push_back({GeneratorAction::Kind::Qr, norm, c.peer});
+        }
+        c.out = json_response(202, "Accepted", json::Object().add("ok", true).add("show_qr", show).str());
+        return;
+    }
     if (path == "/api/generator/render" && method == "POST") {
         if (!authorize(c, content_type, origin, host, auth)) return;
         {

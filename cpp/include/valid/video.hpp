@@ -61,6 +61,9 @@ public:
     int width() const { return width_; }
     int height() const { return height_; }
     const std::vector<float>& activity() const { return activity_; }
+    // Zeroes the activity in [x0, x1) x [y0, y1), clipped to the picture:
+    // a QR beacon changes every second and is not the clock.
+    void clear(int x0, int y0, int x1, int y1);
 private:
     std::vector<float> activity_;
     std::vector<std::uint8_t> prev_;

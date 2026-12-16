@@ -58,8 +58,32 @@ add_library(valid_core
   src/blits.cpp
   src/glass.cpp
   src/auto_reader.cpp
+  src/qrmon.cpp
   "${VALID_WEB_ASSETS}"
 )
+
+# QR codes (Glass and MatchBox, QR Notes.md): the payload format plus
+# vendored quirc (finding and reading, ISC) and qrcodegen (drawing, MIT).
+# Used by the reader and the generator.
+enable_language(C)
+set(VALID_QR_VENDOR
+  third_party/quirc/decode.c
+  third_party/quirc/identify.c
+  third_party/quirc/quirc.c
+  third_party/quirc/version_db.c
+  third_party/qrcodegen/qrcodegen.cpp)
+set_source_files_properties(${VALID_QR_VENDOR} PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>")
+add_library(valid_qr src/qr.cpp ${VALID_QR_VENDOR})
+target_include_directories(valid_qr PUBLIC include PRIVATE third_party)
+
+# Wall-clock time (NTP) for absolute latency, shared by reader and generator.
+add_library(valid_utc src/utc.cpp)
+target_include_directories(valid_utc PUBLIC include)
+find_package(Threads REQUIRED)
+target_link_libraries(valid_utc PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(valid_utc PUBLIC ws2_32)
+endif()
 
 # The generator (spec 15): sequence synthesis, clock and crosshair, RP 198
 # background, ident text (stb_truetype, vendored) and file output.
@@ -74,9 +98,10 @@ add_library(valid_gen
   src/gen/file_output.cpp
   src/gen/cli.cpp
   src/gen/loopback.cpp
+  src/gen/qr_beacon.cpp
 )
 target_include_directories(valid_gen PUBLIC include PRIVATE third_party)
-target_link_libraries(valid_gen PUBLIC Threads::Threads)
+target_link_libraries(valid_gen PUBLIC Threads::Threads valid_qr valid_utc)
 target_include_directories(valid_core PUBLIC include)
 find_package(Threads REQUIRED)
 
@@ -131,7 +156,7 @@ if(VALID_DECKLINK)
   endif()
 endif()
 
-target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink)
+target_link_libraries(valid_core PUBLIC Threads::Threads valid_gen valid_decklink valid_qr valid_utc)
 if(WIN32)
   target_link_libraries(valid_core PUBLIC ws2_32)
 endif()
@@ -272,6 +297,25 @@ add_test(NAME blits COMMAND test_blits)
 add_executable(test_idents tests/test_idents.cpp)
 target_link_libraries(test_idents PRIVATE valid_core)
 add_test(NAME idents COMMAND test_idents)
+
+# Glass / MatchBox QR: the notes' test vectors, build and parse, drawing
+# and finding codes in pictures; and, when the capture logs are next to the
+# repo (they hold real device IDs, so never in it), every logged code.
+add_executable(test_qr tests/test_qr.cpp)
+target_link_libraries(test_qr PRIVATE valid_qr)
+add_test(NAME qr COMMAND test_qr)
+set(VALID_QR_LOGS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../QR Reader/Readouts" CACHE PATH
+    "QR Reader capture logs (QR Notes.md part 8)")
+add_test(NAME qr_logs COMMAND test_qr --logs "${VALID_QR_LOGS_DIR}")
+set_tests_properties(qr_logs PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(test_qr_beacon tests/test_qr_beacon.cpp)
+target_link_libraries(test_qr_beacon PRIVATE valid_core valid_gen)
+add_test(NAME qr_beacon COMMAND test_qr_beacon)
+
+add_executable(test_utc tests/test_utc.cpp)
+target_link_libraries(test_utc PRIVATE valid_utc)
+add_test(NAME utc COMMAND test_utc)
 
 add_executable(test_jpeg tests/test_jpeg.cpp)
 target_link_libraries(test_jpeg PRIVATE valid_core)

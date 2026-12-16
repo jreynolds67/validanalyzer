@@ -104,6 +104,12 @@ void test_config() {
     write(d / "g.json", R"({"input":{"type":"generator","format":"720p59.94","level_dbfs":-24,"max_frames":600},"profile":"p"})");
     const auto g = service::load_config((d / "g.json").string());
     expect(g.generator.audio.tone_dbfs == -24 && g.generator_max_frames == 600, "generator level and max_frames");
+    expect(c.clock.ntp_server.empty(), "NTP off unless configured");
+    write(d / "k.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"time.apple.com","interval_s":32}})");
+    const auto k = service::load_config((d / "k.json").string());
+    expect(k.clock.ntp_server == "time.apple.com" && k.clock.interval_s == 32 && k.clock.max_delay_ms == 250, "clock settings");
+    write(d / "b9.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"x","interval_s":0}})");
+    expect(throws(d / "b9.json"), "clock interval_s 0 refused");
 }
 
 void test_calibration() {
@@ -308,6 +314,9 @@ bool test_end_to_end(const fs::path& root) {
         model_ok = model_ok && m.string("state") == "RUNNING" && m.string("video_method") == "hand" &&
                    !m.find("calibrated")->as_bool() && m.find("events")->as_array().size() >= 3 &&
                    m.find("thresholds")->number("amber_ms") == 15.0;
+        const auto* k = m.find("clock");
+        model_ok = model_ok && k && k->find("ntp_server")->is_null() && !k->find("synced")->as_bool() &&
+                   k->find("input_on_utc")->as_bool();
         for (const auto& c : m.find("channels")->as_array()) {
             groups += c.string("group").value_or("?");
             model_ok = model_ok && c.string("status") == "LOCKED" && c.number("f0_hz") && c.string("leg") != "none";

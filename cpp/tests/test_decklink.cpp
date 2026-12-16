@@ -14,6 +14,7 @@
 //  5. Cable pull and reader overflow arrive as discontinuities.
 //
 //   test_decklink <docs/profiles dir>
+#include "valid/qr.hpp"
 #include "valid/decklink/capture.hpp"
 #include "valid/ingest.hpp"
 #include "valid/decklink/mock.hpp"
@@ -166,6 +167,44 @@ static Run card_run(const gen::GeneratorConfig& cfg, const std::string& prof, lo
     return r;
 }
 
+// The QR beacon reaches the wire: the card's frames, unpacked from v210,
+// carry MB codes whose times step by one cycle.
+static void test_qr_out() {
+    decklink::MockOptions mo;
+    mo.realtime = false;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    decklink::CaptureOptions co;
+    co.card = card;
+    co.mode = "720p59.94";
+    co.block_when_full = true;
+    decklink::DeckLinkSource src(co);
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    po.utc_now = [] { return std::int64_t{1797310000000000000}; };
+    po.utc_synced = [] { return true; };
+    decklink::GeneratorOutput out(config(0.0), po);
+    qr::Finder finder;
+    int frames = 0, read = 0;
+    std::vector<std::uint64_t> times;
+    while (frames < 60 + 3 * 240) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind != source::Unit::Kind::Frame) continue;
+        ++frames;
+        for (const auto& f : finder.find(u.frame.data, u.frame.width, u.frame.height, static_cast<int>(u.frame.stride)))
+            if (const auto m = qr::parse(f.payload); m && m->magic == "MB") {
+                ++read;
+                if (const auto* t = m->find(qr::field::kTime))
+                    if (times.empty() || times.back() != qr::time_of(*t)->ns) times.push_back(qr::time_of(*t)->ns);
+            }
+    }
+    bool steps = times.size() >= 3;
+    for (size_t i = 1; i < times.size(); ++i) steps = steps && times[i] - times[i - 1] == 4004000000ull;
+    std::printf("  QR out: %d of %d frames read, %zu event times, steps of 4.004 s: %d\n", read, frames, times.size(), steps);
+    CHECK(read == frames && steps);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
@@ -174,6 +213,7 @@ int main(int argc, char** argv) {
     test_v210();
     test_program("720p59.94", 1);
     test_program("1080p59.94", 7);
+    test_qr_out();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);
     CHECK(decklink::list_devices().back().id == "mock");

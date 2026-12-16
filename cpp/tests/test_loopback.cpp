@@ -171,6 +171,8 @@ int main(int argc, char** argv) {
 
     gen::LoopbackOptions opt;
     opt.realtime = false;
+    // A fixed clock, so two sources draw the same QR beacon frame for frame.
+    opt.utc_now = [] { return std::int64_t{1797310000000000000}; };
 
     // Source contract: the reader-facing format and class, nothing more.
     gen::LoopbackSource a(config(-7.3), opt);

@@ -24,6 +24,7 @@
 #include "valid/profile.hpp"
 #include "valid/service.hpp"
 #include "valid/source.hpp"
+#include "valid/utc.hpp"
 #include "valid/web.hpp"
 
 #include <algorithm>
@@ -84,6 +85,8 @@ int cmd_run(int argc, char** argv) {
         std::fprintf(stderr, "valid run: %s\n", e.what());
         return service::kUsage;
     }
+    // One clock for the reader and the generator (QR timestamps).
+    utc::start_process_clock(cfg.clock);
 
     std::vector<std::ostream*> out;
     std::unique_ptr<logfile::RotatingLog> file;

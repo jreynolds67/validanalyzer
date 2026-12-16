@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <numbers>
 #include <string>
@@ -80,6 +81,8 @@ static Result run(const std::string& dir, double deg, double gamma = 1.0) {
             an.push_audio(u.audio, u.channels, u.t_s);
         }
         an.take_measurements();
+        if (std::getenv("VALID_TEST_VERBOSE"))
+            for (const auto& e : an.take_events()) std::printf("    %.2f %s\n", e.t_s, e.text.c_str());
     }
     const auto snap = an.snapshot();
     Result r;

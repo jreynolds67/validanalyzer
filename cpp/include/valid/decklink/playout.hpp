@@ -18,11 +18,13 @@
 #pragma once
 
 #include "valid/decklink/card.hpp"
+#include "valid/gen/qr_beacon.hpp"
 #include "valid/gen/generator.hpp"
 #include "valid/gen/live.hpp"
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -35,6 +37,10 @@ struct PlayoutOptions {
     std::string device = "0";           // see open_card()
     std::shared_ptr<Card> card;         // use this card instead of opening `device`
     int preroll_frames = 60;            // ~1 s at 59.94 (spec 15.3)
+    // UTC for the QR beacon (gen/qr_beacon.hpp): now, and whether synced.
+    // Frame k is taken to leave at playback start + k frames.
+    std::function<std::int64_t()> utc_now;
+    std::function<bool()> utc_synced;
 };
 
 class GeneratorOutput final : public gen::LiveGenerator {
@@ -55,6 +61,7 @@ public:
                      const std::array<bool, gen::kChannels>& invert,
                      const std::array<double, gen::kChannels>& carrier_shift_samples) override;
     void set_tones(const std::array<gen::ToneRole, gen::kChannels>& tones) override;
+    void set_show_qr(bool show) override;
     void set_text(const std::string& font_path, const std::vector<gen::TextLine>& lines, bool default_idents) override;
     gen::GeneratorConfig settings() const override;
     bool change_pending() const override;
@@ -92,6 +99,18 @@ private:
     std::vector<std::int32_t> audio_;
     int dirty_y0_ = 0, dirty_y1_ = 0, dirty_g0_ = 0, dirty_g1_ = 0;
     std::int64_t next_k_ = 0;
+    // QR beacon: drawn on a copy of the program's base, packed over the box.
+    void draw_qr(std::int64_t k);
+    std::unique_ptr<gen::QrBeacon> qr_;
+    gen::Frame qr_canvas_;
+    const qr::Symbol* qr_last_ = nullptr;
+    qr::Symbol qr_sym_copy_;
+    std::vector<std::uint8_t> qr_bytes_;
+    int qr_y0_ = 0, qr_y1_ = 0, qr_g0_ = 0, qr_g1_ = 0;
+    bool qr_shown_ = false;
+    std::int64_t utc_frame0_ = 0;
+    bool utc_synced_ = false;
+    std::int64_t synced_checked_k_ = -1000000;
 
     mutable std::mutex m_;
     std::condition_variable cv_;
