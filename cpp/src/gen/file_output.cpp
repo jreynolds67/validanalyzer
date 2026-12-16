@@ -1,6 +1,7 @@
 #include "valid/gen/file_output.hpp"
 #include "valid/subprocess.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -104,6 +105,9 @@ void render_file(const GeneratorConfig& cfg, FileOutputOptions opt, int cycles,
     Generator gen(cfg);
     if (warnings) *warnings = gen.warnings();
     const auto& f = gen.format();
+    // With voice idents, at least one whole loop (tone and idents).
+    if (gen.voice_loop_samples())
+        cycles = std::max<int>(cycles, int(gen.voice_loop_samples() / f.samples_per_cycle(cfg.audio.sample_rate)));
     if (opt.frames <= 0)
         opt.frames = cfg.lead_in_frames + int64_t(cycles) * f.frames_per_cycle + int64_t(f.fps() / 2);
     write_file(gen, opt);

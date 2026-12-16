@@ -279,7 +279,21 @@ private:
         double mono_checked = -1e300;   // stream time of the last mono-sum check
         bool video_missing = false;     // the last classified cycle found no video epoch
         double last_measured = -1e300;  // stream time of the last paired measurement
+        // A classified channel's state when its tone stopped (see
+        // kPauseMemoryS in live.cpp); survives the silence and tone-change
+        // resets, and is restored when the same tone comes back.
+        struct Paused {
+            double f0 = 0;
+            audio::Leg leg = audio::Leg::None;
+            std::deque<double> window;
+            bool stepped = false;
+            double at = 0;  // stream time the tone stopped
+        };
+        std::optional<Paused> paused;
     };
+    // What to keep of a channel whose tone has stopped: its own state if it
+    // was classified, else whatever pause it was already holding.
+    std::optional<Channel::Paused> pause_of(const Channel& c) const;
 
     void reset_measurement(const std::string& why, double t_s);
     void video_clock(double t_s);

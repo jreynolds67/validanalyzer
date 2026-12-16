@@ -35,6 +35,16 @@ add_custom_command(
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
   COMMENT "Embedding web/index.html")
 
+# The voice-ident word clips (src/gen/voice.cpp), compiled into the binary.
+set(VALID_VOICE_ASSETS "${CMAKE_CURRENT_BINARY_DIR}/voice_assets.cpp")
+add_custom_command(
+  OUTPUT "${VALID_VOICE_ASSETS}"
+  COMMAND "${CMAKE_COMMAND}" -DIN="${CMAKE_CURRENT_SOURCE_DIR}/assets/voice/words.bin"
+          -DOUT="${VALID_VOICE_ASSETS}" -DNS=valid::gen::assets -DNAME=kVoiceWords
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bin.cmake"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/voice/words.bin" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bin.cmake"
+  COMMENT "Embedding assets/voice/words.bin")
+
 add_library(valid_core
   src/dsp.cpp
   src/audio.cpp
@@ -104,6 +114,8 @@ add_library(valid_gen
   src/gen/cli.cpp
   src/gen/loopback.cpp
   src/gen/qr_beacon.cpp
+  src/gen/voice.cpp
+  "${VALID_VOICE_ASSETS}"
 )
 target_include_directories(valid_gen PUBLIC include PRIVATE third_party)
 target_link_libraries(valid_gen PUBLIC Threads::Threads valid_qr valid_utc)
@@ -224,6 +236,9 @@ target_link_libraries(valid PRIVATE valid_core valid_gen)
 add_executable(test_generator tests/test_generator.cpp)
 target_link_libraries(test_generator PRIVATE valid_gen)
 add_test(NAME generator COMMAND test_generator)
+add_executable(test_voice tests/test_voice.cpp)
+target_link_libraries(test_voice PRIVATE valid_gen)
+add_test(NAME voice COMMAND test_voice)
 
 # Glass mode: synthetic camera scenes read blind; and a real recording of
 # the app through a camera when media/ has it (skipped otherwise).

@@ -94,7 +94,18 @@ idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_d
 
 genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live, const std::string& fonts_dir) {
     genpanel::Hooks h;
-    h.render = [base, live](const idents::Text& text, const std::string& font_path, const idents::Offsets& offs,
+    // The panel's voice settings, for renders (a live generator also gets
+    // them on air).
+    auto voice = std::make_shared<std::pair<std::mutex, gen::VoiceConfig>>();
+    voice->second = (live ? live->settings() : base).audio.voice;
+    h.initial_voice = voice->second;
+    h.live_voice = [voice, live](const gen::VoiceConfig& v) {
+        gen::validate(v);
+        if (live) live->set_voice(v);
+        std::lock_guard<std::mutex> lk(voice->first);
+        voice->second = v;
+    };
+    h.render = [base, live, voice](const idents::Text& text, const std::string& font_path, const idents::Offsets& offs,
                             const idents::Tones& tones, const std::string& output_path,
                             const std::atomic<bool>& stop) -> std::string {
         gen::GeneratorConfig cfg = live ? live->settings() : base;
@@ -109,6 +120,10 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
         for (int i = 0; i < idents::kChannels; ++i)
             cfg.audio.carrier_shift_samples[static_cast<std::size_t>(i)] = offs.phase_samples[static_cast<std::size_t>(i)];
         cfg.audio.tone = to_gen(tones);
+        {
+            std::lock_guard<std::mutex> lk(voice->first);
+            cfg.audio.voice = voice->second;
+        }
         gen::FileOutputOptions o;
         o.path = output_path;
         o.progress = false;

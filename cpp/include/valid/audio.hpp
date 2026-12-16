@@ -7,6 +7,7 @@
 #pragma once
 
 #include <optional>
+#include <limits>
 #include <span>
 #include <string>
 #include <utility>
@@ -128,10 +129,15 @@ std::optional<CarrierEpoch> carrier_epoch(std::span<const double> x, int fs, dou
 // incrementally (the live loop fits only newly arrived gaps).
 //
 // Fitted gap-start times (seconds from x[0]) of every complete gap in x.
-std::vector<double> gap_starts(std::span<const double> x, int fs, double f0);
+// Gaps longer than max_gap_s are not counted (the live reader passes ~1 s:
+// a VALID gap is 375 ms, and a longer break is the tone stopping, as for a
+// voice ident block).
+std::vector<double> gap_starts(std::span<const double> x, int fs, double f0,
+                               double max_gap_s = std::numeric_limits<double>::infinity());
 // The same, and each gap's floor (lowest envelope, 1.0 = tone level) in
 // `floors`: a VALID break goes below 0.1, a mono-summed pair's only to ~0.5.
-std::vector<double> gap_starts(std::span<const double> x, int fs, double f0, std::vector<double>& floors);
+std::vector<double> gap_starts(std::span<const double> x, int fs, double f0, std::vector<double>& floors,
+                               double max_gap_s = std::numeric_limits<double>::infinity());
 
 // Leg classification and epochs from a run of consecutive gap starts.
 // The family gate checks the VALID shape on the medians: left legs repeat

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "valid/gen/format.hpp"
+#include "valid/gen/voice.hpp"
 
 namespace valid::gen {
 
@@ -113,6 +114,8 @@ struct AudioConfig {
     BlitsVariant blits = BlitsVariant::Hitomi12;
     bool dither = false;             // TPDF at the 24-bit LSB
     uint32_t dither_seed = 1;
+    // Spoken idents between runs of tone (voice.hpp); off by default.
+    VoiceConfig voice;
 };
 
 // Integer carrier cycles for a 1-based channel in a given format. On the
@@ -152,6 +155,12 @@ public:
     // Total delay of a channel in samples (may be fractional).
     double delay_samples(int channel) const;
 
+    // With voice idents on: the whole loop (tone, then the ident block) and
+    // its parts; 0 with them off. The loop starts at the epoch and is a
+    // whole number of BLITS lengths (three VALID cycles).
+    int64_t voice_loop() const { return voice_on_ ? voice_.loop() : 0; }
+    const VoicePlan& voice_plan() const { return voice_; }
+
 private:
     VideoFormat fmt_;
     AudioConfig cfg_;
@@ -159,6 +168,9 @@ private:
     std::vector<int64_t> period_;  // per channel: spc_ or the BLITS period
     std::vector<std::vector<double>> raw_;
     std::vector<std::vector<double>> delayed_;
+    bool voice_on_ = false;
+    VoicePlan voice_;
+    std::array<int64_t, kChannels> voice_shift_{};  // channel delay, whole samples
     uint64_t rng_;
 };
 

@@ -58,6 +58,19 @@ constexpr double kMinF0Hz = 50.0, kMaxF0Hz = 8000.0;
 // shorter than kToneMemoryS (> one 13.4 s BLITS loop) keep that verdict.
 constexpr double kNoValidS = 16.0;
 constexpr double kToneMemoryS = 15.0;
+// A VALID channel whose tone stops (a voice ident block, a router take
+// away and back) keeps its f0, leg and filter window this long. When tone
+// at that f0 is back (kF0Share of the last kF0CheckS), the channel resumes
+// at once: no new f0 estimate, and the window carries on (a changed offset
+// still steps it). Gaps longer than kMaxGapS are breaks in the tone, not
+// VALID gaps (375 ms), and are never timed.
+constexpr double kPauseMemoryS = 20.0;
+constexpr double kMaxGapS = 1.0;
+// A gap must follow tone: at least this share of the kGapLeadInS before it
+// at f0. A VALID tone gives ~1 (0.8 at the 7 dB SNR the reader still
+// locks at); speech gives well under it.
+constexpr double kGapLeadInS = 0.25;
+constexpr double kGapToneShare = 0.5;
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
 constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the epoch
 // The first f0 estimate is kept for good, but one taken across a jump in
@@ -675,6 +688,12 @@ void Analyzer::analyze_video(bool final) {
     while (paired_video_.size() > kKeepPairedVideo) paired_video_.pop_front();
 }
 
+std::optional<Analyzer::Channel::Paused> Analyzer::pause_of(const Channel& c) const {
+    if (c.f0 && c.leg && !c.window.empty())
+        return Channel::Paused{*c.f0, *c.leg, c.window, c.stepped, now_};
+    return c.paused;
+}
+
 void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput& out) {
     Channel& c = ch_[static_cast<std::size_t>(ci)];
     const std::int64_t avail = static_cast<std::int64_t>(c.ring.size());
@@ -719,7 +738,9 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         const bool mismatch = c.family_mismatch;
         const auto since = c.tone_since;
         const double last = c.last_tone;
+        const auto paused = pause_of(c);
         c = Channel{};
+        c.paused = paused;
         c.ring = std::move(ring);
         c.ring_base = audio_next_;
         c.presence_checked = audio_next_;
@@ -747,6 +768,31 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
             d += (w[i] - w[i - 1]) * (w[i] - w[i - 1]);
         }
         c.noise_share = e > 0 ? d / (2.0 * e) : 0.0;
+    }
+
+    // The tone this channel had before a pause, back at the same f0:
+    // resume where it left off.
+    if (!c.leg && c.paused) {
+        if (now_ - c.paused->at > kPauseMemoryS) {
+            c.paused.reset();
+        } else if (audio_next_ - std::max(c.ring_base, c.signal_from) >= static_cast<std::int64_t>(kF0CheckS * fs_)) {
+            const auto e = audio::tone_energy(span_of(audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_), audio_next_), fs_, c.paused->f0);
+            if (e.at_f0 >= kF0Share * e.total) {
+                out.events.push_back(Event{now_, fmt("ch%.0f: tone back at %.0f Hz; resuming", ci + 1, c.paused->f0)});
+                c.f0 = c.paused->f0;
+                c.leg = c.paused->leg;
+                c.window = std::move(c.paused->window);
+                c.stepped = c.paused->stepped;
+                c.paused.reset();
+                c.f0_power = 0;
+                c.f0_incoherent = c.f0_unclassified = 0;
+                c.family_mismatch = false;
+                c.starts.clear();
+                c.carriers.clear();
+                c.searched_until = audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_);
+                c.tone_since = now_;
+            }
+        }
     }
 
     if (!c.f0) {
@@ -804,7 +850,9 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
             // 1014 -> 1005 Hz take, then locked 0.085 ms off).
             const auto since = c.tone_since;
             const double last = c.last_tone;
+            const auto paused = pause_of(c);
             c = Channel{};
+            c.paused = paused;
             c.ring_base = audio_next_;
             c.presence_checked = audio_next_;
             c.searched_until = audio_next_;
@@ -841,10 +889,19 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     const std::int64_t from = std::max(c.ring_base, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_));
     if (audio_next_ - from >= static_cast<std::int64_t>(kMinSearchS * fs_) || final) {
         const double t_from = audio_time(from);
+        const std::int64_t pre = static_cast<std::int64_t>(kGapLeadInS * fs_);
         std::vector<double> floors;
-        const auto found = audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0, floors);
+        const auto found = audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0, floors, kMaxGapS);
         for (std::size_t k = 0; k < found.size(); ++k) {
-            const double t = t_from + found[k];
+            const double s = found[k];
+            const double t = t_from + s;
+            // Tone at f0 right before the gap, or it is not a VALID gap
+            // (a dip between words of a voice ident, say).
+            const std::int64_t at = from + static_cast<std::int64_t>(s * fs_);
+            if (at - pre >= c.ring_base) {
+                const auto e = audio::tone_energy(span_of(at - pre, at), fs_, *c.f0);
+                if (e.at_f0 < kGapToneShare * e.total) continue;
+            }
             const bool dup = std::any_of(c.starts.begin(), c.starts.end(),
                                          [&](double x) { return std::abs(x - t) < kDedupS; });
             if (dup) continue;
@@ -872,9 +929,26 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
 
     // Leg classification needs three starts (two spacings), as the batch
     // reference; until then the channel is acquiring.
-    if (c.starts.size() < 3) return;
+    // A channel resumed after a pause already knows its leg: a left leg
+    // times each gap at once, a right leg each R1-R2 pair (0.75 s apart).
+    const std::size_t need = !c.leg ? 3 : (*c.leg == audio::Leg::Left ? 1 : 2);
+    if (c.starts.size() < need) return;
     const std::vector<double> starts(c.starts.begin(), c.starts.end());
-    const auto ep = audio::epochs_from_starts(starts, fs_, cfg_.profile.left_gate_lead_samples);
+    audio::ChannelEpochs ep;
+    if (starts.size() < 3) {
+        ep.leg = *c.leg;
+        if (*c.leg == audio::Leg::Left) {
+            for (double t : starts) ep.epochs_s.push_back(t + static_cast<double>(cfg_.profile.left_gate_lead_samples) / fs_);
+        } else {
+            for (std::size_t i = 1; i < starts.size(); ++i) {
+                const double d = starts[i] - starts[i - 1];
+                if (d >= 0.70 && d <= 0.80) ep.epochs_s.push_back(starts[i - 1] - d);
+            }
+            if (ep.epochs_s.empty()) return;
+        }
+    } else {
+        ep = audio::epochs_from_starts(starts, fs_, cfg_.profile.left_gate_lead_samples);
+    }
     if (ep.family_mismatch) {
         if (!c.family_mismatch)
             out.events.push_back(Event{now_, fmt("ch%.0f: tone is not VALID-shaped (family mismatch)", ci + 1)});

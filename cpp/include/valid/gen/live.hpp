@@ -28,6 +28,9 @@ public:
                              const std::array<double, kChannels>& carrier_shift_samples) = 0;
     // Per-channel tone family (VALID or a BLITS role).
     virtual void set_tones(const std::array<ToneRole, kChannels>& tones) = 0;
+    // Voice idents (voice.hpp); applied with the next change, like the
+    // others. Throws std::invalid_argument on a bad configuration.
+    virtual void set_voice(const VoiceConfig& voice) = 0;
     // Show or hide the QR code (MatchBox-style beacon); applied with the
     // next change, like the others.
     virtual void set_show_qr(bool show) = 0;

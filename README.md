@@ -138,6 +138,11 @@ common settings. Settings it leaves out:
   (`blits` default, `glits`, `blank`, `bounce`, `off`; the older
   `blits_ring: false` means `blank`), `edge_markers` (default true; older
   name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`.
+- Generator `voice`: spoken idents between runs of tone, as on a MatchBox
+  (manual §7.2.2-7.2.4). `{"enabled": true, "tone_length_s": 48,
+  "common_intro": true, "stagger": true, "lfe_sub": true, "intro": [4 texts], "group": [16 of
+  0-4], "ident": [16 texts]}`; missing fields keep the defaults (the manual's
+  figure 8 layout). See "Voice idents" below.
 - `allow_profile_mismatch` (top level): measure even when the input format
   fails the profile check. Every reading is then marked; for bench work only.
 - `glass.roi`: `[x, y, w, h]` to time the Glass fade in a fixed region
@@ -240,6 +245,27 @@ measured from the signal. Offsets and text can be changed while running
 (`set_offsets`, `set_text`); a change is built off-thread and applied at
 the next epoch, announced as a discontinuity so the reader re-locks. The
 source class is `generator`, so no file or live K_cal is applied.
+
+**Voice idents.** `--voice` (config `voice`, Settings › Generator › Voice
+idents) adds spoken idents after each run of tone (`--voice-tone-s`, 24 to
+120 s in 12 s steps, default 48). Every channel's tone then stops for an
+ident block of whole 12 s BLITS lengths, so the clock ring's BLITS map stays
+in step: the group intros play on all channels at once (`--voice-intro
+G=TEXT`, `--voice-group CH=G`; skip with `--voice-no-intro`), then each
+channel says its name (`--voice-ident CH=TEXT`), one after another in channel
+order within its group (`--voice-no-stagger`: all at once). Each group starts
+its channels as soon as its own intro ends, not when the longest intro does.
+A channel whose ident says "L F E" also carries a 55 Hz tone that swells with
+each word, so a subwoofer, which hears only the band under ~120 Hz, thumps
+out L-F-E in time with the voice (`--voice-no-lfe-sub`: speech only). Speech sits about
+4 dB over the tone's peak, as in the manual's figure 9. The voice is a set of
+word clips compiled into the program (`cpp/assets/voice/`, Kokoro-82M,
+Apache-2.0; re-rendered with `cpp/tools/render_voice.py`); words outside its
+vocabulary are spelled out. The reader treats the block as a pause: it never
+times speech or the tone stopping as a VALID gap, shows no LOCKED reading
+during it, and resumes the channel's f0, leg and filter window when the same
+tone comes back (LOCKED again a cycle or two later). 12 s of tone is not
+offered: a reader starting cold needs more than that to lock a left leg.
 
 Tests: `generator` (unit), `loopback` (differential recovery through the
 loopback, and a live offset change re-measured from the signal), and

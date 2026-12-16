@@ -1,4 +1,5 @@
 #include "valid/service.hpp"
+#include "valid/idents.hpp"
 
 #include "valid/decklink/capture.hpp"
 #include "valid/decklink/mock.hpp"
@@ -130,6 +131,7 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
         // "edge_dashes" is the older name of the edge markers switch.
         g.edge_markers = get_bool(in, "edge_markers", get_bool(in, "edge_dashes", true, where), where);
         g.show_qr = get_bool(in, "show_qr", true, where);
+        if (const auto* vo = in.find("voice")) g.audio.voice = idents::parse_voice(*vo);
     } catch (const std::exception& e) {
         throw std::runtime_error(where + ": " + e.what());
     }
@@ -1097,7 +1099,10 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                         break;
                     case source::Unit::Kind::Audio:
                         an.push_audio(u.audio, u.channels, u.t_s);
-                        if (web) meters.push(u.audio, u.channels);
+                        if (web) {
+                            meters.push(u.audio, u.channels);
+                            web->offer_audio(u.audio, u.channels, fmt.sample_rate);
+                        }
                         break;
                     case source::Unit::Kind::Discontinuity:
                         an.discontinuity(u.text, u.t_s);

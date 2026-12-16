@@ -39,7 +39,8 @@ struct FileOutputOptions {
 void write_file(Generator& gen, const FileOutputOptions& opt);
 
 // Build a generator from `cfg` and render it. `opt.frames` of 0 means
-// lead-in + `cycles` cycles + half a second. Safe to run on a worker
+// lead-in + `cycles` cycles (at least one whole voice-ident loop when
+// they are on) + half a second. Safe to run on a worker
 // thread; generator warnings go to `warnings` if given.
 void render_file(const GeneratorConfig& cfg, FileOutputOptions opt, int cycles = 3,
                  std::vector<std::string>* warnings = nullptr);

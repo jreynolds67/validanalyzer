@@ -81,6 +81,10 @@ public:
     // its phase_of() is this modulo frames_per_cycle.
     int ring_phase_of(int64_t k) const;
 
+    // With voice idents on, the audio loop in samples (tone + ident
+    // block); 0 with them off.
+    int64_t voice_loop_samples() const { return audio_.voice_loop(); }
+
     // Audio for stream samples [first, first+count), interleaved 16 ch.
     void audio_s32(int64_t first, int64_t count, int32_t* out);
 

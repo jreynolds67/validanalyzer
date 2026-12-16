@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <type_traits>
 
 namespace valid::idents {
 
@@ -254,6 +255,70 @@ std::string to_json(const Tones& t) {
         a += json::quote(x);
     }
     return a + "]";
+}
+
+gen::VoiceConfig parse_voice(const json::Value& v) {
+    if (!v.is_object()) throw Invalid("voice: must be a JSON object");
+    gen::VoiceConfig c;
+    auto flag = [&](const char* key, bool& out) {
+        if (const json::Value* x = v.find(key)) {
+            if (x->type() != json::Value::Type::Bool) throw Invalid(std::string("voice: \"") + key + "\" must be true or false");
+            out = x->as_bool();
+        }
+    };
+    flag("enabled", c.enabled);
+    flag("common_intro", c.common_intro);
+    flag("stagger", c.stagger);
+    flag("lfe_sub", c.lfe_sub);
+    if (const json::Value* t = v.find("tone_length_s")) {
+        const double s = t->is_number() ? t->as_number() : NAN;
+        if (!(s >= 12.0 * gen::kMinToneUnits && s <= 12.0 * gen::kMaxToneUnits) || std::fmod(s, 12.0) != 0)
+            throw Invalid("voice: \"tone_length_s\" must be 24, 36, ... 120");
+        c.tone_units = static_cast<int>(s / 12.0);
+    }
+    auto texts = [&](const char* key, auto& out) {
+        const json::Value* a = v.find(key);
+        if (!a) return;
+        if (!a->is_array() || a->as_array().size() != out.size())
+            throw Invalid(std::string("voice: \"") + key + "\" must be an array of " + std::to_string(out.size()) + " texts");
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const auto& x = a->as_array()[i];
+            if (!x.is_string()) throw Invalid(std::string("voice: ") + key + "[" + std::to_string(i) + "] must be text");
+            if (x.as_string().size() > gen::kMaxIdentBytes)
+                throw Invalid(std::string("voice: ") + key + "[" + std::to_string(i) + "] is longer than " +
+                              std::to_string(gen::kMaxIdentBytes) + " characters");
+            out[i] = x.as_string();
+        }
+    };
+    texts("intro", c.intro);
+    texts("ident", c.ident);
+    if (const json::Value* a = v.find("group")) {
+        if (!a->is_array() || a->as_array().size() != static_cast<std::size_t>(kChannels))
+            throw Invalid("voice: \"group\" must be an array of " + std::to_string(kChannels) + " numbers 0-4");
+        for (int i = 0; i < kChannels; ++i) {
+            const auto& x = a->as_array()[static_cast<std::size_t>(i)];
+            const double g = x.is_number() ? x.as_number() : NAN;
+            if (!(g >= 0 && g <= gen::kIntroGroups) || g != std::floor(g))
+                throw Invalid("voice: group for channel " + std::to_string(i + 1) + " must be 0 to 4");
+            c.group[static_cast<std::size_t>(i)] = static_cast<int>(g);
+        }
+    }
+    return c;
+}
+
+std::string to_json(const gen::VoiceConfig& v) {
+    auto list = [](const auto& xs) {
+        std::string a = "[";
+        for (const auto& x : xs) {
+            if (a.size() > 1) a += ',';
+            if constexpr (std::is_same_v<std::decay_t<decltype(x)>, int>) a += std::to_string(x);
+            else a += json::quote(x);
+        }
+        return a + "]";
+    };
+    return json::Object().add("enabled", v.enabled).add("common_intro", v.common_intro).add("stagger", v.stagger)
+        .add("lfe_sub", v.lfe_sub).add("tone_length_s", 12 * v.tone_units).add_raw("intro", list(v.intro)).add_raw("group", list(v.group))
+        .add_raw("ident", list(v.ident)).str();
 }
 
 Text defaults() {
