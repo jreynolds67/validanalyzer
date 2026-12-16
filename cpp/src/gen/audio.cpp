@@ -73,6 +73,35 @@ void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64
     else put(10.2, 13.2, 10.2, 2000.0, amp * g);
 }
 
+// A downmix role: the stems it folds down and their gains, LFE dropped
+// (ITU-R BS.775 Lo/Ro; mono is Lo + Ro with C and the surrounds once).
+struct Stem { ToneRole role; double gain; };
+std::vector<Stem> downmix_stems(ToneRole r) {
+    constexpr double k = 0.70710678118654752;  // -3 dB
+    switch (r) {
+        case ToneRole::BlitsLo: return {{ToneRole::BlitsL, 1.0}, {ToneRole::BlitsC, k}, {ToneRole::BlitsLs, k}};
+        case ToneRole::BlitsRo: return {{ToneRole::BlitsR, 1.0}, {ToneRole::BlitsC, k}, {ToneRole::BlitsRs, k}};
+        case ToneRole::BlitsMono:
+            return {{ToneRole::BlitsL, 1.0}, {ToneRole::BlitsR, 1.0}, {ToneRole::BlitsC, k},
+                    {ToneRole::BlitsLs, k}, {ToneRole::BlitsRs, k}};
+        default: return {};
+    }
+}
+
+// One BLITS loop for any BLITS role: a single stem as is, a downmix as the
+// gain-weighted sum of its stems' loops.
+void render_blits_role(ToneRole role, BlitsVariant variant, double amp, int fs, int64_t period,
+                       std::vector<double>& buf) {
+    const auto stems = downmix_stems(role);
+    if (stems.empty()) return render_blits(role, variant, amp, fs, period, buf);
+    std::vector<double> one(buf.size());
+    for (const auto& st : stems) {
+        std::fill(one.begin(), one.end(), 0.0);
+        render_blits(st.role, variant, amp, fs, period, one);
+        for (size_t n = 0; n < buf.size(); ++n) buf[n] += st.gain * one[n];
+    }
+}
+
 }  // namespace
 
 ToneRole parse_tone_role(const std::string& in) {
@@ -85,7 +114,10 @@ ToneRole parse_tone_role(const std::string& in) {
     if (s == "lfe") return ToneRole::BlitsLFE;
     if (s == "ls") return ToneRole::BlitsLs;
     if (s == "rs") return ToneRole::BlitsRs;
-    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls or Rs: " + in);
+    if (s == "lo") return ToneRole::BlitsLo;
+    if (s == "ro") return ToneRole::BlitsRo;
+    if (s == "mono") return ToneRole::BlitsMono;
+    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls, Rs, Lo, Ro or Mono: " + in);
 }
 
 const char* tone_role_name(ToneRole r) {
@@ -97,6 +129,9 @@ const char* tone_role_name(ToneRole r) {
         case ToneRole::BlitsLFE: return "LFE";
         case ToneRole::BlitsLs: return "Ls";
         case ToneRole::BlitsRs: return "Rs";
+        case ToneRole::BlitsLo: return "Lo";
+        case ToneRole::BlitsRo: return "Ro";
+        case ToneRole::BlitsMono: return "Mono";
     }
     return "?";
 }
@@ -112,12 +147,13 @@ BlitsVariant parse_blits_variant(const std::string& in) {
 std::array<ToneRole, 16> tone_preset(const std::string& name) {
     std::array<ToneRole, 16> t{};
     if (name == "valid") return t;
-    if (name == "blits") {
+    if (name == "blits" || name == "downmix") {
         t[0] = ToneRole::BlitsL; t[1] = ToneRole::BlitsR; t[2] = ToneRole::BlitsC;
         t[3] = ToneRole::BlitsLFE; t[4] = ToneRole::BlitsLs; t[5] = ToneRole::BlitsRs;
+        if (name == "downmix") { t[6] = ToneRole::BlitsLo; t[7] = ToneRole::BlitsRo; }
         return t;
     }
-    throw std::invalid_argument("tone preset must be valid or blits: " + name);
+    throw std::invalid_argument("tone preset must be valid, blits or downmix: " + name);
 }
 
 int carrier_cycles(const VideoFormat& fmt, int channel, int sample_rate) {
@@ -192,7 +228,7 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
         auto& buf = raw_[ch - 1];
         buf.assign(size_t(period_[ch - 1]), 0.0);
         if (cfg.enabled[ch - 1] && role != ToneRole::Valid) {
-            render_blits(role, cfg.blits, amp, fs, blits_period, buf);
+            render_blits_role(role, cfg.blits, amp, fs, blits_period, buf);
         } else if (cfg.enabled[ch - 1]) {
             const int64_t cycles = carrier_cycles(fmt, ch, fs);
             // Test impairment: the carrier's phase moved by `shift`

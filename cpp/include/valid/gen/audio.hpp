@@ -30,7 +30,18 @@ constexpr std::array<int, 8> kCyclesPerSeq5994 = {
 // option: it is line-up, not lip-sync, so our reader does not measure A/V
 // offset on those channels, and how a Hitomi analyser treats it is
 // untested.
-enum class ToneRole { Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs };
+//
+// BlitsLo, BlitsRo and BlitsMono simulate a downmix of that BLITS 5.1: the
+// fold-down a stereo or mono feed would carry (ITU-R BS.775, LFE dropped):
+//   Lo   = L + 0.707 C + 0.707 Ls
+//   Ro   = R + 0.707 C + 0.707 Rs
+//   Mono = L + R + 0.707 C + 0.707 Ls + 0.707 Rs
+// Each stem's ident burst keeps its own slot, so the reader (and MatchBox)
+// hear several roles on the one channel; the shared 1 kHz and 2 kHz
+// sections add up in phase, as in a real fold-down. Not normalized: the
+// bursts never overlap, so the ident level stays at the tone level.
+enum class ToneRole { Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs,
+                      BlitsLo, BlitsRo, BlitsMono };
 
 // Which BLITS timing the BLITS channels follow.
 //   Hitomi12 -- the 12 s sequence the MatchBox clock ring paints
@@ -46,14 +57,16 @@ constexpr double kBlitsPeriodS = 13.4;  // Tech 3304
 // "hitomi" or "ebu" (case-insensitive); throws std::invalid_argument.
 BlitsVariant parse_blits_variant(const std::string& s);
 
-// "valid", "L", "R", "C", "LFE", "Ls", "Rs" (case-insensitive). Throws
+// "valid", "L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", "Mono"
+// (case-insensitive). Throws
 // std::invalid_argument on anything else.
 ToneRole parse_tone_role(const std::string& s);
 const char* tone_role_name(ToneRole r);
 
-// Preset names: "valid" (all VALID) and "blits" (channels 1-6 =
+// Preset names: "valid" (all VALID), "blits" (channels 1-6 =
 // L R C LFE Ls Rs, channels 7-16 stay VALID so lip-sync is still
-// measurable). Throws std::invalid_argument on an unknown name.
+// measurable) and "downmix" (as "blits", plus the Lo/Ro fold-down of that
+// 5.1 on channels 7-8). Throws std::invalid_argument on an unknown name.
 std::array<ToneRole, 16> tone_preset(const std::string& name);
 
 // Tone level range (peak dBFS), for every way a level is set.

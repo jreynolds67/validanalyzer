@@ -99,6 +99,35 @@ static void test_blits() {
     CHECK(threw);
 }
 
+// Lo, Ro and Mono are the BLITS 5.1 folded down (ITU-R BS.775, LFE
+// dropped), sample for sample, so each stem's ident keeps its slot.
+static void test_blits_downmix() {
+    const auto fmt = find_format("1080p59.94");
+    AudioConfig cfg;
+    cfg.tone = tone_preset("downmix");
+    CHECK(cfg.tone[5] == ToneRole::BlitsRs && cfg.tone[6] == ToneRole::BlitsLo && cfg.tone[7] == ToneRole::BlitsRo);
+    CHECK(cfg.tone[8] == ToneRole::Valid);
+    cfg.tone[8] = ToneRole::BlitsMono;
+    AudioSequence seq(fmt, cfg);
+    CHECK(seq.period(7) == seq.period(1) && seq.period(9) == seq.period(1));
+    const double k = 0.70710678118654752;
+    double worst = 0;
+    const auto& L = seq.raw_cycle(1); const auto& R = seq.raw_cycle(2); const auto& C = seq.raw_cycle(3);
+    const auto& Ls = seq.raw_cycle(5); const auto& Rs = seq.raw_cycle(6);
+    for (size_t n = 0; n < L.size(); ++n) {
+        worst = std::max(worst, std::abs(seq.raw_cycle(7)[n] - (L[n] + k * C[n] + k * Ls[n])));
+        worst = std::max(worst, std::abs(seq.raw_cycle(8)[n] - (R[n] + k * C[n] + k * Rs[n])));
+        worst = std::max(worst, std::abs(seq.raw_cycle(9)[n] - (L[n] + R[n] + k * (C[n] + Ls[n] + Rs[n]))));
+    }
+    CHECK(worst < 1e-12);
+    // The LFE burst (2.4-3.0 s) is dropped from every fold-down.
+    for (int ch : {7, 8, 9})
+        for (int64_t n = int64_t(2.45 * 48000); n < int64_t(2.95 * 48000); ++n) CHECK(seq.raw_cycle(ch)[n] == 0.0);
+    CHECK(parse_tone_role("LO") == ToneRole::BlitsLo && parse_tone_role("ro") == ToneRole::BlitsRo);
+    CHECK(parse_tone_role("mono") == ToneRole::BlitsMono);
+    CHECK(std::string(tone_role_name(ToneRole::BlitsMono)) == "Mono");
+}
+
 // The Hitomi 12 s BLITS the clock ring maps: exactly three VALID cycles,
 // Tech 3304 sections 1 and 2 stretched by the cycle (x1.001 at 59.94), a
 // 1.7 s 2 kHz section 10.1-11.8 s and 0.2 s silences either side.
@@ -431,6 +460,7 @@ int main() {
     test_audio_sequence();
     test_blits();
     test_blits_hitomi();
+    test_blits_downmix();
     test_ring_map();
     test_fractional_delay();
     test_stream_alignment();

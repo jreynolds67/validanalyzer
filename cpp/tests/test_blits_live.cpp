@@ -116,6 +116,44 @@ static void scenario(const char* name, const std::string& prof, const char* form
     std::printf("  worst BLITS error %.4f ms\n", worst);
 }
 
+// A simulated downmix of the BLITS 5.1 beside it: Lo, Ro and Mono on
+// channels 9-11 (the 5.1 on 1-6, VALID ch7 as the loopback reference).
+// The reader must hear every folded stem on each and time the fold-down
+// like any BLITS channel (its section-3 tone is the stems' in sum).
+static void downmix_scenario(const std::string& prof) {
+    gen::GeneratorConfig c;
+    c.format = gen::find_format("720p59.94");
+    c.audio.tone = gen::tone_preset("blits");
+    c.audio.tone[8] = gen::ToneRole::BlitsLo;
+    c.audio.tone[9] = gen::ToneRole::BlitsRo;
+    c.audio.tone[10] = gen::ToneRole::BlitsMono;
+    gen::LoopbackOptions opt;
+    opt.realtime = false;
+    gen::LoopbackSource src(c, opt);
+    const auto r = run(src, prof, static_cast<long long>(70 * c.format.fps()));
+    std::printf("downmix Lo/Ro/Mono on ch9-11 (720p59.94)\n");
+    const double bias = r.s.channels[6].headline_ms.value_or(NAN);
+    const std::vector<std::vector<std::string>> want = {
+        {"L", "C", "Ls"}, {"R", "C", "Rs"}, {"L", "R", "C", "Ls", "Rs"}};
+    for (int k = 0; k < 3; ++k) {
+        const std::size_t i = std::size_t(8 + k);
+        const auto& v = r.s.channels[i];
+        const auto& br = r.s.blits[i];
+        std::string heard;
+        for (const auto& x : br.roles) heard += (heard.empty() ? "" : "+") + x;
+        const double got = v.headline_ms.value_or(NAN);
+        std::printf("  ch %2d %-5s %-8s read %+9.4f (err %+.4f)  heard %s  level %+.3f dBFS  grp %d\n", v.channel,
+                    v.family.c_str(), analysis::status_name(v.status), got, got - bias, heard.c_str(),
+                    v.level_dbfs.value_or(NAN), br.variant);
+        CHECK(br.roles == want[std::size_t(k)]);
+        CHECK(!br.role.has_value());
+        CHECK(v.family == "BLITS");
+        CHECK(v.status == analysis::Status::Locked);
+        CHECK(std::abs(got - bias) < 0.025);
+        CHECK(br.variant == 1);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_blits_live <profiles dir>\n"); return 2; }
     const std::string dir = argv[1];
@@ -136,6 +174,7 @@ int main(int argc, char** argv) {
     ms[15] = -40.0;    // ch16 VALID
     scenario("keyed offsets out to +/-6 s", dir + "/valid8_720p5994.json", "720p59.94", -18.0, ms, 90, false);
     scenario("keyed offsets, 50 Hz", dir + "/valid8_720p5994.json", "720p50", -20.0, ms, 90, false);
+    downmix_scenario(dir + "/valid8_720p5994.json");
 
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all BLITS live tests passed\n");

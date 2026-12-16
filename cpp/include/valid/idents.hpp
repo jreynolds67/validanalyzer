@@ -65,7 +65,7 @@ struct Offsets {
 
 // Tone assigned to each channel (spec 3.7): "valid" (the VALID8 group for
 // that channel) or a BLITS role, "L", "R", "C", "LFE", "Ls", "Rs"
-// (experimental, EBU Tech 3304). Names match valid::gen::tone_role_name().
+// (experimental, EBU Tech 3304), or a downmix of them, "Lo", "Ro", "Mono". Names match valid::gen::tone_role_name().
 using Tones = std::array<std::string, kChannels>;
 Tones default_tones();  // all "valid"
 const std::vector<std::string>& tone_names();
