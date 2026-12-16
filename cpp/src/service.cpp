@@ -818,6 +818,9 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         ip_now = read_ip();
         if (ip_now.input != st2110::InputKind::Ip) return;
         const auto& p = ip_now.ptp;
+        // Transport timing holds its reading while the card's PTP is unlocked.
+        if (auto* dl = dynamic_cast<decklink::DeckLinkSource*>(&src); dl && p.available)
+            dl->set_ptp_status(p.locked, p.margin_ns);
         if (was.input == st2110::InputKind::Ip && was.ptp.locked != p.locked)
             event(t, p.locked ? "PTP locked to grandmaster " + p.grandmaster : std::string("PTP lock LOST"));
         else if (was.ptp.locked && p.locked && was.ptp.grandmaster != p.grandmaster)
