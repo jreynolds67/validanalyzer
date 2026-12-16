@@ -10,7 +10,8 @@
 //   GET  /api/preview.stream the same parts as application/octet-stream (page fetch() reader)
 //   GET  /api/preview.jpg    one preview frame (waits for the next frame)
 //   GET  /api/listen.stream?l=CH&r=CH  the input audio of two channels (1-16;
-//                            r=0: l on both sides) as raw 16-bit little-endian
+//                            r=0: l on both sides; ?mix=all: odd channels left,
+//                            even right) as raw 16-bit little-endian
 //                            stereo PCM at X-Sample-Rate, for the page's Listen
 //                            control. Monitoring only: never part of a measurement.
 //   GET  /api/controls       the control descriptors and current values

@@ -20,6 +20,7 @@
 #include "valid/json.hpp"
 #include "valid/web.hpp"
 
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -205,6 +206,33 @@ int main() {
         }
         expect(pcm_ok, "listen: 16-bit stereo of channels 3 (L) and 4 (R), nothing else");
         close_sock(ls);
+
+        // mix=all: odd channels left, even right, each side / sqrt(8).
+        sock_t la = connect_to(port);
+        send_all(la, "GET /api/listen.stream?mix=all HTTP/1.1\r\nHost: x\r\n\r\n");
+        std::string aa;
+        expect(read_until(la, aa, "\r\n\r\n") && aa.rfind("HTTP/1.1 200", 0) == 0, "listen: mix=all accepted");
+        // Odd channels (1,3,..) = 0.1 each, even = -0.05 each.
+        for (std::size_t i = 0; i < 800; ++i)
+            for (int c = 0; c < 16; ++c) pkt[i * 16 + static_cast<std::size_t>(c)] = c % 2 == 0 ? 0.1 : -0.05;
+        srv.offer_audio(pkt, 16, 48000);
+        const std::size_t ab = aa.find("\r\n\r\n") + 4;
+        const auto aend = clk::now() + std::chrono::seconds(3);
+        while (aa.size() < ab + 800 * 4 && clk::now() < aend) {
+            const auto n = ::recv(la, buf, sizeof buf, 0);
+            if (n <= 0) break;
+            aa.append(buf, static_cast<std::size_t>(n));
+        }
+        bool all_ok = aa.size() >= ab + 800 * 4;
+        const int wl = static_cast<int>(std::lround(0.8 / std::sqrt(8.0) * 32767)), wr = -wl / 2;
+        for (std::size_t i = 0; all_ok && i < 800; ++i) {
+            auto s16 = [&](std::size_t at) {
+                return static_cast<int>(static_cast<std::int16_t>(static_cast<std::uint8_t>(aa[at]) | (static_cast<std::uint8_t>(aa[at + 1]) << 8)));
+            };
+            all_ok = std::abs(s16(ab + i * 4) - wl) <= 1 && std::abs(s16(ab + i * 4 + 2) - wr) <= 1;
+        }
+        expect(all_ok, "listen: mix=all sums odd channels left, even right, scaled 1/sqrt(8)");
+        close_sock(la);
     }
 
     std::printf("event stream\n");

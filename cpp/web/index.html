@@ -1899,6 +1899,7 @@ const lis = { ctx: null, gain: null, ctrl: null, next: 0, want: "" };
   const sel = $("listen-ch");
   const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o); };
   add("", "Off");
+  add("all", "All 16");
   for (let i = 1; i <= 15; i += 2) add(`${i},${i + 1}`, `Ch ${i}+${i + 1}`);
   for (let i = 1; i <= 16; i++) add(`${i},0`, `Ch ${i}`);
   sel.addEventListener("change", () => {
@@ -1928,10 +1929,11 @@ function listenStop() {
 async function listenRun(pair) {
   listenStop();
   const [l, r] = pair.split(",");
+  const q = pair === "all" ? "mix=all" : `l=${l}&r=${r}`;
   const ctrl = new AbortController();
   lis.ctrl = ctrl;
   let resp;
-  try { resp = await fetch(`api/listen.stream?l=${l}&r=${r}`, { signal: ctrl.signal, cache: "no-store" }); }
+  try { resp = await fetch(`api/listen.stream?${q}`, { signal: ctrl.signal, cache: "no-store" }); }
   catch (e) { return listenRetry(pair, ctrl); }
   if (!resp.ok || !resp.body) return listenRetry(pair, ctrl);
   document.querySelector(".vid-ctl .listen").classList.add("on");

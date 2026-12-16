@@ -197,6 +197,7 @@ struct Server::Client {
     double last_send = 0;      // last byte sent (keepalive pings)
     double last_progress = 0;  // last time the backlog was empty or shrank (stall detection)
     int listen_l = 0, listen_r = 0;  // Listen: 0-based channels
+    bool listen_all = false;         // Listen: every channel, odd left / even right
 };
 
 Server::Server(Options opt) : opt_(std::move(opt)) {
@@ -471,10 +472,24 @@ void Server::send_listen(std::vector<Client>& clients, double now) {
         if (c.fd == kBad || c.kind != Client::Kind::Listen) continue;
         if (c.out.size() > cap) continue;  // not keeping up: skip this audio
         const int l = std::min(c.listen_l, nch - 1), r = std::min(c.listen_r, nch - 1);
+        // All channels: odd ones (1, 3, ...) left, even ones right, each side scaled
+        // by 1/sqrt(n) so uncorrelated tones keep about one channel's loudness.
+        const int nl = (nch + 1) / 2, nr = nch / 2;
+        const float gl = 1.0f / std::sqrt(static_cast<float>(nl));
+        const float gr = nr ? 1.0f / std::sqrt(static_cast<float>(nr)) : 0.0f;
         std::string pcm(frames * 4, '\0');
         for (std::size_t i = 0; i < frames; ++i) {
-            const std::int16_t lv = s16(a[i * static_cast<std::size_t>(nch) + static_cast<std::size_t>(l)]);
-            const std::int16_t rv = s16(a[i * static_cast<std::size_t>(nch) + static_cast<std::size_t>(r)]);
+            const float* f = &a[i * static_cast<std::size_t>(nch)];
+            float lf = f[l], rf = f[r];
+            if (c.listen_all) {
+                lf = rf = 0.0f;
+                for (int k = 0; k < nch; k += 2) lf += f[k];
+                for (int k = 1; k < nch; k += 2) rf += f[k];
+                lf *= gl;
+                rf = nr ? rf * gr : lf;
+            }
+            const std::int16_t lv = s16(lf);
+            const std::int16_t rv = s16(rf);
             pcm[i * 4 + 0] = static_cast<char>(lv & 0xff);
             pcm[i * 4 + 1] = static_cast<char>((lv >> 8) & 0xff);
             pcm[i * 4 + 2] = static_cast<char>(rv & 0xff);
@@ -1175,6 +1190,7 @@ void Server::handle_request(Client& c) {
         }
     } else if (path == "/api/listen.stream") {
         // ?l=CH&r=CH, 1-based; r=0 (or absent) plays l on both sides.
+        // ?mix=all: every channel, odd ones left, even ones right.
         auto arg = [&](const char* key) {
             if (q == std::string::npos) return 0;
             const std::string qs = target.substr(q + 1);
@@ -1189,7 +1205,9 @@ void Server::handle_request(Client& c) {
             }
             return 0;
         };
-        const int l = arg("l"), r = arg("r");
+        const bool all = q != std::string::npos &&
+                         ("&" + target.substr(q + 1) + "&").find("&mix=all&") != std::string::npos;
+        const int l = all ? 1 : arg("l"), r = all ? 0 : arg("r");
         if (l < 1 || l > 64 || r < 0 || r > 64) {
             c.out = response(400, "Bad Request", "text/plain", "l must be a channel 1-64, r a channel or 0\n");
         } else if (n_listen_.load() >= kMaxListeners) {
@@ -1199,6 +1217,7 @@ void Server::handle_request(Client& c) {
             c.closing = false;
             c.listen_l = l - 1;
             c.listen_r = (r ? r : l) - 1;
+            c.listen_all = all;
             ++n_listen_;
             c.out = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\n"
                     "X-Content-Type-Options: nosniff\r\nX-Sample-Rate: " + std::to_string(au_rate_.load()) +
