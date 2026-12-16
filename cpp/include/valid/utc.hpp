@@ -67,7 +67,7 @@ inline constexpr const char* kDefaultNtpFallback = "time.google.com";
 struct ClockConfig {
     std::string ntp_server;      // the primary; empty = NTP off
     std::string fallback_server; // asked when the primary fails; empty = none
-    double interval_s = 64;      // between queries (faster until the first reply)
+    double interval_s = 64;      // between queries (every 5 s until 8 replies are in)
     double timeout_s = 1.0;
     double max_delay_ms = 250;   // replies with a longer round trip are not used
 };
