@@ -3,7 +3,8 @@
     "type": "decklink",
     "device": "mock",
     "mode": "1080p59.94",
-    "channels": 16
+    "channels": 16,
+    "mock_ptp_offset_us": 0
   },
   "output": {
     "type": "decklink",

@@ -98,6 +98,10 @@ struct Config {
     // input.type "decklink": live capture (spec 5.2).
     std::string decklink_device = "0", decklink_mode = "1080p59.94";
     int decklink_channels = 16;
+    // Device "mock" only: model an ST 2110 card whose PTP-locked RTP stamps
+    // put the source this far from the PTP frame grid (transport timing
+    // demo and tests). Unset: the mock gives no stamps, as an SDI card.
+    std::optional<double> mock_ptp_offset_us;
 
     // Top-level "output": the generator played out of a DeckLink (15.3).
     bool output_enabled = false;

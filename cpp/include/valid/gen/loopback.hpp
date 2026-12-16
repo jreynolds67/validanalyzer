@@ -52,6 +52,11 @@ public:
     profile::InputFormat format() const override { return fmt_; }
     std::string describe() const override;
     const char* source_class() const override { return "generator"; }
+    transport::Reading transport() const override {
+        transport::Reading r;
+        r.why = "in-app loopback: no PTP clock (needs an ST 2110 card)";
+        return r;
+    }
     source::Unit next() override;
 
     // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.

@@ -67,6 +67,11 @@ struct CapturedFrame {
     int audio_channels = 0;
     std::int64_t audio_time = 0;                         // stream time of the first sample, in samples
     int sample_rate = 48000;
+    // ST 2110 cards: the 32-bit 90 kHz RTP timestamp locked to PTP, sampled
+    // at the start of the frame (bmdDeckLinkFrameMetadataInputRTPTimestamp).
+    // For transport timing only (valid/transport.hpp), never for A/V.
+    bool has_rtp = false;
+    std::uint32_t rtp90k = 0;
 };
 
 // Called on the card's thread. Copy, stamp and enqueue only (spec 5.3).

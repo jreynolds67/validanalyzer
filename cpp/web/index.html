@@ -435,6 +435,7 @@
   .set-panel[hidden] { display: none; }
   dl.info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; font-size: 14px; }
   dl.info dt { color: var(--dim); } dl.info dd { margin: 0; font-weight: 600; }
+  dl.info dd.dim { color: var(--dim); font-weight: 400; }
   .set-panel > .gen-sub:first-child { margin-top: 0; }
   .gen-status { font-size: 12px; color: var(--amber); }
   .gen-status:empty { display: none; }
@@ -534,6 +535,7 @@
         <dt>Source</dt><dd id="source">–</dd>
         <dt>Cycle</dt><dd id="period">–</dd>
         <dt>Video event</dt><dd id="method">–</dd>
+        <dt title="Transport timing: where this input's frames start against the PTP frame grid (SMPTE ST 2059 house timing), from the card's ST 2110 RTP timestamps. + = late. Needs a PTP-locked ST 2110 input.">Transport</dt><dd id="transport">–</dd>
       </dl>
         <div class="vid-foot"><span id="updated">No data yet.</span> · <span id="health"></span></div>
       </div>
@@ -796,6 +798,7 @@ function render(s) {
     + (s.blits_period_s ? ` · BLITS ${s.blits_period_s.toFixed(2)} s` : "")
     // The clock ring's BLITS map, read from video alone.
     + (s.ring_turn ? ` · ring BLITS ${s.ring_phase_s.toFixed(1)} s (turn ${s.ring_turn}/3)` : "");
+  transportTiming(s.transport);
   $("method").textContent = s.video_method ? s.video_method + (s.hand_fit_rms_deg != null && s.video_method === "hand"
                               ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "")
                               + (s.glass_fade_peak != null ? ` (peak ${s.glass_fade_peak.toFixed(2)})` : "") : "–";
@@ -914,6 +917,35 @@ function render(s) {
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
   drawOverlay(s);
   $("health").textContent = s.discontinuities != null ? `${s.discontinuities} discontinuities · stream ${(s.stream_t || 0).toFixed(1)} s` : "";
+}
+
+// Transport timing against the PTP frame grid: "+3 lines 120 px", as a
+// MatchBox analyser shows it, with µs. NO PTP when the input has no PTP
+// clock (file, in-app loopback, SDI card), with the reason on hover.
+function transportTiming(tr) {
+  const dd = $("transport");
+  dd.classList.remove("dim");
+  if (!tr) { dd.textContent = "–"; dd.title = ""; return; }
+  const lines = [];
+  if (tr.ptp_locked != null) lines.push(`Card PTP ${tr.ptp_locked ? "locked" : "NOT locked"}` + (tr.margin_ns != null ? `, margin ${tr.margin_ns} ns` : ""));
+  if (tr.state === "MEASURING") {
+    const sg = (v) => (v > 0 ? "+" : "") + v;
+    dd.textContent = `${sg(tr.lines)} lines ${sg(tr.pixels)} px (${tr.offset_us > 0 ? "+" : ""}${tr.offset_us.toFixed(1)} µs)`;
+    lines.unshift(`Frames start ${Math.abs(tr.offset_us).toFixed(1)} µs ${tr.offset_us < 0 ? "early" : "late"} against the PTP frame grid`,
+                  `Spread over ${tr.frames} frames: ${tr.min_us.toFixed(1)} to ${tr.max_us.toFixed(1)} µs (resolution ${tr.resolution_us.toFixed(1)} µs)`,
+                  "Network delay is not included: this is where the source puts its frames.");
+  } else if (tr.state === "WAITING") {
+    dd.textContent = "PTP: reading…";
+    lines.unshift(tr.why || "");
+  } else if (tr.state === "UNLOCKED") {
+    dd.textContent = "PTP NOT LOCKED";
+    lines.unshift(tr.why || "");
+  } else {
+    dd.textContent = "No PTP";
+    dd.classList.add("dim");
+    lines.unshift(tr.why || "This input has no PTP clock", "Transport timing needs a PTP-locked ST 2110 input.");
+  }
+  dd.title = lines.filter(Boolean).join("\n");
 }
 
 // Video Timing (ms): QR sources and their latency (rows 1-4 always shown).

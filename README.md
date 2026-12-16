@@ -163,6 +163,16 @@ stream clock. A full queue drops frames and marks a discontinuity rather
 than stalling the card; no-signal, format change, card frame drops, audio
 gaps and PTP loss of lock are also discontinuities.
 
+**Transport timing** (`cpp/include/valid/transport.hpp`): on an ST 2110
+card each captured frame's 90 kHz RTP timestamp (locked to PTP) is compared
+with the SMPTE ST 2059 frame grid, and the web UI's Transport line shows
+where the source's frames start against house timing, as lines + pixels and
+µs (+ = late; resolution one 90 kHz tick, 11.1 µs). It does not include
+network delay. Inputs with no PTP clock (file, in-app loopback, SDI card)
+show "No PTP" with the reason on hover. The mock card models a 2110 card
+with `"mock_ptp_offset_us"` in the input (the source's offset from the
+grid). Not yet checked on the DeckLink IP card.
+
 ### Generator (spec §15)
 
 `valid generate [options] OUTPUT` renders the VALID signal to a file

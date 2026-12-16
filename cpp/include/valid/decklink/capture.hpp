@@ -30,6 +30,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,12 @@ public:
     // measured through the mock is never applied to a real card (5.2a).
     const char* source_class() const override { return class_; }
     source::Unit next() override;
+    // Transport timing from the card's per-frame RTP stamps (NoPtp when the
+    // card gives none: not an ST 2110 input).
+    transport::Reading transport() const override;
+    // The card's PTP lock and margin, from its status poll; a reading is
+    // withheld while unlocked.
+    void set_ptp_status(std::optional<bool> locked, std::optional<long long> margin_ns);
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
@@ -108,6 +115,7 @@ private:
     std::int64_t next_time_ = 0, next_audio_ = 0;
     long long pending_overflow_ = 0;
     Stats stats_;
+    transport::Timer timer_;
 
     // next() state: the frame handed out is valid until the following call.
     Item current_;

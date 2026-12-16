@@ -28,6 +28,7 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
         fmt_.sample_rate = 48000;
         fmt_.audio_channels = opt_.audio_channels;
         luma_.resize(std::size_t(mode_.width) * mode_.height);
+        timer_ = transport::Timer(mode_.width, mode_.height, mode_.fps_num, mode_.fps_den);
         input_ = card_->open_input();
         input_->start(mode_, opt_.audio_channels, *this);
     } catch (const CardError& e) {
@@ -49,6 +50,16 @@ std::string DeckLinkSource::describe() const {
            ", " + std::to_string(opt_.audio_channels) + " ch";
 }
 
+transport::Reading DeckLinkSource::transport() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return timer_.reading();
+}
+
+void DeckLinkSource::set_ptp_status(std::optional<bool> locked, std::optional<long long> margin_ns) {
+    std::lock_guard<std::mutex> lk(m_);
+    timer_.set_ptp(locked, margin_ns);
+}
+
 DeckLinkSource::Stats DeckLinkSource::stats() const {
     std::lock_guard<std::mutex> lk(m_);
     return stats_;
@@ -68,6 +79,11 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     Item it;
     {
         std::unique_lock<std::mutex> lk(m_);
+        // Transport timing: every frame the card stamps, before any frame is
+        // dropped for the reader's sake (it does not depend on the picture).
+        if (f.no_signal) timer_.reset();
+        else if (f.has_rtp) timer_.on_frame(f.rtp90k, transport::host_tai_s());
+        else timer_.on_unstamped_frame();
         if (f.no_signal) {
             ++stats_.no_signal_frames;
             if (!in_no_signal_) {
@@ -159,6 +175,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
 void DeckLinkSource::on_format_change(const Mode* detected, const std::string& what) {
     std::lock_guard<std::mutex> lk(m_);
     const std::string got = detected ? detected->name : what;
+    timer_.reset();
     push_discontinuity("input format changed to " + got + "; capturing as configured " + mode_.name, next_time_,
                        mode_.fps_num);
     have_prev_ = false;
