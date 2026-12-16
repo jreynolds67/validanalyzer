@@ -166,9 +166,14 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
         };
         h.live_tones = [live](const idents::Tones& t) { live->set_tones(to_gen(t)); };
         h.live_qr = [live](bool show) { live->set_show_qr(show); };
+        h.live_picture = [live](const std::string& circle, bool edges) {
+            live->set_picture(gen::parse_circle_mode(circle), edges);
+        };
         const gen::GeneratorConfig on_air = live->settings();
         h.initial_tones = tones_of(on_air.audio);
         h.initial_show_qr = on_air.show_qr;
+        h.initial_circle = gen::circle_mode_name(on_air.clock.circle);
+        h.initial_edge_markers = on_air.edge_markers;
         h.initial_offsets = offsets_of(on_air.audio);
         h.initial_text = text_of(on_air, fonts_dir);
         h.live_name = live->live_name();

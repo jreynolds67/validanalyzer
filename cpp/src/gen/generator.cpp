@@ -125,7 +125,7 @@ Generator::Generator(const GeneratorConfig& cfg)
         warnings_.push_back("channels " + blits +
                             " carry BLITS line-up tones (experimental): the reader "
                             "measures no A/V offset on them");
-    if (!blits.empty() && cfg_.audio.blits == BlitsVariant::Ebu13_4 && cfg_.clock.blits_ring)
+    if (!blits.empty() && cfg_.audio.blits == BlitsVariant::Ebu13_4 && cfg_.clock.circle == CircleMode::Blits)
         warnings_.push_back("BLITS uses the 13.4 s EBU loop, which drifts against the clock "
                             "ring's 12 s BLITS map");
 
@@ -148,8 +148,10 @@ Generator::Generator(const GeneratorConfig& cfg)
         const double r_out = clock_.outer_radius();
         // The OFFSETS ACTIVE banner (always the last lines when offsets are
         // set) is pinned by its ink, not its line box: the top of the first
-        // line's letters sits on picture line 2 (row 1), whatever the font;
-        // its other lines move by the same amount.
+        // line's letters sits on the first row under the edge markers (row
+        // 1 with them off), whatever the font; its other lines move by the
+        // same amount.
+        const int banner_row = cfg_.edge_markers ? edge_marker_pattern(f.width, f.height).thickness : 1;
         const std::size_t n_banner = offsets_active() ? offsets_banner_lines(cfg_).size() : 0;
         const std::size_t banner = lines.size() - n_banner;
         int banner_dy = 0;
@@ -161,7 +163,7 @@ Generator::Generator(const GeneratorConfig& cfg)
                 for (int r = 0; r < ov.height && top < 0; ++r)
                     for (int c = 0; c < ov.width; ++c)
                         if (ov.alpha[ov.at(c, r)] >= 0.5f) { top = r; break; }
-                if (top >= 0) banner_dy = 1 - top - ov.y0;
+                if (top >= 0) banner_dy = banner_row - top - ov.y0;
             }
             if (li >= banner) ov.y0 += banner_dy;
             const bool near = overlaps_disc(ov, clock_.center_x(), clock_.center_y(), r_out);
@@ -269,36 +271,39 @@ Generator::Generator(const GeneratorConfig& cfg)
         throw std::invalid_argument("text lines given but no font (--font)");
     }
     // Last, so nothing burned in covers it.
-    if (cfg_.edge_dashes) draw_edge_dashes(base_);
+    if (cfg_.edge_markers) draw_edge_markers(base_);
 }
 
-EdgeDashPattern edge_dash_pattern(int width, int height) {
-    if (height % 9 || width % (height / 9))
-        throw std::invalid_argument("edge dashes need a 16:9 picture with height a multiple of 9");
-    EdgeDashPattern p;
-    p.period = height / 9;
-    p.dash = p.period / 2;
-    p.dash -= p.dash % 2;  // even, so the pattern mirrors exactly
+EdgeMarkerPattern edge_marker_pattern(int width, int height) {
+    EdgeMarkerPattern p;
+    p.width = width;
+    p.height = height;
+    p.thickness = std::max(1, int(std::lround(height / 60.0)));
     return p;
 }
 
-void draw_edge_dashes(Frame& f) {
-    const auto pat = edge_dash_pattern(f.width, f.height);
-    const int W = f.width, H = f.height;
-    // White, through composite so 4:2:2 chroma is shared like text edges.
-    // The right column sits in a 2 px overlay so x0 stays even.
-    auto white = [](Overlay& ov, int x, int y) {
-        const size_t i = ov.at(x, y);
-        ov.y[i] = 940.f;
-        ov.alpha[i] = 1.f;
+void draw_edge_markers(Frame& f) {
+    const auto pat = edge_marker_pattern(f.width, f.height);
+    const int W = f.width, H = f.height, T = std::min({pat.thickness, W / 2, H / 2});
+    // Written straight into the frame: 4:2:2 neutral chroma, with block
+    // edges on even columns at every raster we support (W/16 is even), so
+    // no chroma pair straddles black and white. Sides first, then the top
+    // and bottom over the corners (the corners agree anyway).
+    auto put = [&](int x, int y, bool white) {
+        f.Y(x, y) = white ? 940 : 64;
+        f.Cb(x / 2, y) = 512;
+        f.Cr(x / 2, y) = 512;
     };
-    Overlay top(0, 0, W, 1), bottom(0, H - 1, W, 1);
-    for (int x = 0; x < W; ++x)
-        if (pat.on(x)) { white(top, x, 0); white(bottom, x, 0); }
-    Overlay left(0, 0, 2, H), right(W - 2, 0, 2, H);
     for (int y = 0; y < H; ++y)
-        if (pat.on(y)) { white(left, 0, y); white(right, 1, y); }
-    for (const auto* ov : {&top, &bottom, &left, &right}) composite(f, *ov);
+        for (int t = 0; t < T; ++t) {
+            put(t, y, pat.left_white(y));
+            put(W - 1 - t, y, pat.right_white(y));
+        }
+    for (int x = 0; x < W; ++x)
+        for (int t = 0; t < T; ++t) {
+            put(x, t, pat.top_white(x));
+            put(x, H - 1 - t, pat.bottom_white(x));
+        }
 }
 
 int Generator::phase_of(int64_t k) const {

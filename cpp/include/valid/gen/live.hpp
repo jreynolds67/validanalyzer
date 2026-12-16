@@ -31,6 +31,9 @@ public:
     // Show or hide the QR code (MatchBox-style beacon); applied with the
     // next change, like the others.
     virtual void set_show_qr(bool show) = 0;
+    // The circle mode and the edge markers (MatchBox generator settings);
+    // applied with the next change, like the others.
+    virtual void set_picture(CircleMode circle, bool edge_markers) = 0;
     // Thread-safe. Empty font_path = no text.
     virtual void set_text(const std::string& font_path, const std::vector<TextLine>& lines, bool default_idents) = 0;
     // The configuration on air; whether a change is waiting; the error that

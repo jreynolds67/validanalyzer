@@ -227,7 +227,8 @@ Tones default_tones() {
 }
 
 const std::vector<std::string>& tone_names() {
-    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs"};
+    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs",
+                                            "L2", "R2", "C2", "LFE2", "Ls2", "Rs2"};
     return n;
 }
 
@@ -240,7 +241,7 @@ Tones parse_tones(const json::Value& v) {
     for (int i = 0; i < kChannels; ++i) {
         const auto& x = a->as_array()[static_cast<std::size_t>(i)];
         if (!x.is_string() || std::find(names.begin(), names.end(), x.as_string()) == names.end())
-            throw Invalid("tones: channel " + std::to_string(i + 1) + " must be one of valid, L, R, C, LFE, Ls, Rs");
+            throw Invalid("tones: channel " + std::to_string(i + 1) + " must be one of valid, L, R, C, LFE, Ls, Rs, L2, R2, C2, LFE2, Ls2, Rs2");
         t[static_cast<std::size_t>(i)] = x.as_string();
     }
     return t;

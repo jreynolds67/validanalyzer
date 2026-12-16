@@ -133,9 +133,11 @@ common settings. Settings it leaves out:
 
 - `input.audio_path`: audio from a separate file (file input).
 - Generator input (`"type": "generator"`) and `output`: `tones`
-  (`"valid"` or `"blits"`), `channel_tones` (`{"3": "C"}`), `blits_variant`
-  (`hitomi` or `ebu`), `blits_ring` (draw the BLITS map in the clock ring,
-  default true), `invert_channels` (`[2, 5]`); `output.preroll_frames`.
+  (`"valid"`, `"blits"` or `"blits2"`), `channel_tones` (`{"3": "C"}`,
+  `{"9": "C2"}` for BLITS2), `blits_variant` (`hitomi` or `ebu`), `circle`
+  (`blits` default, `glits`, `blank`, `bounce`, `off`; the older
+  `blits_ring: false` means `blank`), `edge_markers` (default true; older
+  name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`.
 - `allow_profile_mismatch` (top level): measure even when the input format
   fails the profile check. Every reading is then marked; for bench work only.
 - `glass.roi`: `[x, y, w, h]` to time the Glass fade in a fixed region
@@ -191,15 +193,32 @@ until hardware arrives.
   12 s variant as the MatchBox clock ring maps it (1.7 s of 2 kHz, exactly
   three cycles long, so it stays locked to the ring); `--blits-variant ebu`
   gives Tech 3304 as published (13.4 s). `--channel-tone CH=ROLE` sets one
-  channel (`valid`, `L`, `R`, `C`, `LFE`, `Ls`, `Rs`); loopback config keys
+  channel (`valid`, `L`, `R`, `C`, `LFE`, `Ls`, `Rs`, or `L2` .. `Rs2` for
+  BLITS2, the MatchBox variant whose last section is 1.5 kHz instead of
+  2 kHz so two 5.1 groups can be told apart; preset `--tones blits2` puts
+  BLITS1 on 1-6 and BLITS2 on 7-12); loopback config keys
   `tones` and `channel_tones`, live `set_tones`. BLITS is line-up, not
   lip-sync: our reader reports those channels `FAMILY_MISMATCH` (web UI
   "NOT VALID") and never a number. How a Hitomi analyser treats it is untested.
-- **Clock ring BLITS map:** like the MatchBox references, the ring band
-  under the hand's tail shows coloured blocks that map the 12 s BLITS
-  sequence over three turns (docs/FINDINGS.md §6.6), so the picture repeats
-  every three cycles. `--no-blits-ring` (config `blits_ring: false`) draws
-  the old plain band.
+- **Circle modes** (MatchBox manual 7.1.7), `--circle` / config `circle` /
+  Settings → Generator → Circle:
+  - `blits` (default): like the MatchBox references, the ring band under the
+    hand's tail shows coloured blocks that map the 12 s BLITS sequence over
+    three turns (docs/FINDINGS.md §6.6), so the picture repeats every three
+    cycles;
+  - `glits`: the ring paints the GLITS gaps every turn (green while the left
+    legs' gap is muted, red during the right legs' two gaps, black between);
+  - `blank`: the plain comet band (`--no-blits-ring` still means this);
+  - `bounce`: no ring; a small ball bounces round the picture for
+    freeze-frame checks;
+  - `off`: no circle. The epoch crosshair stays in every mode.
+  The reader times the hand, so it measures video in `blits`, `glits` and
+  `blank` only.
+- **Edge markers** (MatchBox manual 7.1.5): castellated black and white
+  blocks round the picture edge, 16 along the top and bottom and 8 down each
+  side, alternating all the way round, H/60 deep (18 px at 1080). On by
+  default; `--no-edge-markers` / config `edge_markers: false` / the Settings
+  checkbox turns them off. The OFFSETS ACTIVE banner sits just under them.
 - **Text:** `--font` with any TTF/OTF font draws default idents (title,
   format, `UNCAL SOURCE`); `--text "x,y,size,#RRGGBB,TEXT"` places lines
   (fractions of the picture). Text crossing the ring is warned about.

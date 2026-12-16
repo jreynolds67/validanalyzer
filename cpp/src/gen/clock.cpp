@@ -3,6 +3,8 @@
 #include "valid/blits_ring.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <stdexcept>
 #include <cmath>
 #include <iterator>
 #include <numbers>
@@ -12,7 +14,44 @@ namespace valid::gen {
 namespace {
 constexpr double kPi = std::numbers::pi;
 double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
+
+// The GLITS inlay (MatchBox manual figure 9): over each 4 s cycle, green
+// while the left legs' gap is muted, red during the right legs' two gaps,
+// black elsewhere. `s` is real seconds from the epoch, `cycle_s` the
+// cycle's length; the gap times are the generator's (AudioConfig
+// defaults: 0.375 s gaps, right gaps from 0.75 and 1.5 s).
+blits::RingYcc glits_ycc(double s, double cycle_s) {
+    s = std::fmod(s, cycle_s);
+    if (s < 0) s += cycle_s;
+    constexpr double gap = 0.375;
+    if (s < gap) return blits::ring_ycc(blits::RingColour::R);  // green
+    if ((s >= 0.75 && s < 0.75 + gap) || (s >= 1.5 && s < 1.5 + gap))
+        return blits::ring_ycc(blits::RingColour::L);           // red
+    return blits::ring_ycc(blits::RingColour::Black);
+}
 }  // namespace
+
+CircleMode parse_circle_mode(const std::string& in) {
+    std::string s;
+    for (char c : in) s += char(std::tolower(static_cast<unsigned char>(c)));
+    if (s == "off" || s == "none") return CircleMode::Off;
+    if (s == "blits") return CircleMode::Blits;
+    if (s == "glits") return CircleMode::Glits;
+    if (s == "blank") return CircleMode::Blank;
+    if (s == "bounce") return CircleMode::Bounce;
+    throw std::invalid_argument("circle must be off, blits, glits, blank or bounce: " + in);
+}
+
+const char* circle_mode_name(CircleMode m) {
+    switch (m) {
+        case CircleMode::Off: return "off";
+        case CircleMode::Blits: return "blits";
+        case CircleMode::Glits: return "glits";
+        case CircleMode::Blank: return "blank";
+        case CircleMode::Bounce: return "bounce";
+    }
+    return "?";
+}
 
 ClockRenderer::ClockRenderer(const VideoFormat& fmt, const ClockConfig& cfg)
     : fmt_(fmt), cfg_(cfg) {
@@ -99,10 +138,75 @@ int ClockRenderer::frames_from_epoch(int phase) const {
     return dt;
 }
 
-int ClockRenderer::turns() const { return cfg_.blits_ring ? blits::kRingTurns : 1; }
+int ClockRenderer::turns() const { return cfg_.circle == CircleMode::Blits ? blits::kRingTurns : 1; }
+
+bool ClockRenderer::has_ring() const {
+    return cfg_.circle == CircleMode::Blits || cfg_.circle == CircleMode::Glits ||
+           cfg_.circle == CircleMode::Blank;
+}
+
+Overlay ClockRenderer::render_bounce(int phase) const {
+    // A white ball with a thin black rim, so it shows on any background.
+    // Its centre runs a triangle wave on each axis between the edges,
+    // bounce_trips_* round trips per cycle, so the path repeats every
+    // cycle and the frame caches (keyed by phase) still hold.
+    const double H = fmt_.height, W = fmt_.width;
+    const double r = std::max(2.0, cfg_.bounce_radius_fraction * H);
+    const double rim = std::max(1.0, H / 540.0);
+    const double u = double(phase) / double(fmt_.frames_per_cycle);
+    auto tri = [](double v) {  // 0 -> 1 -> 0 over v in [0, 1)
+        v -= std::floor(v);
+        return v < 0.5 ? 2.0 * v : 2.0 - 2.0 * v;
+    };
+    const double cx = r + (W - 2 * r) * tri(u * cfg_.bounce_trips_x);
+    const double cy = r + (H - 2 * r) * tri(u * cfg_.bounce_trips_y + 0.25);
+    const int bx0 = std::max(0, int(std::floor(cx - r - 1)) & ~1);
+    const int by0 = std::max(0, int(std::floor(cy - r - 1)));
+    const int bx1 = std::min(fmt_.width, int(std::ceil(cx + r + 1)) + 1);
+    const int by1 = std::min(fmt_.height, int(std::ceil(cy + r + 1)));
+    Overlay ov(bx0, by0, bx1 - bx0, by1 - by0);
+    const int ss = std::max(1, cfg_.supersample);
+    const double pitch = 1.0 / ss;
+    const double white10 = y10_from_full8(cfg_.white), black10 = y10_from_full8(0.0);
+    for (int py = by0; py < by1; ++py)
+        for (int px = bx0; px < bx1; ++px) {
+            double cover = 0.0, lum = 0.0;
+            for (int sy = 0; sy < ss; ++sy)
+                for (int sx = 0; sx < ss; ++sx) {
+                    const double d = std::hypot(px + (sx + 0.5) * pitch - cx, py + (sy + 0.5) * pitch - cy);
+                    if (d >= r) continue;
+                    cover += 1.0;
+                    lum += d >= r - rim ? black10 : white10;
+                }
+            if (cover <= 0.0) continue;
+            const size_t i = ov.at(px - bx0, py - by0);
+            ov.alpha[i] = float(cover / (ss * ss));
+            ov.y[i] = float(lum / cover);
+        }
+    return ov;
+}
+
+ClockRenderer::Box ClockRenderer::box(int phase) const {
+    if (cfg_.circle == CircleMode::Off) return {};
+    if (cfg_.circle == CircleMode::Bounce) {
+        const Overlay b = render_bounce(phase);
+        return {b.x0, std::min(fmt_.width, (b.x0 + b.width + 1) & ~1), b.y0, b.y0 + b.height};
+    }
+    return {x0_, std::min(fmt_.width, (x0_ + w_ + 1) & ~1), y0_, y0_ + h_};
+}
 
 Overlay ClockRenderer::render(int phase, int turn) const {
+    if (cfg_.circle == CircleMode::Off) return Overlay(0, 0, 0, 0);
+    if (cfg_.circle == CircleMode::Bounce) return render_bounce(phase);
     Overlay ov(x0_, y0_, w_, h_);
+    const bool mapped = cfg_.circle != CircleMode::Blank;  // a colour map under the hand
+    const bool glits = cfg_.circle == CircleMode::Glits;
+    const double cycle_s = double(fmt_.frames_per_cycle) * fmt_.fps_den / fmt_.fps_num;
+    // Block colour at `deg` degrees behind the hand's position this frame.
+    auto block = [&](double s_hand, double deg) {
+        if (glits) return glits_ycc((s_hand - blits::kTurnNominalS * deg / 360.0) * cycle_s / blits::kTurnNominalS, cycle_s);
+        return blits::ring_ycc(blits::ring_colour(s_hand - blits::kTurnNominalS * deg / 360.0));
+    };
 
     const double hand = hand_deg(phase);
     const int ss2 = std::max(1, cfg_.supersample) * std::max(1, cfg_.supersample);
@@ -128,7 +232,7 @@ Overlay ClockRenderer::render(int phase, int turn) const {
                 const double behind = std::fmod(hand - s.angle + 30.0 + 720.0, 360.0) - 30.0;
                 const double edge = clamp01(0.5 + behind * s.k);
                 const double w = edge * key_tail_alpha(std::max(behind, 0.0));
-                const double top = cfg_.blits_ring ? ring_white10 : white10;
+                const double top = mapped ? ring_white10 : white10;
                 const double key10 = y10_from_full8(s.value);
                 v = key10 + (top - key10) * w;
                 a = 1.0;
@@ -140,7 +244,7 @@ Overlay ClockRenderer::render(int phase, int turn) const {
                 // dissolves linearly behind it.
                 const double behind = std::fmod(hand - s.angle + 30.0 + 720.0, 360.0) - 30.0;
                 const double edge = clamp01(0.5 + behind * s.k);
-                if (!cfg_.blits_ring) {
+                if (!mapped) {
                     const double lit = edge * std::max(0.0, 1.0 - behind / cfg_.tail_deg);
                     v = plain10 + (white10 - plain10) * lit;
                 } else {
@@ -148,10 +252,8 @@ Overlay ClockRenderer::render(int phase, int turn) const {
                     // Ahead of it (and in the edge's anti-aliasing): the
                     // block the last turn left, fully revealed.
                     const double b = std::max(behind, 0.0);
-                    const auto now = blits::ring_ycc(
-                        blits::ring_colour(s_hand - blits::kTurnNominalS * b / 360.0));
-                    const auto old = blits::ring_ycc(
-                        blits::ring_colour(s_hand - blits::kTurnNominalS * (behind + 360.0) / 360.0));
+                    const auto now = block(s_hand, b);
+                    const auto old = block(s_hand, behind + 360.0);
                     const double f = clamp01((b - cfg_.ring_reveal_from_deg) /
                                              (cfg_.ring_reveal_to_deg - cfg_.ring_reveal_from_deg));
                     const double ramp = ring_white10 + (64.0 - ring_white10) * std::min(1.0, b / cfg_.ring_fade_deg);

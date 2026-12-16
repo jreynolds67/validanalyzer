@@ -20,17 +20,35 @@
 //    previous turn's blocks; the tail dissolves into this turn's.
 //
 // Every timing element lives in luma (spec 3.6). The ring's blocks are the
-// only chroma the clock writes; with blits_ring off it is neutral.
+// only chroma the clock writes; in Blank mode it is neutral.
+//
+// Circle modes, as on the MatchBox generator (manual 7.1.7):
+//   Off    -- no circle (the crosshair flash stays, it is separate);
+//   Blits  -- the ring paints the 12 s BLITS map over three turns (default);
+//   Glits  -- the ring paints the 4 s GLITS map every turn: green at the
+//             L gap, red at the two R gaps, black elsewhere;
+//   Blank  -- plain comet rotation, a neutral band;
+//   Bounce -- no ring: a small circle bouncing round the picture, for
+//             freeze-frame checks. Its path repeats every cycle.
+// The analyzer times the hand, so it reads video A/V only in Blits, Glits
+// and Blank.
 #pragma once
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "valid/gen/format.hpp"
 #include "valid/gen/frame.hpp"
 
 namespace valid::gen {
+
+enum class CircleMode { Off, Blits, Glits, Blank, Bounce };
+// "off", "blits", "glits", "blank", "bounce" (case-insensitive); throws
+// std::invalid_argument.
+CircleMode parse_circle_mode(const std::string& s);
+const char* circle_mode_name(CircleMode m);
 
 struct ClockConfig {
     // R: radius of the outer white border, as a fraction of picture
@@ -48,10 +66,16 @@ struct ClockConfig {
     // Levels, 8-bit full-range luma (the unit the spec quotes).
     double white = 250.0;
     double keyline = 12.0;
-    double band_base = 40.0;       // band where the tail is not (blits_ring off)
-    // Paint the three-turn BLITS block map into the band (the reference
-    // does). Off: a plain band_base band that repeats every turn.
-    bool blits_ring = true;
+    double band_base = 40.0;       // band where the tail is not (Blank mode)
+    // What the circle shows (see CircleMode). Blits paints the three-turn
+    // BLITS block map into the band, as the reference does; Blank is a
+    // plain band_base band that repeats every turn.
+    CircleMode circle = CircleMode::Blits;
+    // Bounce mode: the ball's radius as a fraction of picture height, and
+    // how many round trips it makes across the picture per cycle on each
+    // axis (coprime, so it covers the picture).
+    double bounce_radius_fraction = 0.03;
+    int bounce_trips_x = 2, bounce_trips_y = 3;
     // Hand, plain band: white at the leading edge, fading to band_base over
     // tail_deg behind it (the luma-only fit, ~105 deg). Must be < 330.
     double tail_deg = 105.0;
@@ -118,13 +142,19 @@ class ClockRenderer {
 public:
     ClockRenderer(const VideoFormat& fmt, const ClockConfig& cfg);
 
-    // Ring overlay for sequence frame `phase` in [0, frames_per_cycle) of
+    // Circle overlay for sequence frame `phase` in [0, frames_per_cycle) of
     // turn `turn` (0..2) of the BLITS ring map; phase 0 is the epoch frame,
     // with the hand's leading edge exactly at 12 o'clock. The turn only
-    // matters with blits_ring on.
+    // matters in Blits mode. Off: an empty overlay. Bounce: the ball.
     Overlay render(int phase, int turn = 0) const;
-    // Turns in one full ring sequence: 3 with blits_ring on, else 1.
+    // Turns in one full ring sequence: 3 in Blits mode, else 1.
     int turns() const;
+    // Whether the mode draws the ring and its hand (Blits, Glits, Blank).
+    bool has_ring() const;
+    // The box render(phase) can write, [x0, x1) x [y0, y1), x0 even;
+    // empty (x0 == x1) in Off mode. The frame caches patch only this.
+    struct Box { int x0 = 0, x1 = 0, y0 = 0, y1 = 0; };
+    Box box(int phase) const;
 
     // Crosshair overlay for a phase, if that frame carries one (the seven
     // frames centred on the epoch).
@@ -146,6 +176,7 @@ private:
     struct Sub { uint8_t kind; float value; float alpha; float angle; float k; };
 
     Overlay make_crosshair(const ClockConfig::CrosshairStep& step) const;
+    Overlay render_bounce(int phase) const;
     double key_tail_alpha(double behind) const;
 
     VideoFormat fmt_;

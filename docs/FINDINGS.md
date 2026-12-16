@@ -563,7 +563,7 @@ Measured per frame and angle:
   (00:00:00;00 vs 01:00:00;00), so the map is not tied to timecode.
 
 Implemented: block codes and the map in `cpp/include/valid/blits_ring.hpp`;
-the generator paints it (`ClockConfig::blits_ring`, default on) and its BLITS
+the generator paints it (`ClockConfig::circle`, default `Blits`) and its BLITS
 tones default to this 12 s variant locked to three cycles
 (`--blits-variant hitomi|ebu`); the reader reports the turn and BLITS phase
 from the ring luma alone (`video::read_ring_turn`, status `ring_turn`,

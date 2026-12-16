@@ -209,10 +209,50 @@ int main(int argc, char** argv) {
     // A plain band (no map) reads as no ring, not as a wrong turn.
     {
         auto cfg = config(0.0);
-        cfg.clock.blits_ring = false;
+        cfg.clock.circle = gen::CircleMode::Blank;
         gen::LoopbackSource p(cfg, opt);
         const Run rp = run(p, prof, 60 + 4 * 240, -1, [] {});
         CHECK(!rp.ring_turn);
+    }
+
+    // Circle modes. The hand is the same in GLITS and Blank, so the reader
+    // times them as it does BLITS (and GLITS is not mistaken for a BLITS
+    // turn). Bounce and Off draw no hand: no video timing, so nothing locks.
+    for (auto mode : {gen::CircleMode::Glits, gen::CircleMode::Blank}) {
+        auto cfg = config(-7.3);
+        cfg.clock.circle = mode;
+        gen::LoopbackSource p(cfg, opt);
+        const Run rp = run(p, prof, frames, -1, [] {});
+        CHECK(!rp.ring_turn);
+        for (size_t i = 0; i < rp.headline.size() && i < ra.headline.size(); ++i) {
+            const double d = rp.headline[i] - ra.headline[i];
+            if (std::abs(d) >= 0.05 || rp.status[i] != "LOCKED")
+                std::printf("  circle %s ch %2zu: %+8.4f vs BLITS %+8.4f %s\n", gen::circle_mode_name(mode), i + 1,
+                            rp.headline[i], ra.headline[i], rp.status[i].c_str());
+            CHECK(std::abs(d) < 0.05);
+            CHECK(rp.status[i] == "LOCKED");
+        }
+    }
+    for (auto mode : {gen::CircleMode::Bounce, gen::CircleMode::Off}) {
+        auto cfg = config(-7.3);
+        cfg.clock.circle = mode;
+        gen::LoopbackSource p(cfg, opt);
+        const Run rp = run(p, prof, 60 + 4 * 240, -1, [] {});
+        int locked = 0;
+        for (const auto& s : rp.status) locked += s == "LOCKED";
+        std::printf("  circle %s: %d locked, first status %s\n", gen::circle_mode_name(mode), locked,
+                    rp.status.empty() ? "-" : rp.status[0].c_str());
+        CHECK(locked == 0);
+    }
+    // A live set_picture() goes on air like any other change.
+    {
+        gen::LoopbackSource p(config(0.0), opt);
+        p.set_picture(gen::CircleMode::Bounce, false);
+        // The new frames build off-air; it goes on air at the next swap after that.
+        for (int n = 0; n < 40 * 240 && (p.change_pending() || p.settings().clock.circle != gen::CircleMode::Bounce);)
+            n += p.next().kind == source::Unit::Kind::Frame;
+        CHECK(p.settings().clock.circle == gen::CircleMode::Bounce && !p.settings().edge_markers);
+        CHECK(!p.change_pending());
     }
 
     // Live change: start at -7.3 ms, key in +15 ms after two cycles. The

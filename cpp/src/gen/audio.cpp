@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 #include <stdexcept>
 
@@ -52,6 +53,9 @@ void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64
     static const Ident idents[] = {
         {ToneRole::BlitsL, 880.0}, {ToneRole::BlitsR, 880.0}, {ToneRole::BlitsC, 1320.0},
         {ToneRole::BlitsLFE, 82.5}, {ToneRole::BlitsLs, 660.0}, {ToneRole::BlitsRs, 660.0}};
+    // BLITS2 differs only in the last section: fold it onto BLITS1's roles.
+    const int set = blits_variant_of(role);
+    role = idents[blits_slot_of(role)].role;
     // Section 1, 0-4.8 s: one 600 ms burst per channel, 800 ms apart.
     for (int i = 0; i < 6; ++i)
         if (idents[i].role == role) put(0.8 * i, 0.8 * i + 0.6, 0.8 * i, idents[i].hz, amp);
@@ -64,41 +68,48 @@ void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64
         for (int j = 0; j < 3; ++j) put(6.1 + 0.6 * j, 6.4 + 0.6 * j, 4.8, 1000.0, amp);
         put(7.9, 9.9, 4.8, 1000.0, amp);
     }
-    // Section 3: in-phase 2 kHz on all channels at 6 dB below the ident
-    // level (-24 vs -18 dBFS in the standard). Tech 3304: 0.3 s silence,
-    // 10.2-13.2 s, then 0.2 s silence. Hitomi12 (the ring): 0.2 s silence,
-    // 10.1-11.8 s, 0.2 s silence.
+    // Section 3: in-phase 2 kHz (BLITS2: 1.5 kHz) on all channels at 6 dB
+    // below the ident level (-24 vs -18 dBFS in the standard). Tech 3304:
+    // 0.3 s silence, 10.2-13.2 s, then 0.2 s silence. Hitomi12 (the ring):
+    // 0.2 s silence, 10.1-11.8 s, 0.2 s silence.
     const double g = std::pow(10.0, -6.0 / 20.0);
-    if (hitomi) put(blits::kSec3StartS, blits::kSec3EndS, blits::kSec3StartS, 2000.0, amp * g);
-    else put(10.2, 13.2, 10.2, 2000.0, amp * g);
+    const double end_hz = set == 2 ? kBlits2EndHz : kBlits1EndHz;
+    if (hitomi) put(blits::kSec3StartS, blits::kSec3EndS, blits::kSec3StartS, end_hz, amp * g);
+    else put(10.2, 13.2, 10.2, end_hz, amp * g);
 }
 
 }  // namespace
+
+int blits_variant_of(ToneRole r) {
+    if (r == ToneRole::Valid) return 0;
+    return int(r) >= int(ToneRole::Blits2L) ? 2 : 1;
+}
+
+int blits_slot_of(ToneRole r) {
+    if (r == ToneRole::Valid) return -1;
+    return (int(r) - int(ToneRole::BlitsL)) % 6;
+}
 
 ToneRole parse_tone_role(const std::string& in) {
     std::string s;
     for (char c : in) s += char(std::tolower(static_cast<unsigned char>(c)));
     if (s == "valid") return ToneRole::Valid;
-    if (s == "l") return ToneRole::BlitsL;
-    if (s == "r") return ToneRole::BlitsR;
-    if (s == "c") return ToneRole::BlitsC;
-    if (s == "lfe") return ToneRole::BlitsLFE;
-    if (s == "ls") return ToneRole::BlitsLs;
-    if (s == "rs") return ToneRole::BlitsRs;
-    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls or Rs: " + in);
+    int base = int(ToneRole::BlitsL);
+    if (s.size() > 1 && s.back() == '2') {
+        base = int(ToneRole::Blits2L);
+        s.pop_back();
+    }
+    static const char* slots[] = {"l", "r", "c", "lfe", "ls", "rs"};
+    for (int i = 0; i < 6; ++i)
+        if (s == slots[i]) return ToneRole(base + i);
+    throw std::invalid_argument("tone role must be valid, L, R, C, LFE, Ls, Rs or L2 .. Rs2: " + in);
 }
 
 const char* tone_role_name(ToneRole r) {
-    switch (r) {
-        case ToneRole::Valid: return "valid";
-        case ToneRole::BlitsL: return "L";
-        case ToneRole::BlitsR: return "R";
-        case ToneRole::BlitsC: return "C";
-        case ToneRole::BlitsLFE: return "LFE";
-        case ToneRole::BlitsLs: return "Ls";
-        case ToneRole::BlitsRs: return "Rs";
-    }
-    return "?";
+    static const char* names[] = {"valid", "L", "R", "C", "LFE", "Ls", "Rs",
+                                  "L2", "R2", "C2", "LFE2", "Ls2", "Rs2"};
+    const int i = int(r);
+    return i >= 0 && i < int(std::size(names)) ? names[i] : "?";
 }
 
 BlitsVariant parse_blits_variant(const std::string& in) {
@@ -117,7 +128,14 @@ std::array<ToneRole, 16> tone_preset(const std::string& name) {
         t[3] = ToneRole::BlitsLFE; t[4] = ToneRole::BlitsLs; t[5] = ToneRole::BlitsRs;
         return t;
     }
-    throw std::invalid_argument("tone preset must be valid or blits: " + name);
+    if (name == "blits2") {
+        for (int i = 0; i < 6; ++i) {
+            t[i] = ToneRole(int(ToneRole::BlitsL) + i);
+            t[6 + i] = ToneRole(int(ToneRole::Blits2L) + i);
+        }
+        return t;
+    }
+    throw std::invalid_argument("tone preset must be valid, blits or blits2: " + name);
 }
 
 int carrier_cycles(const VideoFormat& fmt, int channel, int sample_rate) {

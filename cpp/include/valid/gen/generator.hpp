@@ -25,9 +25,9 @@ struct GeneratorConfig {
     std::string font_path;            // empty = no text
     std::vector<TextLine> text;       // explicit ident lines
     bool default_idents = true;       // used when a font is given and `text` is empty
-    // 1 px white dashed line on the picture's outermost rows and columns
-    // (see edge_dash_pattern).
-    bool edge_dashes = true;
+    // Castellated black/white markers round the picture edge, as on the
+    // MatchBox generator (see edge_marker_pattern).
+    bool edge_markers = true;
     // Stream frame at which the first epoch falls. Lets a file start a
     // little before the first flash so a decoder sees it whole.
     int lead_in_frames = 60;
@@ -36,21 +36,27 @@ struct GeneratorConfig {
     bool show_qr = true;
 };
 
-// The edge dashes: period and dash length in pixels, the same on all four
-// edges. The period is H/9, the largest that divides both edges of a 16:9
-// picture (gcd(1920, 1080) = 120, gcd(1280, 720) = 80), so each edge holds
-// a whole number of periods (16 x 9 at 1080, the same counts at 720). Dashes
-// and gaps are equal, half the period (60 on 60 off at 1080, 40/40 at 720),
-// and dashes are centred on every corner, so each corner is an L of two half dashes and
-// the pattern mirrors left/right and top/bottom.
-struct EdgeDashPattern {
-    int period = 0;
-    int dash = 0;
-    // On or off at distance u (0..edge-1) along an edge from either end.
-    bool on(int u) const { return ((u + dash / 2) % period) < dash; }
+// The edge markers (MatchBox manual 7.1.5, figure 6): alternating black and
+// white blocks round the picture perimeter, read off the manual's figure:
+// 16 blocks along the top and bottom (W/16, 120 px at 1080) and 8 down each
+// side (H/8, 135 px), alternating all the way round, so every corner is one
+// colour: white top left and bottom right, black top right and bottom left.
+// That makes it a checkerboard on the edge: on the top edge block i is white
+// when i is even, on the bottom when i is odd; on the left side block j is
+// white when j is even, on the right when j is odd. The band is `thickness`
+// px deep, H/60 (18 at 1080, 12 at 720), the depth the manual's figure shows.
+struct EdgeMarkerPattern {
+    int width = 0, height = 0, thickness = 0;
+    // Block index along the top/bottom edge at column x, down a side at row y.
+    int col_block(int x) const { return int((long long)x * 16 / width); }
+    int row_block(int y) const { return int((long long)y * 8 / height); }
+    bool top_white(int x) const { return col_block(x) % 2 == 0; }
+    bool bottom_white(int x) const { return col_block(x) % 2 == 1; }
+    bool left_white(int y) const { return row_block(y) % 2 == 0; }
+    bool right_white(int y) const { return row_block(y) % 2 == 1; }
 };
-EdgeDashPattern edge_dash_pattern(int width, int height);
-void draw_edge_dashes(Frame& f);
+EdgeMarkerPattern edge_marker_pattern(int width, int height);
+void draw_edge_markers(Frame& f);
 
 class Generator {
 public:

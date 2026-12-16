@@ -1,11 +1,14 @@
 // Unit tests for the C++ generator. No framework: each CHECK prints and
 // counts failures; the process exits non-zero if any failed.
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <numbers>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "valid/blits_ring.hpp"
 #include "valid/gen/audio.hpp"
@@ -226,7 +229,7 @@ static void test_stream_alignment() {
 
 static void test_checkfield_exact() {
     GeneratorConfig cfg;  // pathological by default
-    cfg.edge_dashes = false;  // test_edge_dashes checks they touch only the edge
+    cfg.edge_markers = false;  // test_edge_markers checks they touch only the edge
     Generator gen(cfg);
     const Frame f = gen.video_frame(60 + 120);  // half a cycle from the epoch
     // Corners and just outside the clock: untouched RP 198 words.
@@ -332,7 +335,7 @@ static void test_clock() {
     CHECK(a0.y != a1.y);
 
     // Ring map off: the plain band, the same every turn.
-    gcfg.clock.blits_ring = false;
+    gcfg.clock.circle = CircleMode::Blank;
     Generator plain(gcfg);
     CHECK(plain.frames_per_sequence() == 240);
     const Frame p = plain.video_frame(60 + 60);
@@ -381,49 +384,184 @@ static void test_text() {
         for (int x = 60; x < 700; ++x) bright += f.Y(x, y) > 900;
     CHECK(bright > 200);
     // And the far right of the top band is still pure checkfield.
-    CHECK(f.Y(1270, 20) == 0x198);
+    CHECK(f.Y(1250, 20) == 0x198);  // inside the edge markers
 }
 
-static void test_edge_dashes() {
+static void test_edge_markers() {
     for (const char* name : {"1080p59.94", "720p59.94"}) {
         const auto fmt = find_format(name);
         const int W = fmt.width, H = fmt.height;
-        const auto pat = edge_dash_pattern(W, H);
-        CHECK(pat.period == H / 9);
-        CHECK(W % pat.period == 0 && H % pat.period == 0);
+        const auto pat = edge_marker_pattern(W, H);
+        const int T = pat.thickness;
+        CHECK(T == (H == 1080 ? 18 : 12));
         GeneratorConfig cfg;
         cfg.format = fmt;
         Generator g(cfg);
         const Frame& b = g.base();
-        auto white = [&](int x, int y) { return b.Y(x, y) == 940; };
-        // Every corner pixel is lit; mirror symmetry on all four edges.
-        CHECK(white(0, 0) && white(W - 1, 0) && white(0, H - 1) && white(W - 1, H - 1));
-        int lit = 0, runs = 0;
-        for (int x = 0; x < W; ++x) {
-            CHECK(white(x, 0) == pat.on(x));
-            CHECK(white(x, 0) == white(W - 1 - x, 0));
-            CHECK(white(x, 0) == white(x, H - 1));
-            lit += white(x, 0);
-            runs += white(x, 0) && (x == 0 || !white(x - 1, 0));
+        auto white = [&](int x, int y) { return b.Y(x, y) == 940 && b.Cb(x / 2, y) == 512 && b.Cr(x / 2, y) == 512; };
+        auto black = [&](int x, int y) { return b.Y(x, y) == 64 && b.Cb(x / 2, y) == 512 && b.Cr(x / 2, y) == 512; };
+        // Corners as in the manual's figure: white top left and bottom
+        // right, black top right and bottom left.
+        CHECK(white(0, 0) && black(W - 1, 0) && black(0, H - 1) && white(W - 1, H - 1));
+        // 16 blocks along the top and bottom, 8 down the sides, alternating;
+        // the band is T deep everywhere.
+        auto runs = [](const std::vector<bool>& v) {
+            int n = 1;
+            for (std::size_t i = 1; i < v.size(); ++i) n += v[i] != v[i - 1];
+            return n;
+        };
+        for (int t : {0, T - 1}) {
+            std::vector<bool> top, bottom, left, right;
+            for (int x = 0; x < W; ++x) {
+                CHECK(white(x, t) || black(x, t));
+                CHECK(white(x, H - 1 - t) == !white(x, t));  // bottom is the top inverted
+                top.push_back(white(x, t));
+                bottom.push_back(white(x, H - 1 - t));
+            }
+            for (int y = 0; y < H; ++y) {
+                CHECK(white(t, y) || black(t, y));
+                CHECK(white(W - 1 - t, y) == !white(t, y));
+                left.push_back(white(t, y));
+                right.push_back(white(W - 1 - t, y));
+            }
+            CHECK(runs(top) == 16 && runs(bottom) == 16 && runs(left) == 8 && runs(right) == 8);
+            CHECK(white(W / 16 - 1, t) && !white(W / 16, t));  // block edges at W/16
+            CHECK(white(t, H / 8 - 1) && !white(t, H / 8));    // and H/8
         }
-        CHECK(lit == W / pat.period * pat.dash);
-        CHECK(runs == W / pat.period + 1);  // whole dashes plus the two corner halves
-        for (int y = 0; y < H; ++y) {
-            CHECK(white(0, y) == pat.on(y));
-            CHECK(white(0, y) == white(0, H - 1 - y));
-            CHECK(white(0, y) == white(W - 1, y));
-        }
-        // Inside the edge, nothing changes.
-        cfg.edge_dashes = false;
+        // Inside the band, nothing changes.
+        cfg.edge_markers = false;
         Generator plain(cfg);
         bool inner_same = true;
-        for (int y = 1; y < H - 1 && inner_same; ++y)
-            for (int x = 1; x < W - 1; ++x)
+        for (int y = T; y < H - T && inner_same; ++y)
+            for (int x = T; x < W - T; ++x)
                 if (b.Y(x, y) != plain.base().Y(x, y)) { inner_same = false; break; }
         CHECK(inner_same);
     }
-    CHECK(edge_dash_pattern(1920, 1080).dash == 60);
-    CHECK(edge_dash_pattern(1280, 720).dash == 40);
+}
+
+static void test_circle_modes() {
+    GeneratorConfig cfg;  // 720p59.94
+    cfg.edge_markers = false;
+    CHECK(parse_circle_mode("GLITS") == CircleMode::Glits);
+    CHECK(std::string(circle_mode_name(CircleMode::Bounce)) == "bounce");
+    bool threw = false;
+    try { parse_circle_mode("spin"); } catch (const std::invalid_argument&) { threw = true; }
+    CHECK(threw);
+    const int F = cfg.format.frames_per_cycle;
+    // Off: the circle draws nothing, but the epoch crosshair is still there.
+    {
+        cfg.clock.circle = CircleMode::Off;
+        Generator g(cfg);
+        CHECK(g.frames_per_sequence() == F);
+        const Frame f = g.video_frame(60 + 100);
+        CHECK(f.y == g.base().y);
+        CHECK(g.video_frame(60).y != g.base().y);  // the flash
+    }
+    // Bounce: a ball that moves every frame, repeats every cycle and stays
+    // inside the picture.
+    {
+        cfg.clock.circle = CircleMode::Bounce;
+        Generator g(cfg);
+        const auto& clk = g.clock();
+        CHECK(!clk.has_ring());
+        CHECK(g.frames_per_sequence() == F);
+        const auto b0 = clk.box(100), b1 = clk.box(101), b2 = clk.box(100 + F);
+        CHECK(b0.x0 != b1.x0 || b0.y0 != b1.y0);
+        CHECK(b0.x0 == b2.x0 && b0.y0 == b2.y0);
+        for (int p = 0; p < F; ++p) {
+            const auto b = clk.box(p);
+            CHECK(b.x0 >= 0 && b.y0 >= 0 && b.x1 <= cfg.format.width && b.y1 <= cfg.format.height);
+            CHECK(b.x1 - b.x0 <= 2 * int(0.03 * 720) + 10);
+        }
+        const Overlay ov = clk.render(100);
+        int lit = 0;
+        for (float a : ov.alpha) lit += a > 0.99f;
+        CHECK(lit > 3 * 21 * 21);  // about pi r^2, r = 21.6 px
+    }
+    // GLITS: the ring repeats every turn; well behind the hand the band
+    // shows green for the L gap and red for the R gaps, black elsewhere.
+    {
+        cfg.clock.circle = CircleMode::Glits;
+        Generator g(cfg);
+        CHECK(g.frames_per_sequence() == F);
+        const auto& clk = g.clock();
+        CHECK(clk.has_ring());
+        // Hand at 355 deg; sample the band at angle a.
+        const Overlay ov = clk.render(F * 355 / 360);
+        const double R = clk.ring_radius() * 0.948;
+        auto at = [&](double deg) {
+            const double rad = deg * std::numbers::pi / 180.0;
+            const int x = int(std::lround(clk.center_x() + R * std::sin(rad) - 0.5));
+            const int y = int(std::lround(clk.center_y() - R * std::cos(rad) - 0.5));
+            const size_t i = ov.at(x - ov.x0, y - ov.y0);
+            return std::array<double, 3>{ov.y[i], ov.cb[i], ov.cr[i]};
+        };
+        // A turn is 4 s: the L gap 0-0.375 s = 0-34 deg, the R gaps 67-101
+        // and 135-169 deg, all more than 182 deg behind a hand at 355 (or
+        // just ahead of it, showing the last turn, which is the same).
+        const auto green = at(17), red1 = at(84), red2 = at(152), dark = at(50), dark2 = at(110);
+        CHECK(std::abs(green[0] - 463) < 3 && std::abs(green[2] - 254) < 3);
+        CHECK(std::abs(red1[0] - 185) < 3 && std::abs(red1[2] - 800) < 3);
+        CHECK(std::abs(red2[0] - 185) < 3 && std::abs(red2[2] - 800) < 3);
+        CHECK(std::abs(dark[0] - 64) < 3 && std::abs(dark2[0] - 64) < 3);
+    }
+    // Blank: neutral band, one turn.
+    {
+        cfg.clock.circle = CircleMode::Blank;
+        Generator g(cfg);
+        CHECK(g.frames_per_sequence() == F);
+        const Overlay ov = g.clock().render(100);
+        bool neutral = true;
+        for (size_t i = 0; i < ov.alpha.size(); ++i)
+            if (ov.alpha[i] > 0 && (std::abs(ov.cb[i] - 512) > 0.5 || std::abs(ov.cr[i] - 512) > 0.5)) neutral = false;
+        CHECK(neutral);
+    }
+    // Blits (default): three turns.
+    {
+        cfg.clock.circle = CircleMode::Blits;
+        Generator g(cfg);
+        CHECK(g.frames_per_sequence() == 3 * F);
+    }
+}
+
+static void test_blits2() {
+    CHECK(parse_tone_role("ls2") == ToneRole::Blits2Ls);
+    CHECK(std::string(tone_role_name(ToneRole::Blits2LFE)) == "LFE2");
+    CHECK(parse_tone_role(tone_role_name(ToneRole::Blits2R)) == ToneRole::Blits2R);
+    CHECK(blits_variant_of(ToneRole::BlitsC) == 1 && blits_variant_of(ToneRole::Blits2C) == 2);
+    CHECK(blits_variant_of(ToneRole::Valid) == 0);
+    CHECK(blits_slot_of(ToneRole::Blits2Rs) == 5 && blits_slot_of(ToneRole::BlitsL) == 0);
+    const auto t = tone_preset("blits2");
+    CHECK(t[0] == ToneRole::BlitsL && t[5] == ToneRole::BlitsRs);
+    CHECK(t[6] == ToneRole::Blits2L && t[11] == ToneRole::Blits2Rs && t[12] == ToneRole::Valid);
+
+    // BLITS2 is BLITS1 with the last section at 1.5 kHz: identical up to
+    // 10.1 s, then a 1.5 kHz tone at the same level.
+    const auto fmt = find_format("720p59.94");
+    AudioConfig cfg;
+    cfg.tone = t;
+    AudioSequence seq(fmt, cfg);
+    CHECK(seq.period(1) == seq.period(7));
+    const auto& b1 = seq.raw_cycle(3);  // C, BLITS1
+    const auto& b2 = seq.raw_cycle(9);  // C2
+    const double scale = double(seq.period(3)) / (12.0 * 48000);
+    const int64_t s3 = std::llround(10.1 * 48000 * scale), e3 = std::llround(11.8 * 48000 * scale);
+    bool same_before = true;
+    for (int64_t n = 0; n < s3; ++n) same_before = same_before && b1[size_t(n)] == b2[size_t(n)];
+    CHECK(same_before);
+    // Frequency by zero crossings over section 3.
+    auto hz = [&](const std::vector<double>& v) {
+        int z = 0;
+        for (int64_t n = s3 + 1; n < e3; ++n) z += (v[size_t(n - 1)] < 0) != (v[size_t(n)] < 0);
+        return z / 2.0 / (double(e3 - s3 - 1) / 48000.0);
+    };
+    CHECK(std::abs(hz(b1) - 2000.0) < 5);
+    CHECK(std::abs(hz(b2) - 1500.0) < 5);
+    double p1 = 0, p2 = 0;
+    for (int64_t n = s3; n < e3; ++n) { p1 = std::max(p1, std::abs(b1[size_t(n)])); p2 = std::max(p2, std::abs(b2[size_t(n)])); }
+    CHECK(std::abs(p1 - p2) < 1e-3);
+    // The ident bursts are the same family as BLITS1's (C = 1320 Hz).
+    CHECK(seq.raw_cycle(9)[size_t(std::llround(1.9 * 48000 * scale))] != 0.0);
 }
 
 int main() {
@@ -437,7 +575,9 @@ int main() {
     test_checkfield_exact();
     test_clock();
     test_text();
-    test_edge_dashes();
+    test_edge_markers();
+    test_circle_modes();
+    test_blits2();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;
