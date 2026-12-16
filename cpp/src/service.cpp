@@ -867,7 +867,10 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                         break;
                     case source::Unit::Kind::Audio:
                         an.push_audio(u.audio, u.channels, u.t_s);
-                        if (web) meters.push(u.audio, u.channels);
+                        if (web) {
+                            meters.push(u.audio, u.channels);
+                            web->offer_audio(u.audio, u.channels, fmt.sample_rate);
+                        }
                         blits_det.push(u.audio, u.channels);
                         break;
                     case source::Unit::Kind::Discontinuity:

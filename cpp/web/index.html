@@ -155,6 +155,11 @@
   .vid-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .9em; color: var(--dim); }
   .vid-ctl label { display: inline-flex; align-items: center; gap: .3em; cursor: pointer; }
   .vid-ctl button.ctl { font-size: .9em; padding: .25em .7em; }
+  .vid-ctl .listen svg { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+  .vid-ctl .listen svg path:first-child { fill: currentColor; }
+  .vid-ctl .listen.on { color: var(--green); }
+  .vid-ctl .listen select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; font: inherit; font-size: .9em; padding: .15em .3em; }
+  .vid-ctl .listen input[type=range] { width: 5em; accent-color: var(--green); }
   .preview .vid-ctl button.gear svg { position: static; inset: auto; width: 1.1em; height: 1.1em; }
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
   .vid-foot { margin-top: auto; color: var(--dim); font-size: .8em; }
@@ -534,7 +539,11 @@
       <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
     </button>
         </div>
-        <div class="vid-ctl"><button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button></div>
+        <div class="vid-ctl"><label class="listen" title="Listen to the input audio in this browser (monitoring only; the analyzer is not affected)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
+          <select id="listen-ch" aria-label="Listen to"></select>
+          <input type="range" id="listen-vol" min="0" max="100" value="50" aria-label="Listen volume" title="Volume"></label>
+          <button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button></div>
         <span id="pv-meta" hidden></span>
       <div class="vt" id="vt"><div class="vt-title">Video Timing (ms)</div>
         <table><thead><tr><th></th><th></th><th title="Picture delay from the event time T in the source's QR code to the event's arrival here, in ms, on NTP time. In brackets: how many of the source's last 5 event times were measured.">Latency</th><th title="Content: sound delay minus picture delay for the same event, ms (+ = sound late).">Content</th><th></th></tr></thead>
@@ -1880,6 +1889,86 @@ $("tone-apply").addEventListener("click", async () => {
   tone.dirty = false; m.textContent = "Tones applied."; m.className = "ctl-note ok"; toneShow(false);
 });
 
+
+// ---- listen ---------------------------------------------------------------
+// The input audio of one channel pair (or one channel on both sides),
+// streamed as 16-bit PCM from api/listen.stream and played with Web Audio.
+// Monitoring only: nothing here touches the measurement.
+const lis = { ctx: null, gain: null, ctrl: null, next: 0, want: "" };
+(function listenInit() {
+  const sel = $("listen-ch");
+  const add = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.append(o); };
+  add("", "Off");
+  for (let i = 1; i <= 15; i += 2) add(`${i},${i + 1}`, `Ch ${i}+${i + 1}`);
+  for (let i = 1; i <= 16; i++) add(`${i},0`, `Ch ${i}`);
+  sel.addEventListener("change", () => {
+    lis.want = sel.value;
+    if (!sel.value) { listenStop(); return; }
+    // Created inside the user's gesture, or Safari keeps it suspended.
+    if (!lis.ctx) {
+      lis.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      lis.gain = lis.ctx.createGain();
+      lis.gain.connect(lis.ctx.destination);
+    }
+    lis.ctx.resume();
+    listenVolume();
+    listenRun(sel.value);
+  });
+  $("listen-vol").addEventListener("input", listenVolume);
+})();
+function listenVolume() {
+  const v = +$("listen-vol").value / 100;
+  if (lis.gain) lis.gain.gain.value = 4 * v * v;  // 50 = unity, 100 = +12 dB
+}
+function listenStop() {
+  if (lis.ctrl) lis.ctrl.abort();
+  lis.ctrl = null;
+  document.querySelector(".vid-ctl .listen").classList.remove("on");
+}
+async function listenRun(pair) {
+  listenStop();
+  const [l, r] = pair.split(",");
+  const ctrl = new AbortController();
+  lis.ctrl = ctrl;
+  let resp;
+  try { resp = await fetch(`api/listen.stream?l=${l}&r=${r}`, { signal: ctrl.signal, cache: "no-store" }); }
+  catch (e) { return listenRetry(pair, ctrl); }
+  if (!resp.ok || !resp.body) return listenRetry(pair, ctrl);
+  document.querySelector(".vid-ctl .listen").classList.add("on");
+  const rate = +resp.headers.get("X-Sample-Rate") || 48000;
+  const reader = resp.body.getReader();
+  let rest = new Uint8Array(0);
+  lis.next = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done || ctrl.signal.aborted) break;
+      const buf = new Uint8Array(rest.length + value.length);
+      buf.set(rest); buf.set(value, rest.length);
+      const n = Math.floor(buf.length / 4);
+      rest = buf.slice(n * 4);
+      if (!n) continue;
+      const dv = new DataView(buf.buffer, 0, n * 4);
+      const ab = lis.ctx.createBuffer(2, n, rate);
+      const L = ab.getChannelData(0), R = ab.getChannelData(1);
+      for (let i = 0; i < n; i++) { L[i] = dv.getInt16(i * 4, true) / 32768; R[i] = dv.getInt16(i * 4 + 2, true) / 32768; }
+      // Play ~150 ms behind the stream; re-anchor after a gap or drift.
+      const now = lis.ctx.currentTime;
+      if (lis.next < now + 0.03 || lis.next > now + 0.6) lis.next = now + 0.15;
+      const src = lis.ctx.createBufferSource();
+      src.buffer = ab;
+      src.connect(lis.gain);
+      src.start(lis.next);
+      lis.next += ab.duration;
+    }
+  } catch (e) { /* aborted or connection lost */ }
+  listenRetry(pair, ctrl);
+}
+function listenRetry(pair, ctrl) {
+  if (lis.ctrl !== ctrl || ctrl.signal.aborted) return;  // stopped or replaced
+  document.querySelector(".vid-ctl .listen").classList.remove("on");
+  setTimeout(() => { if (lis.want === pair && lis.ctrl === ctrl) listenRun(pair); }, 2000);
+}
 
 // ---- audio meters -------------------------------------------------------
 // The reader's input levels ("meters" events, ~15/s): sample peak per

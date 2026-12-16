@@ -170,6 +170,43 @@ int main() {
     const auto head = get(port, "/", "HEAD");
     expect(head.rfind("HTTP/1.1 200", 0) == 0 && body_of(head).empty(), "HEAD has no body");
 
+    std::printf("listen\n");
+    {
+        // Nothing is kept while nobody listens.
+        std::vector<double> pkt(800 * 16);
+        srv.offer_audio(pkt, 16, 48000);
+        expect(get(port, "/api/listen.stream?l=0").rfind("HTTP/1.1 400", 0) == 0, "listen: channel 0 refused");
+        sock_t ls = connect_to(port);
+        send_all(ls, "GET /api/listen.stream?l=3&r=4 HTTP/1.1\r\nHost: x\r\n\r\n");
+        std::string acc;
+        const bool hdr = read_until(ls, acc, "\r\n\r\n");
+        expect(hdr && acc.find("X-Sample-Rate: 48000") != std::string::npos &&
+                   acc.find("application/octet-stream") != std::string::npos,
+               "listen: octet stream with its sample rate");
+        for (int k = 0; k < 50 && srv.listen_clients() == 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // Channel 3 = +0.5, channel 4 = -0.25, the rest 0.9 (must not leak in).
+        for (std::size_t i = 0; i < 800; ++i)
+            for (int c = 0; c < 16; ++c) pkt[i * 16 + static_cast<std::size_t>(c)] = c == 2 ? 0.5 : c == 3 ? -0.25 : 0.9;
+        srv.offer_audio(pkt, 16, 48000);
+        const std::size_t body_at = acc.find("\r\n\r\n") + 4;
+        char buf[65536];
+        const auto end = clk::now() + std::chrono::seconds(3);
+        while (acc.size() < body_at + 800 * 4 && clk::now() < end) {
+            const auto n = ::recv(ls, buf, sizeof buf, 0);
+            if (n <= 0) break;
+            acc.append(buf, static_cast<std::size_t>(n));
+        }
+        bool pcm_ok = acc.size() >= body_at + 800 * 4;
+        for (std::size_t i = 0; pcm_ok && i < 800; ++i) {
+            auto s16 = [&](std::size_t at) {
+                return static_cast<std::int16_t>(static_cast<std::uint8_t>(acc[at]) | (static_cast<std::uint8_t>(acc[at + 1]) << 8));
+            };
+            pcm_ok = s16(body_at + i * 4) == 16384 && s16(body_at + i * 4 + 2) == -8192;
+        }
+        expect(pcm_ok, "listen: 16-bit stereo of channels 3 (L) and 4 (R), nothing else");
+        close_sock(ls);
+    }
+
     std::printf("event stream\n");
     sock_t es = connect_to(port);
     send_all(es, "GET /api/events HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\n\r\n");

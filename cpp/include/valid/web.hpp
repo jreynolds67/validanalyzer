@@ -9,6 +9,10 @@
 //   GET  /api/preview.mjpg   live preview (multipart JPEG, latest frame only)
 //   GET  /api/preview.stream the same parts as application/octet-stream (page fetch() reader)
 //   GET  /api/preview.jpg    one preview frame (waits for the next frame)
+//   GET  /api/listen.stream?l=CH&r=CH  the input audio of two channels (1-16;
+//                            r=0: l on both sides) as raw 16-bit little-endian
+//                            stereo PCM at X-Sample-Rate, for the page's Listen
+//                            control. Monitoring only: never part of a measurement.
 //   GET  /api/controls       the control descriptors and current values
 //   POST /api/controls/<id>  operate a control: {"value": ...}
 //   GET  /api/generator      generator ident text, fonts, render state (spec 15.6)
@@ -69,6 +73,7 @@
 #include <map>
 #include <mutex>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -175,6 +180,9 @@ public:
     // Live preview: call with every frame; cheap unless due.
     void offer_frame(const video::Frame& f, double stream_t);
     long long preview_frames_encoded() const { return encoded_.load(); }
+    // Listening: call with every audio packet (interleaved, `channels` per
+    // sample). A no-op unless a listener is connected.
+    void offer_audio(std::span<const double> interleaved, int channels, int sample_rate);
     // True while a viewer is connected and colour is selected: the source
     // should attach chroma to its frames (source::Source::set_want_color).
     // Call after offer_frame(); it answers for the next frame (true only
@@ -209,6 +217,7 @@ public:
 
     int clients() const { return n_clients_.load(); }
     int preview_clients() const { return n_preview_.load(); }
+    int listen_clients() const { return n_listen_.load(); }
 
 private:
     struct Client;
@@ -279,6 +288,15 @@ private:
     bool pv_color_seen_ = false;
     int pv_chroma_skips_ = 0;
     std::atomic<long long> encoded_{0};
+
+    // Listen handoff (measurement thread -> server thread): audio offered
+    // since the server last took it, capped (see offer_audio).
+    std::mutex au_mu_;
+    std::vector<float> au_buf_;
+    int au_channels_ = 0;
+    std::atomic<int> au_rate_{48000};
+    std::atomic<int> n_listen_{0};
+    void send_listen(std::vector<Client>& clients, double now);
 };
 
 // The page compiled into the binary.

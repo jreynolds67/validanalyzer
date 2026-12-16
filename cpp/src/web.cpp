@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -184,7 +186,7 @@ const char* kind_name(Control::Kind k) {
 }
 
 struct Server::Client {
-    enum class Kind { Request, Events, Preview, Snapshot };
+    enum class Kind { Request, Events, Preview, Snapshot, Listen };
     sock_t fd = kBad;
     std::string in, out;
     Kind kind = Kind::Request;
@@ -194,6 +196,7 @@ struct Server::Client {
     double opened = 0;
     double last_send = 0;      // last byte sent (keepalive pings)
     double last_progress = 0;  // last time the backlog was empty or shrank (stall detection)
+    int listen_l = 0, listen_r = 0;  // Listen: 0-based channels
 };
 
 Server::Server(Options opt) : opt_(std::move(opt)) {
@@ -427,6 +430,58 @@ void Server::encode_preview(std::vector<Client>& clients, double now) {
             c.kind = Client::Kind::Request;
             c.closing = true;
         }
+    }
+}
+
+// ---- listen -----------------------------------------------------------------
+
+namespace {
+constexpr int kMaxListeners = 4;
+constexpr double kListenHoldS = 1.0;      // audio held for the server thread at most
+constexpr double kListenBacklogS = 0.5;   // a listener this far behind skips audio rather than lag
+}  // namespace
+
+void Server::offer_audio(std::span<const double> x, int channels, int sample_rate) {
+    if (n_listen_.load(std::memory_order_relaxed) == 0 || channels <= 0) return;
+    au_rate_ = sample_rate;
+    std::lock_guard<std::mutex> lk(au_mu_);
+    if (au_channels_ != channels) { au_buf_.clear(); au_channels_ = channels; }
+    const std::size_t cap = static_cast<std::size_t>(kListenHoldS * sample_rate) * static_cast<std::size_t>(channels);
+    if (au_buf_.size() + x.size() > cap) au_buf_.clear();  // server thread fell behind: drop, don't grow
+    au_buf_.insert(au_buf_.end(), x.begin(), x.end());
+}
+
+void Server::send_listen(std::vector<Client>& clients, double now) {
+    if (n_listen_.load() == 0) return;
+    std::vector<float> a;
+    int nch = 0;
+    {
+        std::lock_guard<std::mutex> lk(au_mu_);
+        a.swap(au_buf_);
+        nch = au_channels_;
+    }
+    if (a.empty() || nch <= 0) return;
+    const std::size_t frames = a.size() / static_cast<std::size_t>(nch);
+    const std::size_t cap = static_cast<std::size_t>(kListenBacklogS * au_rate_.load()) * 4;
+    auto s16 = [](float v) {
+        const float c = std::clamp(v, -1.0f, 1.0f) * 32767.0f;
+        return static_cast<std::int16_t>(std::lround(c));
+    };
+    for (auto& c : clients) {
+        if (c.fd == kBad || c.kind != Client::Kind::Listen) continue;
+        if (c.out.size() > cap) continue;  // not keeping up: skip this audio
+        const int l = std::min(c.listen_l, nch - 1), r = std::min(c.listen_r, nch - 1);
+        std::string pcm(frames * 4, '\0');
+        for (std::size_t i = 0; i < frames; ++i) {
+            const std::int16_t lv = s16(a[i * static_cast<std::size_t>(nch) + static_cast<std::size_t>(l)]);
+            const std::int16_t rv = s16(a[i * static_cast<std::size_t>(nch) + static_cast<std::size_t>(r)]);
+            pcm[i * 4 + 0] = static_cast<char>(lv & 0xff);
+            pcm[i * 4 + 1] = static_cast<char>((lv >> 8) & 0xff);
+            pcm[i * 4 + 2] = static_cast<char>(rv & 0xff);
+            pcm[i * 4 + 3] = static_cast<char>((rv >> 8) & 0xff);
+        }
+        if (c.out.empty()) c.last_progress = now;
+        c.out += pcm;
     }
 }
 
@@ -1118,6 +1173,37 @@ void Server::handle_request(Client& c) {
                          : std::string("multipart/x-mixed-replace; boundary=") + kBoundary) +
                     "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
         }
+    } else if (path == "/api/listen.stream") {
+        // ?l=CH&r=CH, 1-based; r=0 (or absent) plays l on both sides.
+        auto arg = [&](const char* key) {
+            if (q == std::string::npos) return 0;
+            const std::string qs = target.substr(q + 1);
+            const std::string k = std::string(key) + "=";
+            std::size_t at = 0;
+            while (at < qs.size()) {
+                const auto amp = qs.find('&', at);
+                const std::string kv = qs.substr(at, amp == std::string::npos ? std::string::npos : amp - at);
+                if (kv.rfind(k, 0) == 0) return std::atoi(kv.c_str() + k.size());
+                if (amp == std::string::npos) break;
+                at = amp + 1;
+            }
+            return 0;
+        };
+        const int l = arg("l"), r = arg("r");
+        if (l < 1 || l > 64 || r < 0 || r > 64) {
+            c.out = response(400, "Bad Request", "text/plain", "l must be a channel 1-64, r a channel or 0\n");
+        } else if (n_listen_.load() >= kMaxListeners) {
+            c.out = response(503, "Service Unavailable", "text/plain", "too many listeners\n", "Retry-After: 5\r\n");
+        } else {
+            c.kind = Client::Kind::Listen;
+            c.closing = false;
+            c.listen_l = l - 1;
+            c.listen_r = (r ? r : l) - 1;
+            ++n_listen_;
+            c.out = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\n"
+                    "X-Content-Type-Options: nosniff\r\nX-Sample-Rate: " + std::to_string(au_rate_.load()) +
+                    "\r\nX-Channels: 2\r\nAccess-Control-Expose-Headers: X-Sample-Rate\r\nConnection: close\r\n\r\n";
+        }
     } else if (path == "/favicon.ico") {
         c.out = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
     } else {
@@ -1147,7 +1233,7 @@ void Server::loop() {
                 if (c.out.empty()) c.last_progress = now;  // nothing owed: not stalled
                 for (const auto& m : msgs) c.out += m;
                 if (c.out.empty() && now - c.last_send > kPingS) c.out += ": ping\n\n";  // detects dead peers
-            } else if (c.kind == Client::Kind::Preview) {
+            } else if (c.kind == Client::Kind::Preview || c.kind == Client::Kind::Listen) {
                 if (c.out.empty()) c.last_progress = now;
             } else if (c.kind == Client::Kind::Snapshot && now - c.opened > kSnapshotWaitS) {
                 c.out = response(503, "Service Unavailable", "text/plain", "no frame\n");
@@ -1160,11 +1246,12 @@ void Server::loop() {
             }
             // A client that stopped reading: its backlog has not moved for
             // stall_s, or has grown past the cap.
-            if ((c.kind == Client::Kind::Events || c.kind == Client::Kind::Preview) &&
+            if ((c.kind == Client::Kind::Events || c.kind == Client::Kind::Preview || c.kind == Client::Kind::Listen) &&
                 (c.out.size() > opt_.max_backlog_bytes || (!c.out.empty() && now - c.last_progress > opt_.stall_s)))
                 close_client(c);
         }
         encode_preview(clients, now);
+        send_listen(clients, now);
 
         fd_set rd, wr;
         FD_ZERO(&rd);
@@ -1244,15 +1331,17 @@ void Server::loop() {
         }
         clients.erase(std::remove_if(clients.begin(), clients.end(), [](const Client& c) { return c.fd == kBad; }),
                       clients.end());
-        int ev = 0, pv = 0, snap = 0;
+        int ev = 0, pv = 0, snap = 0, ls = 0;
         for (const auto& c : clients) {
+            ls += c.kind == Client::Kind::Listen;
             ev += c.kind == Client::Kind::Events;
             pv += c.kind == Client::Kind::Preview;
             snap += c.kind == Client::Kind::Snapshot;
         }
         n_clients_ = ev;
         n_preview_ = pv;
-        preview_demand_ = pv + snap;
+        n_listen_ = ls;
+        preview_demand_ = pv + snap + ls;
     }
     // Shutting down: deliver what was published last (typically the stop
     // record), giving clients a short grace period, then close.
