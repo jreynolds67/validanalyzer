@@ -157,11 +157,15 @@ void Clock::set_servers(const std::string& primary, const std::string& fallback)
         cfg_.fallback_server = fallback;
         ++generation_;
         recent_.clear();
+        // The current correction stays until the new servers answer, so
+        // the time doesn't jump back to the system clock meanwhile.
+        const double off = status_.offset_ms;
         status_ = Status{};
         status_.server = primary;
         status_.primary = primary;
         status_.fallback = fallback;
-        offset_ns_.store(0, std::memory_order_relaxed);
+        status_.offset_ms = off;
+        if (primary.empty()) offset_ns_.store(0, std::memory_order_relaxed);
     }
     cv_.notify_all();
 }
