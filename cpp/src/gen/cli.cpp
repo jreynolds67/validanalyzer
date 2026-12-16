@@ -37,7 +37,7 @@ void usage() {
         "                         bars, grey, black (black defeats the decoder's\n"
         "                         flash normalization; for viewing only)\n"
         "  --level-dbfs DB        tone peak level, -30..-12 (default -20)\n"
-        "  --offset-ms MS         global A/V offset, +/-2000; positive = audio late\n"
+        "  --offset-ms MS         global A/V offset, +/-6000 (VALID reads +/-2000, BLITS +/-6000); positive = audio late\n"
         "  --channel-offset CH=MS additional offset for one channel (repeatable)\n"
         "  --mute CH              disable a channel (repeatable)\n"
         "  --dither               TPDF dither at the 24-bit LSB\n"
@@ -153,12 +153,12 @@ int cli_main(int argc, char** argv) {
         }
         if (out.path.empty()) { usage(); return 2; }
         if (cycles < 1) throw std::invalid_argument("--cycles must be >= 1");
-        auto within = [](double v) { return v >= -2000.0 && v <= 2000.0; };
+        auto within = [](double v) { return v >= -6000.0 && v <= 6000.0; };
         if (!within(cfg.audio.global_offset_ms))
-            throw std::invalid_argument("--offset-ms must be within +/-2000");
+            throw std::invalid_argument("--offset-ms must be within +/-6000");
         for (double v : cfg.audio.channel_offset_ms)
             if (!within(v + cfg.audio.global_offset_ms))
-                throw std::invalid_argument("total channel offset must be within +/-2000");
+                throw std::invalid_argument("total channel offset must be within +/-6000");
 
         Generator gen(cfg);
         for (const auto& w : gen.warnings()) std::fprintf(stderr, "warning: %s\n", w.c_str());
@@ -181,7 +181,7 @@ int cli_main(int argc, char** argv) {
                     cfg.audio.global_offset_ms,
                     gen.offsets_active() ? "  [OFFSETS ACTIVE]" : "");
         for (int ch = 0; ch < kChannels; ++ch)
-            if (cfg.audio.tone[ch] != ToneRole::Valid)
+            if (is_blits(cfg.audio.tone[ch]))
                 std::printf("  ch%d BLITS %s (%s)\n", ch + 1, tone_role_name(cfg.audio.tone[ch]),
                             cfg.audio.blits == BlitsVariant::Hitomi12
                                 ? "Hitomi 12 s, three cycles"

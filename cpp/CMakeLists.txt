@@ -274,6 +274,12 @@ add_executable(test_coherence tests/test_coherence.cpp)
 target_link_libraries(test_coherence PRIVATE valid_core valid_gen)
 add_test(NAME coherence COMMAND test_coherence "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 
+# BLITS A/V timing (+/-6 s against the ring's BLITS turn) and tone level,
+# read blind through the loopback.
+add_executable(test_blits_live tests/test_blits_live.cpp)
+target_link_libraries(test_blits_live PRIVATE valid_core valid_gen)
+add_test(NAME blits_live COMMAND test_blits_live "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
 # Generator -> file -> `valid analyze`, differential to 0.1 ms on all 16
 # channels. Needs ffmpeg; skipped otherwise.
 add_test(NAME generator_roundtrip COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/generator_roundtrip.sh"

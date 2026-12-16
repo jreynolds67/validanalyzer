@@ -161,12 +161,12 @@ Offsets parse_offsets(const json::Value& v) {
         const auto& x = ch->as_array()[static_cast<std::size_t>(i)];
         const double d = x.is_number() ? x.as_number() : NAN;
         if (!std::isfinite(d) || d < -kMaxOffsetMs || d > kMaxOffsetMs)
-            throw Invalid("offsets: channel " + std::to_string(i + 1) + " must be a number between -2000 and 2000 ms");
+            throw Invalid("offsets: channel " + std::to_string(i + 1) + " must be a number between -6000 and 6000 ms");
         o.channel_ms[static_cast<std::size_t>(i)] = d;
         // The generator's own limit is on the total a channel is delayed by.
         if (std::fabs(d + o.global_ms) > kMaxOffsetMs)
             throw Invalid("offsets: channel " + std::to_string(i + 1) + " totals " + std::to_string(d + o.global_ms) +
-                          " ms with the global offset; the limit is ±2000 ms");
+                          " ms with the global offset; the limit is ±6000 ms");
     }
     // Optional: polarity inversion per channel.
     if (const json::Value* inv = v.find("invert")) {
@@ -227,7 +227,7 @@ Tones default_tones() {
 }
 
 const std::vector<std::string>& tone_names() {
-    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs"};
+    static const std::vector<std::string> n{"valid", "L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", "Mono", "validmono"};
     return n;
 }
 

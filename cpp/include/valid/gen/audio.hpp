@@ -30,7 +30,18 @@ constexpr std::array<int, 8> kCyclesPerSeq5994 = {
 // option: it is line-up, not lip-sync, so our reader does not measure A/V
 // offset on those channels, and how a Hitomi analyser treats it is
 // untested.
-enum class ToneRole { Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs };
+//
+// Downmixes, to test the reader's downmix lights (MatchBox lights every
+// stem heard on a downmixed channel):
+//   BlitsLo   -- L + 0.707 C + 0.707 Ls (ITU fold-down, no LFE)
+//   BlitsRo   -- R + 0.707 C + 0.707 Rs
+//   BlitsMono -- (Lo + Ro) / 2
+//   ValidMono -- the channel's VALID group, left and right legs summed and
+//                halved: the gaps become -6 dB dips (spec 6.3 mono sum).
+enum class ToneRole { Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs, BlitsLo, BlitsRo, BlitsMono, ValidMono };
+
+// True for the BLITS roles and BLITS downmixes (12 s / 13.4 s loop).
+constexpr bool is_blits(ToneRole r) { return r != ToneRole::Valid && r != ToneRole::ValidMono; }
 
 // Which BLITS timing the BLITS channels follow.
 //   Hitomi12 -- the 12 s sequence the MatchBox clock ring paints
@@ -46,7 +57,8 @@ constexpr double kBlitsPeriodS = 13.4;  // Tech 3304
 // "hitomi" or "ebu" (case-insensitive); throws std::invalid_argument.
 BlitsVariant parse_blits_variant(const std::string& s);
 
-// "valid", "L", "R", "C", "LFE", "Ls", "Rs" (case-insensitive). Throws
+// "valid", "L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", "Mono",
+// "validmono" (case-insensitive). Throws
 // std::invalid_argument on anything else.
 ToneRole parse_tone_role(const std::string& s);
 const char* tone_role_name(ToneRole r);

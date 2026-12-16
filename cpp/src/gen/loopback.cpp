@@ -255,8 +255,8 @@ void LoopbackSource::set_offsets(double global_ms, const std::array<double, kCha
                                  const std::array<bool, kChannels>& invert,
                                  const std::array<double, kChannels>& carrier_shift_samples) {
     for (double v : channel_ms)
-        if (!(std::abs(global_ms + v) <= 2000.0))
-            throw std::invalid_argument("total channel offset must be within +/-2000 ms");
+        if (!(std::abs(global_ms + v) <= 6000.0))
+            throw std::invalid_argument("total channel offset must be within +/-6000 ms");
     for (double v : carrier_shift_samples)
         if (!(std::abs(v) <= 20.0)) throw std::invalid_argument("carrier phase shift must be within +/-20 samples");
     GeneratorConfig c;
