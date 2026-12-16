@@ -44,7 +44,8 @@ struct GeneratorConfig {
 // That makes it a checkerboard on the edge: on the top edge block i is white
 // when i is even, on the bottom when i is odd; on the left side block j is
 // white when j is even, on the right when j is odd. The band is `thickness`
-// px deep, H/60 (18 at 1080, 12 at 720), the depth the manual's figure shows.
+// px deep: 1 px, the outermost row or column only (Jack, Dec 16), so a
+// path that drops one edge line visibly loses the markers.
 struct EdgeMarkerPattern {
     int width = 0, height = 0, thickness = 0;
     // Block index along the top/bottom edge at column x, down a side at row y.

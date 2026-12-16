@@ -278,7 +278,7 @@ EdgeMarkerPattern edge_marker_pattern(int width, int height) {
     EdgeMarkerPattern p;
     p.width = width;
     p.height = height;
-    p.thickness = std::max(1, int(std::lround(height / 60.0)));
+    p.thickness = 1;  // Jack, Dec 16: keep the edge markers 1 px
     return p;
 }
 

@@ -216,7 +216,8 @@ until hardware arrives.
   `blank` only.
 - **Edge markers** (MatchBox manual 7.1.5): castellated black and white
   blocks round the picture edge, 16 along the top and bottom and 8 down each
-  side, alternating all the way round, H/60 deep (18 px at 1080). On by
+  side, alternating all the way round, 1 px deep (the outermost row and
+  column). On by
   default; `--no-edge-markers` / config `edge_markers: false` / the Settings
   checkbox turns them off. The OFFSETS ACTIVE banner sits just under them.
 - **Text:** `--font` with any TTF/OTF font draws default idents (title,

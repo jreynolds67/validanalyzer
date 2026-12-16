@@ -384,7 +384,7 @@ static void test_text() {
         for (int x = 60; x < 700; ++x) bright += f.Y(x, y) > 900;
     CHECK(bright > 200);
     // And the far right of the top band is still pure checkfield.
-    CHECK(f.Y(1250, 20) == 0x198);  // inside the edge markers
+    CHECK(f.Y(1270, 20) == 0x198);  // inside the 1 px edge markers
 }
 
 static void test_edge_markers() {
@@ -393,7 +393,7 @@ static void test_edge_markers() {
         const int W = fmt.width, H = fmt.height;
         const auto pat = edge_marker_pattern(W, H);
         const int T = pat.thickness;
-        CHECK(T == (H == 1080 ? 18 : 12));
+        CHECK(T == 1);
         GeneratorConfig cfg;
         cfg.format = fmt;
         Generator g(cfg);
