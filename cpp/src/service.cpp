@@ -1,4 +1,5 @@
 #include "valid/service.hpp"
+#include "valid/idents.hpp"
 
 #include "valid/decklink/capture.hpp"
 #include "valid/blits.hpp"
@@ -124,6 +125,7 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
         g.default_idents = get_bool(in, "default_idents", true, where);
         g.edge_dashes = get_bool(in, "edge_dashes", true, where);
         g.show_qr = get_bool(in, "show_qr", true, where);
+        if (const auto* vo = in.find("voice")) g.audio.voice = idents::parse_voice(*vo);
     } catch (const std::exception& e) {
         throw std::runtime_error(where + ": " + e.what());
     }

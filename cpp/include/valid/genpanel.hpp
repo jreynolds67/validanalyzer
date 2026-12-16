@@ -54,6 +54,10 @@ struct Hooks {
     std::function<void(const idents::Offsets&)> live_offsets;
     std::function<void(const idents::Tones&)> live_tones;
     std::function<void(bool)> live_qr;  // show/hide the generator's QR code
+    // Voice idents: applied to the live generator (if any) and to renders.
+    // Throws on a configuration the generator rejects.
+    std::function<void(const gen::VoiceConfig&)> live_voice;
+    gen::VoiceConfig initial_voice;
     bool initial_show_qr = true;
     idents::Tones initial_tones = idents::default_tones();
     idents::Offsets initial_offsets;  // what the live generator starts with
@@ -81,6 +85,7 @@ public:
     idents::Text text() const;
     idents::Offsets offsets() const;
     idents::Tones tones() const;
+    gen::VoiceConfig voice() const;
     std::string state_json() const;
 
 private:
@@ -99,6 +104,7 @@ private:
     idents::Text text_;
     idents::Offsets offsets_;
     idents::Tones tones_;
+    gen::VoiceConfig voice_;
     bool show_qr_ = true;
     std::vector<std::string> fonts_;
     std::string warning_;  // shown on the page, e.g. an unreadable saved file

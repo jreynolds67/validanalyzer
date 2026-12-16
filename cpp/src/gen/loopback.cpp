@@ -282,6 +282,18 @@ void LoopbackSource::set_tones(const std::array<ToneRole, kChannels>& tones) {
     request(c);
 }
 
+void LoopbackSource::set_voice(const VoiceConfig& voice) {
+    validate(voice);
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (held_) throw std::runtime_error("the VALID system is still booting (measuring its path bias); try again in a few seconds");
+        c = requested_;
+    }
+    c.audio.voice = voice;
+    request(c);
+}
+
 void LoopbackSource::set_show_qr(bool show) {
     GeneratorConfig c;
     {
@@ -318,8 +330,10 @@ void LoopbackSource::begin_hold() {
     c.audio.channel_offset_ms = {};
     c.audio.invert = {};
     c.audio.carrier_shift_samples = {};
+    c.audio.voice.enabled = false;  // self-calibration needs unbroken tone
     if (c.audio.global_offset_ms != held_audio_.global_offset_ms || c.audio.channel_offset_ms != held_audio_.channel_offset_ms ||
-        c.audio.invert != held_audio_.invert || c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples)
+        c.audio.invert != held_audio_.invert || c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples ||
+        held_audio_.voice.enabled)
         request(c);
 }
 
@@ -334,8 +348,10 @@ void LoopbackSource::end_hold() {
     const bool restore = c.audio.global_offset_ms != held_audio_.global_offset_ms ||
                          c.audio.channel_offset_ms != held_audio_.channel_offset_ms ||
                          c.audio.invert != held_audio_.invert ||
-                         c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples;
+                         c.audio.carrier_shift_samples != held_audio_.carrier_shift_samples ||
+                         c.audio.voice != held_audio_.voice;
     c.audio.global_offset_ms = held_audio_.global_offset_ms;
+    c.audio.voice = held_audio_.voice;
     c.audio.channel_offset_ms = held_audio_.channel_offset_ms;
     c.audio.invert = held_audio_.invert;
     c.audio.carrier_shift_samples = held_audio_.carrier_shift_samples;

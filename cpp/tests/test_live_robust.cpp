@@ -188,6 +188,71 @@ static void tone_switch(const std::string& dir) {
     }
 }
 
+// Voice idents on the generator (MatchBox-style): 24 s of tone, then a
+// 12 s block where every channel's tone stops for silence and speech. The
+// reader must never time the speech or the tone stopping as a VALID gap
+// (it read -737 ms on right legs and +753 ms from dips between words), must
+// not show LOCKED during the block, and must resume within a couple of
+// cycles of the tone coming back (it re-acquired from scratch, ~12 s).
+static void voice_idents(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    g.audio.global_offset_ms = 12.5;
+    g.audio.voice.enabled = true;
+    g.audio.voice.tone_units = 2;
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    gen::LoopbackSource src(g, o);
+    live::Config cfg;
+    cfg.format = src.format();
+    cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+    live::Analyzer an(cfg);
+    // Lead-in 1 s: tone 1-25 s, idents 25-37 s, tone 37-61 s, idents 61-73 s.
+    int bad = 0, n = 0, locked_in_block = 0, resumed = 0;
+    bool all_locked_1 = false, all_locked_2 = false, checked_1 = false, checked_2 = false;
+    std::vector<int> checked_block(2, 0);
+    auto all_locked = [&] {
+        for (const auto& c : an.snapshot().channels)
+            if (c.status != analysis::Status::Locked) return false;
+        return true;
+    };
+    for (;;) {
+        const auto u = src.next();
+        if (u.kind == source::Unit::Kind::End) break;
+        if (u.kind == source::Unit::Kind::Frame) {
+            an.push_frame(u.frame, u.t_s);
+            if (!checked_1 && u.t_s > 24.5) { all_locked_1 = all_locked(); checked_1 = true; }
+            for (int b = 0; b < 2; ++b) {
+                const double mid = (b ? 67.0 : 31.0);
+                if (!checked_block[b] && u.t_s > mid) {
+                    checked_block[b] = 1;
+                    for (const auto& c : an.snapshot().channels) locked_in_block += c.status == analysis::Status::Locked;
+                }
+            }
+            if (!checked_2 && u.t_s > 46.0) { all_locked_2 = all_locked(); checked_2 = true; }
+            if (u.t_s > 47.0) break;
+        } else if (u.kind == source::Unit::Kind::Audio) {
+            an.push_audio(u.audio, u.channels, u.t_s);
+        }
+        for (const auto& m : an.take_measurements()) {
+            ++n;
+            if (std::abs(m.delta_ms - 12.5) > 0.2) {
+                ++bad;
+                std::printf("  bad reading ch%d at %.2f s: %+.3f ms\n", m.channel, m.audio_epoch_s, m.delta_ms);
+            }
+        }
+        for (const auto& e : an.take_events()) resumed += e.text.find("tone back") != std::string::npos;
+    }
+    std::printf("voice idents: %d readings, %d bad; all locked before block %d, 9 s after it %d; "
+                "locked during block %d; resumed %d\n", n, bad, all_locked_1, all_locked_2, locked_in_block, resumed);
+    CHECK(n > 50);
+    CHECK(bad == 0);
+    CHECK(all_locked_1);
+    CHECK(all_locked_2);
+    CHECK(locked_in_block == 0);
+    CHECK(resumed >= 8);
+}
+
 // One stream stops while the other continues, and stream time restarting
 // lower after a discontinuity (a card's streams restarted). The reader's
 // clock used to advance with audio only, so lost audio kept every channel
@@ -429,6 +494,7 @@ int main(int argc, char** argv) {
     lost_picture(dir);
     dropout_recovery(dir);
     tone_switch(dir);
+    voice_idents(dir);
     stream_stops(dir);
     noisy_picture(dir);
     noisy_audio(dir);

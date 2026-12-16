@@ -220,6 +220,21 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
             for (auto& v : buf) v = -v;  // polarity inversion, any tone family
         delayed_[ch - 1] = circular_delay(buf, delay_samples(ch));
     }
+
+    if (cfg.voice.enabled) {
+        // Speech RMS 7 dB under the tone's, so its peaks sit about 4 dB
+        // over the tone's peak, as in the MatchBox manual's figure 9. The
+        // ident block and the tone gate move with the channel's offset, to
+        // the nearest sample.
+        voice_ = plan_voice(cfg.voice, spc_, fs, amp / std::sqrt(2.0) * std::pow(10.0, -7.0 / 20.0), cfg.enabled);
+        voice_on_ = true;
+        for (int ch = 1; ch <= kChannels; ++ch) {
+            voice_shift_[ch - 1] = std::llround(delay_samples(ch));
+            if (cfg.invert[ch - 1])
+                for (auto& c : voice_.clips[ch - 1])
+                    for (auto& v : c.samples) v = -v;
+        }
+    }
 }
 
 double AudioSequence::delay_samples(int channel) const {
@@ -234,8 +249,25 @@ void AudioSequence::render_s32(int64_t first, int64_t count, int64_t epoch_sampl
         const int64_t s = first + i;
         for (int ch = 0; ch < kChannels; ++ch) {
             const int64_t p = period_[ch];
-            const int64_t pos = (((s - epoch_sample) % p) + p) % p;
-            double v = delayed_[ch][pos] * full;
+            const int64_t rel = s - epoch_sample;
+            const int64_t pos = ((rel % p) + p) % p;
+            double v;
+            if (!voice_on_) {
+                v = delayed_[ch][pos] * full;
+            } else {
+                const int64_t L = voice_.loop();
+                const int64_t q = (((rel - voice_shift_[ch]) % L) + L) % L;
+                if (q < voice_.tone_len) {
+                    v = delayed_[ch][pos] * full;
+                } else {
+                    const int64_t b = q - voice_.tone_len;
+                    v = 0.0;
+                    for (const auto& c : voice_.clips[ch])
+                        if (b >= c.start && b < c.start + int64_t(c.samples.size()))
+                            v += double(c.samples[size_t(b - c.start)]);
+                    v *= full;
+                }
+            }
             if (cfg_.dither) {
                 // TPDF: sum of two uniform [-0.5, 0.5) LSB variates.
                 auto uni = [this] {

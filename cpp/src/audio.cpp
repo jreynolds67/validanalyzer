@@ -375,11 +375,11 @@ GapDepths gap_depths(std::span<const double> x, int fs, double f0) {
     return out;
 }
 
-std::vector<double> gap_starts(std::span<const double> x, int fs, double f0) {
+std::vector<double> gap_starts(std::span<const double> x, int fs, double f0, double max_gap_s) {
     const auto env = narrowband_envelope(x, fs, f0);
     std::vector<double> starts;
     for (const auto& g : find_gaps(env, fs))
-        starts.push_back(fit_gap_start(x, fs, refine_gap_start(x, fs, g.start_s, f0), f0));
+        if (g.end_s - g.start_s <= max_gap_s) starts.push_back(fit_gap_start(x, fs, refine_gap_start(x, fs, g.start_s, f0), f0));
     return starts;
 }
 

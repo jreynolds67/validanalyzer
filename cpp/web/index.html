@@ -359,6 +359,16 @@
   .pol-box.ok { background: var(--green); } .pol-box.inv { background: var(--red); }
   .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
+  #voice-msg.err { color: var(--red); } #voice-msg.ok { color: var(--green); }
+  .voice-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 6px; }
+  .voice-top select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; font: 11px var(--mono); padding: 3px 4px; }
+  .voice-intros { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 6px; }
+  .voice-intros label, #voice-grid label { display: flex; flex-direction: column; font-size: 10px; color: var(--dim); gap: 2px; }
+  .voice-intros input, #voice-grid input { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
+                                           font: 11px var(--mono); padding: 4px; width: 100%; min-width: 0; }
+  #voice-grid select { margin-top: 2px; }
+  #voice-grid .g1 select, .voice-intros .g1 input { border-color: #3fb950; } #voice-grid .g2 select, .voice-intros .g2 input { border-color: #58a6ff; }
+  #voice-grid .g3 select, .voice-intros .g3 input { border-color: #d29922; } #voice-grid .g4 select, .voice-intros .g4 input { border-color: #bc8cff; }
   .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
                      font: 11px var(--mono); padding: 4px 2px; width: 100%; min-width: 0; appearance: none;
                      text-align: center; text-align-last: center; cursor: pointer; }
@@ -589,6 +599,23 @@
       </div>
       <div class="ctl-note">B· = BLITS role, experimental (EBU Tech 3304). The analyzer measures VALID channels; BLITS channels read NOT VALID.</div>
       <div id="tone-msg" class="ctl-note"></div>
+      <h3 class="gen-sub">Voice idents <span class="meta" id="voice-live"></span></h3>
+      <div class="voice-top">
+        <label class="qr-show"><input type="checkbox" id="voice-on"> Idents</label>
+        <label class="qr-show" title="Seconds of tone between ident blocks">Tone length
+          <select id="voice-len"><option value="24">24 s</option><option value="36">36 s</option><option value="48">48 s</option><option value="60">60 s</option><option value="96">96 s</option><option value="120">120 s</option></select></label>
+        <label class="qr-show" title="Play each group's intro on all its channels at once, before the channel idents"><input type="checkbox" id="voice-intro"> Common intro</label>
+        <label class="qr-show" title="A group's channels speak one after another, in channel order, so each is heard on its own"><input type="checkbox" id="voice-stagger"> Ident stagger</label>
+      </div>
+      <div class="voice-intros" id="voice-intros"></div>
+      <div class="off-grid" id="voice-grid"></div>
+      <div class="gen-actions">
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="voice-revert" disabled>Revert</button>
+        <button class="ctl" type="button" id="voice-apply" disabled>Apply idents</button>
+      </div>
+      <div class="ctl-note">After each run of tone, every channel's tone stops for an ident block (a whole 12 s): the group intros on all channels at once, then each channel's name. The analyzer ignores the speech and picks the tone up again after it. Words outside the voice's vocabulary are spelled out letter by letter.</div>
+      <div id="voice-msg" class="ctl-note"></div>
       <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
       <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label>
         <span class="ctl-note">A MatchBox-style code at the top left carrying each cycle's event time from NTP, so the analyzer (or a real MatchBox) can read latency.</span></div>
@@ -596,7 +623,7 @@
       <h3 class="gen-sub">Test file</h3>
       <div class="gen-actions" style="margin-top:0">
         <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
-        <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets and tones.</span>
+        <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets, tones and idents.</span>
       </div>
       <div id="gen-render"></div>
       </div>
@@ -1536,7 +1563,7 @@ function genApplyServer(st, force) {
   }
   gen.lastSaved = { font: st.font, lines: st.lines };
   genEnsureFont(gen.draft.font);
-  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false); qrFromServer();
+  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false); voiceFromServer(false); qrFromServer();
 }
 
 async function loadGenerator() {
@@ -1770,6 +1797,77 @@ $("qr-show").addEventListener("change", async () => {
   delete box.dataset.sending;
   if (!d) { m.textContent = $("gen-msg").textContent; m.className = "ctl-note err"; box.checked = !box.checked; return; }
   m.textContent = box.checked ? "QR code shown." : "QR code hidden."; m.className = "ctl-note ok";
+});
+// Voice idents (MatchBox manual 7.2.2-7.2.4): group intros, then each
+// channel's name, staggered in channel order within a group.
+const voice = { draft: null, dirty: false };
+function voiceBuild() {
+  if ($("voice-grid").children.length) return;
+  for (let g = 0; g < 4; g++) {
+    const lab = document.createElement("label");
+    lab.className = "g" + (g + 1);
+    lab.textContent = "Intro #" + (g + 1);
+    const inp = document.createElement("input");
+    inp.maxLength = 64; inp.spellcheck = false;
+    inp.addEventListener("input", () => { voice.draft.intro[g] = inp.value; voiceDirty(); });
+    lab.append(inp); $("voice-intros").append(lab);
+  }
+  for (let i = 0; i < 16; i++) {
+    const lab = document.createElement("label");
+    lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
+    const inp = document.createElement("input");
+    inp.maxLength = 64; inp.spellcheck = false; inp.title = "What channel " + (i + 1) + " says";
+    inp.addEventListener("input", () => { voice.draft.ident[i] = inp.value; voiceDirty(); });
+    const sel = document.createElement("select");
+    sel.title = "Intro group of channel " + (i + 1);
+    for (let g = 0; g <= 4; g++) { const o = document.createElement("option"); o.value = g; o.textContent = g ? "Group " + g : "No group"; sel.append(o); }
+    sel.addEventListener("change", () => { voice.draft.group[i] = +sel.value; voiceDirty(); voiceShow(false); });
+    lab.append(inp, sel); $("voice-grid").append(lab);
+  }
+  $("voice-on").addEventListener("change", () => { voice.draft.enabled = $("voice-on").checked; voiceDirty(); });
+  $("voice-intro").addEventListener("change", () => { voice.draft.common_intro = $("voice-intro").checked; voiceDirty(); });
+  $("voice-stagger").addEventListener("change", () => { voice.draft.stagger = $("voice-stagger").checked; voiceDirty(); });
+  $("voice-len").addEventListener("change", () => { voice.draft.tone_length_s = +$("voice-len").value; voiceDirty(); });
+}
+function voiceDirty() { voice.dirty = true; $("voice-msg").textContent = ""; voiceShow(false); }
+function voiceShow(fill) {
+  voiceBuild();
+  const v = voice.draft;
+  if (!v) return;
+  const ro = !gen.allowed;
+  if (fill) {
+    $("voice-on").checked = v.enabled; $("voice-intro").checked = v.common_intro; $("voice-stagger").checked = v.stagger;
+    const len = $("voice-len");
+    if (![...len.options].some(o => +o.value === v.tone_length_s)) {
+      const o = document.createElement("option"); o.value = v.tone_length_s; o.textContent = v.tone_length_s + " s"; len.append(o);
+    }
+    len.value = v.tone_length_s;
+    $("voice-intros").querySelectorAll("input").forEach((inp, g) => { inp.value = v.intro[g]; });
+  }
+  $("voice-grid").querySelectorAll("label").forEach((lab, i) => {
+    const inp = lab.querySelector("input"), sel = lab.querySelector("select");
+    if (fill) { inp.value = v.ident[i]; sel.value = v.group[i]; }
+    lab.className = v.group[i] ? "g" + v.group[i] : "";
+    inp.disabled = sel.disabled = ro;
+  });
+  $("voice-intros").querySelectorAll("input").forEach(inp => { inp.disabled = ro; });
+  for (const id of ["voice-on", "voice-intro", "voice-stagger", "voice-len"]) $(id).disabled = ro;
+  $("voice-live").textContent = gen.server && gen.server.live_voice && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("voice-apply").disabled = ro || !voice.dirty;
+  $("voice-revert").disabled = !voice.dirty;
+}
+function voiceFromServer(force) {
+  const v = gen.server && gen.server.voice;
+  if (!v) return;
+  if (force || !voice.dirty) { voice.draft = JSON.parse(JSON.stringify(v)); voice.dirty = false; voiceShow(true); } else voiceShow(false);
+}
+$("voice-revert").addEventListener("click", () => { $("voice-msg").textContent = ""; voiceFromServer(true); });
+$("voice-apply").addEventListener("click", async () => {
+  const d = await genSend("PUT", "api/generator/voice", voice.draft);
+  const m = $("voice-msg");
+  if (!d) { m.textContent = $("gen-msg").textContent; m.className = "ctl-note err"; return; }
+  voice.dirty = false;
+  m.textContent = voice.draft.enabled ? "Idents applied." : "Idents off."; m.className = "ctl-note ok"; voiceShow(false);
 });
 $("tone-revert").addEventListener("click", () => { $("tone-msg").textContent = ""; toneFromServer(true); });
 $("tone-apply").addEventListener("click", async () => {

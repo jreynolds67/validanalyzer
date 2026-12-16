@@ -43,7 +43,7 @@ std::string json_list(const std::vector<std::string>& v) {
 }  // namespace
 
 Panel::Panel(Options opt, web::Server& web, Hooks hooks)
-    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets), tones_(hooks_.initial_tones), show_qr_(hooks_.initial_show_qr) {}
+    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets), tones_(hooks_.initial_tones), voice_(hooks_.initial_voice), show_qr_(hooks_.initial_show_qr) {}
 
 Panel::~Panel() { stop(); }
 
@@ -86,6 +86,11 @@ idents::Tones Panel::tones() const {
     return tones_;
 }
 
+gen::VoiceConfig Panel::voice() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return voice_;
+}
+
 idents::Text Panel::text() const {
     std::lock_guard<std::mutex> lk(mu_);
     return text_;
@@ -107,7 +112,8 @@ std::string Panel::state_json() const {
         .add_raw("limits", limits.str()).add("can_render", static_cast<bool>(hooks_.render))
         .add_raw("offsets", idents::to_json(offsets_)).add_raw("tones", idents::to_json(tones_))
         .add_raw("tone_names", json_list(idents::tone_names())).add("live_tones", static_cast<bool>(hooks_.live_tones)).add("live", hooks_.live_name)
-        .add("show_qr", show_qr_).add("live_qr", static_cast<bool>(hooks_.live_qr));
+        .add("show_qr", show_qr_).add("live_qr", static_cast<bool>(hooks_.live_qr))
+        .add_raw("voice", idents::to_json(voice_)).add("live_voice", static_cast<bool>(hooks_.live_voice));
     const std::string e = extra.str();
     return body + "," + e.substr(1);
 }
@@ -169,6 +175,20 @@ void Panel::loop() {
                 } catch (const std::exception& e) {
                     std::lock_guard<std::mutex> lk(mu_);
                     warning_ = std::string("generator tones not applied: ") + e.what();
+                }
+                changed = true;
+            } else if (a.kind == web::GeneratorAction::Kind::Voice) {
+                try {
+                    const gen::VoiceConfig v = idents::parse_voice(json::parse(a.text_json));
+                    if (hooks_.live_voice) hooks_.live_voice(v);
+                    {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        voice_ = v;
+                    }
+                    event(std::string("generator voice idents ") + (v.enabled ? "on" : "off") + " (" + a.peer + ")");
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    warning_ = std::string("generator voice idents not applied: ") + e.what();
                 }
                 changed = true;
             } else if (a.kind == web::GeneratorAction::Kind::Qr) {

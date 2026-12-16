@@ -6,6 +6,7 @@
 // available; `valid analyze OUTPUT` measures the result.
 #include "valid/gen/cli.hpp"
 
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +50,15 @@ void usage() {
         "  --blits-variant NAME   hitomi (default): the 12 s BLITS the MatchBox clock\n"
         "                         ring maps, locked to three cycles; ebu: EBU Tech\n"
         "                         3304 as published, 13.4 s\n"
+        "  --voice                spoken idents after the tone (MatchBox-style): group\n"
+        "                         intros on all channels, then each channel's name,\n"
+        "                         staggered in channel order within its group\n"
+        "  --voice-tone-s S       tone before each ident block: 24, 36, ... 120 (default 48)\n"
+        "  --voice-ident CH=TEXT  what channel CH says (repeatable; empty = nothing)\n"
+        "  --voice-group CH=G     channel CH's intro group, 1-4, or 0 for none\n"
+        "  --voice-intro G=TEXT   intro text for group G (1-4)\n"
+        "  --voice-no-intro       skip the group intros\n"
+        "  --voice-no-stagger     every channel speaks at once\n"
         "  --no-edge-dashes       no white dashed line round the picture edge\n"
         "  --no-blits-ring        plain grey clock band instead of the ring's\n"
         "                         three-turn BLITS colour map\n"
@@ -65,7 +75,8 @@ void usage() {
         "  --no-default-idents    with --font and no --text, draw no text\n"
         "\n"
         "File:\n"
-        "  --cycles N             sequence cycles to write (default 3)\n"
+        "  --cycles N             sequence cycles to write (default 3, or one whole\n"
+        "                         voice-ident loop with --voice)\n"
         "  --lead-in-frames N     frames before the first epoch (default 60)\n"
         "  --codec NAME           ffv1 (lossless, default), v210 (uncompressed),\n"
         "                         prores (lossy: checkfield codes not preserved)\n"
@@ -97,6 +108,7 @@ int cli_main(int argc, char** argv) {
     cfg.format = find_format("1080p59.94");  // the appliance's default output
     FileOutputOptions out;
     int cycles = 3;
+    bool cycles_given = false;
 
     try {
         for (int i = 0; i < argc; ++i) {
@@ -133,6 +145,29 @@ int cli_main(int argc, char** argv) {
                 cfg.audio.tone[channel(a.c_str(), v.substr(0, eq)) - 1] =
                     parse_tone_role(v.substr(eq + 1));
             }
+            else if (a == "--voice") cfg.audio.voice.enabled = true;
+            else if (a == "--voice-no-intro") cfg.audio.voice.common_intro = false;
+            else if (a == "--voice-no-stagger") cfg.audio.voice.stagger = false;
+            else if (a == "--voice-tone-s") {
+                const double s = num(a.c_str(), next());
+                if (s < 12.0 * kMinToneUnits || s > 12.0 * kMaxToneUnits || std::fmod(s, 12.0) != 0)
+                    throw std::invalid_argument("--voice-tone-s must be 24, 36, ... 120");
+                cfg.audio.voice.tone_units = int(s / 12.0);
+            } else if (a == "--voice-ident" || a == "--voice-group" || a == "--voice-intro") {
+                const std::string v = next();
+                const auto eq = v.find('=');
+                if (eq == std::string::npos) throw std::invalid_argument(a + " expects N=VALUE");
+                const std::string key = v.substr(0, eq), val = v.substr(eq + 1);
+                if (a == "--voice-intro") {
+                    const int g = int(num(a.c_str(), key.c_str()));
+                    if (g < 1 || g > kIntroGroups) throw std::invalid_argument("--voice-intro group must be 1-4");
+                    cfg.audio.voice.intro[size_t(g - 1)] = val;
+                } else if (a == "--voice-group") {
+                    cfg.audio.voice.group[size_t(channel(a.c_str(), key) - 1)] = int(num(a.c_str(), val.c_str()));
+                } else {
+                    cfg.audio.voice.ident[size_t(channel(a.c_str(), key) - 1)] = val;
+                }
+            }
             else if (a == "--font") cfg.font_path = next();
             else if (a == "--tail-deg") {
                 cfg.clock.tail_deg = num(a.c_str(), next());
@@ -142,7 +177,7 @@ int cli_main(int argc, char** argv) {
             else if (a == "--text") cfg.text.push_back(parse_text_line(next()));
             else if (a == "--no-default-idents") cfg.default_idents = false;
             else if (a == "--no-edge-dashes") cfg.edge_dashes = false;
-            else if (a == "--cycles") cycles = int(num(a.c_str(), next()));
+            else if (a == "--cycles") { cycles = int(num(a.c_str(), next())); cycles_given = true; }
             else if (a == "--lead-in-frames") cfg.lead_in_frames = int(num(a.c_str(), next()));
             else if (a == "--codec") out.codec = parse_codec(next());
             else if (a == "--ffmpeg") out.ffmpeg = next();
@@ -164,6 +199,9 @@ int cli_main(int argc, char** argv) {
         for (const auto& w : gen.warnings()) std::fprintf(stderr, "warning: %s\n", w.c_str());
 
         const auto& f = gen.format();
+        // With voice idents, one whole loop unless --cycles says otherwise.
+        if (!cycles_given && gen.voice_loop_samples())
+            cycles = int(gen.voice_loop_samples() / f.samples_per_cycle(cfg.audio.sample_rate));
         // Lead-in, the cycles, and a half-second tail so the last flash is whole.
         out.frames = cfg.lead_in_frames + int64_t(cycles) * f.frames_per_cycle +
                      int64_t(f.fps() / 2);
@@ -186,6 +224,10 @@ int cli_main(int argc, char** argv) {
                             cfg.audio.blits == BlitsVariant::Hitomi12
                                 ? "Hitomi 12 s, three cycles"
                                 : "EBU Tech 3304, 13.4 s loop");
+        if (cfg.audio.voice.enabled)
+            std::printf("  voice idents: %d s of tone, then idents (loop %.3f s)\n",
+                        12 * cfg.audio.voice.tone_units,
+                        double(gen.voice_loop_samples()) / cfg.audio.sample_rate);
         if (!cfg.font_path.empty())
             std::printf("  font %s (%s)\n", cfg.font_path.c_str(), gen.font_family().c_str());
 

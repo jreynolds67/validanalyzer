@@ -784,6 +784,33 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("tones", idents::to_json(t)).str());
         return;
     }
+    if (path == "/api/generator/voice" && (method == "PUT" || method == "POST")) {
+        if (!authorize(c, content_type, origin, host, auth)) return;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!gen_lock_.empty()) {
+                c.out = json_response(409, "Conflict", error_json(gen_lock_));
+                return;
+            }
+        }
+        gen::VoiceConfig v;
+        try {
+            v = idents::parse_voice(json::parse(body));
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+            return;
+        } catch (const idents::Invalid& e) {
+            c.out = json_response(400, "Bad Request", error_json(e.what()));
+            return;
+        }
+        const std::string norm = idents::to_json(v);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            gen_actions_.push_back({GeneratorAction::Kind::Voice, norm, c.peer});
+        }
+        c.out = json_response(202, "Accepted", json::Object().add("ok", true).add_raw("voice", norm).str());
+        return;
+    }
     if (path == "/api/generator/qr" && (method == "PUT" || method == "POST")) {
         if (!authorize(c, content_type, origin, host, auth)) return;
         bool show = true;
