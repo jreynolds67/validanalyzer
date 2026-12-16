@@ -69,11 +69,30 @@ std::int64_t system_ns() {
     return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
 }
 
+std::string check_server(const std::string& server) {
+    if (server.empty()) return "empty server name";
+    if (server.size() > 255) return "server name too long";
+    std::string host = server;
+    if (const auto c = server.find(':'); c != std::string::npos) {
+        host = server.substr(0, c);
+        const std::string port = server.substr(c + 1);
+        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos ||
+            std::stoi(port) < 1 || std::stoi(port) > 65535)
+            return "bad port in \"" + server + "\" (want host or host:port, port 1-65535)";
+    }
+    if (host.empty() || host.front() == '-' || host.front() == '.' || host.back() == '-' ||
+        host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != std::string::npos ||
+        host.find("..") != std::string::npos)
+        return "\"" + server + "\" is not a host name or IPv4 address";
+    return {};
+}
+
 Sample query(const std::string& server, double timeout_s) {
 #ifdef _WIN32
     static WsaInit wsa;
 #endif
     Sample out;
+    out.server = server;
     std::string host = server, port = "123";
     if (const auto c = server.rfind(':'); c != std::string::npos && server.find(':') == c) {
         host = server.substr(0, c);
@@ -144,8 +163,7 @@ Sample query(const std::string& server, double timeout_s) {
 }
 
 Clock::Clock(ClockConfig cfg) : cfg_(std::move(cfg)) {
-    status_.server = cfg_.ntp_server;
-    if (!cfg_.ntp_server.empty()) thread_ = std::thread([this] { run(); });
+    if (!cfg_.servers.empty()) thread_ = std::thread([this] { run(); });
 }
 
 Clock::~Clock() {
@@ -162,6 +180,8 @@ std::int64_t Clock::now_ns() const { return system_ns() + offset_ns_.load(std::m
 Status Clock::status() const {
     std::lock_guard lk(mu_);
     Status s = status_;
+    s.servers = cfg_.servers;
+    s.server = cfg_.servers.empty() ? std::string() : !answered_.empty() ? answered_ : cfg_.servers.front();
     s.synced = s.checked_ns != 0 && system_ns() - s.checked_ns < static_cast<std::int64_t>(4 * cfg_.interval_s * 1e9) &&
                !recent_.empty();
     return s;
@@ -178,6 +198,11 @@ void Clock::feed(const Sample& s) {
         status_.error = "round trip too long";
         return;
     }
+    // Another server is another clock: its samples start a new best-of.
+    if (!s.server.empty() && s.server != answered_) {
+        recent_.clear();
+        answered_ = s.server;
+    }
     recent_.push_back(s);
     while (recent_.size() > 8) recent_.pop_front();
     // The shortest round trip has the least room for asymmetry.
@@ -190,15 +215,57 @@ void Clock::feed(const Sample& s) {
     status_.checked_ns = s.at_ns;
 }
 
+void Clock::set_servers(std::vector<std::string> servers) {
+    {
+        std::lock_guard lk(mu_);
+        cfg_.servers = std::move(servers);
+        ++generation_;
+        status_.error.clear();
+        if (cfg_.servers.empty()) {
+            recent_.clear();
+            answered_.clear();
+            status_ = Status{};
+            offset_ns_.store(0, std::memory_order_relaxed);
+        }
+        if (!thread_.joinable() && !cfg_.servers.empty()) thread_ = std::thread([this] { run(); });
+    }
+    cv_.notify_all();
+}
+
+std::vector<std::string> Clock::servers() const {
+    std::lock_guard lk(mu_);
+    return cfg_.servers;
+}
+
 void Clock::run() {
     std::unique_lock lk(mu_);
     while (!stop_) {
+        const auto list = cfg_.servers;
+        const auto gen = generation_;
+        if (list.empty()) {  // NTP off: wait for a list
+            cv_.wait(lk, [&] { return stop_ || generation_ != gen; });
+            continue;
+        }
         lk.unlock();
-        feed(query(cfg_.ntp_server, cfg_.timeout_s));
+        // Primary first; a fallback only while the ones before it fail.
+        Sample got;
+        std::string errors;
+        for (const auto& srv : list) {
+            got = query(srv, cfg_.timeout_s);
+            if (got.ok) break;
+            if (!errors.empty()) errors += "; ";
+            errors += list.size() > 1 && got.error.find(srv) == std::string::npos ? srv + ": " + got.error : got.error;
+        }
+        if (!got.ok) got.error = errors;
+        lk.lock();
+        if (stop_) break;
+        if (generation_ != gen) continue;  // the list changed meanwhile: ask the new one now
+        lk.unlock();
+        feed(got);
         lk.lock();
         // Every 4 s until the first good reply, then every interval.
         const double wait = status_.checked_ns ? cfg_.interval_s : std::min(4.0, cfg_.interval_s);
-        cv_.wait_for(lk, std::chrono::duration<double>(wait), [this] { return stop_; });
+        cv_.wait_for(lk, std::chrono::duration<double>(wait), [&] { return stop_ || generation_ != gen; });
     }
 }
 

@@ -38,7 +38,7 @@
     "file": "../logs/valid-loopback.jsonl"
   },
   "clock": {
-    "ntp_server": "time.apple.com",
+    "ntp_servers": ["time.nist.gov", "time.google.com"],
     "interval_s": 64
   },
   "status_interval_s": 10,

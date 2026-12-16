@@ -566,6 +566,84 @@ int main() {
         std::filesystem::remove_all(dir);
     }
 
+    // NTP servers (Settings > Clock): GET /api/clock, PUT applies and
+    // saves next to the columns, a saved list is applied again at start,
+    // DELETE goes back to the config's.
+    {
+        const auto dir = std::filesystem::temp_directory_path() / ("valid_clock_test_" + std::to_string(clk::now().time_since_epoch().count()));
+        std::filesystem::remove_all(dir);
+        std::vector<std::vector<std::string>> applied;
+        web::Options co;
+        co.port = 0;
+        co.ui_file = (dir / "web_ui.json").string();
+        co.ntp_servers = {"time.nist.gov", "time.google.com"};
+        co.apply_ntp_servers = [&](const std::vector<std::string>& v) { applied.push_back(v); };
+        auto req = [](int port, const std::string& method, const std::string& path, const std::string& body, const std::string& headers) {
+            sock_t s = connect_to(port);
+            send_all(s, method + " " + path + " HTTP/1.1\r\n" + headers + "Content-Length: " + std::to_string(body.size()) +
+                            "\r\n\r\n" + body);
+            std::string out;
+            char buf[4096];
+            for (int n; (n = static_cast<int>(::recv(s, buf, sizeof buf, 0))) > 0;) out.append(buf, static_cast<std::size_t>(n));
+            close_sock(s);
+            return out;
+        };
+        {
+            web::Server cs(co);
+            cs.start();
+            const int cp = cs.port();
+            const std::string ch = "Host: 127.0.0.1:" + std::to_string(cp) + "\r\n";
+            const std::string cj = ch + "Content-Type: application/json\r\n";
+            auto b = body_of(get(cp, "/api/clock"));
+            expect(b.find(R"("ntp_servers":["time.nist.gov","time.google.com"],"source":"config")") != std::string::npos &&
+                       b.find(R"("defaults":["time.nist.gov","time.google.com"])") != std::string::npos &&
+                       b.find(R"("can_save":true)") != std::string::npos && applied.empty(),
+                   "clock: config servers served, nothing applied at start");
+            auto r = req(cp, "PUT", "/api/clock", R"({"ntp_servers":["ntp.plant.local","time.nist.gov","ntp.plant.local"]})", cj);
+            expect(status_code(r) == 200 &&
+                       body_of(r).find(R"("ntp_servers":["ntp.plant.local","time.nist.gov"],"source":"saved")") != std::string::npos &&
+                       applied.size() == 1 && applied.back() == std::vector<std::string>{"ntp.plant.local", "time.nist.gov"},
+                   "clock: PUT applies own server first, saved (deduplicated)");
+            expect(status_code(req(cp, "PUT", "/api/clock", R"({"ntp_servers":["http://x"]})", cj)) == 400 &&
+                       status_code(req(cp, "PUT", "/api/clock", R"({"servers":[]})", cj)) == 400 && applied.size() == 1,
+                   "clock: bad name or missing ntp_servers -> 400, nothing applied");
+            expect(status_code(req(cp, "PUT", "/api/clock", R"({"ntp_servers":[]})", "Host: valid.plant\r\nContent-Type: application/json\r\n")) == 403,
+                   "clock: PUT from off the appliance refused (no token)");
+            // Saving columns keeps the saved clock, and the other way round.
+            expect(status_code(req(cp, "PUT", "/api/ui", R"({"columns":{"hidden":["coh"]}})", cj)) == 200, "clock: columns saved too");
+            cs.stop();
+        }
+        applied.clear();
+        {
+            web::Server cs(co);  // restart: the saved list is applied again
+            cs.start();
+            const int cp = cs.port();
+            const std::string ch = "Host: 127.0.0.1:" + std::to_string(cp) + "\r\n";
+            expect(applied.size() == 1 && applied.back() == std::vector<std::string>{"ntp.plant.local", "time.nist.gov"} &&
+                       body_of(get(cp, "/api/clock")).find(R"("source":"saved")") != std::string::npos &&
+                       body_of(get(cp, "/api/ui")).find(R"("hidden":["coh"],"source":"saved")") != std::string::npos,
+                   "clock: saved list survives a restart and is applied at start; columns kept");
+            expect(status_code(req(cp, "DELETE", "/api/ui", "", ch)) == 200 && std::filesystem::exists(co.ui_file) &&
+                       body_of(get(cp, "/api/clock")).find(R"("source":"saved")") != std::string::npos,
+                   "clock: forgetting the columns keeps the saved clock");
+            auto r = req(cp, "DELETE", "/api/clock", "", ch);
+            expect(status_code(r) == 200 && body_of(r).find(R"("ntp_servers":["time.nist.gov","time.google.com"],"source":"config")") != std::string::npos &&
+                       applied.back() == co.ntp_servers && !std::filesystem::exists(co.ui_file),
+                   "clock: DELETE goes back to the config's servers");
+            cs.stop();
+        }
+        web::Options ro = co;
+        ro.apply_ntp_servers = nullptr;
+        web::Server rs(ro);
+        rs.start();
+        const std::string rj = "Host: 127.0.0.1:" + std::to_string(rs.port()) + "\r\nContent-Type: application/json\r\n";
+        expect(body_of(get(rs.port(), "/api/clock")).find(R"("can_save":false)") != std::string::npos &&
+                   status_code(req(rs.port(), "PUT", "/api/clock", R"({"ntp_servers":[]})", rj)) == 409,
+               "clock: no clock to change -> read only");
+        rs.stop();
+        std::filesystem::remove_all(dir);
+    }
+
     // Idle connections (pre-connects, scanners) time out instead of holding
     // every connection slot; and layout requests are rate-limited per peer.
     {

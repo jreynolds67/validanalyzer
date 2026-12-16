@@ -109,6 +109,10 @@ int cmd_run(int argc, char** argv) {
 
     std::unique_ptr<web::Server> web;
     if (cfg.web_enabled) {
+        // Settings › Clock: the page may replace the NTP servers; a saved
+        // list is applied when the server starts.
+        cfg.web.ntp_servers = cfg.clock.servers;
+        cfg.web.apply_ntp_servers = [](const std::vector<std::string>& v) { utc::process_clock().set_servers(v); };
         web = std::make_unique<web::Server>(cfg.web);
         try {
             web->start();

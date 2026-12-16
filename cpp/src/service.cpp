@@ -212,7 +212,33 @@ Config load_config(const std::string& path) {
 
     if (const auto* k = doc.find("clock")) {
         if (!k->is_object()) throw std::runtime_error(path + ": \"clock\" must be an object");
-        c.clock.ntp_server = k->string("ntp_server").value_or("");
+        // "ntp_servers": primary first, then fallbacks ([] = NTP off).
+        // "ntp_server": one server, as older configs have it. Neither: NIST,
+        // then Google (utc::default_servers()).
+        const auto* list = k->find("ntp_servers");
+        const auto* one = k->find("ntp_server");
+        if (list && one) throw std::runtime_error(path + ": clock takes \"ntp_servers\" or \"ntp_server\", not both");
+        if (list) {
+            if (!list->is_array() || list->as_array().size() > 8)
+                throw std::runtime_error(path + ": clock.ntp_servers must be an array of up to 8 server names");
+            for (const auto& v : list->as_array()) {
+                if (!v.is_string()) throw std::runtime_error(path + ": clock.ntp_servers must hold strings");
+                if (const auto why = utc::check_server(v.as_string()); !why.empty())
+                    throw std::runtime_error(path + ": clock.ntp_servers: " + why);
+                if (std::find(c.clock.servers.begin(), c.clock.servers.end(), v.as_string()) == c.clock.servers.end())
+                    c.clock.servers.push_back(v.as_string());
+            }
+        } else if (one) {
+            // An empty string was how older configs turned NTP off.
+            if (!one->is_string()) throw std::runtime_error(path + ": clock.ntp_server must be a string");
+            if (!one->as_string().empty()) {
+                if (const auto why = utc::check_server(one->as_string()); !why.empty())
+                    throw std::runtime_error(path + ": clock.ntp_server: " + why);
+                c.clock.servers.push_back(one->as_string());
+            }
+        } else {
+            c.clock.servers = utc::default_servers();
+        }
         c.clock.interval_s = k->number("interval_s").value_or(64.0);
         c.clock.max_delay_ms = k->number("max_delay_ms").value_or(250.0);
         if (c.clock.interval_s < 1 || c.clock.interval_s > 3600 || c.clock.max_delay_ms <= 0)
@@ -620,6 +646,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         json::Object k;
         if (c.server.empty()) k.add_null("ntp_server");
         else k.add("ntp_server", c.server);
+        std::string list = "[";
+        for (const auto& sv : c.servers) {
+            if (list.size() > 1) list += ',';
+            list += json::quote(sv);
+        }
+        k.add_raw("ntp_servers", list + "]");
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
             .add("stratum", c.stratum).add("input_on_utc", input_utc.to_utc(0).has_value());
@@ -628,9 +660,25 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         return k.str();
     };
     bool clock_was_synced = false;
+    std::string clock_was_on;  // the server last reported in use
     auto check_clock = [&](double t) {
-        if (cfg.clock.ntp_server.empty()) return;
         const auto c = clock.status();
+        if (c.server.empty()) {
+            if (!clock_was_on.empty()) event(t, "clock: NTP turned off, using system time");
+            clock_was_on.clear();
+            clock_was_synced = false;
+            return;
+        }
+        // A fallback taking over, the primary coming back, or a new list
+        // from the web UI.
+        if (c.synced && clock_was_synced && c.server != clock_was_on) {
+            const bool primary = !c.servers.empty() && c.server == c.servers.front();
+            char b[200];
+            std::snprintf(b, sizeof b, "clock now on %s (%s), offset %+.1f ms, round trip %.1f ms", c.server.c_str(),
+                          primary ? "primary" : "fallback: the servers before it are not answering", c.offset_ms, c.delay_ms);
+            event(t, b);
+        }
+        clock_was_on = c.server;
         if (c.synced == clock_was_synced) return;
         clock_was_synced = c.synced;
         char b[160];

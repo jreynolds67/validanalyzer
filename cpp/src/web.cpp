@@ -3,6 +3,7 @@
 #include "valid/idents.hpp"
 #include "valid/jpeg.hpp"
 #include "valid/json.hpp"
+#include "valid/utc.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -871,25 +872,89 @@ std::string hidden_json(const std::vector<std::string>& hidden) {
     return a + "]";
 }
 
+// {"ntp_servers": ["host[:port]", ...]} -> the servers, deduplicated, in
+// order (primary first). Throws std::invalid_argument for the operator.
+std::vector<std::string> parse_ntp_servers(const json::Value& clock) {
+    if (!clock.is_object()) throw std::invalid_argument("\"clock\" must be an object");
+    const auto* l = clock.find("ntp_servers");
+    if (!l || !l->is_array()) throw std::invalid_argument("\"ntp_servers\" must be an array of server names");
+    if (l->as_array().size() > 8) throw std::invalid_argument("at most 8 NTP servers");
+    std::vector<std::string> out;
+    for (const auto& v : l->as_array()) {
+        if (!v.is_string()) throw std::invalid_argument("NTP servers are strings");
+        if (const auto why = utc::check_server(v.as_string()); !why.empty()) throw std::invalid_argument(why);
+        if (std::find(out.begin(), out.end(), v.as_string()) == out.end()) out.push_back(v.as_string());
+    }
+    return out;
+}
+
 }  // namespace
 
 void Server::load_ui() {
     ui_hidden_ = opt_.default_hidden_columns;
     ui_saved_ = false;
+    ntp_servers_ = opt_.ntp_servers;
+    ntp_saved_ = false;
     if (opt_.ui_file.empty()) return;
     std::error_code ec;
     if (!std::filesystem::exists(opt_.ui_file, ec)) return;
     try {
         const auto doc = json::parse_file(opt_.ui_file);
-        const auto* cols = doc.find("columns");
-        if (!cols) return;
-        ui_hidden_ = parse_hidden(*cols);
-        ui_saved_ = true;
+        if (const auto* cols = doc.find("columns")) {
+            ui_hidden_ = parse_hidden(*cols);
+            ui_saved_ = true;
+        }
     } catch (const std::exception&) {
         // A damaged file is ignored (the config default applies); the next
         // save from the page replaces it.
         ui_hidden_ = opt_.default_hidden_columns;
+        ui_saved_ = false;
     }
+    try {
+        const auto doc = json::parse_file(opt_.ui_file);
+        if (const auto* k = doc.find("clock")) {
+            ntp_servers_ = parse_ntp_servers(*k);
+            ntp_saved_ = true;
+            // The saved list wins over the config's, as the page left it.
+            if (opt_.apply_ntp_servers) opt_.apply_ntp_servers(ntp_servers_);
+        }
+    } catch (const std::exception&) {
+        ntp_servers_ = opt_.ntp_servers;
+        ntp_saved_ = false;
+    }
+}
+
+bool Server::write_ui_file(const std::vector<std::string>* hidden, const std::vector<std::string>* ntp, std::string& why) {
+    std::lock_guard<std::mutex> fl(ui_file_mu_);
+    const std::filesystem::path p(opt_.ui_file);
+    std::error_code ec;
+    if (!hidden && !ntp) {
+        std::filesystem::remove(p, ec);
+        if (ec) why = "cannot remove " + opt_.ui_file + ": " + ec.message();
+        return !ec;
+    }
+    json::Object o;
+    if (hidden) o.add_raw("columns", json::Object().add_raw("hidden", hidden_json(*hidden)).str());
+    if (ntp) o.add_raw("clock", json::Object().add_raw("ntp_servers", hidden_json(*ntp)).str());
+    if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
+    const std::filesystem::path tmp = p.string() + ".tmp";
+    bool ok = false;
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (f) {
+            f << o.str() << '\n';
+            ok = static_cast<bool>(f);
+        }
+    }
+    if (ok) {
+        std::filesystem::rename(tmp, p, ec);
+        ok = !ec;
+    }
+    if (!ok) {
+        std::filesystem::remove(tmp, ec);
+        why = "cannot write " + opt_.ui_file;
+    }
+    return ok;
 }
 
 std::string Server::ui_json(const Client* c) {
@@ -927,21 +992,8 @@ void Server::handle_ui(Client& c, const std::string& method, const std::string& 
         c.out = json_response(409, "Conflict", error_json("no web.ui_file is configured, so defaults cannot be saved"));
         return;
     }
-    const std::filesystem::path p(opt_.ui_file);
-    std::error_code ec;
-    if (method == "DELETE") {
-        std::filesystem::remove(p, ec);
-        if (ec) {
-            c.out = json_response(500, "Internal Server Error", error_json("cannot remove " + opt_.ui_file + ": " + ec.message()));
-            return;
-        }
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            ui_hidden_ = opt_.default_hidden_columns;
-            ui_saved_ = false;
-        }
-    } else {
-        std::vector<std::string> hidden;
+    std::vector<std::string> hidden;
+    if (method != "DELETE") {
         try {
             const auto v = json::parse(body);
             const auto* cols = v.is_object() ? v.find("columns") : nullptr;
@@ -954,33 +1006,95 @@ void Server::handle_ui(Client& c, const std::string& method, const std::string& 
             c.out = json_response(400, "Bad Request", error_json(e.what()));
             return;
         }
-        if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
-        const std::filesystem::path tmp = p.string() + ".tmp";
-        bool ok = false;
-        {
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-            if (f) {
-                f << json::Object().add_raw("columns", json::Object().add_raw("hidden", hidden_json(hidden)).str()).str() << '\n';
-                ok = static_cast<bool>(f);
-            }
-        }
-        if (ok) {
-            std::filesystem::rename(tmp, p, ec);
-            ok = !ec;
-        }
-        if (!ok) {
-            std::filesystem::remove(tmp, ec);
-            c.out = json_response(500, "Internal Server Error", error_json("cannot write " + opt_.ui_file));
-            return;
-        }
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            ui_hidden_ = std::move(hidden);
-            ui_saved_ = true;
-        }
+    }
+    std::vector<std::string> ntp;
+    bool ntp_saved = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        ntp = ntp_servers_;
+        ntp_saved = ntp_saved_;
+    }
+    std::string why;
+    if (!write_ui_file(method == "DELETE" ? nullptr : &hidden, ntp_saved ? &ntp : nullptr, why)) {
+        c.out = json_response(500, "Internal Server Error", error_json(why));
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        ui_hidden_ = method == "DELETE" ? opt_.default_hidden_columns : std::move(hidden);
+        ui_saved_ = method != "DELETE";
     }
     const std::string st = ui_json(nullptr);
     publish("ui", st);
+    c.out = json_response(200, "OK", st);
+}
+
+std::string Server::clock_json() {
+    std::vector<std::string> servers;
+    bool saved = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        servers = ntp_servers_;
+        saved = ntp_saved_;
+    }
+    json::Object o;
+    o.add_raw("ntp_servers", hidden_json(servers)).add("source", saved ? "saved" : "config")
+        .add_raw("config_servers", hidden_json(opt_.ntp_servers)).add_raw("defaults", hidden_json(utc::default_servers()))
+        .add("can_save", !opt_.ui_file.empty() && static_cast<bool>(opt_.apply_ntp_servers));
+    return o.str();
+}
+
+void Server::handle_clock(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                          const std::string& origin, const std::string& host, const std::string& auth) {
+    if (method == "GET" || method == "HEAD") {
+        c.out = json_response(200, "OK", clock_json());
+        return;
+    }
+    if (method != "PUT" && method != "POST" && method != "DELETE") {
+        c.out = response(405, "Method Not Allowed", "text/plain", "\n", "Allow: GET, HEAD, PUT, DELETE\r\n");
+        return;
+    }
+    if (!authorize(c, method == "DELETE" ? std::string("application/json") : content_type, origin, host, auth)) return;
+    if (!opt_.apply_ntp_servers) {
+        c.out = json_response(409, "Conflict", error_json("this analyzer's clock cannot be changed from the page"));
+        return;
+    }
+    if (opt_.ui_file.empty()) {
+        c.out = json_response(409, "Conflict", error_json("no web.ui_file is configured, so NTP servers cannot be saved"));
+        return;
+    }
+    std::vector<std::string> servers = opt_.ntp_servers;
+    if (method != "DELETE") {
+        try {
+            servers = parse_ntp_servers(json::parse(body));
+        } catch (const json::ParseError&) {
+            c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+            return;
+        } catch (const std::exception& e) {
+            c.out = json_response(400, "Bad Request", error_json(e.what()));
+            return;
+        }
+    }
+    std::vector<std::string> hidden;
+    bool hidden_saved = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        hidden = ui_hidden_;
+        hidden_saved = ui_saved_;
+    }
+    std::string why;
+    if (!write_ui_file(hidden_saved ? &hidden : nullptr, method == "DELETE" ? nullptr : &servers, why)) {
+        c.out = json_response(500, "Internal Server Error", error_json(why));
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        ntp_servers_ = servers;
+        ntp_saved_ = method != "DELETE";
+    }
+    opt_.apply_ntp_servers(servers);
+    const std::string st = clock_json();
+    publish("clock_servers", st);
     c.out = json_response(200, "OK", st);
 }
 
@@ -1019,6 +1133,14 @@ void Server::handle_request(Client& c) {
     }
     if (path == "/api/generator" || path.rfind("/api/generator/", 0) == 0) {
         handle_generator(c, method, path, body, hv("content-type"), hv("origin"), hv("host"), hv("authorization"));
+        if (method == "HEAD") {
+            const auto b = c.out.find("\r\n\r\n");
+            if (b != std::string::npos) c.out.resize(b + 4);
+        }
+        return;
+    }
+    if (path == "/api/clock") {
+        handle_clock(c, method, body, hv("content-type"), hv("origin"), hv("host"), hv("authorization"));
         if (method == "HEAD") {
             const auto b = c.out.find("\r\n\r\n");
             if (b != std::string::npos) c.out.resize(b + 4);

@@ -452,6 +452,16 @@
   .col-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 10px; font-size: 13px; }
   .col-list label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; white-space: nowrap; }
   .col-list label.fixed { color: var(--dim); cursor: default; }
+  .ntp-row { display: grid; grid-template-columns: 90px minmax(0, 320px) auto; gap: 8px; align-items: center; margin: 6px 0; }
+  .ntp-row label { font-size: 12px; color: var(--dim); }
+  .ntp-row input { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
+                   font-family: var(--mono); font-size: 12px; padding: 5px 6px; }
+  .ntp-row input.bad { border-color: var(--red); }
+  .ntp-row .inuse { font-size: 11px; color: var(--green); }
+  .ntp-live { font-size: 12px; margin-bottom: 4px; }
+  .ntp-live.ok { color: var(--green); } .ntp-live.bad { color: var(--amber); }
+  #ntp-msg { font-size: 12px; min-height: 16px; margin-top: 6px; color: var(--dim); }
+  #ntp-msg.err { color: var(--red); } #ntp-msg.ok { color: var(--green); }
   #col-msg { font-size: 12px; min-height: 16px; margin-top: 6px; color: var(--dim); }
   #col-msg.err { color: var(--red); } #col-msg.ok { color: var(--green); }
   /* Boot screen (Jack, Dec 14): covers the whole page until the analyzer
@@ -546,6 +556,7 @@
         <button type="button" role="tab" class="tab" id="tabb-generator" data-tab="generator" aria-controls="tab-generator" hidden>Generator</button>
         <button type="button" role="tab" class="tab" id="tabb-columns" data-tab="columns" aria-controls="tab-columns">Columns</button>
         <button type="button" role="tab" class="tab" id="tabb-controls" data-tab="controls" aria-controls="tab-controls">Controls</button>
+        <button type="button" role="tab" class="tab" id="tabb-clock" data-tab="clock" aria-controls="tab-clock">Clock</button>
         <button type="button" role="tab" class="tab" id="tabb-events" data-tab="events" aria-controls="tab-events">Events<span class="tab-count" id="ev-unread" hidden></span></button>
       </div><span class="spacer"></span>
       <button class="ctl" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft.">Close</button></div>
@@ -612,6 +623,21 @@
         <button class="ctl" type="button" id="col-save" title="Save these columns as the default for every browser; kept on the analyzer across restarts">Set as default</button>
       </div>
       <div id="col-msg"></div>
+    </section>
+    <section class="card set-panel" id="tab-clock" role="tabpanel" aria-labelledby="tabb-clock" hidden>
+      <h3 class="gen-sub">NTP time servers <span class="meta" id="ntp-source"></span></h3>
+      <div class="ntp-live" id="ntp-live"></div>
+      <div id="ntp-rows"></div>
+      <div class="ctl-note">The analyzer asks the primary; a fallback only while the ones above it do not answer. Your own NTP server goes in any box: a host name or IP address, with :port if not 123. Leave every box empty to turn NTP off (no latency readings). Latency against a Glass phone or another MatchBox is only as good as this clock.</div>
+      <div class="gen-actions">
+        <button class="ctl" type="button" id="ntp-add">Add fallback</button>
+        <button class="ctl" type="button" id="ntp-defaults" title="time.nist.gov, then time.google.com">Use NIST + Google</button>
+        <span class="spacer"></span>
+        <button class="ctl" type="button" id="ntp-config" title="Forget the servers saved here and use the config file's">Use config file</button>
+        <button class="ctl" type="button" id="ntp-revert" disabled>Revert</button>
+        <button class="ctl" type="button" id="ntp-save" disabled title="Use these servers now; kept on the analyzer across restarts">Save</button>
+      </div>
+      <div id="ntp-msg"></div>
     </section>
     <section class="card set-panel" id="tab-controls" role="tabpanel" aria-labelledby="tabb-controls" hidden>
       <div class="ctl-group"><h3>Picture</h3>
@@ -910,6 +936,7 @@ function render(s) {
     body.appendChild(tr);
   }
   videoTiming(s);
+  if (setDlg.open && setTab === "clock") ntpLive(s.clock);
   divider();
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
   drawOverlay(s);
@@ -1867,11 +1894,11 @@ requestAnimationFrame(mtTick);
 // Everything that isn't the live readout lives in one modal window opened
 // from the header's SETTINGS button, in tabs: Generator (ident text, test
 // offsets, channel tones, test file; only when the generator is on),
-// Columns, Controls and Events. The page itself stays a readout. Closing
+// Columns, Controls, Clock (NTP servers) and Events. The page itself stays a readout. Closing
 // keeps any unsaved generator edits as a draft; the last tab is remembered
 // in this browser.
 const setDlg = $("set-dlg");
-const TABS = ["generator", "columns", "controls", "events"];
+const TABS = ["generator", "columns", "controls", "clock", "events"];
 let setTab = null, evSeen = null;
 function tabAvailable(t) { return !$("tabb-" + t).hidden; }
 function showTab(t) {
@@ -1886,6 +1913,7 @@ function showTab(t) {
   try { localStorage.setItem("valid.settings.tab", t); } catch (e) { /* private mode */ }
   if (t === "generator") genDraw();
   else if (t === "columns") loadColumns();
+  else if (t === "clock") loadNtp();
   else if (t === "events") eventsSeen();
 }
 function openSettings(t) {
@@ -1921,6 +1949,122 @@ function eventsUnread() {
 }
 
 // ---- readout columns ------------------------------------------------------
+// ---- NTP servers (Clock tab) ---------------------------------------------
+// The analyzer's clock asks the primary server, and a fallback only while
+// the ones above it do not answer. GET /api/clock gives the list in use
+// (the config file's, or one saved here); Save applies it at once and keeps
+// it on the analyzer across restarts; "Use config file" forgets it. The
+// live line is the status's clock object: which server answered, offset.
+const ntp = { server: null, rows: [], dirty: false };
+const NTP_NAME = /^(?![-.])[A-Za-z0-9.-]{1,253}(?<![-.])(:([1-9][0-9]{0,4}))?$/;
+function ntpOk(v) {
+  if (!v) return true;
+  const m = NTP_NAME.exec(v);
+  return !!m && !v.includes("..") && (!m[2] || +m[2] <= 65535);
+}
+function ntpMessage(t, cls) { const m = $("ntp-msg"); m.textContent = t || ""; m.className = cls || ""; }
+function ntpList() { return ntp.rows.map((v) => v.trim()).filter(Boolean); }
+function ntpSame(a, b) { return a.length === b.length && a.every((v, i) => v === b[i]); }
+function ntpDraw() {
+  const box = $("ntp-rows"), inUse = (last && last.clock && last.clock.ntp_server) || "";
+  box.textContent = "";
+  ntp.rows.forEach((v, i) => {
+    const row = document.createElement("div"); row.className = "ntp-row";
+    const lab = document.createElement("label"); lab.htmlFor = "ntp-" + i;
+    lab.textContent = i === 0 ? "Primary" : ntp.rows.length > 2 ? `Fallback ${i}` : "Fallback";
+    const inp = document.createElement("input");
+    Object.assign(inp, { type: "text", id: "ntp-" + i, value: v, spellcheck: false, autocomplete: "off",
+                         placeholder: (ntp.server ? ntp.server.defaults : [])[i] || "" });
+    inp.classList.toggle("bad", !ntpOk(v.trim()));
+    inp.addEventListener("input", () => { ntp.rows[i] = inp.value; ntp.dirty = true; inp.classList.toggle("bad", !ntpOk(inp.value.trim())); ntpButtons(); });
+    const use = document.createElement("span"); use.className = "inuse";
+    use.textContent = v.trim() && v.trim() === inUse && last.clock.synced ? "● in use" : "";
+    row.append(lab, inp, use); box.append(row);
+  });
+  ntpButtons();
+}
+function ntpButtons() {
+  const can = !!(ntp.server && ntp.server.can_save), list = ntpList();
+  const changed = !!ntp.server && !ntpSame(list, ntp.server.ntp_servers);
+  const valid = ntp.rows.every((v) => ntpOk(v.trim()));
+  $("ntp-save").disabled = !can || !changed || !valid;
+  $("ntp-revert").disabled = !changed;
+  $("ntp-config").disabled = !can || !ntp.server || ntp.server.source !== "saved";
+  $("ntp-add").disabled = ntp.rows.length >= 8;
+  $("ntp-defaults").disabled = !ntp.server;
+  if (ntp.server && !can) $("ntp-save").title = "This analyzer's NTP servers can only be set in its config file";
+  $("ntp-source").textContent = !ntp.server ? "" : ntp.server.source === "saved" ? "saved here" : "from the config file";
+}
+function ntpSetRows(list) {
+  ntp.rows = list.slice();
+  while (ntp.rows.length < 2) ntp.rows.push("");
+  ntpDraw();
+}
+function ntpFromServer(d) {
+  ntp.server = d;
+  if (!ntp.dirty) ntpSetRows(d.ntp_servers || []);
+  else ntpButtons();
+}
+function ntpLive(k) {
+  const el = $("ntp-live");
+  if (!k || !k.ntp_server) { el.textContent = "NTP off: system time, no latency readings."; el.className = "ntp-live bad"; }
+  else if (k.synced) {
+    const fb = k.ntp_servers && k.ntp_servers.length && k.ntp_server !== k.ntp_servers[0];
+    el.textContent = `Synced to ${k.ntp_server}${fb ? " (fallback: the primary is not answering)" : ""}: offset `
+      + `${k.offset_ms >= 0 ? "+" : ""}${(k.offset_ms || 0).toFixed(1)} ms, round trip ${(k.delay_ms || 0).toFixed(1)} ms, stratum ${k.stratum}.`;
+    el.className = "ntp-live " + (fb ? "bad" : "ok");
+  } else { el.textContent = `Not synced${k.error ? ": " + k.error : " yet"} — asking ${k.ntp_server}.`; el.className = "ntp-live bad"; }
+  // Mark the row in use without disturbing what is being typed.
+  ntp.rows.forEach((v, i) => {
+    const u = $("ntp-rows").children[i]; if (!u) return;
+    u.querySelector(".inuse").textContent = v.trim() && v.trim() === k?.ntp_server && k.synced ? "● in use" : "";
+  });
+}
+async function loadNtp() {
+  try {
+    const r = await fetch("api/clock", { cache: "no-store" });
+    if (r.ok) ntpFromServer(await r.json());
+  } catch (e) { /* the event stream retries */ }
+  ntpLive(last && last.clock);
+}
+async function ntpSend(method, body, retried) {
+  const headers = { "Content-Type": "application/json" };
+  const token = sessionStorage.getItem("valid.token");
+  if (token) headers.Authorization = "Bearer " + token;
+  let r;
+  try { r = await fetch("api/clock", { method, headers, body: body ? JSON.stringify(body) : undefined }); }
+  catch (e) { ntpMessage("Not sent: no connection to the analyzer.", "err"); return null; }
+  if (r.status === 401 && !retried) {
+    const t = prompt("Control token for this analyzer:");
+    if (!t) { ntpMessage("Not sent: a control token is required.", "err"); return null; }
+    sessionStorage.setItem("valid.token", t);
+    return ntpSend(method, body, true);
+  }
+  if (r.status === 401) sessionStorage.removeItem("valid.token");
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { ntpMessage(`Refused: ${d.error || r.status}`, "err"); return null; }
+  return d;
+}
+$("ntp-add").addEventListener("click", () => { ntp.rows.push(""); ntp.dirty = true; ntpDraw(); $("ntp-" + (ntp.rows.length - 1)).focus(); });
+$("ntp-defaults").addEventListener("click", () => { ntp.dirty = true; ntpSetRows(ntp.server.defaults); ntpMessage("Not saved yet: Save to use NIST, then Google.", ""); });
+$("ntp-revert").addEventListener("click", () => { ntp.dirty = false; ntpSetRows(ntp.server.ntp_servers); ntpMessage(""); });
+$("ntp-save").addEventListener("click", async () => {
+  const list = ntpList();
+  if (!list.length && !confirm("Turn NTP off? Latency against a Glass phone or another MatchBox needs a synced clock.")) return;
+  const d = await ntpSend("PUT", { ntp_servers: list });
+  if (!d) return;
+  ntp.dirty = false; ntpFromServer(d);
+  ntpMessage(list.length ? `Saved. Asking ${list[0]} now.` : "Saved. NTP is off.", "ok");
+});
+$("ntp-config").addEventListener("click", async () => {
+  if (!confirm("Forget the servers saved here and use the config file's ("
+               + ((ntp.server && ntp.server.config_servers.join(", ")) || "NTP off") + ")?")) return;
+  const d = await ntpSend("DELETE", null);
+  if (!d) return;
+  ntp.dirty = false; ntpFromServer(d);
+  ntpMessage("Using the config file's servers.", "ok");
+});
+
 // Each column can be shown or hidden. This browser's choice is kept in
 // localStorage; with none, the analyzer's default applies (GET /api/ui:
 // saved from this page with "Set as default", else web.columns.hidden in the
@@ -2071,6 +2215,7 @@ function connect() {
   es.addEventListener("status", (m) => render(JSON.parse(m.data)));
   es.addEventListener("meters", (m) => mtUpdate(JSON.parse(m.data)));
   es.addEventListener("ui", (m) => colFromServer(JSON.parse(m.data)));
+  es.addEventListener("clock_servers", (m) => ntpFromServer(JSON.parse(m.data)));
   es.addEventListener("generator", (m) => {
     const st = JSON.parse(m.data);
     st.access = gen.server && gen.server.access;  // events carry no per-client access

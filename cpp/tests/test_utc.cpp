@@ -5,12 +5,17 @@
 //     unsynchronised server
 //   - Clock applies the offset of the shortest round trip, and reports not
 //     synced before any reply
+//   - Clock falls back to the next server while the primary is silent,
+//     takes a new list at once (primary first again), and turns NTP off
+//     with an empty list; server names are checked
 //   - Timeline recovers a source's mapping onto UTC from arrivals that are
 //     late by random amounts, follows a drifting source, and starts again
 //     when the source's time steps back
 #include "valid/utc.hpp"
 
 #include <atomic>
+#include <chrono>
+#include <vector>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -136,6 +141,73 @@ void test_clock() {
     expect(std::abs(c.status().offset_ms - 12) < 1e-9 && !c.status().error.empty(), "a 600 ms round trip is not used");
 }
 
+// Takes requests and never answers: a primary that is down.
+struct SilentServer {
+    sock_t s;
+    int port = 0;
+    SilentServer() {
+        s = socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
+        socklen_t len = sizeof a;
+        getsockname(s, reinterpret_cast<sockaddr*>(&a), &len);
+        port = ntohs(a.sin_port);
+    }
+    ~SilentServer() { close_sock(s); }
+    std::string addr() const { return "127.0.0.1:" + std::to_string(port); }
+};
+
+template <class F>
+bool wait_for(F ok, double seconds) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (std::chrono::steady_clock::now() < end) {
+        if (ok()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return ok();
+}
+
+void test_fallback() {
+    std::printf("Clock: primary and fallback servers\n");
+    expect(utc::default_servers() == std::vector<std::string>{"time.nist.gov", "time.google.com"},
+           "defaults: NIST first, then Google");
+    expect(utc::check_server("time.nist.gov").empty() && utc::check_server("10.0.0.5:123").empty() &&
+               utc::check_server("ntp1.plant-net.local").empty(),
+           "host names, IPv4 and host:port accepted");
+    expect(!utc::check_server("").empty() && !utc::check_server("a b").empty() && !utc::check_server("x:0").empty() &&
+               !utc::check_server("x:99999").empty() && !utc::check_server("-x").empty() &&
+               !utc::check_server("http://time.nist.gov").empty() && !utc::check_server("a..b").empty(),
+           "bad names refused (space, scheme, port 0 or > 65535, leading -, empty label)");
+
+    SilentServer down;
+    FakeServer fallback(0.25, 1, false);
+    FakeServer back(-0.1, 1, false);
+    utc::ClockConfig cfg;
+    cfg.servers = {down.addr(), fallback.addr()};
+    cfg.timeout_s = 0.3;
+    cfg.interval_s = 3600;   // only set_servers() makes it ask again
+    utc::Clock c(cfg);
+    expect(c.status().server == down.addr() && c.status().servers == cfg.servers, "before any reply: the primary is shown");
+    expect(wait_for([&] { return c.status().synced; }, 5), "synced through the fallback while the primary is silent");
+    auto st = c.status();
+    expect(st.server == fallback.addr() && std::abs(st.offset_ms - 250) <= st.delay_ms / 2 + 2,
+           "in use: the fallback, offset " + std::to_string(st.offset_ms) + " ms");
+
+    // A new list from the web UI: its primary answers at once.
+    c.set_servers({back.addr(), fallback.addr()});
+    expect(wait_for([&] { return c.status().server == back.addr(); }, 5), "a new list is asked at once, primary first");
+    st = c.status();
+    expect(st.synced && std::abs(st.offset_ms + 100) <= st.delay_ms / 2 + 2,
+           "the new server's own offset, not the old one's best (" + std::to_string(st.offset_ms) + " ms)");
+
+    c.set_servers({});
+    st = c.status();
+    expect(!st.synced && st.server.empty() && st.servers.empty() && std::abs(c.now_ns() - utc::system_ns()) < 5000000,
+           "an empty list turns NTP off: system time, not synced");
+}
+
 void test_timeline() {
     std::printf("Timeline\n");
     std::mt19937 rng(7);
@@ -178,6 +250,7 @@ int main() {
 #endif
     test_query();
     test_clock();
+    test_fallback();
     test_timeline();
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

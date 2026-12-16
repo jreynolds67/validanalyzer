@@ -24,6 +24,9 @@
 //   GET  /api/ui             page layout defaults: {"columns": {"hidden": [...], "source"}}
 //   PUT  /api/ui             save the default hidden columns: {"columns": {"hidden": [...]}}
 //   DELETE /api/ui           forget the saved default (back to web.columns, else all shown)
+//   GET  /api/clock          NTP servers: {"ntp_servers": [...], "source", "config_servers", "defaults"}
+//   PUT  /api/clock          use and save other servers, primary first: {"ntp_servers": [...]} ([] = NTP off)
+//   DELETE /api/clock        forget them (back to the config's clock servers)
 //
 // The measurement thread only calls set_status(), publish(), offer_frame()
 // and take_actions(), which copy under a mutex and return. A client that
@@ -111,6 +114,14 @@ struct Options {
     // page's own; the server only checks they are short identifiers.
     std::vector<std::string> default_hidden_columns;
     std::string ui_file;
+
+    // NTP servers of the analyzer's clock, primary first (Settings › Clock).
+    // ntp_servers is the config's list; an operator can save another from
+    // the page, kept in ui_file next to the columns and applied again at
+    // start. apply_ntp_servers hands a list to the clock; without it the
+    // page can read the list but not change it.
+    std::vector<std::string> ntp_servers;
+    std::function<void(const std::vector<std::string>&)> apply_ntp_servers;
 };
 
 struct WebError : std::runtime_error {
@@ -225,6 +236,12 @@ private:
                    const std::string& origin, const std::string& host, const std::string& auth);
     std::string ui_json(const Client* c);
     void load_ui();
+    void handle_clock(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                      const std::string& origin, const std::string& host, const std::string& auth);
+    std::string clock_json();
+    // Writes ui_file from what is saved (columns, clock), or removes it when
+    // nothing is. Call with mu_ not held; false + why on failure.
+    bool write_ui_file(const std::vector<std::string>* hidden, const std::vector<std::string>* ntp, std::string& why);
     bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
                    const std::string& auth);
     std::string access_json(const Client* c) const;
@@ -258,6 +275,9 @@ private:
     std::mutex layout_mu_;  // held for a layout call (see set_generator_layout)
     bool ui_saved_ = false;                // ui_hidden_ came from ui_file
     std::vector<std::string> ui_hidden_;   // the current default hidden columns
+    bool ntp_saved_ = false;               // ntp_servers_ came from ui_file or the page
+    std::vector<std::string> ntp_servers_; // the clock's servers now, primary first
+    std::mutex ui_file_mu_;                // one writer of ui_file at a time
 
     // Preview handoff (measurement thread -> server thread).
     std::mutex pv_mu_;
