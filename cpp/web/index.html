@@ -367,25 +367,14 @@
   th.stdot, td.stdot { width: 18px; padding-left: 12px; padding-right: 0; }
   td.stdot .dot { margin-right: 0; width: 12px; height: 12px; }
   td.stdot.c-green .dot { box-shadow: 0 0 6px var(--green); }
-  /* Polarity: an arrow inside the lit ident square. Inverted, the whole
-     square flashes white with a red glow once a second (hard to miss). */
-  .sq:has(.pol) { display: flex; align-items: center; justify-content: center; overflow: visible; position: relative; z-index: 1; }
-  .sq .pol { font-weight: 900; font-size: 11px; line-height: 1; font-style: normal; }
-  .ovl-panel td .sq .pol { font-size: 1cqw; }
-  .sq.polinv { animation: pol-flash 1s steps(1, end) infinite; }
-  .sq.polinv .pol { color: #fff; animation: pol-arrow 1s steps(1, end) infinite; }
-  .sq .pol.unsure { color: var(--amber); text-shadow: 0 0 2px #000; }
-  @keyframes pol-flash {
-    0% { background: #fff; box-shadow: 0 0 0 1.5px #ff3b30, 0 0 8px 3px rgba(255, 59, 48, .9); }
-    50% { box-shadow: 0 0 0 1.5px #ff3b30, 0 0 4px 1px rgba(255, 59, 48, .5); }
-  }
-  td.polinv-ch { animation: pol-ch 1s steps(1, end) infinite; font-weight: 700; }
-  @keyframes pol-ch { 0% { color: #ff3b30; } 50% { color: inherit; } }
-  @keyframes pol-arrow { 0% { color: #d00; } 50% { color: #fff; } }
-  @media (prefers-reduced-motion: reduce) {
-    .sq.polinv { animation: none; background: #fff; box-shadow: 0 0 0 1.5px #ff3b30, 0 0 6px 2px rgba(255, 59, 48, .8); }
-    .sq.polinv .pol { animation: none; color: #d00; }
-  }
+  /* Polarity: an arrow inside the lit ident square. */
+  .sq:has(.pol) { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .sq .pol { color: #fff; font-weight: 900; font-size: 10px; line-height: 1; font-style: normal; text-shadow: 0 0 2px #000; }
+  .ovl-panel td .sq .pol { font-size: .9cqw; }
+  .sq .pol.inv { animation: pol-pulse 1s ease-in-out infinite; }
+  .sq .pol.unsure { color: var(--amber); }
+  @keyframes pol-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .15; } }
+  @media (prefers-reduced-motion: reduce) { .sq .pol.inv { animation: none; } }
   .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
   .off-grid select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px;
@@ -853,14 +842,7 @@ function render(s) {
     const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
     const stText = isBlits ? "BLITS · NO A/V (BLITS ident tones identified; A/V timing is measured on VALID channels only)"
                            : STATUS_TEXT[c.status] || c.status || "–";
-    const chCell = cell(tr, String(c.channel).padStart(2, "0"), "ch");
-    chCell.title = "Status: " + stText;
-    // Inverted polarity also turns the channel number red on the same beat,
-    // so it shows even with the ident columns hidden.
-    if (c.inverted && !(c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45)) {
-      chCell.classList.add("polinv-ch"); chCell.style.animationDelay = `-${Date.now() % 1000}ms`;
-      chCell.title += "\nPolarity inverted";
-    }
+    cell(tr, String(c.channel).padStart(2, "0"), "ch").title = "Status: " + stText;
     cell(tr, c.label || "", "label");
     // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
     // measured tone + leg; never the generator's settings), then the leg
@@ -912,9 +894,7 @@ function render(s) {
         // The rows are rebuilt on every status update, which would restart
         // the pulse at uneven times: start it at the phase the wall clock
         // says, so it runs on one steady 1 s beat through rebuilds.
-        const delay = `-${Date.now() % 1000}ms`;
-        m.style.animationDelay = delay;
-        if (!unsure) { q.classList.add("polinv"); q.style.animationDelay = delay; }
+        m.style.animationDelay = `-${Date.now() % 1000}ms`;
         q.append(m);
         q.title = unsure ? `Polarity uncertain: carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge (phase shifted in the plant)`
                          : "Polarity inverted: this channel's tone is upside down";
