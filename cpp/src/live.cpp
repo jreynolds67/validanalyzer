@@ -184,6 +184,8 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     learn_since_.reset();
     ring_.reset();
     for (auto& c : ch_) c = Channel{};
+    ref_auto_ = -1;  // an operator's reference is kept
+    ref_bad_since_ = ref_home_since_ = NAN;
     audio_t0_.reset();
     audio_next_ = 0;
     last_analysis_t_ = -1e300;
@@ -448,6 +450,7 @@ void Analyzer::maybe_analyze(bool final) {
         for (auto& e : outs[i].events) events_.push_back(std::move(e));
         for (const auto& m : outs[i].measurements) measurements_.push_back(m);
     }
+    update_coherence_ref();
 }
 
 void Analyzer::analyze_video(bool final) {
@@ -932,16 +935,142 @@ Snapshot Analyzer::snapshot() const {
     return s;
 }
 
+bool Analyzer::carrier_usable(std::size_t i) const {
+    const Channel& c = ch_[i];
+    if (c.silent || c.carriers.empty()) return false;
+    // A carrier fit needs 1.5 s of tone after its epoch, so the newest one
+    // always lags; older than this the channel has stopped giving them.
+    return now_ - c.carriers.back().edge < kStaleCycles * period();
+}
+
+std::optional<double> Analyzer::tone_diff(std::size_t a, std::size_t b) const {
+    if (a == b) return 0.0;
+    // The gate edge picks the cycle: a's carrier is compared with b's from
+    // the cycle whose edge is nearest, within half a period (the ms
+    // column's own range). The carrier zeros then give the difference to a
+    // small fraction of a sample, whatever the size of the delay.
+    const double half = period() / 2.0;
+    std::vector<double> d;
+    for (const auto& ka : ch_[a].carriers) {
+        const Channel::Carrier* best = nullptr;
+        double bd = half;
+        for (const auto& kb : ch_[b].carriers) {
+            const double e = std::abs(ka.edge - kb.edge);
+            if (e < bd) { bd = e; best = &kb; }
+        }
+        if (best) d.push_back((ka.t - best->t) * fs_);
+    }
+    if (d.empty()) return std::nullopt;
+    return dsp::median(std::move(d));
+}
+
+std::optional<double> Analyzer::ref_deviation(std::size_t ref, int* compared) const {
+    // Channels 1-6, or every measuring channel when fewer than 3 of those
+    // measure. The reference counts itself.
+    std::vector<std::size_t> group, all;
+    for (std::size_t i = 0; i < ch_.size(); ++i) {
+        if (!carrier_usable(i)) continue;
+        all.push_back(i);
+        if (i < static_cast<std::size_t>(kCoherenceRefPreferred)) group.push_back(i);
+    }
+    if (group.size() < 3) group = all;
+    std::vector<double> d;
+    for (std::size_t g : group)
+        if (const auto v = tone_diff(g, ref)) d.push_back(*v);
+    if (compared) *compared = static_cast<int>(d.size());
+    if (d.size() < 3) return std::nullopt;
+    return -dsp::median(std::move(d));  // ref minus the group's median
+}
+
+void Analyzer::set_coherence_ref(std::optional<int> channel) {
+    if (channel && (*channel < 1 || *channel > static_cast<int>(ch_.size())))
+        throw std::invalid_argument("coherence reference channel out of range");
+    ref_pin_ = channel ? std::optional<int>(*channel - 1) : std::nullopt;
+    ref_bad_since_ = ref_home_since_ = NAN;
+    emit(now_, channel ? fmt("coherence reference set to ch%.0f by the operator", double(*channel))
+                       : std::string("coherence reference set to automatic"));
+    update_coherence_ref();
+}
+
+void Analyzer::update_coherence_ref() {
+    // Default channel 1, kept within 1-6 (the 5.1 programme), checked each
+    // pass against the median of 1-6. An automatic reference that stays
+    // off the median moves to the first good channel in 1-6; it comes back
+    // to the lowest measuring one in 1-6 (channel 1 normally) once that is
+    // good again. Holding each move for kCoherenceRefHoldCycles stops it
+    // hopping. With none of 1-6 measuring, the same rules run over
+    // channels 7 and up (a marked fallback). An operator's reference never
+    // moves (the snapshot warns instead).
+    std::vector<std::size_t> usable, prog;
+    for (std::size_t i = 0; i < ch_.size(); ++i) {
+        if (!carrier_usable(i)) continue;
+        usable.push_back(i);
+        if (i < static_cast<std::size_t>(kCoherenceRefPreferred)) prog.push_back(i);
+    }
+    if (usable.empty()) {
+        ref_auto_ = -1;
+        ref_bad_since_ = ref_home_since_ = NAN;
+        return;
+    }
+    const std::vector<std::size_t>& cand = prog.empty() ? usable : prog;
+    const double hold = kCoherenceRefHoldCycles * period();
+    auto move_to = [&](std::size_t to, const std::string& why) {
+        // Channels come up one by one after a start: moves while the first
+        // choice settles are not news.
+        if (ref_auto_ >= 0 && now_ - ref_since_ >= hold)
+            emit(now_, fmt("coherence reference ch%.0f -> ", ref_auto_ + 1.0) + fmt("ch%.0f", to + 1.0) + " (" + why + ")");
+        if (ref_auto_ < 0) ref_since_ = now_;
+        else if (now_ - ref_since_ >= hold) ref_since_ = now_;
+        ref_auto_ = static_cast<int>(to);
+        ref_bad_since_ = ref_home_since_ = NAN;
+    };
+    auto good = [&](std::size_t i, double tol) {
+        const auto d = ref_deviation(i, nullptr);
+        return !d || std::abs(*d) <= tol;  // unverifiable counts as good
+    };
+    auto first_good = [&](std::optional<std::size_t> skip) -> std::optional<std::size_t> {
+        for (std::size_t i : cand)
+            if (i != skip && good(i, kCoherenceRefToleranceSamples)) return i;
+        return std::nullopt;
+    };
+    const bool current_ok = ref_auto_ >= 0 && std::find(cand.begin(), cand.end(), std::size_t(ref_auto_)) != cand.end();
+    if (!current_ok) {
+        // First choice, the reference stopped measuring, or a fallback
+        // while 1-6 measure again (or the reverse): choose at once.
+        const std::size_t pick = first_good(std::nullopt).value_or(cand.front());
+        move_to(pick, prog.empty() ? "none of ch1-6 measures"
+                      : ref_auto_ >= kCoherenceRefPreferred ? "ch1-6 measure again" : "reference stopped measuring");
+        return;
+    }
+    const std::size_t cur = static_cast<std::size_t>(ref_auto_);
+    if (!good(cur, kCoherenceRefToleranceSamples)) {
+        if (std::isnan(ref_bad_since_)) ref_bad_since_ = now_;
+        if (now_ - ref_bad_since_ >= hold)
+            if (const auto to = first_good(cur)) {
+                const auto d = ref_deviation(cur, nullptr);
+                move_to(*to, fmt("ch%.0f", cur + 1.0) + fmt(" is %+.2f samples off the median", d.value_or(0)));
+                return;
+            }
+    } else {
+        ref_bad_since_ = NAN;
+    }
+    const std::size_t home = cand.front();
+    if (home != cur && ref_deviation(home, nullptr) && good(home, 0.5 * kCoherenceRefToleranceSamples)) {
+        if (std::isnan(ref_home_since_)) ref_home_since_ = now_;
+        // While the first choice settles, the preferred channel takes over
+        // as soon as it is seen to be good.
+        if (now_ - ref_home_since_ >= hold || now_ - ref_since_ < hold)
+            move_to(home, fmt("ch%.0f is good again", home + 1.0));
+    } else {
+        ref_home_since_ = NAN;
+    }
+}
+
 void Analyzer::coherence(Snapshot& s) const {
-    // Coherence is the carrier's phase offset only, never the delay the ms
-    // column already shows (Jack, Dec 13). A channel's carrier zero is read
-    // against its own gate edge, which a plain delay moves by the same
-    // amount: carrier minus edge is the same on every leg however far it
-    // is delayed, and moves only when something shifts the carrier's phase
-    // without its envelope (EQ, filters, a phase-shifting converter). The
-    // reported value is relative to the median leg, so the edge fit's
-    // constant +0.5-sample bias cancels and one wrong leg stands out.
-    std::vector<double> all;
+    // Coherence is each channel's tone timing against the reference channel
+    // in samples (Jack, Dec 15; MatchBox manual: relative delay between
+    // stems in samples, reference 0.00). Polarity and the carrier-minus-
+    // edge diagnostic are per channel.
     for (std::size_t i = 0; i < ch_.size(); ++i) {
         const Channel& c = ch_[i];
         if (c.silent || c.carriers.empty()) continue;
@@ -956,12 +1085,30 @@ void Analyzer::coherence(Snapshot& s) const {
         v.inverted = inv > 0;
         v.carrier_minus_edge_samples = dsp::median(edge);
         v.carrier_residual_deg = dsp::median(res);
-        all.push_back(*v.carrier_minus_edge_samples);
     }
-    if (all.empty()) return;
-    const double ref = dsp::median(all);
-    for (auto& v : s.channels)
-        if (v.carrier_minus_edge_samples) v.coherence_samples = *v.carrier_minus_edge_samples - ref;
+    CoherenceRef& r = s.coherence_ref;
+    std::optional<std::size_t> ref;
+    const bool pin_ok = ref_pin_ && carrier_usable(static_cast<std::size_t>(*ref_pin_));
+    if (pin_ok) ref = static_cast<std::size_t>(*ref_pin_);
+    else if (ref_auto_ >= 0 && carrier_usable(static_cast<std::size_t>(ref_auto_))) ref = static_cast<std::size_t>(ref_auto_);
+    if (ref_pin_ && !pin_ok)
+        r.warning = fmt("Ref ch%.0f (chosen) has no tone reading", *ref_pin_ + 1.0) +
+                    (ref ? fmt("; measuring against ch%.0f meanwhile", *ref + 1.0) : std::string());
+    if (!ref) return;
+    r.channel = static_cast<int>(*ref) + 1;
+    r.pinned = pin_ok;
+    r.fallback = !pin_ok && *ref >= static_cast<std::size_t>(kCoherenceRefPreferred);
+    r.deviation_samples = ref_deviation(*ref, &r.compared);
+    r.flagged = r.deviation_samples && std::abs(*r.deviation_samples) > kCoherenceRefToleranceSamples;
+    auto add = [&](const std::string& w) { r.warning += (r.warning.empty() ? "" : "; ") + w; };
+    if (r.fallback) add("none of ch1-6 measures: reference is ch" + std::to_string(*r.channel));
+    if (r.flagged)
+        add(fmt("Ref ch%.0f", double(*r.channel)) + fmt(" is %+.2f samples off the median", *r.deviation_samples) +
+            (r.pinned ? std::string(" (kept: chosen by the operator)") : std::string()));
+    else if (r.compared == 2)
+        add("only 2 channels measure: the reference can't be checked");
+    for (std::size_t i = 0; i < ch_.size(); ++i)
+        if (carrier_usable(i)) s.channels[i].coherence_samples = tone_diff(i, *ref);
 }
 
 std::vector<Measurement> Analyzer::take_measurements() {
