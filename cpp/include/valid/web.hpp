@@ -14,8 +14,11 @@
 //   GET  /api/generator      generator ident text, fonts, render state (spec 15.6)
 //   PUT  /api/generator      replace the ident text: {"font": ..., "lines": [...]}
 //   PUT  /api/generator/offsets  keyed audio offsets: {"global_ms", "channel_ms": [16]}
-//   PUT  /api/generator/tones    tone per channel: {"tones": ["valid"|"L"|"R"|"C"|"LFE"|"Ls"|"Rs", x16]}
+//   PUT  /api/generator/tones    tone per channel: {"tones": ["valid"|"L"|"R"|"C"|"LFE"|"Ls"|"Rs"|"L2".."Rs2", x16]}
 //   PUT  /api/generator/qr       show the generator's QR code: {"show": true|false}
+//   PUT  /api/generator/picture  circle mode and edge markers:
+//                                {"circle": "off"|"blits"|"glits"|"blank"|"bounce",
+//                                 "edge_markers": true|false}
 //   POST /api/generator/render   render a file with the current settings
 //   POST /api/generator/layout   the generator's own rendering of draft text, per
 //                                line: box size and glyph coverage (PNG), so the
@@ -142,7 +145,7 @@ struct Control {
 
 // One accepted generator request, for the generator panel to apply.
 struct GeneratorAction {
-    enum class Kind { Text, Offsets, Tones, Qr, Render };
+    enum class Kind { Text, Offsets, Tones, Qr, Picture, Render };
     Kind kind = Kind::Text;
     std::string text_json;  // Text / Offsets: validated, normalized idents::to_json()
     std::string peer;

@@ -41,17 +41,22 @@ void usage() {
         "  --channel-offset CH=MS additional offset for one channel (repeatable)\n"
         "  --mute CH              disable a channel (repeatable)\n"
         "  --dither               TPDF dither at the 24-bit LSB\n"
-        "  --tones PRESET         valid (default) or blits: channels 1-6 carry the\n"
+        "  --tones PRESET         valid (default), blits: channels 1-6 carry the\n"
         "                         BLITS 5.1 ident (L R C LFE Ls Rs; see --blits-variant),\n"
-        "                         7-16 stay VALID. Experimental; BLITS is line-up,\n"
-        "                         not lip-sync, so it reads as NO SIGNAL here\n"
-        "  --channel-tone CH=ROLE tone for one channel: valid, L, R, C, LFE, Ls, Rs\n"
+        "                         7-16 stay VALID; or blits2: BLITS1 on 1-6 and BLITS2\n"
+        "                         (last section 1.5 kHz) on 7-12. Experimental; BLITS\n"
+        "                         is line-up, not lip-sync, so it reads as NO SIGNAL here\n"
+        "  --channel-tone CH=ROLE tone for one channel: valid, L, R, C, LFE, Ls, Rs,\n"
+        "                         or L2 .. Rs2 for BLITS2\n"
         "  --blits-variant NAME   hitomi (default): the 12 s BLITS the MatchBox clock\n"
         "                         ring maps, locked to three cycles; ebu: EBU Tech\n"
         "                         3304 as published, 13.4 s\n"
-        "  --no-edge-dashes       no white dashed line round the picture edge\n"
-        "  --no-blits-ring        plain grey clock band instead of the ring's\n"
-        "                         three-turn BLITS colour map\n"
+        "  --no-edge-markers      no white dashed line round the picture edge\n"
+        "  --circle MODE          blits (default): the ring paints the 12 s BLITS map;\n"
+        "                         glits: the ring paints the 4 s GLITS gaps; blank:\n"
+        "                         plain comet; bounce: a small bouncing ball (no\n"
+        "                         ring, so no video timing); off: no circle\n"
+        "  --no-blits-ring        same as --circle blank\n"
         "  --tail-deg DEG         length of the hand's fading tail (default 105)\n"
         "  --no-crosshair         omit the epoch crosshair (the clock then has no flash)\n"
         "\n"
@@ -124,7 +129,8 @@ int cli_main(int argc, char** argv) {
             else if (a == "--dither") cfg.audio.dither = true;
             else if (a == "--tones") cfg.audio.tone = tone_preset(next());
             else if (a == "--blits-variant") cfg.audio.blits = parse_blits_variant(next());
-            else if (a == "--no-blits-ring") cfg.clock.blits_ring = false;
+            else if (a == "--no-blits-ring") cfg.clock.circle = CircleMode::Blank;
+            else if (a == "--circle") cfg.clock.circle = parse_circle_mode(next());
             else if (a == "--channel-tone") {
                 const std::string v = next();
                 const auto eq = v.find('=');
@@ -141,7 +147,7 @@ int cli_main(int argc, char** argv) {
             } else if (a == "--no-crosshair") cfg.clock.crosshair = false;
             else if (a == "--text") cfg.text.push_back(parse_text_line(next()));
             else if (a == "--no-default-idents") cfg.default_idents = false;
-            else if (a == "--no-edge-dashes") cfg.edge_dashes = false;
+            else if (a == "--no-edge-markers" || a == "--no-edge-dashes") cfg.edge_markers = false;
             else if (a == "--cycles") cycles = int(num(a.c_str(), next()));
             else if (a == "--lead-in-frames") cfg.lead_in_frames = int(num(a.c_str(), next()));
             else if (a == "--codec") out.codec = parse_codec(next());

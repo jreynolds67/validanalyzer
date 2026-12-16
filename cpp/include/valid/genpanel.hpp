@@ -55,6 +55,11 @@ struct Hooks {
     std::function<void(const idents::Tones&)> live_tones;
     std::function<void(bool)> live_qr;  // show/hide the generator's QR code
     bool initial_show_qr = true;
+    // Circle mode ("off", "blits", "glits", "blank", "bounce") and edge
+    // markers on the live generator.
+    std::function<void(const std::string& circle, bool edge_markers)> live_picture;
+    std::string initial_circle = "blits";
+    bool initial_edge_markers = true;
     idents::Tones initial_tones = idents::default_tones();
     idents::Offsets initial_offsets;  // what the live generator starts with
     // Text to start from when nothing has been saved yet (e.g. what the live
@@ -100,6 +105,8 @@ private:
     idents::Offsets offsets_;
     idents::Tones tones_;
     bool show_qr_ = true;
+    std::string circle_ = "blits";
+    bool edge_markers_ = true;
     std::vector<std::string> fonts_;
     std::string warning_;  // shown on the page, e.g. an unreadable saved file
     // Render state, guarded by mu_.

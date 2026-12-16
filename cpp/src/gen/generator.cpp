@@ -125,7 +125,7 @@ Generator::Generator(const GeneratorConfig& cfg)
         warnings_.push_back("channels " + blits +
                             " carry BLITS line-up tones (experimental): the reader "
                             "measures no A/V offset on them");
-    if (!blits.empty() && cfg_.audio.blits == BlitsVariant::Ebu13_4 && cfg_.clock.blits_ring)
+    if (!blits.empty() && cfg_.audio.blits == BlitsVariant::Ebu13_4 && cfg_.clock.circle == CircleMode::Blits)
         warnings_.push_back("BLITS uses the 13.4 s EBU loop, which drifts against the clock "
                             "ring's 12 s BLITS map");
 
@@ -269,7 +269,7 @@ Generator::Generator(const GeneratorConfig& cfg)
         throw std::invalid_argument("text lines given but no font (--font)");
     }
     // Last, so nothing burned in covers it.
-    if (cfg_.edge_dashes) draw_edge_dashes(base_);
+    if (cfg_.edge_markers) draw_edge_dashes(base_);
 }
 
 EdgeDashPattern edge_dash_pattern(int width, int height) {

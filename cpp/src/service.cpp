@@ -100,17 +100,18 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
         }
         g.audio.tone = gen::tone_preset(in.string("tones").value_or("valid"));
         if (const auto bv = in.string("blits_variant")) g.audio.blits = gen::parse_blits_variant(*bv);
-        if (const auto* br = in.find("blits_ring")) {
+        if (const auto* br = in.find("blits_ring")) {  // older key: false = a plain (Blank) circle
             if (br->type() != json::Value::Type::Bool) throw std::runtime_error("blits_ring must be true or false");
-            g.clock.blits_ring = br->as_bool();
+            g.clock.circle = br->as_bool() ? gen::CircleMode::Blits : gen::CircleMode::Blank;
         }
+        if (const auto c = in.string("circle")) g.clock.circle = gen::parse_circle_mode(*c);
         if (const auto* ct = in.find("channel_tones")) {
             if (!ct->is_object()) throw std::runtime_error("channel_tones must be an object");
             for (const auto& [k, v] : ct->as_object()) {
                 char* end = nullptr;
                 const long ch = std::strtol(k.c_str(), &end, 10);
                 if (*end || ch < 1 || ch > gen::kChannels || !v.is_string())
-                    throw std::runtime_error("channel_tones keys are channels 1-16, values valid/L/R/C/LFE/Ls/Rs");
+                    throw std::runtime_error("channel_tones keys are channels 1-16, values valid/L/R/C/LFE/Ls/Rs or L2..Rs2");
                 g.audio.tone[static_cast<std::size_t>(ch - 1)] = gen::parse_tone_role(v.as_string());
             }
         }
@@ -126,7 +127,8 @@ gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base
             }
         }
         g.default_idents = get_bool(in, "default_idents", true, where);
-        g.edge_dashes = get_bool(in, "edge_dashes", true, where);
+        // "edge_dashes" is the older name of the edge markers switch.
+        g.edge_markers = get_bool(in, "edge_markers", get_bool(in, "edge_dashes", true, where), where);
         g.show_qr = get_bool(in, "show_qr", true, where);
     } catch (const std::exception& e) {
         throw std::runtime_error(where + ": " + e.what());

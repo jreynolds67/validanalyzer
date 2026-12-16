@@ -38,10 +38,24 @@ constexpr std::array<int, 8> kCyclesPerSeq5994 = {
 //   BlitsMono -- (Lo + Ro) / 2
 //   ValidMono -- the channel's VALID group, left and right legs summed and
 //                halved: the gaps become -6 dB dips (spec 6.3 mono sum).
-enum class ToneRole { Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs, BlitsLo, BlitsRo, BlitsMono, ValidMono };
+//
+// BLITS2 (the Blits2* roles) is the MatchBox's second BLITS variant: the
+// same sequence with the last section at 1.5 kHz instead of 2 kHz, so two
+// 5.1 groups can be told apart (MatchBox manual 7.2.1).
+enum class ToneRole {
+    Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs, BlitsLo, BlitsRo, BlitsMono, ValidMono,
+    Blits2L, Blits2R, Blits2C, Blits2LFE, Blits2Ls, Blits2Rs
+};
 
-// True for the BLITS roles and BLITS downmixes (12 s / 13.4 s loop).
+// True for the BLITS roles (either variant) and BLITS downmixes (12 s / 13.4 s loop).
 constexpr bool is_blits(ToneRole r) { return r != ToneRole::Valid && r != ToneRole::ValidMono; }
+
+// 1 or 2 for a BLITS role or downmix (BLITS1 ends on 2 kHz, BLITS2 on
+// 1.5 kHz), 0 for VALID; and a BLITS stem's 5.1 slot, 0..5 in the order
+// L R C LFE Ls Rs (-1 for VALID and the downmixes).
+int blits_variant_of(ToneRole r);
+int blits_slot_of(ToneRole r);
+inline constexpr double kBlits1EndHz = 2000.0, kBlits2EndHz = 1500.0;
 
 // Which BLITS timing the BLITS channels follow.
 //   Hitomi12 -- the 12 s sequence the MatchBox clock ring paints
@@ -57,15 +71,16 @@ constexpr double kBlitsPeriodS = 13.4;  // Tech 3304
 // "hitomi" or "ebu" (case-insensitive); throws std::invalid_argument.
 BlitsVariant parse_blits_variant(const std::string& s);
 
-// "valid", "L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", "Mono",
-// "validmono" (case-insensitive). Throws
+// "valid", "L", "R", "C", "LFE", "Ls", "Rs" (BLITS1), "L2" .. "Rs2"
+// (BLITS2), "Lo", "Ro", "Mono", "validmono" (case-insensitive). Throws
 // std::invalid_argument on anything else.
 ToneRole parse_tone_role(const std::string& s);
 const char* tone_role_name(ToneRole r);
 
-// Preset names: "valid" (all VALID) and "blits" (channels 1-6 =
+// Preset names: "valid" (all VALID), "blits" (channels 1-6 =
 // L R C LFE Ls Rs, channels 7-16 stay VALID so lip-sync is still
-// measurable). Throws std::invalid_argument on an unknown name.
+// measurable) and "blits2" (BLITS1 on 1-6, BLITS2 on 7-12, VALID on
+// 13-16). Throws std::invalid_argument on an unknown name.
 std::array<ToneRole, 16> tone_preset(const std::string& name);
 
 // Tone level range (peak dBFS), for every way a level is set.

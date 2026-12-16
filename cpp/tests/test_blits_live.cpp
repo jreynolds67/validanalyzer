@@ -118,12 +118,40 @@ static void scenario(const char* name, const std::string& prof, const char* form
     std::printf("  worst BLITS error %.4f ms\n", worst);
 }
 
+// BLITS1 on 1-6 and BLITS2 (1.5 kHz last section) on 7-12, as the
+// generator's blits2 preset: both groups get their roles, group 1 and 2,
+// and are timed.
+static void scenario_blits2(const std::string& prof) {
+    gen::GeneratorConfig c;
+    c.format = gen::find_format("720p59.94");
+    c.audio.tone = gen::tone_preset("blits2");
+    gen::LoopbackOptions opt;
+    opt.realtime = false;
+    gen::LoopbackSource src(c, opt);
+    const auto r = run(src, prof, static_cast<long long>(70 * c.format.fps()));
+    std::printf("BLITS1 + BLITS2 (720p59.94)\n");
+    const double bias = r.s.channels[12].headline_ms.value_or(NAN);  // ch13, VALID
+    const char* roles[] = {"L", "R", "C", "LFE", "Ls", "Rs"};
+    for (int i = 0; i < 12; ++i) {
+        const auto& v = r.s.channels[std::size_t(i)];
+        const auto& br = r.s.blits[std::size_t(i)];
+        std::printf("  ch %2d %-5s %-8s read %+9.4f role %-3s grp %d\n", i + 1, v.family.c_str(),
+                    analysis::status_name(v.status), v.headline_ms.value_or(NAN), br.role.value_or("-").c_str(), br.variant);
+        CHECK(v.family == "BLITS");
+        CHECK(br.role.value_or("") == roles[i % 6]);
+        CHECK(br.variant == (i < 6 ? 1 : 2));
+        CHECK(v.status == analysis::Status::Locked);
+        CHECK(std::abs(v.headline_ms.value_or(NAN) - bias) < 0.025);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_blits_live <profiles dir>\n"); return 2; }
     const std::string dir = argv[1];
 
     std::array<double, gen::kChannels> none{};
     scenario("no offsets", dir + "/valid8_720p5994.json", "720p59.94", -20.0, none, 70, true);
+    scenario_blits2(dir + "/valid8_720p5994.json");
 
     // Offsets past VALID's +/-2 s on BLITS channels, fractional samples
     // included; VALID channels keyed inside +/-2 s.

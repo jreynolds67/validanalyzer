@@ -615,13 +615,27 @@
       <div class="gen-actions">
         <button class="ctl" type="button" id="tone-valid">All VALID</button>
         <button class="ctl" type="button" id="tone-blits" title="BLITS 5.1 on channels 1-6 (L R C LFE Ls Rs), VALID on the rest">BLITS on 1–6</button>
+        <button class="ctl" type="button" id="tone-blits2" title="BLITS1 on channels 1-6 and BLITS2 (last section 1.5 kHz) on 7-12, VALID on 13-16">BLITS1 + BLITS2</button>
         <button class="ctl" type="button" id="tone-downmix" title="BLITS 5.1 on 1-6, then downmixes: 7 = Lo (L + C + Ls), 8 = Ro (R + C + Rs), 9 = mono (Lo + Ro), 10 = VALID mono (the 9-10 GLITS pair summed); VALID on the rest">Downmix test</button>
         <span class="spacer"></span>
         <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
         <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
       </div>
-      <div class="ctl-note">B· = BLITS role (MatchBox 12 s sequence). BLITS channels are timed on the 12 s sequence against the clock ring, ±6 s; offsets up to ±6000 ms (VALID channels alias past ±2000).</div>
+      <div class="ctl-note">B· = BLITS1 role (MatchBox 12 s sequence), B2· = BLITS2 (the same, ending on 1.5 kHz instead of 2 kHz, so two 5.1 groups can be told apart). BLITS channels are timed on the 12 s sequence against the clock ring, ±6 s; offsets up to ±6000 ms (VALID channels alias past ±2000).</div>
       <div id="tone-msg" class="ctl-note"></div>
+      <h3 class="gen-sub">Circle and edges <span class="meta" id="pic-live"></span></h3>
+      <div class="gen-actions" style="margin-top:0">
+        <label class="qr-show">Circle <select class="ctl" id="pic-circle" title="What the centre circle shows, as on a MatchBox generator">
+          <option value="blits">BLITS (ring paints the 12 s BLITS map)</option>
+          <option value="glits">GLITS (ring paints the GLITS gaps)</option>
+          <option value="blank">Blank (plain comet)</option>
+          <option value="bounce">Bounce (small bouncing ball)</option>
+          <option value="off">Off</option>
+        </select></label>
+        <label class="qr-show"><input type="checkbox" id="pic-edges"> Edge markers</label>
+      </div>
+      <div class="ctl-note">The analyzer times the clock hand, so Bounce and Off give no video timing. Edge markers are the 1 px white dashed line round the picture edge.</div>
+      <div id="pic-msg" class="ctl-note"></div>
       <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
       <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label>
         <span class="ctl-note">A MatchBox-style code at the top left carrying each cycle's event time from NTP, so the analyzer (or a real MatchBox) can read latency.</span></div>
@@ -1685,7 +1699,7 @@ function genApplyServer(st, force) {
   }
   gen.lastSaved = { font: st.font, lines: st.lines };
   genEnsureFont(gen.draft.font);
-  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false); qrFromServer();
+  genFonts(); genDraw(); genStatus(); offFromServer(false); toneFromServer(false); qrFromServer(); picFromServer();
 }
 
 async function loadGenerator() {
@@ -1870,6 +1884,7 @@ $("off-revert").addEventListener("click", () => { offMessage(""); offFromServer(
 // Tone per channel (spec 3.7): VALID, or a BLITS 5.1 role (experimental).
 // Short labels to fit 8 across; BLITS roles are outlined in blue.
 const TONE_LABEL = { valid: "VALID", L: "B·L", R: "B·R", C: "B·C", LFE: "B·LFE", Ls: "B·Ls", Rs: "B·Rs",
+  L2: "B2·L", R2: "B2·R", C2: "B2·C", LFE2: "B2·LFE", Ls2: "B2·Ls", Rs2: "B2·Rs",
                      Lo: "B·Lo", Ro: "B·Ro", Mono: "B·Mono", validmono: "VALID mono" };
 const tone = { draft: null, dirty: false };
 function toneShow(fill) {
@@ -1880,7 +1895,7 @@ function toneShow(fill) {
       lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
       const sel = document.createElement("select");
       sel.dataset.ch = i;
-      sel.title = "Tone on channel " + (i + 1) + ": VALID, a BLITS 5.1 role (B·L = BLITS left, …), a BLITS downmix "
+      sel.title = "Tone on channel " + (i + 1) + ": VALID, a BLITS 5.1 role (B·L = BLITS1 left, B2·L = BLITS2 left, …), a BLITS downmix "
         + "(B·Lo = L + C + Ls, B·Ro = R + C + Rs, B·Mono = both), or VALID mono (this channel's GLITS pair summed: gaps become dips)";
       for (const n of names) { const o = document.createElement("option"); o.value = n; o.textContent = TONE_LABEL[n] || n; sel.append(o); }
       sel.addEventListener("change", () => { tone.draft[i] = sel.value; tone.dirty = true; toneShow(false); });
@@ -1896,7 +1911,7 @@ function toneShow(fill) {
   $("tone-live").textContent = gen.server && gen.server.live_tones ? `applied live to the ${gen.server.live}` : "applied to rendered files";
   $("tone-apply").disabled = !gen.allowed || !tone.dirty;
   $("tone-revert").disabled = !tone.dirty;
-  $("tone-valid").disabled = $("tone-blits").disabled = $("tone-downmix").disabled = !gen.allowed;
+  $("tone-valid").disabled = $("tone-blits").disabled = $("tone-blits2").disabled = $("tone-downmix").disabled = !gen.allowed;
 }
 function toneFromServer(force) {
   const t = gen.server && gen.server.tones;
@@ -1906,6 +1921,26 @@ function toneFromServer(force) {
 function toneSet(list) { tone.draft = list; tone.dirty = true; toneShow(true); }
 $("tone-valid").addEventListener("click", () => toneSet(new Array(16).fill("valid")));
 $("tone-blits").addEventListener("click", () => toneSet(["L", "R", "C", "LFE", "Ls", "Rs", ...new Array(10).fill("valid")]));
+$("tone-blits2").addEventListener("click", () => toneSet(["L", "R", "C", "LFE", "Ls", "Rs", "L2", "R2", "C2", "LFE2", "Ls2", "Rs2", ...new Array(4).fill("valid")]));
+function picFromServer() {
+  const g = gen.server;
+  if (!g || g.circle == null) return;
+  const sel = $("pic-circle"), box = $("pic-edges");
+  if (!sel.dataset.sending) { sel.value = g.circle; box.checked = !!g.edge_markers; }
+  sel.disabled = box.disabled = !gen.allowed;
+  $("pic-live").textContent = g.live_picture ? `applied live to the ${g.live}` : "";
+}
+async function picSend() {
+  const sel = $("pic-circle"), box = $("pic-edges"), m = $("pic-msg");
+  sel.dataset.sending = "1";
+  const d = await genSend("PUT", "api/generator/picture", { circle: sel.value, edge_markers: box.checked });
+  delete sel.dataset.sending;
+  if (!d) { m.textContent = $("gen-msg").textContent; m.className = "ctl-note err"; picFromServer(); return; }
+  m.textContent = `Circle ${sel.options[sel.selectedIndex].text.replace(/ \(.*/, "")}, edge markers ${box.checked ? "on" : "off"}.`;
+  m.className = "ctl-note ok";
+}
+$("pic-circle").addEventListener("change", picSend);
+$("pic-edges").addEventListener("change", picSend);
 $("tone-downmix").addEventListener("click", () => toneSet(["L", "R", "C", "LFE", "Ls", "Rs", "Lo", "Ro", "Mono", "validmono", ...new Array(6).fill("valid")]));
 function qrFromServer() {
   const g = gen.server;

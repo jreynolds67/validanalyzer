@@ -127,14 +127,10 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
     auto phases = std::make_shared<std::vector<Engine::Patch>>(size_t(S));
     auto phases_c = std::make_shared<std::vector<Engine::Patch>>(size_t(S));
 
-    // The box the ring touches (every phase), widened by the crosshair's
-    // (seven phases around each epoch).
+    // The box the circle touches (the ring's, the same every phase; the
+    // bouncing ball's, which moves), widened by the crosshair's (seven
+    // phases around each epoch).
     const auto& clk = g.clock();
-    const double r = clk.outer_radius() + 2;
-    const int ring_y0 = std::max(0, int(std::floor(clk.center_y() - r)));
-    const int ring_y1 = std::min(H, int(std::ceil(clk.center_y() + r)));
-    const int ring_x0 = std::max(0, int(std::floor(clk.center_x() - r)) & ~1);
-    const int ring_x1 = std::min(W, (int(std::ceil(clk.center_x() + r)) + 1) & ~1);
 
     // Phases are independent and Generator::video_frame is const: render
     // them in parallel so a 1080p sequence builds in a few seconds.
@@ -146,13 +142,16 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
             for (int p; (p = next.fetch_add(1)) < S;) {
                 // Stream frame whose ring phase is p.
                 const Frame f = g.video_frame(cfg.lead_in_frames + p);
-                int x0 = ring_x0, x1 = ring_x1, y0 = ring_y0, y1 = ring_y1;
+                const auto cb = clk.box(g.phase_of(cfg.lead_in_frames + p));
+                const bool any = cb.x1 > cb.x0 && cb.y1 > cb.y0;
+                int x0 = any ? cb.x0 : W, x1 = any ? cb.x1 : 0, y0 = any ? cb.y0 : H, y1 = any ? cb.y1 : 0;
                 if (auto cross = clk.crosshair(g.phase_of(cfg.lead_in_frames + p))) {
                     x0 = std::min(x0, std::max(0, cross->x0) & ~1);
                     x1 = std::max(x1, std::min(W, (cross->x0 + cross->width + 1) & ~1));
                     y0 = std::min(y0, std::max(0, cross->y0));
                     y1 = std::max(y1, std::min(H, cross->y0 + cross->height));
                 }
+                if (x1 <= x0 || y1 <= y0) x0 = x1 = y0 = y1 = 0;  // nothing drawn this phase
                 auto& patch = (*phases)[size_t(p)];
                 patch = {x0, x1, y0, y1, {}};
                 const int w = x1 - x0;
@@ -290,6 +289,17 @@ void LoopbackSource::set_show_qr(bool show) {
         c = requested_;
     }
     c.show_qr = show;
+    request(c);
+}
+
+void LoopbackSource::set_picture(CircleMode circle, bool edge_markers) {
+    GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.clock.circle = circle;
+    c.edge_markers = edge_markers;
     request(c);
 }
 

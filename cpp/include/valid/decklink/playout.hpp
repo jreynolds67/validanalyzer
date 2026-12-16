@@ -64,6 +64,7 @@ public:
                      const std::array<double, gen::kChannels>& carrier_shift_samples) override;
     void set_tones(const std::array<gen::ToneRole, gen::kChannels>& tones) override;
     void set_show_qr(bool show) override;
+    void set_picture(gen::CircleMode circle, bool edge_markers) override;
     void set_text(const std::string& font_path, const std::vector<gen::TextLine>& lines, bool default_idents) override;
     gen::GeneratorConfig settings() const override;
     bool change_pending() const override;

@@ -73,6 +73,7 @@ public:
     // Thread-safe. Empty font_path = no text.
     void set_text(const std::string& font_path, const std::vector<TextLine>& lines, bool default_idents) override;
     void set_show_qr(bool show) override;
+    void set_picture(CircleMode circle, bool edge_markers) override;
     // The configuration currently on air, and whether a change is waiting
     // to be applied. Throws nothing; errors from a rejected change are in
     // last_error() and the previous settings stay on air.

@@ -35,11 +35,6 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
     // cycle). One patch per frame of the repeat (three turns with the BLITS
     // ring map).
     const auto& clk = g.clock();
-    const double r = clk.outer_radius() + 2;
-    const int ry0 = std::max(0, int(std::floor(clk.center_y() - r)));
-    const int ry1 = std::min(H, int(std::ceil(clk.center_y() + r)));
-    const int rx0 = std::max(0, int(std::floor(clk.center_x() - r)));
-    const int rx1 = std::min(W, int(std::ceil(clk.center_x() + r)));
 
     p->phases.resize(std::size_t(F));
     const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
@@ -49,7 +44,9 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
         pool.emplace_back([&] {
             for (int ph; (ph = next.fetch_add(1)) < F;) {
                 const gen::Frame f = g.video_frame(cfg.lead_in_frames + ph);
-                int y0 = ry0, y1 = ry1, x0 = rx0, x1 = rx1;
+                const auto cb = clk.box(g.phase_of(cfg.lead_in_frames + ph));
+                const bool any = cb.x1 > cb.x0 && cb.y1 > cb.y0;
+                int y0 = any ? cb.y0 : H, y1 = any ? cb.y1 : 0, x0 = any ? cb.x0 : W, x1 = any ? cb.x1 : 0;
                 if (auto cross = clk.crosshair(g.phase_of(cfg.lead_in_frames + ph))) {
                     y0 = std::min(y0, std::max(0, cross->y0));
                     y1 = std::max(y1, std::min(H, cross->y0 + cross->height));
@@ -302,6 +299,17 @@ void GeneratorOutput::set_show_qr(bool show) {
         c = requested_;
     }
     c.show_qr = show;
+    request(c);
+}
+
+void GeneratorOutput::set_picture(gen::CircleMode circle, bool edge_markers) {
+    gen::GeneratorConfig c;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        c = requested_;
+    }
+    c.clock.circle = circle;
+    c.edge_markers = edge_markers;
     request(c);
 }
 

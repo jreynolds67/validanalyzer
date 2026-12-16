@@ -267,6 +267,9 @@ int main() {
     hooks.live_offsets = [&](const idents::Offsets& o) { std::lock_guard<std::mutex> lk(lmu); live_offs = o; ++live_offs_calls; };
     idents::Tones live_tones = idents::default_tones();
     hooks.live_tones = [&](const idents::Tones& t) { std::lock_guard<std::mutex> lk(lmu); live_tones = t; };
+    std::string live_circle = "blits";
+    bool live_edges = true;
+    hooks.live_picture = [&](const std::string& c, bool e) { std::lock_guard<std::mutex> lk(lmu); live_circle = c; live_edges = e; };
     hooks.live_name = "loopback input";
     hooks.layout = [](const idents::Text& tx, const std::string& font) {
         return "{\"width\":1920,\"height\":1080,\"n\":" + std::to_string(tx.lines.size()) + ",\"font\":" + json::quote(font) + "}";
@@ -333,6 +336,31 @@ int main() {
     expect(code_of(request(port, "PUT", "/api/generator/tones", R"({"tones":["X","R","C","LFE","Ls","Rs","valid","valid","valid","valid","valid","valid","valid","valid","valid","valid"]})", jh)) == 400,
            "unknown tone name -> 400");
     expect(code_of(request(port, "PUT", "/api/generator/tones", R"({"tones":["L"]})", jh)) == 400, "wrong tone count -> 400");
+    const std::string tones2 = R"({"tones":["L","R","C","LFE","Ls","Rs","L2","R2","C2","LFE2","Ls2","Rs2","valid","valid","valid","valid"]})";
+    expect(code_of(request(port, "PUT", "/api/generator/tones", tones2, jh)) == 202, "PUT BLITS2 tones -> 202");
+    expect(wait_for([&] {
+               std::lock_guard<std::mutex> lk(lmu);
+               return live_tones[6] == "L2" && live_tones[9] == "LFE2" && live_tones[12] == "valid";
+           }),
+           "BLITS2 tones applied to the live generator");
+
+    std::printf("picture\n");
+    expect(code_of(request(port, "PUT", "/api/generator/picture", R"({"circle":"glits","edge_markers":false})", jh)) == 202,
+           "PUT picture -> 202");
+    expect(wait_for([&] {
+               std::lock_guard<std::mutex> lk(lmu);
+               return live_circle == "glits" && !live_edges;
+           }),
+           "circle and edge markers applied to the live generator");
+    expect(wait_for([&] {
+               const std::string st = body_of(request(port, "GET", "/api/generator"));
+               return st.find("\"circle\":\"glits\"") != std::string::npos && st.find("\"edge_markers\":false") != std::string::npos;
+           }),
+           "GET /api/generator reports the circle and edge markers");
+    expect(code_of(request(port, "PUT", "/api/generator/picture", R"({"circle":"spin","edge_markers":true})", jh)) == 400,
+           "unknown circle mode -> 400");
+    expect(code_of(request(port, "PUT", "/api/generator/picture", R"({"circle":"off"})", jh)) == 400,
+           "missing edge_markers -> 400");
 
     r = request(port, "PUT", "/api/generator", R"({"lines":[{"text":"x","x":2,"y":0,"size":0.05,"color":"#FFFFFF"}]})", jh);
     expect(code_of(r) == 400 && body_of(r).find("line 1") != std::string::npos, "PUT invalid -> 400 naming the line");

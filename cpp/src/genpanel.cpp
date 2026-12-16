@@ -43,7 +43,8 @@ std::string json_list(const std::vector<std::string>& v) {
 }  // namespace
 
 Panel::Panel(Options opt, web::Server& web, Hooks hooks)
-    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets), tones_(hooks_.initial_tones), show_qr_(hooks_.initial_show_qr) {}
+    : opt_(std::move(opt)), web_(web), hooks_(std::move(hooks)), offsets_(hooks_.initial_offsets), tones_(hooks_.initial_tones), show_qr_(hooks_.initial_show_qr),
+      circle_(hooks_.initial_circle), edge_markers_(hooks_.initial_edge_markers) {}
 
 Panel::~Panel() { stop(); }
 
@@ -107,7 +108,8 @@ std::string Panel::state_json() const {
         .add_raw("limits", limits.str()).add("can_render", static_cast<bool>(hooks_.render))
         .add_raw("offsets", idents::to_json(offsets_)).add_raw("tones", idents::to_json(tones_))
         .add_raw("tone_names", json_list(idents::tone_names())).add("live_tones", static_cast<bool>(hooks_.live_tones)).add("live", hooks_.live_name)
-        .add("show_qr", show_qr_).add("live_qr", static_cast<bool>(hooks_.live_qr));
+        .add("show_qr", show_qr_).add("live_qr", static_cast<bool>(hooks_.live_qr))
+        .add("circle", circle_).add("edge_markers", edge_markers_).add("live_picture", static_cast<bool>(hooks_.live_picture));
     const std::string e = extra.str();
     return body + "," + e.substr(1);
 }
@@ -184,6 +186,24 @@ void Panel::loop() {
                 } catch (const std::exception& e) {
                     std::lock_guard<std::mutex> lk(mu_);
                     warning_ = std::string("generator QR setting not applied: ") + e.what();
+                }
+                changed = true;
+            } else if (a.kind == web::GeneratorAction::Kind::Picture) {
+                try {
+                    // Normalised by the server: both fields present.
+                    const auto v = json::parse(a.text_json);
+                    const std::string circle = v.find("circle")->as_string();
+                    const bool edges = v.find("edge_markers")->as_bool();
+                    if (hooks_.live_picture) hooks_.live_picture(circle, edges);
+                    {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        circle_ = circle;
+                        edge_markers_ = edges;
+                    }
+                    event("generator circle " + circle + ", edge markers " + (edges ? "on" : "off") + " (" + a.peer + ")");
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    warning_ = std::string("generator picture setting not applied: ") + e.what();
                 }
                 changed = true;
             } else if (a.kind == web::GeneratorAction::Kind::Render) {
