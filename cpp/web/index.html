@@ -196,10 +196,10 @@
   .ntp-grid { display: grid; grid-template-columns: max-content minmax(0, 22em); gap: 6px 12px; align-items: center; margin: 6px 0; }
   .ntp-grid input { font: inherit; padding: 2px 6px; }
   .vt td.vt-ref { width: 1%; }
-  .vt input[type=radio] { margin: 0; width: .9em; height: .9em; vertical-align: -.1em; accent-color: var(--text, #e6edf3); }
-  .vt td.vt-fmt, .vt th.vt-fmt { text-align: left; }
-  .vt td.vt-time { text-align: right; min-width: 3.5em; }
-  .vt th.vt-time { text-align: right; }
+  .vt td, .vt th, .vt td.vt-fmt, .vt th.vt-fmt, .vt td.vt-time, .vt th.vt-time { text-align: center; }
+  .vt td.vt-n { text-align: right; }
+  .sec-title { text-align: center; }
+  .vt td.vt-time { min-width: 3.5em; }
   .vt td.dim { color: var(--dim); }
   /* Glass: a purple band across the ident area (5.1 roles through GLITS)
      of every row, saying GLASS (Jack, Dec 15). */
@@ -519,10 +519,7 @@
   .ovl-video dl.info .ip-line.ip-bad { color: var(--red); }
   /* Video Timing Ref radio: drawn like the page's own dots, centred in its row. */
   .vt td.vt-ref { vertical-align: middle; line-height: 0; }
-  .vt input[type=radio] { appearance: none; -webkit-appearance: none; display: block; margin: 0 auto; width: .8em; height: .8em;
-                          border: 1.5px solid var(--text); border-radius: 50%; position: relative; box-sizing: border-box; }
-  .vt input[type=radio]:checked { background: radial-gradient(circle, var(--text) 0 45%, transparent 50%); }
-  .vt input[type=radio]:disabled { border-color: var(--gray); }
+  .vt input[type=radio] { display: block; margin: 0 auto; width: .9em; height: .9em; }
   /* Settings window */
   dialog.dlg { background: #06080c; border: 1px solid rgba(255,255,255,.14); border-radius: 4px; width: min(980px, 96vw);
                font-size: 14px; }
@@ -546,7 +543,7 @@
   .off-global input, .off-grid input, .off-global select {
     background: rgba(255,255,255,.04); color: var(--text); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; }
   dialog.dlg select option { color: #000; }
-  dialog.dlg input[type=checkbox], dialog.dlg input[type=radio] { accent-color: var(--text); }
+  input[type=checkbox], input[type=radio] { accent-color: auto; }  /* system accent (Jack, Dec 17) */
   .stepper .step { background: rgba(255,255,255,.06); border-left-color: rgba(255,255,255,.25); }
   .stepper .step.up { border-bottom-color: rgba(255,255,255,.25); border-radius: 0 2px 0 0; }
   .stepper .step.down { border-radius: 0 0 2px 0; }
@@ -555,6 +552,13 @@
   .gen-canvas { border-radius: 3px; border: 1px solid rgba(255,255,255,.14); }
   .gen-canvas .gl.sel .box { stroke: var(--text); }
   #events li { border-bottom-color: rgba(255,255,255,.07); }
+  /* Our own tooltips (Jack, Dec 17): the panels' look, fading and rising in. */
+  #tip { position: fixed; z-index: 3000; max-width: min(420px, 90vw); padding: 6px 9px; pointer-events: none;
+         background: #06080c; color: var(--text); border: 1px solid rgba(255,255,255,.25); border-radius: 4px;
+         box-shadow: 0 6px 20px rgba(0,0,0,.55); font: 12px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         white-space: pre-line; opacity: 0; transform: translateY(4px) scale(.98); transition: opacity .14s ease-out, transform .14s ease-out; }
+  #tip.show { opacity: 1; transform: none; }
+  #tip[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -678,8 +682,7 @@
     <section class="card set-panel" id="tab-offsets" role="tabpanel" aria-labelledby="tabb-offsets" hidden>
       <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
       <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
-        <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label>
-        <span class="ctl-note">+ = audio late. Each channel gets all + its own. Inv flips a channel's polarity. Phase (always samples, ±20) shifts only the tone's phase, not its gates: coherence shows it while the ms reading stays put.</span></div>
+        <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label></div>
       <div class="off-grid" id="off-grid"></div>
       <div class="gen-actions">
         <button class="ctl" type="button" id="off-zero">Zero all</button>
@@ -701,7 +704,6 @@
         <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
         <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
       </div>
-      <div class="ctl-note">B· = BLITS1 role (MatchBox 12 s sequence), B2· = BLITS2 (the same, ending on 1.5 kHz instead of 2 kHz, so two 5.1 groups can be told apart). BLITS channels are timed on the 12 s sequence against the clock ring, ±6 s; offsets up to ±6000 ms (VALID channels alias past ±2000).</div>
       <div id="tone-msg" class="ctl-note"></div>
     </section>
     <section class="card set-panel" id="tab-voice" role="tabpanel" aria-labelledby="tabb-voice" hidden>
@@ -721,7 +723,6 @@
         <button class="ctl" type="button" id="voice-revert" disabled>Revert</button>
         <button class="ctl" type="button" id="voice-apply" disabled>Apply idents</button>
       </div>
-      <div class="ctl-note">After each run of tone, every channel's tone stops for an ident block (a whole 12 s): the group intros on all channels at once, then each channel's name. The analyzer ignores the speech and picks the tone up again after it. Words outside the voice's vocabulary are spelled out letter by letter.</div>
       <div id="voice-msg" class="ctl-note"></div>
     </section>
     <section class="card set-panel" id="tab-picture" role="tabpanel" aria-labelledby="tabb-picture" hidden>
@@ -736,24 +737,21 @@
         </select></label>
         <label class="qr-show"><input type="checkbox" id="pic-edges"> Edge markers</label>
       </div>
-      <div class="ctl-note">The analyzer times the clock hand, so Bounce and Off give no video timing. Edge markers are the 1 px white dashed line round the picture edge.</div>
       <div id="pic-msg" class="ctl-note"></div>
       <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
-      <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label>
-        <span class="ctl-note">A MatchBox-style code at the top left carrying each cycle's event time from NTP, so the analyzer (or a real MatchBox) can read latency.</span></div>
+      <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label></div>
       <div id="qr-msg" class="ctl-note"></div>
     </section>
     <section class="card set-panel" id="tab-render" role="tabpanel" aria-labelledby="tabb-render" hidden>
       <h3 class="gen-sub">Test file</h3>
       <div class="gen-actions" style="margin-top:0">
         <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
-        <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets, tones and idents.</span>
       </div>
       <div id="gen-render"></div>
     </section>
     <section class="card set-panel" id="tab-columns" role="tabpanel" aria-labelledby="tabb-columns" hidden>
 
-      <h3 class="gen-sub">Show columns <span class="meta">this browser</span></h3>
+      <h3 class="gen-sub">Show columns</h3>
       <div class="col-list" id="col-list"></div>
       <div class="gen-actions">
         <button class="ctl" type="button" id="col-all">Show all</button>
@@ -767,8 +765,7 @@
     <section class="card set-panel" id="tab-analyzer" role="tabpanel" aria-labelledby="tabb-analyzer" hidden>
       <div class="ctl-group"><h3 class="gen-sub">Picture overlay</h3>
         <div class="ctl-row"><label class="ctl-check"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
-          <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div>
-        <div class="ctl-note" style="margin-top:4px">Draws what the analyzer measures over the picture. This browser only; O toggles it in full screen.</div></div>
+          <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div></div>
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
@@ -782,7 +779,7 @@
         <dt>Stream</dt><dd id="health">–</dd>
       </dl>
       <h3 class="gen-sub">Analyzer profile</h3>
-      <div class="ctl-note" style="margin-top:0"><b id="profile">–</b><br>Picked automatically from the detected input format.</div>
+      <div style="margin-top:0"><span id="profile">–</span></div>
     </section>
     <section class="card set-panel" id="tab-clock" role="tabpanel" aria-labelledby="tabb-clock" hidden>
       <h3 class="gen-sub">Time servers (NTP) <span class="meta" id="ntp-live"></span></h3>
@@ -792,12 +789,11 @@
       </div>
       <div class="gen-actions"><button type="button" class="ctl" id="ntp-save">Save</button>
         <button type="button" class="ctl" id="ntp-reset">Reset</button></div>
-      <div class="ctl-note" id="ntp-note">Used for latency against QR event times. The fallback is asked only when the primary fails. Enter your own server here if you have one (host or address, optional :port); leave Primary empty to turn NTP off.</div>
       <div id="ntp-msg" class="ctl-note"></div>
     </section>
     <section class="card set-panel" id="tab-events" role="tabpanel" aria-labelledby="tabb-events" hidden>
 
-      <h3 class="gen-sub">Events <span class="meta">newest first, last 50</span></h3>
+      <h3 class="gen-sub">Events</h3>
       <ul id="events"></ul>
     </section>
 </dialog>
@@ -1766,8 +1762,6 @@ function genStatus() {
   rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
   rb.title = !canRender ? "Rendering is not available in this build yet"
            : gen.dirty ? "Save first: a render uses the saved text" : "Write a test-signal file with the saved text and the applied offsets";
-  $("gen-rendernote").textContent = canRender ? "Uses the saved text and the applied offsets and tones."
-                                             : "Not available yet: this build has no generator in it.";
   rs.className = r ? r.state : "";
   rs.textContent = !r || r.state === "idle" ? "" : r.state === "running" ? `Rendering ${r.output}…`
                  : r.state === "done" ? `Rendered ${r.output}` : `Render failed: ${r.message}`;
@@ -2569,6 +2563,57 @@ function connect() {
 
 connect();
 setInterval(tick, 1000);
+
+// ---- tooltips ----------------------------------------------------------
+// Our own tooltips instead of the browser's (Jack, Dec 17). Every title
+// attribute, including ones the page sets later, moves to data-tip so the
+// browser's own tooltip never shows; hovering an element with data-tip
+// shows #tip after a short pause, with a small fade-and-rise.
+(() => {
+  const tip = document.createElement("div");
+  tip.id = "tip"; tip.hidden = true; tip.setAttribute("role", "tooltip");
+  document.body.append(tip);
+  const take = (el) => { if (el.nodeType === 1 && el.hasAttribute("title")) {
+    el.dataset.tip = el.getAttribute("title"); el.removeAttribute("title"); } };
+  const sweep = (root) => { take(root); if (root.querySelectorAll) root.querySelectorAll("[title]").forEach(take); };
+  sweep(document.body);
+  new MutationObserver((ms) => {
+    for (const m of ms) {
+      if (m.type === "attributes") take(m.target);
+      else m.addedNodes.forEach(n => { if (n.nodeType === 1) sweep(n); });
+    }
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
+  let cur = null, timer = 0, mx = 0, my = 0;
+  const place = () => {
+    const r = tip.getBoundingClientRect(), pad = 8;
+    let x = mx + 12, y = my + 18;
+    if (x + r.width > innerWidth - pad) x = Math.max(pad, innerWidth - pad - r.width);
+    if (y + r.height > innerHeight - pad) y = Math.max(pad, my - r.height - 10);
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  };
+  const hide = () => { clearTimeout(timer); cur = null; tip.classList.remove("show"); tip.hidden = true; };
+  const show = () => {
+    if (!cur || !cur.isConnected || !cur.dataset.tip) return hide();
+    // Inside the full-screen element the tip must live there too, or it won't show.
+    // A modal dialog sits in the top layer, so its tips go inside it.
+    const host = cur.closest("dialog[open]") || document.fullscreenElement || document.webkitFullscreenElement || document.body;
+    if (tip.parentNode !== host) host.append(tip);
+    tip.textContent = cur.dataset.tip; tip.hidden = false; place();
+    requestAnimationFrame(() => tip.classList.add("show"));
+  };
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest && e.target.closest("[data-tip]");
+    if (el === cur) return;
+    hide();
+    if (!el || !el.dataset.tip) return;
+    cur = el; timer = setTimeout(show, 450);
+  });
+  document.addEventListener("mousemove", (e) => { mx = e.clientX; my = e.clientY;
+    if (cur && !tip.hidden && cur.dataset.tip !== tip.textContent) tip.textContent = cur.dataset.tip; });
+  document.addEventListener("mousedown", hide, true);
+  document.addEventListener("scroll", hide, true);
+  addEventListener("blur", hide);
+})();
 </script>
 </body>
 </html>
