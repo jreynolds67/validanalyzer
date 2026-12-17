@@ -332,6 +332,31 @@ static void test_tap() {
     CHECK(threw);
 }
 
+// Without PTP the QR's frame-0 UTC follows the card's completions (audit
+// 4, F2): a card clock 500 ppm off UTC moves it by 500 ppm of the time
+// since following began (13 s in), where the old start-time anchor never
+// moved. Run 20 s: about 3.5 ms.
+static void test_qr_follows_card_clock() {
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    // UTC runs 500 ppm faster than the card's (system) clock.
+    const std::int64_t base = utc::system_ns();
+    po.utc_now = [base] { return base + static_cast<std::int64_t>(static_cast<double>(utc::system_ns() - base) * 1.0005); };
+    po.utc_quality = [] { return utc::Quality{utc::Quality::Kind::Ntp, 1e-3}; };
+    decklink::GeneratorOutput out(config(0.0), po);
+    std::this_thread::sleep_for(std::chrono::seconds(5));   // past the pre-roll's own anchor
+    const std::int64_t start = out.stats().qr_utc_frame0_ns;
+    std::this_thread::sleep_for(std::chrono::seconds(15));
+    const auto st = out.stats();
+    const double moved_ms = static_cast<double>(st.qr_utc_frame0_ns - start) / 1e6;
+    std::printf("  QR frame 0 followed the card clock: moved %+.3f ms in 20 s (want about +3.5)\n", moved_ms);
+    CHECK(start != 0 && moved_ms > 2.0 && moved_ms < 5.0);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
@@ -342,6 +367,7 @@ int main(int argc, char** argv) {
     test_program("1080p59.94", 7);
     test_qr_out();
     test_qr_ptp();
+    test_qr_follows_card_clock();
     test_tap();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);

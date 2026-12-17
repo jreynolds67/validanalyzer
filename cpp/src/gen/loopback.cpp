@@ -534,8 +534,11 @@ source::Unit LoopbackSource::next() {
         // Frame k leaves now, on the process clock. Pacing runs on the
         // steady clock, so when the UTC clock steps (a new NTP server) or
         // slews (the OS's own time sync), frame 0's UTC follows: the
-        // earliest send time over a short window (wake-up delay is never
-        // negative), moved only past kUtcSlackNs so the codes' T stays put.
+        // earliest send time over 10 s (wake-up delay is never negative;
+        // the same window as the reader's input timeline, so after a clock
+        // step both sides move together), moved only past kUtcSlackNs. The
+        // beacon holds each event's T, so a move never redraws the code
+        // mid-slot (audit 4, F1).
         utc_sent_.observe(t, opt_.utc_now());
         if (const auto f0 = utc_sent_.to_utc(0); f0 && std::llabs(*f0 - utc_frame0_) > kUtcSlackNs) utc_frame0_ = *f0;
     }

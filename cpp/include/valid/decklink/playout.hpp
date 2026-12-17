@@ -39,8 +39,9 @@ struct PlayoutOptions {
     int preroll_frames = 60;            // ~1 s at 59.94 (spec 15.3)
     // UTC for the QR beacon (gen/qr_beacon.hpp): now, and the clock's
     // quality. Frame k is taken to leave at playback start + k frames,
-    // unless the card gives output RTP timestamps (ST 2110): then from
-    // those, on PTP.
+    // corrected from when the card reports frames done (its clock against
+    // UTC, and NTP corrections), unless the card gives output RTP
+    // timestamps (ST 2110): then from those, on PTP.
     std::function<std::int64_t()> utc_now;
     std::function<utc::Quality()> utc_quality;
 };
@@ -110,6 +111,7 @@ private:
     // QR beacon: drawn on a copy of the program's base, packed over the box.
     void draw_qr(std::int64_t k);
     void note_rtp(std::int64_t k, std::uint32_t rtp);   // card thread
+    void note_done(std::int64_t k);                     // card thread: frame k was played
     static constexpr std::int64_t kPtpStaleNs = 2'000'000'000;   // RTP stamps stopped: back to NTP
     static constexpr std::int64_t kPtpSlackNs = 200'000;        // re-anchor past this
     std::unique_ptr<gen::QrBeacon> qr_;
@@ -120,6 +122,26 @@ private:
     int qr_y0_ = 0, qr_y1_ = 0, qr_g0_ = 0, qr_g1_ = 0;
     bool qr_shown_ = false;
     std::int64_t utc_frame0_ = 0;          // from the process clock at start
+    // Frame 0's UTC corrected from the card's completions (audit 4, F2):
+    // the card's frame clock is not UTC, so a start-time anchor drifts
+    // without limit (10 ppm is 0.86 s a day), and NTP corrections never
+    // reached it. The completions give frame 0's UTC as the earliest
+    // completion over 10 s (one never comes before its frame ends), but
+    // late by the card's completion latency, which is unknown; so only
+    // their change is used: start anchor + (estimate now - estimate when
+    // following began). Followed once 10 s of completions run at real
+    // time (within 0.1 %; a mock card running faster is not), from 3 s
+    // after start, so 13 s in. 0 = not yet.
+    static constexpr std::int64_t kUtcSlackNs = 200'000;        // re-anchor past this
+    static constexpr double kFollowAfterS = 10.0;
+    static constexpr double kSettleS = 3.0;         // completions before this are not used
+    std::mutex done_mu_;
+    utc::Timeline done_utc_{kFollowAfterS};
+    double done_first_t_ = -1;
+    std::int64_t done_first_utc_ = 0;
+    std::int64_t done_base_ = 0;           // the estimate when following began (0 = not yet)
+    std::atomic<std::int64_t> start_frame0_{0};   // utc_frame0_, for the card thread
+    std::atomic<std::int64_t> clk_frame0_{0};
     std::array<std::uint8_t, 2> qr_status_{0x00, 0x80};
     std::int64_t qr_frame0_ = 0;           // what the codes now use
     bool qr_ptp_ = false;

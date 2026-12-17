@@ -125,7 +125,7 @@ private:
     // QR beacon: UTC of stream frame 0, re-anchored with wall_t0_.
     std::unique_ptr<QrBeacon> qr_;
     std::int64_t utc_frame0_ = 0;
-    utc::Timeline utc_sent_{2.0};       // frames' send times on UTC (realtime only)
+    utc::Timeline utc_sent_{10.0};      // frames' send times on UTC (realtime only); the reader's window
     std::array<std::uint8_t, 2> utc_status_{0x00, 0x80};
     double synced_checked_ = -1e9;
     bool qr_shown_ = false;

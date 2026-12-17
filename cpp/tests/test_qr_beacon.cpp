@@ -4,6 +4,9 @@
 //     version 4 so the box never changes size
 //   - the 4-slot schedule around each event, the times carried (T = UTC of
 //     the event frame) and the counter, as on the MatchBox recording
+//   - T and the clock status are held per event: a frame-0 UTC that moves
+//     or a status that changes mid-slot never redraws the code before the
+//     next slot boundary (audit 4, F1); a jump past kRelatchNs does
 //   - through the loopback (1080p59.94 and 720p59.94, not real time, a
 //     fixed clock), every frame's code is found and read back by the QR
 //     reader, and its time matches the event frame
@@ -321,10 +324,61 @@ void test_clock() {
            "pairing: +1500 ms; 2.1 s early pairs with the previous event at +1904 ms; none without a reference");
 }
 
+// The code changes only on slot boundaries, whatever the anchor does.
+void test_hold() {
+    std::printf("T and status held per event\n");
+    const auto fmt = gen::find_format("720p59.94");
+    const std::array<std::uint8_t, 2> other{0xf9, 0x03};
+    auto sym = [&](gen::QrBeacon& q, std::int64_t k, std::int64_t u0, std::array<std::uint8_t, 2> st) {
+        const auto& s = q.symbol(k, u0, st);
+        return std::make_pair(s.size, s.dark);
+    };
+    // Reference: a beacon that only ever sees the first anchor and status.
+    gen::QrBeacon ref(fmt, 60);
+    gen::QrBeacon q(fmt, 60);
+    // Every frame of two cycles, the anchor wobbling by up to +/-3 ms and
+    // the status flipping every 7 frames, as on the Mac.
+    int wrong = 0, changes = 0, off_slot = 0;
+    std::pair<int, std::vector<bool>> last;
+    const std::int64_t P = fmt.frames_per_cycle, half = std::llround(0.5 * fmt.fps());
+    for (std::int64_t k = 30; k < 30 + 2 * P; ++k) {
+        const std::int64_t wobble = ((k * 7919) % 13 - 6) * 500'000;
+        const auto got = sym(q, k, kUtc0 + wobble, (k / 7) % 2 ? other : kSynced);
+        const std::int64_t r = k - (60 - half);
+        // Within the first event (slots 0 and 1, frames 30-149), the held T
+        // is the one taken at frame 30 (wobble at k=30).
+        if (k < 150) {
+            const auto want = sym(ref, k, kUtc0 + ((30 * 7919) % 13 - 6) * 500'000, kSynced);
+            if (got != want) ++wrong;
+        }
+        if (k > 30 && got != last) {
+            ++changes;
+            if (r % (P / 4) != 0) ++off_slot;
+        }
+        last = got;
+    }
+    expect(wrong == 0, "slots 0 and 1 carry the T and status taken when the event's first slot began");
+    expect(changes == 7 && off_slot == 0, std::to_string(changes) + " changes over 2 cycles, " + std::to_string(off_slot) +
+                                              " off a slot boundary (want 7 and 0)");
+    // A jump past kRelatchNs (the output fell far behind) is taken at once.
+    gen::QrBeacon j(fmt, 60);
+    const auto before = sym(j, 100, kUtc0, kSynced);
+    const auto after = sym(j, 101, kUtc0 + 600'000'000, kSynced);
+    gen::QrBeacon fresh(fmt, 60);
+    expect(before != after && after == sym(fresh, 101, kUtc0 + 600'000'000, kSynced), "a 600 ms jump redraws at once");
+    // The next event takes the new anchor.
+    gen::QrBeacon n(fmt, 60);
+    sym(n, 100, kUtc0, kSynced);
+    const auto next = sym(n, 30 + P, kUtc0 + 2'000'000, kSynced);
+    gen::QrBeacon fresh2(fmt, 60);
+    expect(next == sym(fresh2, 30 + P, kUtc0 + 2'000'000, kSynced), "the next event takes the moved anchor");
+}
+
 int main() {
     test_clock();
     test_monitor();
     test_schedule();
+    test_hold();
     test_loopback("1080p59.94");
     test_loopback("720p59.94");
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
