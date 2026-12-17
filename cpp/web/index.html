@@ -9,11 +9,14 @@
   :root {
     --bg: #0e1116; --panel: #161b22; --line: #262d36; --text: #e6edf3; --dim: #8b949e;
     --green: #2ea043; --amber: #d29922; --red: #e5534b; --gray: #6e7681; --blue: #388bfd;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    /* One font for the whole app (Jack, Dec 17): the system UI font. "mono"
+       spots keep tabular figures so numbers still line up. */
+    --mono: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
-         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+         font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  button, input, select, textarea { font-family: inherit; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px;
            padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
   h1 { margin: 0; font-size: 20px; letter-spacing: .08em; }
@@ -200,6 +203,7 @@
   .vt td.vt-n { text-align: right; }
   .sec-title { text-align: center; }
   .vt td.vt-time { min-width: 3.5em; }
+  .vt td .unit { font-size: .75em; color: var(--dim); margin-left: .2em; }
   .vt td.dim { color: var(--dim); }
   /* Glass: a purple band across the ident area (5.1 roles through GLITS)
      of every row, saying GLASS (Jack, Dec 15). */
@@ -519,7 +523,7 @@
   .ovl-video dl.info .ip-line.ip-bad { color: var(--red); }
   /* Video Timing Ref radio: drawn like the page's own dots, centred in its row. */
   .vt td.vt-ref { vertical-align: middle; line-height: 0; }
-  .vt input[type=radio] { display: block; margin: 0 auto; width: .9em; height: .9em; }
+  .vt input[type=radio] { display: block; margin: 0 auto; width: 1.2em; height: 1.2em; }
   /* Settings window */
   dialog.dlg { background: #06080c; border: 1px solid rgba(255,255,255,.14); border-radius: 4px; width: min(980px, 96vw);
                font-size: 14px; }
@@ -614,10 +618,10 @@
            Video Timing on top (two inputs, Content and Latency side by
            side), then Status & Controls, with the listen, Settings and
            full-screen controls on its bottom line. -->
-      <div class="vt" id="vt"><div class="sec-title"><span class="h1">Video Timing</span> <span class="h2">ms</span></div>
+      <div class="vt" id="vt"><div class="sec-title"><span class="h1">Video Timing</span></div>
         <table><thead><tr><th title="Reference input"><span class="h1">Ref</span></th><th></th><th class="vt-fmt"><span class="h1">Format</span></th>
           <th class="vt-time" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0)."><span class="h1">Content</span></th>
-          <th class="vt-time" title="Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours."><span class="h1">Latency <span class="h2">(n/5)</span></span></th></tr></thead>
+          <th class="vt-time" title="Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours."><span class="h1">Latency</span></th></tr></thead>
         <tbody id="vt-rows"></tbody></table></div>
       <div class="sc" id="sc"><div class="sec-title"><span class="h1">Status &amp; Controls</span></div>
         <div class="sc-body">
@@ -1179,8 +1183,13 @@ function videoTiming(s) {
       if (v.latency_ms != null) lt = `${Math.round(v.latency_ms)} (${v.quality}/5)`;
       else { lt = v.quality != null ? `– (${v.quality}/5)` : "–"; ldim = true; }
     }
-    cell(tr, ct, "vt-time" + (cdim ? " dim" : ""));
-    cell(tr, lt, "vt-time" + (ldim ? " dim" : ""));
+    // Values carry their unit, as in the readout tables (Jack, Dec 17).
+    const withUnit = (td, num, rest) => { if (!num) return; td.textContent = num;
+      if (num !== "–") { const u = document.createElement("span"); u.className = "unit"; u.textContent = "ms"; td.append(u); }
+      if (rest) td.append(" " + rest); };
+    withUnit(cell(tr, "", "vt-time" + (cdim ? " dim" : "")), ct, "");
+    const lm = /^(\S+)(?: (.*))?$/.exec(lt || "");
+    withUnit(cell(tr, "", "vt-time" + (ldim ? " dim" : "")), lm ? lm[1] : "", lm ? lm[2] : "");
     if (v) {
       const lines = [`Input ${v.input}${v.ref ? " (reference)" : ""}, ${v.format}`];
       lines.push(v.source ? `Source: ${v.source}` : "No QR source in the picture");
