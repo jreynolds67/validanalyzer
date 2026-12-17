@@ -524,6 +524,7 @@ struct Lane {
     std::deque<double> analysis_errors;
     double stream_t = 0;
     bool stalled = false, ended = false;
+    bool empty = false;               // its queue was empty when last polled
     long long frames = 0;
     // Built-in generator self-calibration (loopback input only).
     gen::LoopbackSource* loopback = nullptr;
@@ -1341,7 +1342,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 Lane& l = *lanes[(next_lane + k) % lanes.size()];
                 if (l.ended) continue;
                 live = true;
-                if (!l.capture->pop_for(0.0, owned)) continue;
+                l.empty = !l.capture->pop_for(0.0, owned);
+                if (l.empty) continue;
                 any = true;
                 process(l, owned);
                 l.capture->recycle(std::move(owned));
@@ -1354,6 +1356,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 for (auto& lp : lanes)
                     if (!lp->ended) { w = lp.get(); break; }
                 if (w->capture->pop_for(multi ? 0.02 : 0.25, owned)) {
+                    w->empty = false;
                     process(*w, owned);
                     w->capture->recycle(std::move(owned));
                     continue;
@@ -1361,12 +1364,14 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 apply_controls();
             }
             // Input watchdog: after kInputStallS with nothing from an input,
-            // stop showing its old readings.
+            // stop showing its old readings. Only an input whose queue is
+            // empty counts: one still queued is waiting on this thread (the
+            // other input's analysis burst), not on its source.
             const auto now = std::chrono::steady_clock::now();
             bool stalled_any = false;
             for (auto& lp : lanes) {
                 Lane& l = *lp;
-                if (l.ended) continue;
+                if (l.ended || !l.empty) continue;
                 const double idle = std::chrono::duration<double>(now - l.last_unit).count();
                 if (!l.stalled && idle >= kInputStallS) {
                     l.stalled = true;
