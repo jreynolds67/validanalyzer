@@ -69,7 +69,11 @@
      Dec 17): contain: size stops its own content from growing the row, and
      stretch fills it to the tables' height. */
   .ovl-video { padding: .4em .7em; align-self: stretch; contain: size; }
-  .ovl-video dl.info { grid-template-columns: max-content minmax(0, 1fr); gap: .25em .8em; font-size: 1em; }
+  .ovl-video dl.info { grid-template-columns: max-content minmax(0, 1fr); gap: 0; font-size: 1em; }
+  /* Row dividers like Video Timing's (Jack, Dec 17). */
+  .ovl-video dl.info dt, .ovl-video dl.info dd { padding: .12em .28em; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .ovl-video dl.info dt { padding-right: .8em; }
+  .ovl-video dl.info dt:nth-last-of-type(1), .ovl-video dl.info dd:nth-last-of-type(1) { border-bottom: none; }
   .ovl-video dl.info dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
   #readout2-panel[hidden] { display: none; }
   /* Compact readout inside the panels */
@@ -146,7 +150,7 @@
   .ovl-strip > .ovl-video { display: flex; flex-direction: column; gap: .35em; position: relative; }
   /* Status & Controls: everything under Video Timing, controls on its bottom line. */
   .sc { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .sc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .35em; padding: .35em .28em 0; }
+  .sc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .35em; padding: 0; }
   .vid-ctl .listen { min-width: 0; }
   .vid-ctl .listen svg, .vid-ctl .listen select { flex: none; }
   .vid-ctl .listen input[type=range] { flex: 0 1 4em; min-width: 1.5em; }
