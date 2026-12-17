@@ -170,6 +170,18 @@ stream clock. A full queue drops frames and marks a discontinuity rather
 than stalling the card; no-signal, format change, card frame drops, audio
 gaps and PTP loss of lock are also discontinuities.
 
+The input stays in the format the configuration names. If the signal
+changes to another format (a router take, a switcher reconfigured), the
+reader logs the change and shows no input until the configured format comes
+back; to measure the new format, change `input.format` and restart.
+
+Latency (QR T against the picture) times each captured frame from when its
+first line came in: the card calls back once the whole frame is in, so a
+frame duration is taken off the callback's host time. What remains (driver
+and card buffering, and on the output side the card's playout delay against
+the QR anchor) has to be measured on the card with a cable loop: our own
+QR read back should show close to 0 ms.
+
 **Transport timing** (`cpp/include/valid/transport.hpp`): on an ST 2110
 card each captured frame's 90 kHz RTP timestamp (locked to PTP) is compared
 with the SMPTE ST 2059 frame grid, and the web UI's Transport line shows

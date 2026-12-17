@@ -36,6 +36,11 @@ struct Unit {
     std::span<const double> audio;   // Audio: interleaved, `channels` per sample
     int channels = 0;
     std::string text;                // Discontinuity: why; End: why the input ended
+    // Frame: host clock time (utc::system_ns) the frame's first line came
+    // in, when the source knows it (a capture card stamps its callback and
+    // takes off the frame it waited for). 0: unknown, the time next()
+    // returned it is used.
+    std::int64_t host_ns = 0;
 };
 
 class Source {

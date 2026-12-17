@@ -170,14 +170,39 @@ struct HandFit {
     double rms_deg = 0;          // residual against the full model
     double eccentricity_deg = 0; // amplitude of the once-per-rev term
     bool ok = false;
+    // support_s > 0 only: the frames do not follow the fitted line (under
+    // half within kHandGoodDeg of it): no clock hand in the picture, only
+    // things that move (a camera, graphics). No epochs are given, and the
+    // caller should not fall back to the flash either.
+    bool rejected = false;
 };
+
+// A tracked frame is on the fitted line when its residual is within
+// max(kHandGoodMinDeg, kHandGoodSigmas x the robust residual sigma),
+// capped at kHandGoodMaxDeg. A clean clock's residuals are ~0.02 deg; one
+// frame of hand phase is 1.5 deg at 59.94 (3.6 at 25p); a picture with no
+// clock gives angles spread over the circle.
+inline constexpr double kHandGoodMinDeg = 0.5;
+inline constexpr double kHandGoodMaxDeg = 3.0;
+inline constexpr double kHandGoodSigmas = 6.0;
+
+// The newest break in the hand track: a switcher cut to a picture whose
+// hand is at another phase or that has no clock, or a frame synchroniser
+// dropping or repeating a frame. Returns the index of the first frame of
+// the newest run that tracks a hand cleanly, when kHandBreakFrames tracked
+// frames in a row before it do not follow it. nullopt: no break, or the
+// newest frames do not track a hand cleanly (nothing to anchor on).
+inline constexpr int kHandBreakFrames = 12;
+std::optional<std::size_t> hand_track_break(const Polar& polar, double fps, double cycle_period_s);
 
 // Epochs where the fitted hand crosses event_angle_deg. With a known cycle
 // period the rate is constrained to 360/period and only phase is fitted.
 // support_s > 0: an epoch is returned only if the hand was tracked (and
 // kept by the fit) in at least half the frames within support_s on each
 // side of it, so the line is never extrapolated over a picture that has
-// lost its clock. 0 (the batch reference) returns every crossing.
+// lost its clock; and those frames must lie on the fitted line (see
+// kHandGoodMinDeg), so a moving picture with no clock gives no epochs.
+// 0 (the batch reference) returns every crossing.
 HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angle_deg,
                                std::optional<double> cycle_period_s,
                                HandModel model = HandModel::Eccentric, double support_s = 0);

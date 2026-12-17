@@ -576,15 +576,33 @@ HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angl
     if (std::abs(f->slope) < 1e-9) return out;
 
     const double last = static_cast<double>(polar.frames) - 1;
-    // kept[i]: frames before i whose hand angle the fit kept.
+    const long long support = static_cast<long long>(std::lround(support_s * fps));
+    // kept[i]: frames before i whose hand angle the fit kept. With support
+    // (live), a frame counts only if it also lies on the fitted line: the
+    // 3-sigma cut keeps everything when the "hand" is a moving picture.
     std::vector<int> kept(polar.frames + 1, 0);
     {
+        double tol = 0;
+        if (support > 0) {
+            std::vector<double> dev;
+            for (std::size_t i = 0; i < f->x.size(); ++i) dev.push_back(std::abs(f->y[i] - f->model(i)));
+            const double sigma = 1.4826 * dsp::median(dev);
+            tol = std::clamp(kHandGoodSigmas * sigma, kHandGoodMinDeg, kHandGoodMaxDeg);
+        }
         std::vector<char> k(polar.frames, 0);
-        for (std::size_t i = 0; i < f->x.size(); ++i)
-            if (f->keep[i]) k[static_cast<std::size_t>(f->x[i])] = 1;
+        std::size_t good = 0;
+        for (std::size_t i = 0; i < f->x.size(); ++i) {
+            if (!f->keep[i]) continue;
+            if (support > 0 && !(std::abs(f->y[i] - f->model(i)) < tol)) continue;
+            k[static_cast<std::size_t>(f->x[i])] = 1;
+            ++good;
+        }
         for (std::size_t i = 0; i < polar.frames; ++i) kept[i + 1] = kept[i] + k[i];
+        if (support > 0 && 2 * good < f->x.size()) {
+            out.rejected = true;
+            return out;
+        }
     }
-    const long long support = static_cast<long long>(std::lround(support_s * fps));
     auto supported = [&](double frame) {
         if (support <= 0) return true;
         const long long c = static_cast<long long>(std::floor(frame));
@@ -602,6 +620,61 @@ HandFit hand_epochs_from_polar(const Polar& polar, double fps, double event_angl
     std::sort(out.epochs_s.begin(), out.epochs_s.end());
     out.ok = true;
     return out;
+}
+
+std::optional<std::size_t> hand_track_break(const Polar& polar, double fps, double cycle_period_s) {
+    if (!(cycle_period_s > 0) || !(fps > 0)) return std::nullopt;
+    const auto angles = hand_angles_from_polar(polar);
+    // Direction of rotation: the median step between the newest tracked
+    // frames (older ones may be another picture).
+    std::vector<double> steps;
+    for (std::size_t i = angles.size(); i-- > 1 && steps.size() < 30;)
+        if (std::isfinite(angles[i]) && std::isfinite(angles[i - 1])) steps.push_back(wrap_deg(angles[i] - angles[i - 1]));
+    if (steps.size() < 30) return std::nullopt;
+    double rate = 360.0 / (cycle_period_s * fps);
+    if (dsp::median(steps) < 0) rate = -rate;
+    // Hand phase per tracked frame: constant while the picture is one clock.
+    std::vector<std::size_t> idx;
+    std::vector<double> ph;
+    for (std::size_t i = 0; i < angles.size(); ++i)
+        if (std::isfinite(angles[i])) {
+            idx.push_back(i);
+            ph.push_back(wrap_deg(angles[i] - rate * static_cast<double>(i)));
+        }
+    // Anchor on the newest frames; they must track a hand cleanly.
+    constexpr std::size_t kAnchor = 30;
+    if (ph.size() < kAnchor + kHandBreakFrames) return std::nullopt;
+    const std::span<const double> tail(ph.data() + ph.size() - kAnchor, kAnchor);
+    const auto ref = robust_circular_mean_deg(tail);
+    if (!ref) return std::nullopt;
+    std::vector<double> dev;
+    for (double p : tail) dev.push_back(std::abs(wrap_deg(p - *ref)));
+    const double tol = std::clamp(kHandGoodSigmas * 1.4826 * dsp::median(dev), kHandGoodMinDeg, kHandGoodMaxDeg);
+    std::size_t agree = 0;
+    for (double d : dev) agree += d < tol;
+    if (4 * agree < 3 * kAnchor) return std::nullopt;
+    // Back from the newest frame, each tracked frame is compared with the
+    // median of the kHandBreakFrames agreeing frames just after it (the
+    // phase wobbles a few tenths of a degree once a revolution, with the
+    // clock centre a fraction of a pixel off, so the reference follows
+    // it). kHandBreakFrames frames in a row that disagree are the cut: to
+    // another phase, or to a picture with no clock.
+    const std::size_t K = kHandBreakFrames;
+    std::deque<double> near(tail.end() - K, tail.end());  // newest agreeing frames
+    int off = 0;
+    std::size_t first_on = ph.size() - K;
+    for (std::size_t j = ph.size() - K; j-- > 0;) {
+        const auto ref_here = robust_circular_mean_deg(near);
+        if (ref_here && std::abs(wrap_deg(ph[j] - *ref_here)) < tol) {
+            off = 0;
+            first_on = j;
+            near.push_front(ph[j]);
+            near.pop_back();
+        } else if (++off >= static_cast<int>(K)) {
+            return std::optional<std::size_t>(idx[first_on]);
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<RingTurn> read_ring_turn(const Polar& polar) {

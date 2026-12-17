@@ -1,6 +1,7 @@
 #include "valid/decklink/capture.hpp"
 
 #include "valid/decklink/v210.hpp"
+#include "valid/utc.hpp"
 
 #include <chrono>
 #include <cstring>
@@ -76,6 +77,10 @@ void DeckLinkSource::push_discontinuity(const std::string& why, std::int64_t tim
 }
 
 void DeckLinkSource::on_frame(const CapturedFrame& f) {
+    // The card calls back once the whole frame is in: its first line came
+    // in a frame earlier (Latency is timed from there, as the QR's T is).
+    const std::int64_t host_ns = f.host_ns != 0 ? f.host_ns
+        : utc::system_ns() - (f.timescale > 0 && f.duration > 0 ? f.duration * 1'000'000'000LL / f.timescale : 0);
     Item it;
     {
         std::unique_lock<std::mutex> lk(m_);
@@ -156,6 +161,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     }
     // Copy only (spec 5.3).
     it.kind = Item::Kind::Frame;
+    it.host_ns = host_ns;
     it.time = f.time;
     it.timescale = f.timescale;
     it.row_bytes = f.row_bytes;
@@ -232,6 +238,7 @@ source::Unit DeckLinkSource::next() {
     audio_pending_ = true;
     u.kind = source::Unit::Kind::Frame;
     u.t_s = double(current_.time) / double(current_.timescale);
+    u.host_ns = current_.host_ns;
     u.frame = {luma_.data(), mode_.width, mode_.height, mode_.width};
     if (want_color()) {
         const int cw = mode_.width / 2, ch = (mode_.height + 1) / 2;

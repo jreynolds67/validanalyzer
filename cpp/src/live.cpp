@@ -71,6 +71,11 @@ constexpr double kMaxGapS = 1.0;
 // locks at); speech gives well under it.
 constexpr double kGapLeadInS = 0.25;
 constexpr double kGapToneShare = 0.5;
+// One leg's gaps lie on a grid: a whole number of periods apart (within
+// kGridTolS), and on a right leg also R1 -> R2 (kRightIntraS, the 0.70-0.80 s
+// that epochs_from_starts accepts) apart.
+constexpr double kGridTolS = 0.05;
+constexpr double kRightIntraS = 0.75, kRightIntraTolS = 0.06;
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
 constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the epoch
 // The first f0 estimate is kept for good, but one taken across a jump in
@@ -105,6 +110,11 @@ constexpr double kStaleCycles = 3.0;
 // flow); nothing measured before is shown as current after that.
 constexpr double kStreamStallS = 1.0;
 constexpr double kClockRadiusTolerance = 0.20;
+// Running with no hand epochs for this many cycles: look for the clock
+// again (in the background), and move to it if its centre or radius has
+// changed by more than this fraction of the ring radius.
+constexpr double kRelocateCycles = 1.0;
+constexpr double kRelocateMoveFraction = 0.03;
 constexpr double kClockCenterTolerance = 0.25;  // of the expected ring radius
 // BLITS timing. The Hitomi 12 s sequence is three VALID cycles; its
 // section-3 tone ends at 11.8 s nominal (x period/4 s) and lasts 1.7 s.
@@ -160,7 +170,7 @@ Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)), blits_(cfg_.format.sample
 
 void Analyzer::emit(double t, std::string text) { events_.push_back({t, std::move(text)}); }
 
-std::optional<std::string> Analyzer::implausible_clock(const video::ClockGeometry& g) const {
+std::optional<std::string> Analyzer::implausible_clock(const video::ClockGeometry& g, bool anywhere) const {
     char buf[256];
     // The ring must lie inside the picture. Sensor noise over a whole
     // camera picture otherwise "locates" a clock the size of the frame.
@@ -178,7 +188,7 @@ std::optional<std::string> Analyzer::implausible_clock(const video::ClockGeometr
     const double r = *p.ring_radius_fraction * g.height;
     bool ok = std::abs(g.ring_radius - r) <= kClockRadiusTolerance * r;
     double cx = g.width / 2.0, cy = g.height / 2.0;
-    if (p.clock_center_x_fraction && p.clock_center_y_fraction) {
+    if (p.clock_center_x_fraction && p.clock_center_y_fraction && !anywhere) {
         cx = *p.clock_center_x_fraction * g.width;
         cy = *p.clock_center_y_fraction * g.height;
         ok = ok && std::hypot(g.center_x - cx, g.center_y - cy) <= kClockCenterTolerance * r;
@@ -224,8 +234,10 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     // would wait for the old timeline to come round again.
     now_ = t_s;
     last_frame_t_.reset();
+    hand_good_t_ = NAN;
+    motion_ = video::MotionAccumulator{};  // and any background re-locate
+    qr_boxes_.clear();
     if (state_ == State::Acquiring || state_ == State::MeasuringBand) {
-        motion_ = video::MotionAccumulator{};
         band_meter_.reset();
         if (!band_) geom_.reset();
         state_ = State::Acquiring;
@@ -253,6 +265,7 @@ void Analyzer::set_clock(const video::ClockGeometry& g, video::PolarBand band) {
     band_ = band;
     extractor_.emplace(g, band);
     state_ = State::Running;
+    hand_good_t_ = NAN;  // first frame starts the clock (see video_feature)
 }
 
 void Analyzer::video_clock(double t_s) {
@@ -288,58 +301,12 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
 
     switch (state_) {
         case State::Acquiring:
-            motion_.add(f);
-            // A QR code changes every second: find it now and then (a code
-            // may be mid-change on any one frame) and keep it out of the map.
-            if (motion_.frames() % 20 == 1) {
-                if (!qr_finder_) qr_finder_ = std::make_unique<qr::Finder>();
-                for (const auto& q : qr_finder_->find(f.data, f.width, f.height, static_cast<int>(f.stride))) {
-                    int x0 = f.width, y0 = f.height, x1 = 0, y1 = 0;
-                    for (const auto& c : q.corners) {
-                        x0 = std::min(x0, c[0]);
-                        y0 = std::min(y0, c[1]);
-                        x1 = std::max(x1, c[0]);
-                        y1 = std::max(y1, c[1]);
-                    }
-                    // Quiet zone and outline: a quarter of the code each side.
-                    const int m = std::max(x1 - x0, y1 - y0) / 4 + 2;
-                    const std::array<int, 4> box{x0 - m, y0 - m, x1 + m, y1 + m};
-                    if (std::find(qr_boxes_.begin(), qr_boxes_.end(), box) == qr_boxes_.end() && qr_boxes_.size() < 16)
-                        qr_boxes_.push_back(box);
-                }
-            }
-            if (motion_.frames() >= video::kAcquireFrames) {
-                for (const auto& b : qr_boxes_) motion_.clear(b[0], b[1], b[2], b[3]);
-                qr_boxes_.clear();
-                try {
-                    auto g = video::locate_clock(motion_.activity(), f.width, f.height);
-                    // Something else moved more than the clock (a QR code
-                    // the finder could not read, cut by the frame edge):
-                    // leave that region out and look again, twice at most.
-                    for (int tries = 0; tries < 2 && implausible_clock(g); ++tries) {
-                        const double r = g.ring_radius * 1.4 + 8;
-                        motion_.clear(static_cast<int>(g.center_x - r), static_cast<int>(g.center_y - r),
-                                      static_cast<int>(g.center_x + r) + 1, static_cast<int>(g.center_y + r) + 1);
-                        try {
-                            g = video::locate_clock(motion_.activity(), f.width, f.height);
-                        } catch (const std::exception&) {
-                            break;
-                        }
-                    }
-                    if (const auto why = implausible_clock(g)) throw std::runtime_error(*why);
-                    geom_ = g;
-                    band_meter_.emplace(*geom_);
-                    state_ = State::MeasuringBand;
-                    acquire_failed_ = false;
-                    emit(t_s, fmt("clock located at (%.1f, %.1f), radius %.1f px", geom_->center_x,
-                                  geom_->center_y, geom_->ring_radius));
-                } catch (const std::exception& ex) {
-                    // Reported once per run of failures: a picture with no
-                    // clock (Glass in AUTO mode) would repeat it every cycle.
-                    if (!acquire_failed_) emit(t_s, std::string("clock not found (") + ex.what() + "); retrying");
-                    acquire_failed_ = true;
-                }
-                motion_ = video::MotionAccumulator{};
+            if (const auto g = locate_step(f, t_s, false)) {
+                geom_ = *g;
+                band_meter_.emplace(*geom_);
+                state_ = State::MeasuringBand;
+                emit(t_s, fmt("clock located at (%.1f, %.1f), radius %.1f px", geom_->center_x,
+                              geom_->center_y, geom_->ring_radius));
             }
             break;
         case State::MeasuringBand:
@@ -349,6 +316,7 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
                 band_meter_.reset();
                 extractor_.emplace(*geom_, *band_);
                 state_ = State::Running;
+                hand_good_t_ = t_s;
                 emit(t_s, fmt("hand band %.0f-%.0f px; running", band_->lo, band_->hi));
             }
             break;
@@ -356,10 +324,103 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
             std::vector<float> polar(video::kAngularBins);
             const double flash = extractor_->extract(f, polar);
             video_feature(flash, polar, t_s);
+            // No hand where the clock was for a while: the picture may have
+            // moved (a DVE, another source's framing). Look for the clock
+            // again in the background; move only if it is somewhere else.
+            if (!std::isnan(hand_good_t_) && t_s - hand_good_t_ > kRelocateCycles * period()) {
+                // Anywhere in the picture: a DVE can put it far from where
+                // the profile expects; the hand fit then checks it is one.
+                if (const auto g = locate_step(f, t_s, true)) {
+                    const double r = geom_->ring_radius;
+                    const bool moved = std::hypot(g->center_x - geom_->center_x, g->center_y - geom_->center_y) > kRelocateMoveFraction * r ||
+                                       std::abs(g->ring_radius - r) > kRelocateMoveFraction * r;
+                    // The picture may have changed back while the map was
+                    // made (a camera, then the programme): look at the
+                    // frames as they are now before moving.
+                    if (moved && state_ == State::Running) analyze_video(false);
+                    if (moved && t_s - hand_good_t_ > kRelocateCycles * period()) {
+                        emit(t_s, fmt("clock moved to (%.1f, %.1f), radius %.1f px; measuring the hand band", g->center_x,
+                                      g->center_y, g->ring_radius));
+                        geom_ = *g;
+                        band_meter_.emplace(*geom_);
+                        extractor_.reset();
+                        drop_video(t_s);
+                        state_ = State::MeasuringBand;
+                    }
+                }
+            }
             break;
         }
         case State::ProfileMismatch: break;
     }
+}
+
+std::optional<video::ClockGeometry> Analyzer::locate_step(const video::Frame& f, double t_s, bool anywhere) {
+    motion_.add(f);
+    // A QR code changes every second: find it now and then (a code may be
+    // mid-change on any one frame) and keep it out of the map.
+    if (motion_.frames() % 20 == 1) {
+        if (!qr_finder_) qr_finder_ = std::make_unique<qr::Finder>();
+        for (const auto& q : qr_finder_->find(f.data, f.width, f.height, static_cast<int>(f.stride))) {
+            int x0 = f.width, y0 = f.height, x1 = 0, y1 = 0;
+            for (const auto& c : q.corners) {
+                x0 = std::min(x0, c[0]);
+                y0 = std::min(y0, c[1]);
+                x1 = std::max(x1, c[0]);
+                y1 = std::max(y1, c[1]);
+            }
+            // Quiet zone and outline: a quarter of the code each side.
+            const int m = std::max(x1 - x0, y1 - y0) / 4 + 2;
+            const std::array<int, 4> box{x0 - m, y0 - m, x1 + m, y1 + m};
+            if (std::find(qr_boxes_.begin(), qr_boxes_.end(), box) == qr_boxes_.end() && qr_boxes_.size() < 16)
+                qr_boxes_.push_back(box);
+        }
+    }
+    if (motion_.frames() < video::kAcquireFrames) return std::nullopt;
+    for (const auto& b : qr_boxes_) motion_.clear(b[0], b[1], b[2], b[3]);
+    qr_boxes_.clear();
+    std::optional<video::ClockGeometry> out;
+    try {
+        auto g = video::locate_clock(motion_.activity(), f.width, f.height);
+        // Something else moved more than the clock (a QR code the finder
+        // could not read, cut by the frame edge): leave that region out
+        // and look again, twice at most.
+        for (int tries = 0; tries < 2 && implausible_clock(g, anywhere); ++tries) {
+            const double r = g.ring_radius * 1.4 + 8;
+            motion_.clear(static_cast<int>(g.center_x - r), static_cast<int>(g.center_y - r),
+                          static_cast<int>(g.center_x + r) + 1, static_cast<int>(g.center_y + r) + 1);
+            try {
+                g = video::locate_clock(motion_.activity(), f.width, f.height);
+            } catch (const std::exception&) {
+                break;
+            }
+        }
+        if (const auto why = implausible_clock(g, anywhere)) throw std::runtime_error(*why);
+        out = g;
+        acquire_failed_ = false;
+    } catch (const std::exception& ex) {
+        // Reported once per run of failures: a picture with no clock (Glass
+        // in AUTO mode, a camera) would repeat it every cycle.
+        if (!acquire_failed_) emit(t_s, std::string("clock not found (") + ex.what() + "); retrying");
+        acquire_failed_ = true;
+    }
+    motion_ = video::MotionAccumulator{};
+    return out;
+}
+
+void Analyzer::drop_video(double t_s) {
+    // Everything learned from the picture before t_s; audio state is kept.
+    video_.clear();
+    video_epochs_.clear();
+    paired_video_.erase(std::remove_if(paired_video_.begin(), paired_video_.end(),
+                                       [&](double e) { return e > t_s - kHandSupportS; }),
+                        paired_video_.end());
+    flash_times_.clear();
+    flash_angles_.clear();
+    learn_since_.reset();
+    ring_.reset();
+    ring_seq_.reset();
+    hand_good_t_ = NAN;
 }
 
 void Analyzer::push_features(double flash_metric, std::span<const float> polar, double t_s) {
@@ -375,6 +436,7 @@ void Analyzer::push_features(double flash_metric, std::span<const float> polar, 
 }
 
 void Analyzer::video_feature(double flash, std::span<const float> polar, double t_s) {
+    if (std::isnan(hand_good_t_)) hand_good_t_ = t_s;
     video_.push_back({t_s, flash, std::vector<float>(polar.begin(), polar.end())});
     const double keep = cfg_.video_window_cycles * period();
     while (!video_.empty() && video_.front().t < t_s - keep) video_.pop_front();
@@ -578,16 +640,43 @@ void Analyzer::analyze_blits(bool final) {
 
 void Analyzer::analyze_video(bool final) {
     if (video_.size() < 60) { video_epochs_.clear(); return; }
-    const std::size_t n = video_.size();
-    video::Polar polar;
-    polar.frames = n;
-    polar.bins = video::kAngularBins;
-    polar.data.reserve(n * video::kAngularBins);
-    std::vector<double> flash(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        polar.data.insert(polar.data.end(), video_[i].polar.begin(), video_[i].polar.end());
-        flash[i] = video_[i].flash;
+    auto polar_of = [&] {
+        video::Polar p;
+        p.frames = video_.size();
+        p.bins = video::kAngularBins;
+        p.data.reserve(p.frames * video::kAngularBins);
+        for (const auto& v : video_) p.data.insert(p.data.end(), v.polar.begin(), v.polar.end());
+        return p;
+    };
+    video::Polar polar = polar_of();
+    // A cut to a picture whose hand is at another phase (a switcher, a
+    // frame synchroniser's dropped or repeated frame): one line fitted
+    // across it blends the two phases, and the epochs it gives read wrong
+    // for the 16 s the old frames stay in the window. Fit only the frames
+    // after the cut, and drop what was learned or frozen from across it.
+    if (const auto b = video::hand_track_break(polar, fps_, period()); b && *b > 0) {
+        const double tb = video_[*b].t;
+        emit(tb, fmt("picture cut at %.2f s: the clock hand changed phase; video fit restarted", tb));
+        video_.erase(video_.begin(), video_.begin() + static_cast<std::ptrdiff_t>(*b));
+        paired_video_.erase(std::remove_if(paired_video_.begin(), paired_video_.end(),
+                                           [&](double e) { return e > tb - kHandSupportS; }),
+                            paired_video_.end());
+        flash_times_.clear();
+        flash_angles_.clear();
+        learn_since_ = tb;
+        ring_.reset();
+        ring_seq_.reset();
+        // A new picture: give it time to show its hand before looking for
+        // the clock elsewhere, and look only at it when that starts.
+        hand_good_t_ = tb;
+        motion_ = video::MotionAccumulator{};
+        qr_boxes_.clear();
+        if (video_.size() < 60) { video_epochs_.clear(); video_method_ = "none"; return; }
+        polar = polar_of();
     }
+    const std::size_t n = video_.size();
+    std::vector<double> flash(n);
+    for (std::size_t i = 0; i < n; ++i) flash[i] = video_[i].flash;
     auto frame_time = [&](double idx) {
         const double lo = std::clamp(std::floor(idx), 0.0, static_cast<double>(n - 2));
         const std::size_t i0 = static_cast<std::size_t>(lo);
@@ -671,6 +760,15 @@ void Analyzer::analyze_video(bool final) {
     if (hand.ok && !hand.epochs_s.empty()) {
         for (double e : hand.epochs_s) video_epochs_.push_back(frame_time(e * fps_));
         video_method_ = "hand";
+        hand_good_t_ = video_.back().t;
+        if (motion_.frames() > 0) {  // the clock is back where it was: stop looking
+            motion_ = video::MotionAccumulator{};
+            qr_boxes_.clear();
+        }
+    } else if (hand.rejected) {
+        // Frames that move but do not follow a hand (a camera, graphics):
+        // no clock in the picture, and its "flashes" are not the flash.
+        video_method_ = "none";
     } else {
         for (double r : flash_rel) video_epochs_.push_back(frame_time(r * fps_));
         video_method_ = flash_rel.empty() ? "none" : "flash";
@@ -931,9 +1029,43 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     // reference; until then the channel is acquiring.
     // A channel resumed after a pause already knows its leg: a left leg
     // times each gap at once, a right leg each R1-R2 pair (0.75 s apart).
+    // A jump in the tone's timing (a switcher cut between VALID sources, an
+    // audio breakaway): gaps from before and after it do not fit one leg's
+    // grid, and together they read "not VALID-shaped" until the old ones
+    // age out of c.starts (32 s on a left leg). On a classified channel the
+    // newest gaps that fit each other win; a newest gap that fits none of
+    // the others waits for the next one (a glitch, or the first gap after
+    // a jump).
+    bool hold_newest = false;
+    if (c.leg && c.starts.size() >= 2) {
+        const double per = period();
+        const bool right = *c.leg == audio::Leg::Right;
+        auto fits = [&](double a, double b) {
+            const double r = std::fmod(b - a, per);
+            if (r < kGridTolS || per - r < kGridTolS) return true;
+            return right && (std::abs(r - kRightIntraS) < kRightIntraTolS || std::abs(r - (per - kRightIntraS)) < kRightIntraTolS);
+        };
+        std::size_t fit = 0;
+        for (double t : c.starts) fit += fits(t, c.starts.back()) || t == c.starts.back();
+        if (fit < c.starts.size()) {
+            if (fit >= 2) {
+                const std::size_t dropped = c.starts.size() - fit;
+                const double newest = c.starts.back();
+                c.starts.erase(std::remove_if(c.starts.begin(), c.starts.end(),
+                                              [&](double t) { return t != newest && !fits(t, newest); }),
+                               c.starts.end());
+                if (dropped >= 2)
+                    out.events.push_back(Event{now_, fmt("ch%.0f: tone timing jumped; %.0f earlier gaps dropped", ci + 1, double(dropped))});
+                const double from_t = c.starts.front() - kVideoSettleS;
+                while (!c.carriers.empty() && c.carriers.front().edge < from_t) c.carriers.pop_front();
+            } else {
+                hold_newest = true;
+            }
+        }
+    }
     const std::size_t need = !c.leg ? 3 : (*c.leg == audio::Leg::Left ? 1 : 2);
-    if (c.starts.size() < need) return;
-    const std::vector<double> starts(c.starts.begin(), c.starts.end());
+    if (c.starts.size() - (hold_newest ? 1 : 0) < need) return;
+    const std::vector<double> starts(c.starts.begin(), c.starts.end() - (hold_newest ? 1 : 0));
     audio::ChannelEpochs ep;
     if (starts.size() < 3) {
         ep.leg = *c.leg;
