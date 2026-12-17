@@ -882,7 +882,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             json::Object in;
             const bool is_ref = &l == &rl;
             in.add("input", l.index + 1).add("ref", is_ref).add("format", l.format_short)
-                .add("state", l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(l.an->snapshot().state))
+                .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(l.an->snapshot().state))
                 .add("content_ms", qrmon::content_ms(*l.qr, *rl.qr), 1);
             const auto* p = l.qr->primary();
             const bool reading = p && !l.ended && !l.stalled && t - p->last_seen_s <= kQrLockS;
@@ -1038,7 +1038,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         auto o = line("status");
         o.add_raw("coherence_ref", cref.str());
         o.add("input", l.index + 1).add("inputs", static_cast<int>(lanes.size()));
-        o.add("stream_t", t).add("state", l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode)
+        o.add("stream_t", t).add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode)
             .add("source", l.src_class)
             .add("format", l.fmt.describe()).add("profile", glass_shown ? std::string() : l.prof.name)
             .add("profile_verified", l.prof.verified)
@@ -1209,6 +1209,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                                      " times within 60 s; last: " + what);
         l.an->restart("analysis error", l.stream_t);
     };
+    // One input keeps its last state at the end, as before; with two, an
+    // input that has ended says so ("ENDED").
     // Status timing follows the shown input's stream time (or, once it has
     // ended, any input's).
     auto timers = [&](Lane& l, bool measured) {
