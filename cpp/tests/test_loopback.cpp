@@ -5,7 +5,8 @@
 // offsets from the signal alone. Judged differentially (spec 8.2): two
 // runs with different offsets must read back with that difference, so the
 // decoder's own constant bias cancels. Then a live set_offsets() mid-run
-// must be announced as a discontinuity and re-measured from the signal.
+// is not announced (as on a real wire) and must be re-measured from the
+// signal through the reader's step reset.
 //
 //   test_loopback <docs/profiles dir>
 #include "valid/gen/loopback.hpp"

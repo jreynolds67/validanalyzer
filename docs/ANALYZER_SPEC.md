@@ -93,7 +93,7 @@ Derived from empirical analysis of the facility's known-good production referenc
 Key properties:
 
 - Eight groups, alternating ~1 kHz and ~440 Hz families. Channel pairs share a frequency; the leg is identified by gap count (1 = left, 2 = right), not frequency.
-- **Every frequency is an exact integer number of carrier cycles per sequence** — carrier phase is rigidly locked to the sequence epoch and the signal loops phase-continuously. This enables the optional carrier-phase refinement stage (§6.5) and inter-channel coherence measurement as a future feature.
+- **Every frequency is an exact integer number of carrier cycles per sequence** — carrier phase is rigidly locked to the sequence epoch and the signal loops phase-continuously. This enables the optional carrier-phase refinement stage (§6.5) and the inter-channel coherence readout (built Dec 2026, §9.2).
 - Frequencies must be treated as a loadable table. Other generators/frame-rates may shift them (these values are consistent with nominal Vistek VALID8 frequencies re-timed to a 59.94-locked cycle).
 
 ### 3.3 Audio: gate shape (critical for detector design)
@@ -171,12 +171,12 @@ The reference measurements were made at 1280×720. The clock is centered on pict
 A screenshot of the commercial MatchBox Analyser overlay confirms and extends the spec:
 
 - **Sign convention printed on the first-party UI: "+ = Audio Late"** — §2 confirmed verbatim.
-- **Coherence is displayed in *samples* to two decimals** (e.g., `0.00`), and shows `------` for channels where it is unavailable — coherence is signal-family-dependent (available for numbered/BLITS-style families, dashed-out for plain GLITS letter groups). Our future coherence feature (§6.5) must follow the same unit and the dash-when-unavailable behavior.
+- **Coherence is displayed in *samples* to two decimals** (e.g., `0.00`), and shows `------` for channels where it is unavailable — coherence is signal-family-dependent (available for numbered/BLITS-style families, dashed-out for plain GLITS letter groups). Ours (built Dec 2026, §9.2) uses the same unit and dashes; since Dec 16 it times each channel against a reference channel, so it works on GLITS too.
 - **Per-channel signal-family badges:** green blocks with group letters (A, B, …) for GLITS-family; numbered badges = **BLITS sequence number (BLITS1 / BLITS2 — confirmed by the generator web UI, §3.7)**; blue badges marking surround roles (Ls/Rs). Column headers carry 5.1 role labels (`L C Ls / R LFE Rs`) over each 8-channel block.
 - **The generator pattern at 1080i/25 renders the clock fill in red/white** — our grayscale reference is a monochrome render of the same element. **Decode on luma only**; never assume chroma content.
 - **Tone level is regional:** −18 dBFS on the EBU-style 1080i/25 pattern vs. −20 dBFS on our reference. Level is a profile field; detection stays level-normalized (§6.2).
 - **The SDI generator pattern carries a QR beacon too** (top-left), not only Glass. Since 2026-12-15 our generator draws one in the same place, in the MatchBox format (§4.3, §15).
-- **A "Video Timing (ms)" panel** shows per-input `Latency` with an `(n/5)` confidence-style annotation and a `Content` match metric across 4 inputs — first-party precedent for the multi-input relative-latency future feature (§13), including a content-identity check between inputs.
+- **A "Video Timing (ms)" panel** shows per-input `Latency` with an `(n/5)` confidence-style annotation and a `Content` match metric across 4 inputs — first-party precedent for our Video Timing panel (built Dec 2026: Latency with (n/5) from QR times, Content between two inputs), including a content-identity check between inputs.
 - 1080i/25 as a first-party format re-confirms the 50 Hz warning: 4 s = exactly 100 frames — hand tracking is mandatory for sub-frame video timing at 50 Hz.
 
 ### 3.7 Generator configuration surface (first-party web UI screenshots)
@@ -198,7 +198,7 @@ Screenshots of the MatchBox generator's web configuration pages reveal how varia
 A demo video with live non-zero measurements (1080p50 plant, mixed-format inputs) settles remaining display/semantics questions:
 
 - **AV offset display format confirmed: signed, one decimal, ms** — observed live values −7.5, −17.5, +17.5 across the overlay and web UI, with the web UI using an `AV Time/ms` column headed `Audio Early / Late` (arrow-style polarity). Coherence columns simultaneously showed `0.00` (samples) on some channels and `------` on others, re-confirming §3.6 family-dependent availability with real data.
-- **The `(n/5)` annotation is a confidence/quality score out of 5:** observed `345 (4/5)`, `365 (4/5)`, `20 (5/5)` ms across three inputs of the Video Timing panel — real per-input latency values each tagged with a 5-point score. Our multi-input latency feature (future) should adopt an equivalent per-measurement confidence tag.
+- **The `(n/5)` annotation is a confidence/quality score out of 5:** observed `345 (4/5)`, `365 (4/5)`, `20 (5/5)` ms across three inputs of the Video Timing panel — real per-input latency values each tagged with a 5-point score. Ours scores the same way (built Dec 2026: the lower of the source's and our clock's score).
 - **Per-channel audio level metering to 0.01 dB** (observed −18.00/−18.01/−18.02 dBFS per channel): trivially derivable from our existing per-channel RMS; added to the §9 detail page.
 - **SDI-vs-reference transport timing** is a first-party Advanced-page feature: offsets displayed in **lines + pixels** (observed `562 ln 1320 px`, `113 ln 1318 px`, `000 ln 0002 px`) with states `SDI Co-Timed` / `Delayed` against `Module Ref` / `Frame Ref`. Note for our roadmap only: DeckLink's genlock-offset visibility is limited compared to purpose-built sync meters — treat as optional/uncertain feasibility.
 - **Per-input content + format identification** in the latency view (inputs reported as `1080p50` / `1080i25` / `Unknown` alongside latency and content-match) — the latency feature auto-identifies each input's format and whether content matches.
@@ -245,12 +245,13 @@ Times are from the first click `C`:
 - A device ID of all `ff` with only field 04 is Glass's tilt warning: no time, no identity.
 - **The analyzer's own clock** (`cpp/include/valid/utc.hpp`, config `clock.ntp_server`): system time corrected by SNTP, taking the offset of the shortest recent round trip, as Glass corrects its own. Each input frame is stamped with the system time it arrived, and the input's timeline is mapped onto UTC by the smallest arrival-minus-timestamp over 10 s (a frame cannot arrive before it happened). The status line's `clock` object shows server, sync, offset, round trip and stratum. On ST 2110 the DeckLink's RTP timestamp (`bmdDeckLinkFrameMetadataInputRTPTimestamp`, 90 kHz, PTP-locked) is a better source and can replace the arrival mapping later.
 - The burst (§4.2) is identical every cycle and on every device; it carries no data.
+- **Our generator's beacon** (`cpp/include/valid/gen/qr_beacon.hpp`) changes on 4 fixed slots per cycle, 0.5 s off the event as a MatchBox does. T is the event frame's UTC (from the card's RTP timestamps on PTP, else the NTP-corrected clock, followed against the card's frame clock) and is taken once per event, when its first slot begins, so the code never changes mid-slot (audit 4, Dec 2026).
 
 ### 4.4 Glass-mode measurement rules
 
 - Treat all Glass events as **asynchronous events in continuous time** — per-frame hardware timestamps only, never frame counting (phone refresh beats against camera shutter; upstream may be VFR).
 - Glass-mode accuracy class is inherently softer than SDI VALID (phone screen/speaker emission latency, camera exposure integration). Advertise ± half a frame class accuracy unless/until calibration proves better.
-- Future feature (no decode needed): **relative camera-to-camera latency** — detect the same flash event on multiple SDI inputs and difference arrival times.
+- **Relative input-to-input timing** (no decode needed): built Dec 2026 for two inputs as Content in the Video Timing panel (each input's flash events against the reference input's).
 
 ---
 
@@ -426,7 +427,7 @@ Requirements specific to the Windows appliance:
 - The carrier is phase-locked to the epoch (integer cycles per sequence, §3.2). After the envelope identifies the carrier cycle containing the edge, the measured carrier phase locates the epoch within that cycle to sub-µs.
 - **Never use carrier phase as the lip-sync measurement.** Processing in the plant (EQ, filters, codecs, polarity inversion) changes *phase* delay independently of *group* (envelope) delay; lip sync is the latter. Phase is for the coherence readout only; the offset comes from the §6.4 gate edge.
 - Two-scale rule: envelope resolves *which* cycle (ambiguity = 1/f₀ ≈ 1 ms @ 1 kHz); phase resolves *where within it*.
-- Not needed for 0.1 ms lip-sync display; required only for a future inter-channel coherence readout (0.01-sample class). Carry `carrierPhase` in AudioEvent from day one so this comes cheap later.
+- Not needed for 0.1 ms lip-sync display; used by the inter-channel coherence readout (0.01-sample class, built Dec 2026, §9.2).
 
 ### 6.6 VALID video decoder (`ValidClockDecoder`)
 
@@ -473,7 +474,7 @@ Per frame:
 3. **Filtering:** per channel, rolling median over the last 5 valid measurements (≈ 20 s) for the headline number; also retain instantaneous value, min/max, and standard deviation over the window. A step change > 3× the window σ resets the window (so frame-sync retimings show immediately rather than being median-smeared). *As built:* the limit is max(3σ, 0.5 ms), and the reset needs two consecutive cycles that agree on the new level; a single outlier cycle is left out of the window, and the channel stays LOCKED either way.
 4. **Confidence:** per channel: `LOCKED` (≥ 3 consistent cycles), `ACQUIRING`, `NO_TONE`, `NO_VIDEO_EVENT`, `MONO_SUM_SUSPECT`, `RANGE_WARNING` (|offset| near ± half cycle — ambiguity edge).
 5. **Health metrics** (logged + diagnostics page): measured cycle period per side, audio sample-rate ratio, video frame cadence jitter, per-channel SNR, hand-fit RMS. *Status Dec 2026:* cycle period and hand-fit RMS are in the status line; the others are not implemented.
-6. **Output:** display model snapshot (16 × {offset, confidence, group, leg, stats}) + optional CSV/JSON log per measurement + optional REST endpoint (future).
+6. **Output:** display model snapshot (16 × {offset, confidence, group, leg, stats}) + JSON-lines log per measurement + the web UI's HTTP API (`/api/status` and others, §9.1).
 
 ---
 
@@ -524,7 +525,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
   - Optional 5.1 role labels and per-channel signal-family badge (GLITS letter = green, BLITS set number = blue, surround role coloured as the clock ring block; implemented Dec 2026), per §3.6.
   - **Coherence column (implemented Dec 2026, FINDINGS §6.4): displayed in samples, 2 decimals; `------` when unavailable** for the channel's signal family. **Tone timing against a reference channel (Dec 16, 2026, after the MatchBox manual):** each channel's carrier zero minus the reference channel's in the same cycle (the gate edges pick the cycle; no wrap; GLITS included), so a stem 1 sample late reads 1.00 and a delay shows in samples as well as in ms. The reference reads 0.00 and is marked ● (others ○, click to choose); default ch1, checked against the median of ch1-6, moved automatically to the next good channel in 1-6 when off by more than 0.1 samples for 2 cycles, falling back to ch7+ (marked) only when none of 1-6 measures. An operator-chosen reference is flagged, never moved. (Dec 13-15 the column was phase offset only, relative to the median channel; superseded.)
   - Colour: green = |offset| ≤ 5 ms & LOCKED; amber = 5–15 ms; red = > 15 ms; gray = not locked; blue = acquiring. (Thresholds configurable.)
-  - Status: lock, no-tone, mono-sum warning, range warning, polarity (future).
+  - Status: lock, no-tone, mono-sum warning, range warning, polarity (INV in the ident box, Dec 2026).
 - **No input / service stopped:** the page says so plainly (last format, time since last update) instead of showing stale numbers; it reconnects by itself.
 - **Event log:** recent events (clock located, discontinuities, step resets, warnings).
 
@@ -586,7 +587,7 @@ Must pass before production use:
 - **M6 — Glass mode:** §6.7–6.8, Glass calibration. *Exit: item 7.*
 - **M7 — Hardening:** soak, degradation, discontinuity handling. *Exit: full matrix green.*
 - **M8 — Generator subsystem (§15):** audio/video synthesis, scheduled output, genlock, deliberate-offset feature, loopback calibration. *Exit: closed-loop soak (validation item 9) green; §8.2 linearity re-run using the internal offset feature.*
-- **Done since (Dec 2026):** carrier-phase coherence readout (display in samples per §3.6); BLITS role reader (`cpp/src/blits.cpp`). **Future:** camera-to-camera / multi-input relative latency with content-match metric, per-input format ID, and a 5-point per-measurement confidence tag (first-party precedent, §3.6/§3.8); web UI (§9.4) / REST API; SDI-vs-reference transport timing in lines+pixels (§3.8 — feasibility uncertain on DeckLink).
+- **Done since (Dec 2026):** carrier-phase coherence readout (display in samples per §3.6); BLITS role reader (`cpp/src/blits.cpp`); the web UI and its HTTP API (§9.1); two-input analysis with Content, per-input format and the 5-point (n/5) clock-quality score (§3.6/§3.8); ST 2110 transport timing against the PTP grid (mock-tested). **Future:** more than two inputs; SDI-vs-reference transport timing in lines+pixels (§3.8, feasibility uncertain on DeckLink).
 
 ---
 
@@ -741,7 +742,7 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 - **Genlock:** lock output timing to the DeckLink reference input; surface genlock status (locked / free-run) in the UI and refuse "calibrated source" status while free-running if house-locked operation is configured. *Pending (Dec 2026): not implemented; needs the card.*
 - **Deliberate-offset feature:** user-settable audio delay/advance, global and per-channel, ±2 000 ms in 0.1 ms steps, implemented as a sample-offset (+ fractional-delay filter for sub-sample steps) applied to the audio schedule. This turns the generator into the **known-delay rig required by §8.2 linearity verification** — no external delay line needed — and into a test source for downstream lip-sync correctors.
 
-- **In-app loopback (bench testing without hardware).** The generator can feed the reader inside the appliance (`input.type = "generator"`). It is an ordinary `Source` of class `generator`: the reader receives only frames, audio and index-derived timestamps, never the generator's settings, so every deliberate offset must be recovered from the signal. Settings changes apply at an epoch and are announced as a discontinuity. This exercises everything except the card; it does not replace the §15.4 hardware loopback.
+- **In-app loopback (bench testing without hardware).** The generator can feed the reader inside the appliance (`input.type = "generator"`). It is an ordinary `Source` of class `generator`: the reader receives only frames, audio and index-derived timestamps, never the generator's settings, so every deliberate offset must be recovered from the signal. Settings changes apply at an epoch and are not announced (no discontinuity), as on a real wire: the reader must find the step in the signal. This exercises everything except the card; it does not replace the §15.4 hardware loopback.
 
 ### 15.4 Generator calibration & self-verification
 
@@ -755,7 +756,7 @@ Simultaneous generate + analyze requires independent capture and playback sub-de
 
 ### 15.6 UI additions
 
-Generator settings (config file + CLI, shown on a web UI page): output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. The QR beacon is added in the MatchBox format (§4.3), top left as on the first-party pattern, with a Show QR switch (decision 2026-12-15). Deliberately absent vs. first-party: voice idents (optional future; if added, they must be gated outside detection windows).
+Generator settings (config file + CLI, shown on a web UI page): output format, genlock status, level, per-channel enable, ident text fields, global + per-channel delay controls with a prominent "OFFSETS ACTIVE" banner when nonzero, and calibration state. Config surface should take cues from the first-party web UI (§3.7): per-channel tone assignment dropdown (GLITS A–H legs now; BLITS1/BLITS2 roles when the BLITS profile lands), tone level dropdown, editable ident text lines with position/size/colour, and pattern base selection. The QR beacon is added in the MatchBox format (§4.3), top left as on the first-party pattern, with a Show QR switch (decision 2026-12-15). Voice idents were added in Dec 2026 (`voice` config, Settings › Voice), spoken only between runs of tone, outside detection windows.
 
 --- 
 

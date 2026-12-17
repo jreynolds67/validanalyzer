@@ -98,10 +98,14 @@ qr::Message QrBeacon::message(std::int64_t k, std::int64_t utc_frame0_ns, std::a
     std::int64_t n;
     int slot;
     place(k, n, slot);
+    return message_for(n, slot, event_utc(n, utc_frame0_ns), status);
+}
+
+qr::Message QrBeacon::message_for(std::int64_t n, int slot, std::int64_t t_ns, std::array<std::uint8_t, 2> status) const {
     qr::Message m;
     m.magic = "MB";
     m.device_id = id_;
-    const qr::Time t{static_cast<std::uint64_t>(event_utc(n, utc_frame0_ns)), status};
+    const qr::Time t{static_cast<std::uint64_t>(t_ns), status};
     const qr::Field f05{qr::field::kScreen, {0x09, 0x10, 0x06, 0x23, 0x14}};
     switch (slot) {
         case 0:
@@ -123,12 +127,19 @@ qr::Message QrBeacon::message(std::int64_t k, std::int64_t utc_frame0_ns, std::a
 const qr::Symbol& QrBeacon::symbol(std::int64_t k, std::int64_t utc_frame0_ns, std::array<std::uint8_t, 2> status) {
     Key key;
     place(k, key.n, key.slot);
-    key.utc0 = utc_frame0_ns;
-    key.status = status;
-    if (!(key == key_) || sym_.size == 0) {
+    const std::int64_t t = event_utc(key.n, utc_frame0_ns);
+    if (held_ && key.n == key_.n && std::llabs(t - key_.t) <= kRelatchNs) {
+        key.t = key_.t;            // this event's T and status, as first taken
+        key.status = key_.status;
+    } else {
+        key.t = t;
+        key.status = status;
+    }
+    if (!held_ || !(key == key_) || sym_.size == 0) {
         const auto seed = static_cast<std::uint8_t>((key.n * 131 + key.slot * 71 + 0x5a) & 0xff);
-        sym_ = qr::encode(qr::build(message(k, utc_frame0_ns, status), seed, 0), 4);
+        sym_ = qr::encode(qr::build(message_for(key.n, key.slot, key.t, key.status), seed, 0), 4);
         key_ = key;
+        held_ = true;
     }
     return sym_;
 }

@@ -92,6 +92,7 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     out_ = card_->open_output();
     out_->on_completion([this](std::int64_t k, Completion c, std::optional<std::uint32_t> rtp) {
         if (rtp && k >= 0) note_rtp(k, *rtp);
+        if (k >= 0 && (c == Completion::Displayed || c == Completion::Late)) note_done(k);
         {
             std::lock_guard<std::mutex> lk(m_);
             switch (c) {
@@ -120,6 +121,7 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     // Pre-roll, then start on the card clock (spec 15.3).
     for (int i = 0; i < std::max(1, opt_.preroll_frames); ++i) schedule(next_k_++);
     utc_frame0_ = opt_.utc_now();
+    start_frame0_.store(utc_frame0_);
     out_->start(0);
     worker_ = std::thread([this] { worker(); });
     feeder_ = std::thread([this] { feeder(); });
@@ -207,6 +209,31 @@ void GeneratorOutput::note_rtp(std::int64_t k, std::uint32_t rtp) {
     ptp_seen_ns_.store(now);
 }
 
+void GeneratorOutput::note_done(std::int64_t k) {
+    const std::int64_t now = opt_.utc_now();
+    // Frame k has finished leaving: the start of frame k + 1.
+    const double t = static_cast<double>(k + 1) * mode_.fps_den / mode_.fps_num;
+    if (t < kSettleS) return;   // the first completions come in a burst after pre-roll
+    std::lock_guard<std::mutex> lk(done_mu_);
+    done_utc_.observe(t, now);
+    if (done_first_t_ < 0 || t < done_first_t_) {   // the first, or the stream restarted
+        done_first_t_ = t;
+        done_first_utc_ = now;
+        done_base_ = 0;
+        return;
+    }
+    const double span = t - done_first_t_;
+    if (span < kFollowAfterS) return;
+    const double rate = static_cast<double>(now - done_first_utc_) / (span * 1e9);
+    if (std::fabs(rate - 1.0) > 1e-3) return;   // not real time (a fast mock card)
+    const auto est = done_utc_.to_utc(0);
+    if (!est) return;
+    if (done_base_ == 0) done_base_ = *est;
+    const std::int64_t f0 = start_frame0_.load() + (*est - done_base_);
+    const std::int64_t was = clk_frame0_.load();
+    if (was == 0 || std::llabs(f0 - was) > kUtcSlackNs) clk_frame0_.store(f0);
+}
+
 void GeneratorOutput::draw_qr(std::int64_t k) {
     const long rb = active_->row_bytes;
     const long pb = long(qr_g1_ - qr_g0_) * 16;
@@ -228,7 +255,8 @@ void GeneratorOutput::draw_qr(std::int64_t k) {
             qr_frame0_ = ptp_frame0_.load();
             qr_status_ = gen::qr_clock_status({utc::Quality::Kind::Ptp, std::nullopt});
         } else {
-            qr_frame0_ = utc_frame0_;
+            const std::int64_t followed = clk_frame0_.load();
+            qr_frame0_ = followed != 0 ? followed : utc_frame0_;
             qr_status_ = gen::qr_clock_status(opt_.utc_quality());
         }
         synced_checked_k_ = k;

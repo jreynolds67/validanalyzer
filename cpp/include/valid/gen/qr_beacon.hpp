@@ -28,6 +28,16 @@
 // ST 2110 card, from the card's output RTP timestamps (PTP); otherwise
 // from the NTP-corrected process clock.
 //
+// T and the clock status are taken once per event, when its first slot
+// begins, and held through both slots that carry them (07 and 02 always
+// agree). The frame-0 UTC the output engine passes in moves a little all
+// the time (wake-up jitter, NTP corrections, the card's clock against
+// UTC); taking it per frame redrew the code mid-slot, so it changed more
+// than 4 times a cycle at random (audit 4, F1). A change reaches the code
+// at the next event, unless it moves T by more than kRelatchNs (the
+// output fell far behind, a big clock step): then at once, since the held
+// T would be wrong.
+//
 // The code changes with wall-clock time, so it is drawn by the output
 // engine over the cached frames, not by Generator::video_frame().
 #pragma once
@@ -69,8 +79,11 @@ public:
     // The message shown on stream frame k, when frame 0 was (or will be)
     // presented at utc_frame0_ns.
     qr::Message message(std::int64_t k, std::int64_t utc_frame0_ns, std::array<std::uint8_t, 2> status) const;
-    // Its payload (a deterministic seed per message) and symbol, cached.
+    // The symbol shown on stream frame k: T and status held per event (see
+    // above), so it changes only on a slot boundary. Cached.
     const qr::Symbol& symbol(std::int64_t k, std::int64_t utc_frame0_ns, std::array<std::uint8_t, 2> status);
+    // A T this far from the held one is taken at once, not at the next event.
+    static constexpr std::int64_t kRelatchNs = 50'000'000;
     // UTC of event n's frame.
     std::int64_t event_utc(std::int64_t n, std::int64_t utc_frame0_ns) const;
 
@@ -90,12 +103,16 @@ private:
     std::int64_t half_;        // frames in 0.5 s
     std::array<std::uint8_t, 6> id_;
     QrBox box_;
+    // The message for slot `slot` of event n with time t.
+    qr::Message message_for(std::int64_t n, int slot, std::int64_t t, std::array<std::uint8_t, 2> status) const;
+
     struct Key {
-        std::int64_t n = -1, utc0 = 0;
+        std::int64_t n = -1, t = 0;   // event and its held T
         int slot = -1;
         std::array<std::uint8_t, 2> status{};
         bool operator==(const Key&) const = default;
     } key_;
+    bool held_ = false;               // key_.n / t / status hold an event
     qr::Symbol sym_;
 };
 

@@ -33,7 +33,7 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 | File input mode | Done in C++ (`valid run` with a file input, `valid analyze`). The Python file tools are kept, frozen, in `python_deprecated/filemode/`. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
 | M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), DeckLink input (mock-tested), embedded web UI. Next: run on a real card, `valid calibrate`. |
-| M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Next: DeckLink output, genlock, loopback calibration. |
+| M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Also done: DeckLink playout (mock-tested), loopback self-calibration at start, BLITS roles, voice idents and a MatchBox-style QR beacon. Next: genlock (needs the card). |
 | M5–M7 | Not started |
 
 ### Known issues and next steps
@@ -50,8 +50,8 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
   identical every 4.004 s, so an offset of a whole cycle reads as about 0 and
   anything past ±2 s wraps. Only the picture changes from cycle to cycle (the
   clock ring's 12 s BLITS map), so the cycle can't be resolved from VALID
-  alone. Timing BLITS channels against the ring could reach about ±6 s; not
-  built (Dec 2026, judged not worth it).
+  alone. BLITS channels are timed against the ring, so they read to about
+  ±6 s (Dec 2026).
 
 Next steps (not yet prioritized):
 
@@ -243,10 +243,11 @@ straight into the reader. The reader is blind to the generator's settings:
 index-derived timestamps, like any other source, so every offset must be
 measured from the signal. Offsets and text can be changed while running
 (`set_offsets`, `set_text`); a change is built off-thread and applied at
-the next epoch, announced as a discontinuity so the reader re-locks. The
+the next epoch without telling the reader, as on a real wire: the reader
+finds the step in the signal (its step reset). The
 source class is `generator`, so no file or live K_cal is applied.
 
-**Voice idents.** `--voice` (config `voice`, Settings › Generator › Voice
+**Voice idents.** `--voice` (config `voice`, Settings › Voice
 idents) adds spoken idents after each run of tone (`--voice-tone-s`, 24 to
 120 s in 12 s steps, default 48). Every channel's tone then stops for an
 ident block of whole 12 s BLITS lengths, so the clock ring's BLITS map stays
