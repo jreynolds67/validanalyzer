@@ -85,7 +85,7 @@ void Ingest::run(source::Source& src, FrameHook on_frame) {
         OwnedUnit o;
         try {
             const source::Unit u = src.next();
-            o.arrived_ns = utc::system_ns();
+            o.arrived_ns = u.host_ns != 0 ? u.host_ns : utc::system_ns();
             o.kind = u.kind;
             o.t_s = u.t_s;
             o.text = u.text;

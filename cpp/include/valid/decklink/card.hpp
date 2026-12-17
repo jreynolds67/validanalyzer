@@ -65,6 +65,10 @@ struct CapturedFrame {
     int width = 0, height = 0;
     std::int64_t time = 0, duration = 0, timescale = 1;  // stream time of the frame
     bool no_signal = false;                             // card reports no input source
+    // Host clock (utc::system_ns) when the frame's first line came in, if
+    // the card layer knows it. 0: a real card's callback, which comes once
+    // the whole frame is in, so a frame duration before the callback.
+    std::int64_t host_ns = 0;
     const std::int32_t* audio = nullptr;                // interleaved, audio_channels per sample
     long audio_frames = 0;
     int audio_channels = 0;

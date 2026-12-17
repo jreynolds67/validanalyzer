@@ -89,6 +89,7 @@ private:
         std::int64_t audio_time = 0;
         int sample_rate = 48000;
         std::string text;
+        std::int64_t host_ns = 0;  // see source::Unit::host_ns
     };
 
     void on_frame(const CapturedFrame& f) override;
