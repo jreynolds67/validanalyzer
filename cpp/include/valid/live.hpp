@@ -19,6 +19,14 @@
 // all measurement state and re-locks; readings are never blended across a
 // discontinuity (spec 5.4 rule 5). Clock geometry is kept across a
 // discontinuity of the same format.
+//
+// A switcher's output has no discontinuity at a cut: the programme changes
+// on a continuous timeline. A cut in the picture shows as a jump in the
+// hand's phase (or frames with no hand): the video fit restarts from it
+// (video::hand_track_break), and frames that do not follow a hand give no
+// epochs. A cut in the sound shows as gaps off the leg's grid: the gaps
+// before it are dropped. With no hand where the clock was for a cycle, the
+// clock is looked for again in the background and followed if it moved.
 #pragma once
 
 #include "valid/workpool.hpp"
@@ -296,6 +304,12 @@ private:
     std::optional<Channel::Paused> pause_of(const Channel& c) const;
 
     void reset_measurement(const std::string& why, double t_s);
+    // One frame of clock acquisition (motion map, QR boxes kept out); every
+    // kAcquireFrames a located, plausible clock, else nullopt. anywhere: see
+    // implausible_clock.
+    std::optional<video::ClockGeometry> locate_step(const video::Frame& f, double t_s, bool anywhere);
+    // Forget the picture's timing (a moved clock); audio state is kept.
+    void drop_video(double t_s);
     void video_clock(double t_s);
     void video_feature(double flash, std::span<const float> polar, double t_s);
     void maybe_analyze(bool final);
@@ -310,7 +324,8 @@ private:
     void emit(double t, std::string text);
     // Why a located clock cannot be the VALID clock (off the picture, or
     // far from the profile's geometry); nullopt when plausible.
-    std::optional<std::string> implausible_clock(const video::ClockGeometry& g) const;
+    // anywhere: skip the profile's centre (re-locating a moved clock).
+    std::optional<std::string> implausible_clock(const video::ClockGeometry& g, bool anywhere = false) const;
     void coherence(Snapshot& s) const;
     // Coherence reference (see CoherenceRef): tone timing of channel a
     // minus channel b, samples, median over shared cycles.
@@ -349,6 +364,9 @@ private:
     std::optional<video::FeatureExtractor> extractor_;
     std::optional<video::PolarBand> band_;
     bool acquire_failed_ = false;        // "clock not found" already reported
+    // Stream time of the last window that gave hand epochs (NaN: none yet
+    // since running began); long without one, the clock is looked for again.
+    double hand_good_t_ = NAN;
 
     // Video ring and its analysis
     std::deque<VideoSample> video_;
