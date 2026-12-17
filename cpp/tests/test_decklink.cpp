@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <random>
 #include <string>
 #include <thread>
@@ -255,6 +256,82 @@ static void test_qr_ptp() {
     CHECK(steps);
 }
 
+// A second mock input (mock_tap): the same wire, 2 frames late, its sound
+// by the same time plus 0.5 ms. Frame k of the tap is frame k-2 of input 1,
+// sample for sample.
+static void test_tap() {
+    decklink::MockOptions mo;
+    mo.realtime = false;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    decklink::CaptureOptions co;
+    co.card = card;
+    co.mode = "720p59.94";
+    co.block_when_full = true;
+    decklink::DeckLinkSource a(co);
+    co.card = decklink::mock_tap(card, 2, 0.5);
+    decklink::DeckLinkSource b(co);
+    CHECK(std::string(b.source_class()) == "mock" && co.card->info().name.find("delayed 2 frames") != std::string::npos);
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    decklink::GeneratorOutput out(config(0.0), po);
+    // Read both in step (the card waits on whichever is full), filed by
+    // stream time: frames by card tick, sound by sample (a source sends no
+    // frames until there is signal, so arrival order is not tick order).
+    std::map<long, std::vector<std::uint8_t>> fa, fb;
+    std::vector<double> aa, ab;
+    int ch = 0;
+    auto next_frame = [&](decklink::DeckLinkSource& s, std::map<long, std::vector<std::uint8_t>>& frames, std::vector<double>& audio) {
+        for (;;) {
+            const auto u = s.next();
+            if (u.kind == source::Unit::Kind::End) return false;
+            if (u.kind == source::Unit::Kind::Audio) {
+                ch = u.channels;
+                const auto n0 = std::size_t(std::llround(u.t_s * 48000.0));
+                const std::size_t n = u.audio.size() / std::size_t(u.channels);
+                if (audio.size() < n0 + n) audio.resize(n0 + n, 0.0);
+                for (std::size_t i = 0; i < n; ++i) audio[n0 + i] = u.audio[i * std::size_t(u.channels)];
+            }
+            if (u.kind == source::Unit::Kind::Frame) {
+                std::vector<std::uint8_t> y(std::size_t(u.frame.width) * u.frame.height);
+                for (int r = 0; r < u.frame.height; ++r)
+                    std::copy_n(u.frame.data + std::size_t(r) * u.frame.stride, u.frame.width, y.data() + std::size_t(r) * u.frame.width);
+                frames[std::lround(u.t_s * 60000.0 / 1001.0)] = std::move(y);
+                return true;
+            }
+        }
+    };
+    for (int k = 0; k < 400; ++k)
+        if (!next_frame(a, fa, aa) || !next_frame(b, fb, ab)) break;
+    // The tap may start a few card periods (5 ticks) after input 1: tap
+    // frame k = input frame k - j with j = 2 - 5m, its sound then 4004m
+    // samples the other way.
+    int j = 99;
+    const long probe = fb.empty() ? 0 : fb.rbegin()->first - 100;
+    for (int t = -30; t <= 30 && j == 99; ++t)
+        if (fb.count(probe) && fa.count(probe - t) && fb[probe] == fa[probe - t]) j = t;
+    CHECK(j != 99 && (2 - j) % 5 == 0);
+    const long m = (2 - j) / 5;
+    int same = 0, compared = 0;
+    for (const auto& [k, y] : fb)
+        if (k > fb.begin()->first + 10 && fa.count(k - j)) {
+            ++compared;
+            same += y == fa[k - j];
+        }
+    // Sound: 2 frames (1601.6 -> 1602 samples) + 24 samples.
+    const long d = 1602 + 24 - 4004 * m;
+    int s_same = 0, s_cmp = 0;
+    for (std::size_t n = 96000; n < ab.size() && long(n) - d >= 0 && std::size_t(long(n) - d) < aa.size(); ++n, ++s_cmp)
+        s_same += ab[n] == aa[std::size_t(long(n) - d)];
+    std::printf("  mock tap: %d/%d frames = input frame k%+d, %d/%d samples = input sample n%+ld (%d ch)\n", same, compared,
+                -j, s_same, s_cmp, -d, ch);
+    CHECK(compared > 200 && same == compared);
+    CHECK(s_cmp > 40000 && s_same == s_cmp);
+    bool threw = false;
+    try { decklink::mock_tap(card, -1); } catch (const decklink::CardError&) { threw = true; }
+    CHECK(threw);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
@@ -265,6 +342,7 @@ int main(int argc, char** argv) {
     test_program("1080p59.94", 7);
     test_qr_out();
     test_qr_ptp();
+    test_tap();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);
     CHECK(decklink::list_devices().back().id == "mock");

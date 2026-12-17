@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <numeric>
@@ -38,18 +40,46 @@ struct MockCard::State {
     std::thread clock;
     long long grid_n0 = 0;         // PTP grid frame of tick 0 (MockOptions::ptp)
 
-    // Capture.
-    bool in_active = false;
-    Mode in_mode;
-    int in_channels = 0;
-    CaptureHandler* handler = nullptr;
-    long long in_c0 = 0;           // first tick delivered to capture
-    long long audio_from = -1;     // tick whose samples were held back (late_audio_every)
-    bool in_format_reported = false;
+    // Capture: up to kMaxCaptures inputs on the one card clock. Input 0
+    // (open_input) sees the wire as it is; a tap (mock_tap) sees it
+    // delay_frames ticks late, its sound by the same time plus
+    // audio_delay_samples: two paths from one generator, one with a frame
+    // sync in it (MatchBox manual 8.3.10's example).
+    struct Cap {
+        bool active = false;
+        Mode mode;
+        int channels = 0;
+        CaptureHandler* handler = nullptr;
+        long long c0 = 0;              // first tick delivered
+        long long audio_from = -1;     // tick whose samples were held back (late_audio_every)
+        bool format_reported = false;
+        std::vector<std::int32_t> audio;
+        std::vector<std::uint8_t> blank;  // the picture with no signal
+        bool busy = false;             // handler running (stop() waits for it)
+        int delay_frames = 0;
+        long audio_delay_samples = 0;
+    };
+    static constexpr int kMaxCaptures = 4;
+    Cap caps[kMaxCaptures];
     std::vector<std::uint8_t> last_frame;  // what the wire carried last
     bool have_last = false;
-    std::vector<std::int32_t> in_audio;
-    bool in_busy = false;          // handler running (stop() waits for it)
+    // The wire's recent ticks, for delayed taps: (tick, signal, picture).
+    struct Past {
+        long long tick = 0;
+        bool signal = false;
+        std::vector<std::uint8_t> v210;
+    };
+    std::deque<Past> past;
+    int max_delay_frames = 0;          // of every tap made (history kept)
+    long long max_delay_samples = 0;   // likewise, sound kept
+    long long delay_samples(const Cap& k) const {
+        return std::llround(double(k.delay_frames) * rate * mode.fps_den / mode.fps_num) + k.audio_delay_samples;
+    }
+    const Cap* first_active() const {
+        for (const auto& k : caps)
+            if (k.active) return &k;
+        return nullptr;
+    }
 
     // Playout.
     bool out_enabled = false, out_playing = false;
@@ -159,7 +189,8 @@ struct MockCard::State {
                 }
                 signal = have_last;  // an underrun repeats the last frame, as a card does
                 // Drop audio no longer reachable.
-                const long long keep_from = S(c) - S(i0) - std::max(0L, opt.audio_skew_samples) - S(period());
+                const long long keep_from =
+                    S(c) - S(i0) - std::max(0L, opt.audio_skew_samples) - S(period()) - max_delay_samples;
                 if (keep_from - audio_base > (long long)rate && out_channels > 0) {
                     const long long n = keep_from - audio_base;
                     audio.erase(audio.begin(), audio.begin() + n * out_channels);
@@ -167,51 +198,83 @@ struct MockCard::State {
                 }
             }
 
-            if (in_active && handler && c >= in_c0) {
+            if (max_delay_frames > 0) {
+                Past p;
+                if (past.size() > std::size_t(max_delay_frames)) {
+                    p.v210 = std::move(past.front().v210);
+                    past.pop_front();
+                }
+                p.tick = c;
+                p.signal = signal;
+                if (signal) p.v210.assign(last_frame.begin(), last_frame.end());
+                past.push_back(std::move(p));
+            }
+
+            bool delivered = false;
+            for (int ci = 0; ci < kMaxCaptures; ++ci) {
+                Cap& k = caps[ci];
+                if (!k.active || !k.handler || c < k.c0) continue;
+                // What this input sees: the wire delay_frames ticks ago.
+                bool sig = signal;
+                const std::vector<std::uint8_t>* pic = &last_frame;
+                if (k.delay_frames > 0) {
+                    sig = false;
+                    pic = nullptr;
+                    for (const auto& p : past)
+                        if (p.tick == c - k.delay_frames) {
+                            sig = p.signal;
+                            pic = &p.v210;
+                        }
+                }
                 CapturedFrame f;
-                const bool mismatch = signal && (out_mode.width != in_mode.width || out_mode.height != in_mode.height ||
-                                                 out_mode.fps_num != in_mode.fps_num || out_mode.fps_den != in_mode.fps_den);
-                f.width = in_mode.width;
-                f.height = in_mode.height;
-                f.row_bytes = v210_row_bytes(in_mode.width);
-                f.timescale = in_mode.fps_num;
-                f.duration = in_mode.fps_den;
-                f.time = (c - in_c0) * in_mode.fps_den;
+                const bool mismatch = sig && (out_mode.width != k.mode.width || out_mode.height != k.mode.height ||
+                                              out_mode.fps_num != k.mode.fps_num || out_mode.fps_den != k.mode.fps_den);
+                f.width = k.mode.width;
+                f.height = k.mode.height;
+                f.row_bytes = v210_row_bytes(k.mode.width);
+                f.timescale = k.mode.fps_num;
+                f.duration = k.mode.fps_den;
+                f.time = (c - k.c0) * k.mode.fps_den;
                 if (opt.ptp) {
                     f.has_rtp = true;
-                    f.rtp90k = transport::rtp_at(grid_n0 + c, opt.ptp_offset_ns, in_mode.fps_num, in_mode.fps_den);
+                    f.rtp90k = transport::rtp_at(grid_n0 + c, opt.ptp_offset_ns, k.mode.fps_num, k.mode.fps_den);
                 }
-                f.no_signal = !signal || cable_pulled || mismatch;
-                if (f.no_signal || last_frame.size() < std::size_t(f.row_bytes) * f.height) {
-                    last_frame.assign(std::size_t(f.row_bytes) * f.height, 0);
-                    have_last = false;
-                }
-                f.v210 = last_frame.data();
-                f.audio_channels = in_channels;
-                f.sample_rate = rate;
-                const long long a0 = audio_from >= 0 ? audio_from : c;
-                f.audio_time = S(a0) - S(in_c0);
-                f.audio_frames = long(S(c + 1) - S(a0));
-                in_audio.resize(std::size_t(f.audio_frames) * in_channels);
-                if (signal && !cable_pulled && !mismatch) {
-                    read_audio(S(a0) - S(i0) - opt.audio_skew_samples, S(c + 1) - S(i0) - opt.audio_skew_samples,
-                               in_channels, in_audio.data());
+                f.no_signal = !sig || cable_pulled || mismatch;
+                const std::size_t need = std::size_t(f.row_bytes) * f.height;
+                if (f.no_signal || !pic || pic->size() < need) {
+                    // As a card: no picture, and (on the live wire) nothing
+                    // to repeat until the next frame is displayed.
+                    if (k.delay_frames == 0) have_last = false;
+                    k.blank.assign(need, 0);
+                    f.v210 = k.blank.data();
                 } else {
-                    std::fill(in_audio.begin(), in_audio.end(), 0);
+                    f.v210 = pic->data();
                 }
-                f.audio = in_audio.data();
-                audio_from = -1;
-                if (opt.late_audio_every > 0 && (c - in_c0) % opt.late_audio_every == opt.late_audio_every - 1) {
-                    audio_from = a0;  // as the SDK: no packet, and no packet time
+                f.audio_channels = k.channels;
+                f.sample_rate = rate;
+                const long long a0 = k.audio_from >= 0 ? k.audio_from : c;
+                f.audio_time = S(a0) - S(k.c0);
+                f.audio_frames = long(S(c + 1) - S(a0));
+                k.audio.resize(std::size_t(f.audio_frames) * k.channels);
+                if (sig && !cable_pulled && !mismatch) {
+                    const long long d = opt.audio_skew_samples + delay_samples(k);
+                    read_audio(S(a0) - S(i0) - d, S(c + 1) - S(i0) - d, k.channels, k.audio.data());
+                } else {
+                    std::fill(k.audio.begin(), k.audio.end(), 0);
+                }
+                f.audio = k.audio.data();
+                k.audio_from = -1;
+                if (opt.late_audio_every > 0 && (c - k.c0) % opt.late_audio_every == opt.late_audio_every - 1) {
+                    k.audio_from = a0;  // as the SDK: no packet, and no packet time
                     f.audio = nullptr;
                     f.audio_frames = 0;
                     f.audio_time = 0;
                 }
-                CaptureHandler* h = handler;
-                const bool report = mismatch && !in_format_reported;
-                if (mismatch) in_format_reported = true;
+                CaptureHandler* h = k.handler;
+                const bool report = mismatch && !k.format_reported;
+                if (mismatch) k.format_reported = true;
                 const Mode detected = out_mode;
-                in_busy = true;
+                k.busy = true;
                 lk.unlock();
                 if (report) {
                     const Mode* known = match_mode(detected.width, detected.height, detected.fps_num, detected.fps_den,
@@ -219,18 +282,22 @@ struct MockCard::State {
                     h->on_format_change(known, detected.name);
                 }
                 h->on_frame(f);
-                auto cb = completion;
-                for (auto& [k, r] : done)
-                    if (cb) cb(k, r, rtp_of(c));
+                if (!delivered) {
+                    auto cb = completion;
+                    for (auto& [kk, r] : done)
+                        if (cb) cb(kk, r, rtp_of(c));
+                }
                 lk.lock();
-                in_busy = false;
+                delivered = true;
+                k.busy = false;
                 cv.notify_all();
-            } else if (!done.empty()) {
+            }
+            if (!delivered && !done.empty()) {
                 auto cb = completion;
                 const auto rtp = rtp_of(c);
                 lk.unlock();
-                for (auto& [k, r] : done)
-                    if (cb) cb(k, r, rtp);
+                for (auto& [kk, r] : done)
+                    if (cb) cb(kk, r, rtp);
                 lk.lock();
             }
             cv.notify_all();
@@ -242,39 +309,80 @@ namespace {
 
 class MockInput final : public Input {
 public:
-    explicit MockInput(std::shared_ptr<MockCard::State> s) : s_(std::move(s)) {}
+    MockInput(std::shared_ptr<MockCard::State> s, int delay_frames, long audio_delay_samples)
+        : s_(std::move(s)), delay_frames_(delay_frames), audio_delay_samples_(audio_delay_samples) {}
     ~MockInput() override { stop(); }
 
     void start(const Mode& mode, int channels, CaptureHandler& handler) override {
         std::lock_guard<std::mutex> lk(s_->m);
-        if (s_->in_active) throw CardError("mock: capture already started");
+        if (slot_ >= 0) throw CardError("mock: capture already started");
         if (channels < 1 || channels > s_->opt.max_audio_channels)
             throw CardError("mock: " + std::to_string(channels) + " audio channels requested, card has " +
                             std::to_string(s_->opt.max_audio_channels));
         if (s_->clock_running && (s_->mode.fps_num != mode.fps_num || s_->mode.fps_den != mode.fps_den))
             throw CardError("mock: capture rate differs from the card clock (" + s_->mode.name + ")");
+        int slot = -1;
+        for (int i = 0; i < MockCard::State::kMaxCaptures && slot < 0; ++i)
+            if (!s_->caps[i].active && !s_->caps[i].busy) slot = i;
+        if (slot < 0) throw CardError("mock: every capture is in use");
         s_->ensure_clock(mode);
-        s_->in_mode = mode;
-        s_->in_channels = channels;
-        s_->handler = &handler;
-        s_->in_c0 = s_->align_up(s_->tick + 1);
-        s_->audio_from = -1;
-        s_->in_format_reported = false;
-        s_->in_active = true;
+        auto& k = s_->caps[slot];
+        k.mode = mode;
+        k.channels = channels;
+        k.handler = &handler;
+        k.c0 = s_->align_up(s_->tick + 1);
+        k.audio_from = -1;
+        k.format_reported = false;
+        k.delay_frames = delay_frames_;
+        k.audio_delay_samples = audio_delay_samples_;
+        s_->max_delay_frames = std::max(s_->max_delay_frames, delay_frames_);
+        s_->max_delay_samples = std::max(s_->max_delay_samples, s_->delay_samples(k));
+        k.active = true;
+        slot_ = slot;
         s_->cv.notify_all();
     }
 
     void stop() override {
         std::unique_lock<std::mutex> lk(s_->m);
-        if (!s_->in_active) return;
-        s_->in_active = false;
-        s_->cv.wait(lk, [&] { return !s_->in_busy; });
-        s_->handler = nullptr;
+        if (slot_ < 0) return;
+        auto& k = s_->caps[slot_];
+        k.active = false;
+        s_->cv.wait(lk, [&] { return !k.busy; });
+        k.handler = nullptr;
+        slot_ = -1;
         s_->cv.notify_all();
     }
 
 private:
     std::shared_ptr<MockCard::State> s_;
+    int delay_frames_ = 0;
+    long audio_delay_samples_ = 0;
+    int slot_ = -1;
+};
+
+// A second input of the mock (mock_tap): the same card and clock, the
+// wire seen late.
+class MockTap final : public Card {
+public:
+    MockTap(std::shared_ptr<MockCard> card, std::shared_ptr<MockCard::State> s, int delay_frames, long audio_delay_samples)
+        : card_(std::move(card)), s_(std::move(s)), delay_frames_(delay_frames), audio_delay_samples_(audio_delay_samples) {}
+    DeviceInfo info() const override {
+        DeviceInfo d = card_->info();
+        d.name += " (input delayed " + std::to_string(delay_frames_) + " frame" + (delay_frames_ == 1 ? "" : "s") + ")";
+        d.can_playout = false;
+        return d;
+    }
+    std::unique_ptr<Input> open_input() override {
+        return std::make_unique<MockInput>(s_, delay_frames_, audio_delay_samples_);
+    }
+    std::unique_ptr<Output> open_output() override { throw CardError("mock tap: no output"); }
+    st2110::CardReport ip_report() override { return card_->ip_report(); }
+
+private:
+    std::shared_ptr<MockCard> card_;
+    std::shared_ptr<MockCard::State> s_;
+    int delay_frames_;
+    long audio_delay_samples_;
 };
 
 class MockOutput final : public Output {
@@ -390,7 +498,15 @@ DeviceInfo MockCard::info() const {
     return d;
 }
 
-std::unique_ptr<Input> MockCard::open_input() { return std::make_unique<MockInput>(s_); }
+std::unique_ptr<Input> MockCard::open_input() { return std::make_unique<MockInput>(s_, 0, 0); }
+
+std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms) {
+    if (!card) throw CardError("mock tap: no card");
+    if (delay_frames < 0 || delay_frames > 600) throw CardError("mock tap: delay_frames must be 0-600");
+    if (!(audio_delay_ms >= 0 && audio_delay_ms <= 1000)) throw CardError("mock tap: audio delay must be 0-1000 ms");
+    auto s = card->s_;
+    return std::make_shared<MockTap>(std::move(card), std::move(s), delay_frames, std::lround(audio_delay_ms * 48.0));
+}
 std::unique_ptr<Output> MockCard::open_output() { return std::make_unique<MockOutput>(s_); }
 
 void MockCard::pull_cable(bool pulled) {
@@ -424,7 +540,8 @@ st2110::CardReport MockCard::ip_report() {
         static const int wander[] = {0, 3, 5, 4, 1, -2, -4, -3};
         r.ptp.margin_ns = ip.margin_ns + wander[(s_->tick / 60) % 8];
     }
-    const Mode md = s_->in_active ? s_->in_mode : s_->out_enabled ? s_->out_mode : find_mode("1080p59.94");
+    const auto* cap = s_->first_active();
+    const Mode md = cap ? cap->mode : s_->out_enabled ? s_->out_mode : find_mode("1080p59.94");
     long long id = 0;
     r.flows.push_back({id++, true, st2110::FlowType::Video,
                        st2110::example_video_sdp(md.width, md.height, md.fps_num, md.fps_den, "239.10.1.1", 5004,
@@ -432,7 +549,7 @@ st2110::CardReport MockCard::ip_report() {
     if (!ip.audio_sdps.empty()) {
         for (const auto& sdp : ip.audio_sdps) r.flows.push_back({id++, true, st2110::FlowType::Audio, sdp});
     } else {
-        const int ch = s_->in_active ? s_->in_channels : s_->opt.max_audio_channels;
+        const int ch = cap ? cap->channels : s_->opt.max_audio_channels;
         std::string order = ip.channel_order;
         if (order.empty()) {
             order = "SMPTE2110.(";
