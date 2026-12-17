@@ -54,8 +54,6 @@
   .ovl-meters .mt-val { display: none; }
   .ovl-meters .mt-wrap { --mt-bot: 14px; }  /* no peak-figure row: 2 px gap + 12 px channel number */
   /* Full-screen button: always visible, in the status line of the lower-right box. */
-  .preview .fs.fs-inbox { position: static; opacity: 1; width: 1.9em; height: 1.9em; flex: none; }
-  .preview .fs.fs-inbox svg { width: 1.2em; height: 1.2em; }
   .ovl-meters .mt-wrap { height: 7.2em; }  /* 9em -20 % (Jack, Dec 15) */
   .ovl-title { font-size: .9em; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
                display: flex; gap: 1em; margin-bottom: .3em; }
@@ -69,7 +67,7 @@
      stretch fills it to the tables' height. */
   .ovl-video { padding: .4em .7em; align-self: stretch; contain: size; }
   .ovl-video dl.info { grid-template-columns: max-content minmax(0, 1fr); gap: .25em .8em; font-size: 1em; }
-  .ovl-video dl.info dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .ovl-video dl.info dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
   #readout2-panel[hidden] { display: none; }
   /* Compact readout inside the panels */
   .ovl-panel table { background: none; border: none; border-radius: 0; }
@@ -143,15 +141,20 @@
   .ovl-banners .banner.uncal { background: rgba(61, 46, 0, .88); }
   .ovl-banners .banner.bad { background: rgba(74, 23, 21, .92); }
   .ovl-strip > .ovl-video { display: flex; flex-direction: column; gap: .35em; position: relative; }
-  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .2em .6em; white-space: nowrap; }
-  .vid-status:not(:has(.badge:not([hidden]))) { display: none; }
   /* Status & Controls: everything under Video Timing, controls on its bottom line. */
-  .sc { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid rgba(255,255,255,.14); border-radius: 3px; }
-  .sc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .35em; padding: .35em .5em; }
+  .sc { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .sc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .35em; padding: .35em .28em 0; }
+  .vid-ctl .listen { min-width: 0; }
+  .vid-ctl .listen svg, .vid-ctl .listen select { flex: none; }
+  .vid-ctl .listen input[type=range] { flex: 0 1 4em; min-width: 1.5em; }
+  .vid-ctl .badge { white-space: nowrap; flex: none; margin-left: 0; font-size: .85em; padding: .15em .5em; }
+  .vid-ctl .off-badge { background: var(--red); color: #fff; }
+  /* Section headings in the right-hand box look like the readout tables'
+     headings (Jack, Dec 17): same size, capitals, white, thin rule under. */
+  .sec-title { font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text);
+               line-height: 1.3; padding: .55em .28em .3em; border-bottom: 1px solid var(--line); }
   .sc-body .vid-ctl { margin-top: auto; flex-wrap: nowrap; }
   .vid-ctl .spacer { flex: 1; }
-  .vid-status .badge { margin-left: 0; font-size: .85em; padding: .15em .5em; }
-  .vid-status .off-badge { background: var(--red); color: #fff; }
   .ovl-video dl.info .rawmed-dd b { font-family: var(--mono); font-size: 1.15em; }
   .ovl-video dl.info .rawmed-dd .ctl-note { font-size: .85em; font-weight: 400; }
   .ovl-video dl.info [hidden] { display: none; }
@@ -163,19 +166,14 @@
   .ip-line.ip-bad { color: var(--red); }
   .ip-line.ip-warn::before { background: var(--amber, #d29922); }
   .ip-line.ip-none { color: var(--dim); font-weight: 400; }
-  .vid-status h1 { font-size: 1.35em; margin: 0; }
-  .vid-status .pill { font-size: .85em; padding: .1em .6em; }
-  .vid-status .kv { font-size: 1em; }
-  .vid-status .rawmed b { font-size: 1.3em; }
-  .vid-status .convention { font-size: .85em; }
-  .vid-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .9em; color: var(--dim); }
+  .vid-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: .3em .6em; color: var(--dim); }
   .vid-ctl label { display: inline-flex; align-items: center; gap: .3em; cursor: pointer; }
-  .vid-ctl button.ctl { font-size: .9em; padding: .25em .7em; }
+  .vid-ctl button.ctl { font-size: .9em; padding: .25em .7em; flex: none; }
   .vid-ctl .listen svg { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
   .vid-ctl .listen svg path:first-child { fill: currentColor; }
   .vid-ctl .listen.on { color: var(--green); }
   .vid-ctl .listen select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; font: inherit; font-size: .9em; padding: .15em .3em; }
-  .vid-ctl .listen input[type=range] { width: 5em; accent-color: var(--green); }
+  .vid-ctl .listen input[type=range] { accent-color: var(--green); }
   .preview .vid-ctl button.gear svg { position: static; inset: auto; width: 1.1em; height: 1.1em; }
   .preview .vid-ctl .listen svg { position: static; inset: auto; }
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
@@ -187,18 +185,19 @@
      delay from the QR source's event time T, whole ms, with (n/5) the
      clock quality: the lower of the source's clock and ours). */
   .qr-show { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; }
-  .vt { border: 1px solid rgba(255,255,255,.14); border-radius: 3px; }
-  .vt-title { text-align: center; background: rgba(230,237,243,.16); font-weight: 600; padding: .1em 0; }
   .vt table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  .vt th { font-weight: 600; text-align: center; padding: .05em .3em; text-transform: none; letter-spacing: 0; }
-  .vt td { text-align: center; padding: .05em .3em; white-space: nowrap; }
-  .vt tbody tr:nth-child(odd) td { background: rgba(255,255,255,.05); }
+  .vt th { font-weight: 600; text-align: center; padding: .3em .28em; text-transform: uppercase; letter-spacing: .06em;
+           color: var(--text); vertical-align: top; line-height: 1.3; font-size: 1em; }
+  .vt th .h1 { display: block; white-space: nowrap; }
+  .vt th .h2, .sec-title .h2 { font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .vt td { text-align: center; padding: .12em .28em; white-space: nowrap; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .vt tbody tr:last-child td { border-bottom: none; }
   .vt td.vt-n { text-align: right; width: 1%; }
   .ntp-grid { display: grid; grid-template-columns: max-content minmax(0, 22em); gap: 6px 12px; align-items: center; margin: 6px 0; }
   .ntp-grid input { font: inherit; padding: 2px 6px; }
   .vt td.vt-ref { width: 1%; }
   .vt input[type=radio] { margin: 0; width: .9em; height: .9em; vertical-align: -.1em; accent-color: var(--text, #e6edf3); }
-  .vt td.vt-fmt { text-align: left; }
+  .vt td.vt-fmt, .vt th.vt-fmt { text-align: left; }
   .vt td.vt-time { text-align: right; min-width: 3.5em; }
   .vt th.vt-time { text-align: right; }
   .vt td.dim { color: var(--dim); }
@@ -310,7 +309,6 @@
   #events li { padding: 5px 0; border-bottom: 1px solid var(--line); }
   #events .when { font-family: var(--mono); color: var(--dim); margin-right: 8px; }
   /* ---- generator text editor ---- */
-  #gen-card[hidden] { display: none; }
   .gen-canvas { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #3a3540;
                 touch-action: none; user-select: none; }
   .gen-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -372,20 +370,6 @@
   .off-grid .inv.on { color: #ffb3ad; }
   .off-global select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; }
   td.coh { font-family: var(--mono); text-align: right; white-space: nowrap; }
-  /* Coherence reference: a radio button per row (Hitomi's Ref column). */
-  td.coh .ref { display: inline-block; box-sizing: border-box; width: 11px; height: 11px; border-radius: 50%;
-                border: 1.5px solid #8b949e; position: relative; }
-  td.coh .ref.on { border-color: var(--text); }
-  td.coh .ref.on::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--text); }
-  td.coh .ref.warn { border-color: var(--amber); }
-  td.coh .ref.warn::after { background: var(--amber); }
-  td.coh .refpick { display: inline-flex; align-items: center; gap: 3px; margin-left: .55em; cursor: pointer; color: #8b949e;
-                    font-family: var(--sans, inherit); font-size: 10px; vertical-align: 1px; }
-  td.coh .refpick .ref { margin-right: 0; }
-  td.coh .refpick:hover .ref { border-color: var(--text); box-shadow: 0 0 0 3px rgba(255,255,255,.18); }
-  td.coh .refpick:hover, td.coh .refpick.on { color: var(--text); }
-  td.coh .refpick.on { cursor: default; } td.coh .refpick.on.pin { cursor: pointer; }
-  td.coh .refpick.warn { color: var(--amber); }
   th .th-unit { font-size: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; }
   th.stdot, td.stdot { width: 18px; padding-left: 12px; padding-right: 0; }
   td.stdot .dot { margin-right: 0; width: 12px; height: 12px; }
@@ -517,6 +501,60 @@
   #boot .sub { font-size: 15px; font-weight: 400; color: #8b949e; }
   #boot .dots::after { content: ""; animation: boot-dots 1.5s steps(4) infinite; }
   @keyframes boot-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  /* ==== One look for the whole page (Jack, Dec 17) ====
+     Settings and the controls take the analyzer panels' style: near-black
+     panel, thin light border, 4 px corners, white text, headings in small
+     capitals with a thin rule under, no blue. */
+  .ibtn { display: inline-flex; align-items: center; justify-content: center; height: 1.9em; min-width: 1.9em; padding: 0 .45em;
+          background: rgba(255,255,255,.04); color: var(--text); border: 1px solid rgba(255,255,255,.25); border-radius: 3px;
+          font: inherit; font-size: 1em; cursor: pointer; flex: none; }
+  .ibtn:hover { border-color: rgba(255,255,255,.6); }
+  .ibtn svg { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  select.ibtn { padding: 0 .3em; appearance: auto; }
+  select.ibtn option { color: #000; }
+  .preview .ibtn svg { position: static; inset: auto; }
+  .vid-ctl .listen select.ibtn { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; font-size: 1em; height: 1.9em; padding: 0 .3em; }
+  /* Status & Controls: one weight and one colour for every line (Jack, Dec 17). */
+  .ovl-video dl.info dt, .ovl-video dl.info dd, .ovl-video dl.info dd.dim, .ovl-video .ip-line.ip-none { color: var(--text); font-weight: 400; }
+  .ovl-video dl.info .ip-line.ip-bad { color: var(--red); }
+  /* Video Timing Ref radio: drawn like the page's own dots, centred in its row. */
+  .vt td.vt-ref { vertical-align: middle; line-height: 0; }
+  .vt input[type=radio] { appearance: none; -webkit-appearance: none; display: block; margin: 0 auto; width: .8em; height: .8em;
+                          border: 1.5px solid var(--text); border-radius: 50%; position: relative; box-sizing: border-box; }
+  .vt input[type=radio]:checked { background: radial-gradient(circle, var(--text) 0 45%, transparent 50%); }
+  .vt input[type=radio]:disabled { border-color: var(--gray); }
+  /* Settings window */
+  dialog.dlg { background: #06080c; border: 1px solid rgba(255,255,255,.14); border-radius: 4px; width: min(980px, 96vw);
+               font-size: 14px; }
+  .dlg-head { background: #06080c; padding: 6px 10px 0 6px; border-bottom: 1px solid var(--line); align-items: flex-end; }
+  .dlg-head .ibtn { margin-bottom: 6px; }
+  dialog.dlg > .card { background: none; }
+  .tabs { margin-left: 0; flex-wrap: wrap; }
+  .tab { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; padding: 8px 10px; color: var(--dim); }
+  .tab[aria-selected="true"] { border-bottom-color: var(--text); }
+  .tab-count { background: var(--text); color: #000; }
+  .gen-sub, .ctl-group h3, .ctl-group:first-child h3 { margin: 16px 0 8px; padding-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text);
+             text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--line); }
+  .set-panel > .gen-sub:first-child, .set-panel > .gen-status:first-child + .gen-sub, .set-panel > .ctl-group:first-child h3 { margin-top: 0; }
+  .gen-sub .meta { color: var(--dim); }
+  button.ctl { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; color: var(--text);
+               padding: 5px 11px; }
+  button.ctl:hover:not(:disabled) { border-color: rgba(255,255,255,.6); }
+  button.ctl[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #000; }
+  .seg button.ctl:first-child { border-radius: 3px 0 0 3px; } .seg button.ctl:last-child { border-radius: 0 3px 3px 0; }
+  dialog.dlg input[type=text], dialog.dlg input[type=number], dialog.dlg select, .gen-row input, .gen-font select,
+  .off-global input, .off-grid input, .off-global select {
+    background: rgba(255,255,255,.04); color: var(--text); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; }
+  dialog.dlg select option { color: #000; }
+  dialog.dlg input[type=checkbox], dialog.dlg input[type=radio] { accent-color: var(--text); }
+  .stepper .step { background: rgba(255,255,255,.06); border-left-color: rgba(255,255,255,.25); }
+  .stepper .step.up { border-bottom-color: rgba(255,255,255,.25); border-radius: 0 2px 0 0; }
+  .stepper .step.down { border-radius: 0 0 2px 0; }
+  .stepper .step:hover:not(:disabled) { background: var(--text); color: #000; }
+  .gen-row.sel { background: rgba(255,255,255,.06); }
+  .gen-canvas { border-radius: 3px; border: 1px solid rgba(255,255,255,.14); }
+  .gen-canvas .gl.sel .box { stroke: var(--text); }
+  #events li { border-bottom-color: rgba(255,255,255,.07); }
 </style>
 </head>
 <body>
@@ -554,7 +592,7 @@
         <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
       <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
         <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
-      <th class="num coh-th" title="Coherence: this channel's tone timing against the reference channel (the filled “ref” radio button in this column; it reads 0.00), in audio samples (1 sample = 0.021 ms at 48 kHz, finer than the ms column's 0.1 ms step), + = this channel later. A delay shows here as well as in the ms column (10 ms = 480 samples), and so does a phase shift without a delay (EQ, filters). The reference is channel 1 unless it is off the median of channels 1-6, when the next good one in 1-6 takes over (channel 7 or later only when none of 1-6 measures, shown amber). Click a channel's radio button to make it the reference; click the chosen one again to go back to automatic. White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
+      <th class="num coh-th" title="Coherence: this channel's tone timing against the reference channel (it reads 0.00; picked in Settings › Analyzer), in audio samples (1 sample = 0.021 ms at 48 kHz, finer than the ms column's 0.1 ms step), + = this channel later. A delay shows here as well as in the ms column (10 ms = 480 samples), and so does a phase shift without a delay (EQ, filters). The reference is channel 1 unless it is off the median of channels 1-6, when the next good one in 1-6 takes over (channel 7 or later only when none of 1-6 measures, shown amber). White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
       <th class="num" title="Level: the true peak of the line-up tone in dBFS, to 0.01 dB (fitted, not the highest sample). BLITS channels: the stem ident burst; GLITS channels: the tone between gaps. The meters at the top right show everything on the channel instead."><span class="h1">Level</span><span class="h2 th-unit">dBFS</span></th>
       <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
     </tr></thead>
@@ -572,19 +610,15 @@
            Video Timing on top (two inputs, Content and Latency side by
            side), then Status & Controls, with the listen, Settings and
            full-screen controls on its bottom line. -->
-      <div class="vt" id="vt"><div class="vt-title">Video Timing (ms)</div>
-        <table><thead><tr><th title="Reference input">Ref</th><th></th><th class="vt-fmt">Format</th>
-          <th class="vt-time" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0).">Content</th>
-          <th class="vt-time" title="Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours.">Latency</th></tr></thead>
+      <div class="vt" id="vt"><div class="sec-title"><span class="h1">Video Timing</span> <span class="h2">ms</span></div>
+        <table><thead><tr><th title="Reference input"><span class="h1">Ref</span></th><th></th><th class="vt-fmt"><span class="h1">Format</span></th>
+          <th class="vt-time" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0)."><span class="h1">Content</span></th>
+          <th class="vt-time" title="Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours."><span class="h1">Latency <span class="h2">(n/5)</span></span></th></tr></thead>
         <tbody id="vt-rows"></tbody></table></div>
-      <div class="sc" id="sc"><div class="vt-title">Status &amp; Controls</div>
+      <div class="sc" id="sc"><div class="sec-title"><span class="h1">Status &amp; Controls</span></div>
         <div class="sc-body">
-        <div class="vid-status">
-          <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: rows show raw readings, which include this capture path's own A/V offset until it is calibrated.">UNCAL</span>
-          <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator)">OFFSETS ACTIVE</span>
           <!-- kept for the page's own bookkeeping (document title, A/V median), not shown -->
           <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
-        </div>
         <span id="pv-meta" hidden></span>
       <dl class="info">
         <dt>Input</dt><dd id="input-dd"><span id="format">–</span> · <span id="source">–</span></dd>
@@ -593,11 +627,13 @@
       </dl>
         <div class="vid-ctl"><label class="listen" title="Listen to the input audio in this browser (monitoring only; the analyzer is not affected)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
-          <select id="listen-ch" aria-label="Listen to"></select>
+          <select id="listen-ch" class="ibtn" aria-label="Listen to"></select>
           <input type="range" id="listen-vol" min="0" max="100" value="50" aria-label="Listen volume" title="Volume"></label>
           <span class="spacer"></span>
-          <button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button>
-          <button type="button" class="fs fs-inbox" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
+          <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: rows show raw readings, which include this capture path's own A/V offset until it is calibrated.">UNCAL</span>
+          <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Offsets)">OFFSETS ACTIVE</span>
+          <button class="ibtn" type="button" id="set-open" title="Settings (S)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+          <button type="button" class="ibtn" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
       <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
     </button></div>
         </div>
@@ -606,18 +642,24 @@
     </div>
   </div>
 </main>
-<dialog class="dlg" id="set-dlg" aria-labelledby="set-dlg-title">
-    <div class="dlg-head"><h2 id="set-dlg-title">Settings</h2>
+<dialog class="dlg" id="set-dlg" aria-label="Settings">
+    <div class="dlg-head">
       <div class="tabs" role="tablist" aria-label="Settings">
-        <button type="button" role="tab" class="tab" id="tabb-generator" data-tab="generator" aria-controls="tab-generator" hidden>Generator</button>
+        <button type="button" role="tab" class="tab gen-tab" id="tabb-text" data-tab="text" aria-controls="tab-text" hidden>Text</button>
+        <button type="button" role="tab" class="tab gen-tab" id="tabb-offsets" data-tab="offsets" aria-controls="tab-offsets" hidden>Offsets</button>
+        <button type="button" role="tab" class="tab gen-tab" id="tabb-tones" data-tab="tones" aria-controls="tab-tones" hidden>Tones</button>
+        <button type="button" role="tab" class="tab gen-tab" id="tabb-voice" data-tab="voice" aria-controls="tab-voice" hidden>Voice</button>
+        <button type="button" role="tab" class="tab gen-tab" id="tabb-picture" data-tab="picture" aria-controls="tab-picture" hidden>Picture</button>
+        <button type="button" role="tab" class="tab gen-tab" id="tabb-render" data-tab="render" aria-controls="tab-render" hidden>Test file</button>
         <button type="button" role="tab" class="tab" id="tabb-columns" data-tab="columns" aria-controls="tab-columns">Columns</button>
-        <button type="button" role="tab" class="tab" id="tabb-controls" data-tab="controls" aria-controls="tab-controls">Controls</button>
+        <button type="button" role="tab" class="tab" id="tabb-analyzer" data-tab="analyzer" aria-controls="tab-analyzer">Analyzer</button>
+        <button type="button" role="tab" class="tab" id="tabb-status" data-tab="status" aria-controls="tab-status">Status</button>
+        <button type="button" role="tab" class="tab" id="tabb-clock" data-tab="clock" aria-controls="tab-clock">Clock</button>
         <button type="button" role="tab" class="tab" id="tabb-events" data-tab="events" aria-controls="tab-events">Events<span class="tab-count" id="ev-unread" hidden></span></button>
       </div><span class="spacer"></span>
-      <button class="ctl" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft.">Close</button></div>
-    <section class="card set-panel" id="tab-generator" role="tabpanel" aria-labelledby="tabb-generator" hidden>
+      <button class="ibtn" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft." aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <section class="card set-panel" id="tab-text" role="tabpanel" aria-labelledby="tabb-text" hidden>
       <div class="gen-status meta" id="gen-meta"></div>
-      <div id="gen-card" hidden>
       <h3 class="gen-sub">Ident text</h3>
       <div class="gen-canvas" id="gen-canvas">
         <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
@@ -632,6 +674,8 @@
         <button class="ctl" type="button" id="gen-save" disabled>Save</button>
       </div>
       <div id="gen-msg"></div>
+    </section>
+    <section class="card set-panel" id="tab-offsets" role="tabpanel" aria-labelledby="tabb-offsets" hidden>
       <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
       <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
         <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label>
@@ -644,6 +688,8 @@
         <button class="ctl" type="button" id="off-apply" disabled>Apply offsets</button>
       </div>
       <div id="off-msg" class="ctl-note"></div>
+    </section>
+    <section class="card set-panel" id="tab-tones" role="tabpanel" aria-labelledby="tabb-tones" hidden>
       <h3 class="gen-sub">Channel tones <span class="meta" id="tone-live"></span></h3>
       <div class="off-grid" id="tone-grid"></div>
       <div class="gen-actions">
@@ -657,19 +703,8 @@
       </div>
       <div class="ctl-note">B· = BLITS1 role (MatchBox 12 s sequence), B2· = BLITS2 (the same, ending on 1.5 kHz instead of 2 kHz, so two 5.1 groups can be told apart). BLITS channels are timed on the 12 s sequence against the clock ring, ±6 s; offsets up to ±6000 ms (VALID channels alias past ±2000).</div>
       <div id="tone-msg" class="ctl-note"></div>
-      <h3 class="gen-sub">Circle and edges <span class="meta" id="pic-live"></span></h3>
-      <div class="gen-actions" style="margin-top:0">
-        <label class="qr-show">Circle <select class="ctl" id="pic-circle" title="What the centre circle shows, as on a MatchBox generator">
-          <option value="blits">BLITS (ring paints the 12 s BLITS map)</option>
-          <option value="glits">GLITS (ring paints the GLITS gaps)</option>
-          <option value="blank">Blank (plain comet)</option>
-          <option value="bounce">Bounce (small bouncing ball)</option>
-          <option value="off">Off</option>
-        </select></label>
-        <label class="qr-show"><input type="checkbox" id="pic-edges"> Edge markers</label>
-      </div>
-      <div class="ctl-note">The analyzer times the clock hand, so Bounce and Off give no video timing. Edge markers are the 1 px white dashed line round the picture edge.</div>
-      <div id="pic-msg" class="ctl-note"></div>
+    </section>
+    <section class="card set-panel" id="tab-voice" role="tabpanel" aria-labelledby="tabb-voice" hidden>
       <h3 class="gen-sub">Voice idents <span class="meta" id="voice-live"></span></h3>
       <div class="voice-top">
         <label class="qr-show"><input type="checkbox" id="voice-on"> Idents</label>
@@ -688,19 +723,36 @@
       </div>
       <div class="ctl-note">After each run of tone, every channel's tone stops for an ident block (a whole 12 s): the group intros on all channels at once, then each channel's name. The analyzer ignores the speech and picks the tone up again after it. Words outside the voice's vocabulary are spelled out letter by letter.</div>
       <div id="voice-msg" class="ctl-note"></div>
+    </section>
+    <section class="card set-panel" id="tab-picture" role="tabpanel" aria-labelledby="tabb-picture" hidden>
+      <h3 class="gen-sub">Circle and edges <span class="meta" id="pic-live"></span></h3>
+      <div class="gen-actions" style="margin-top:0">
+        <label class="qr-show">Circle <select class="ctl" id="pic-circle" title="What the centre circle shows, as on a MatchBox generator">
+          <option value="blits">BLITS (ring paints the 12 s BLITS map)</option>
+          <option value="glits">GLITS (ring paints the GLITS gaps)</option>
+          <option value="blank">Blank (plain comet)</option>
+          <option value="bounce">Bounce (small bouncing ball)</option>
+          <option value="off">Off</option>
+        </select></label>
+        <label class="qr-show"><input type="checkbox" id="pic-edges"> Edge markers</label>
+      </div>
+      <div class="ctl-note">The analyzer times the clock hand, so Bounce and Off give no video timing. Edge markers are the 1 px white dashed line round the picture edge.</div>
+      <div id="pic-msg" class="ctl-note"></div>
       <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
       <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label>
         <span class="ctl-note">A MatchBox-style code at the top left carrying each cycle's event time from NTP, so the analyzer (or a real MatchBox) can read latency.</span></div>
       <div id="qr-msg" class="ctl-note"></div>
+    </section>
+    <section class="card set-panel" id="tab-render" role="tabpanel" aria-labelledby="tabb-render" hidden>
       <h3 class="gen-sub">Test file</h3>
       <div class="gen-actions" style="margin-top:0">
         <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
         <span class="ctl-note" style="margin:0" id="gen-rendernote">Uses the saved text and the applied offsets, tones and idents.</span>
       </div>
       <div id="gen-render"></div>
-      </div>
     </section>
     <section class="card set-panel" id="tab-columns" role="tabpanel" aria-labelledby="tabb-columns" hidden>
+
       <h3 class="gen-sub">Show columns <span class="meta">this browser</span></h3>
       <div class="col-list" id="col-list"></div>
       <div class="gen-actions">
@@ -712,14 +764,16 @@
       </div>
       <div id="col-msg"></div>
     </section>
-    <section class="card set-panel" id="tab-controls" role="tabpanel" aria-labelledby="tabb-controls" hidden>
-      <div class="ctl-group"><h3>Picture</h3>
+    <section class="card set-panel" id="tab-analyzer" role="tabpanel" aria-labelledby="tabb-analyzer" hidden>
+      <div class="ctl-group"><h3 class="gen-sub">Picture overlay</h3>
         <div class="ctl-row"><label class="ctl-check"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
           <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div>
         <div class="ctl-note" style="margin-top:4px">Draws what the analyzer measures over the picture. This browser only; O toggles it in full screen.</div></div>
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
+    </section>
+    <section class="card set-panel" id="tab-status" role="tabpanel" aria-labelledby="tabb-status" hidden>
       <h3 class="gen-sub">Analyzer status</h3>
       <dl class="info set-info">
         <dt>Cycle</dt><dd id="period">–</dd>
@@ -729,6 +783,8 @@
       </dl>
       <h3 class="gen-sub">Analyzer profile</h3>
       <div class="ctl-note" style="margin-top:0"><b id="profile">–</b><br>Picked automatically from the detected input format.</div>
+    </section>
+    <section class="card set-panel" id="tab-clock" role="tabpanel" aria-labelledby="tabb-clock" hidden>
       <h3 class="gen-sub">Time servers (NTP) <span class="meta" id="ntp-live"></span></h3>
       <div class="ntp-grid">
         <label for="ntp-primary">Primary</label><input type="text" id="ntp-primary" spellcheck="false" autocomplete="off">
@@ -740,6 +796,7 @@
       <div id="ntp-msg" class="ctl-note"></div>
     </section>
     <section class="card set-panel" id="tab-events" role="tabpanel" aria-labelledby="tabb-events" hidden>
+
       <h3 class="gen-sub">Events <span class="meta">newest first, last 50</span></h3>
       <ul id="events"></ul>
     </section>
@@ -1042,30 +1099,12 @@ function render(s) {
     const cohDec = coh == null ? 2 : Math.abs(coh) >= 1000 ? 0 : Math.abs(coh) >= 100 ? 1 : 2;
     const cc = cell(tr, "", "coh " + (coh == null ? "c-gray" : isRef ? "c-ok" : cohShown > 5 ? "c-red" : cohShown > 1 ? "c-amber" : "c-ok"));
     cc.append(coh == null ? "------" : (coh >= 0.005 ? "+" : coh <= -0.005 ? "−" : "±") + Math.abs(coh).toFixed(cohDec));
-    // After the reading: a radio button labelled "ref" (filled on the
-    // reference); click to make this channel the reference.
-    if (cref.channel != null && (coh != null || isRef)) {
-      const pick = document.createElement("span");
-      const warn = isRef && (cref.fallback || cref.flagged);
-      pick.className = "refpick" + (isRef ? " on" : "") + (warn ? " warn" : "") + (isRef && cref.pinned ? " pin" : "");
-      pick.setAttribute("role", "radio"); pick.setAttribute("aria-checked", String(isRef));
-      const rb = document.createElement("span"); rb.className = "ref" + (isRef ? " on" : "");
-      const lab = document.createElement("span"); lab.textContent = "ref";
-      pick.append(rb, lab);
-      pick.title = isRef
-        ? `Coherence reference${cref.pinned ? " (chosen; click to go back to automatic)" : " (automatic)"}`
-          + (cref.deviation_samples != null ? `\n${cref.deviation_samples >= 0 ? "+" : ""}${cref.deviation_samples.toFixed(3)} samples from the median of ${cref.compared} channels` : "")
-          + (cref.warning ? "\n" + cref.warning : "")
-        : `Click to make channel ${c.channel} the coherence reference`;
-      pick.onclick = (ev) => {
-        ev.stopPropagation();
-        if (isRef && !cref.pinned) return;
-        send({ id: "coherence_ref", label: "Coherence reference", choices: [] }, isRef ? "auto" : String(c.channel));
-      };
-      cc.append(pick);
-    }
+    // No ref radio here any more (Jack, Dec 17): the reference is picked in
+    // Settings › Analyzer. An automatic fallback reference reads amber.
+    if (isRef && (cref.fallback || cref.flagged)) cc.className = "coh c-amber";
     cc.title = coh == null ? "No tone timing reading yet"
-      : isRef ? "The coherence reference: every other channel is timed against this one"
+      : isRef ? "The coherence reference: every other channel is timed against this one (pick it in Settings › Analyzer)"
+        + (cref.warning ? "\n" + cref.warning : "")
       : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) after channel ${cref.channel}'s tone`
         + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
     const lv = cell(tr, c.level_dbfs != null ? c.level_dbfs.toFixed(2) : "–", "num");
@@ -1761,9 +1800,8 @@ function genApplyServer(st, force) {
 async function loadGenerator() {
   let r;
   try { r = await fetch("api/generator", { cache: "no-store" }); } catch (e) { return; }
-  $("gen-card").hidden = r.status !== 200;
-  $("tabb-generator").hidden = r.status !== 200;
-  if (r.status !== 200 && setTab === "generator") showTab("columns");
+  for (const k of GEN_TABS) $("tabb-" + k).hidden = r.status !== 200;
+  if (r.status !== 200 && GEN_TABS.includes(setTab)) showTab("columns");
   gen.enabled = r.status === 200;
   if (r.ok) genApplyServer(await r.json(), false);
 }
@@ -2269,11 +2307,12 @@ requestAnimationFrame(mtTick);
 // keeps any unsaved generator edits as a draft; the last tab is remembered
 // in this browser.
 const setDlg = $("set-dlg");
-const TABS = ["generator", "columns", "controls", "events"];
+const TABS = ["text", "offsets", "tones", "voice", "picture", "render", "columns", "analyzer", "status", "clock", "events"];
+const GEN_TABS = ["text", "offsets", "tones", "voice", "picture", "render"];
 let setTab = null, evSeen = null;
 function tabAvailable(t) { return !$("tabb-" + t).hidden; }
 
-// Time servers (Settings > Controls): GET/PUT/DELETE /api/clock.
+// Time servers (Settings › Clock): GET/PUT/DELETE /api/clock.
 async function ntpLoad() {
   try {
     const r = await fetch("api/clock", { cache: "no-store" });
@@ -2318,14 +2357,14 @@ function showTab(t) {
     $("tabb-" + k).tabIndex = on ? 0 : -1;
   }
   try { localStorage.setItem("valid.settings.tab", t); } catch (e) { /* private mode */ }
-  if (t === "generator") genDraw();
+  if (t === "text") genDraw();
   else if (t === "columns") loadColumns();
-  else if (t === "controls") ntpLoad();
+  else if (t === "clock") ntpLoad();
   else if (t === "events") eventsSeen();
 }
 function openSettings(t) {
   if (!setDlg.open) setDlg.showModal();
-  showTab(t || setTab || localStorage.getItem("valid.settings.tab") || "generator");
+  showTab(t || setTab || localStorage.getItem("valid.settings.tab") || "text");
 }
 for (const k of TABS) $("tabb-" + k).addEventListener("click", () => showTab(k));
 $("set-dlg").querySelector(".tabs").addEventListener("keydown", (e) => {
