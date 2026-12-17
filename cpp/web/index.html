@@ -54,7 +54,7 @@
   .ovl-meters .mt-val { display: none; }
   .ovl-meters .mt-wrap { --mt-bot: 14px; }  /* no peak-figure row: 2 px gap + 12 px channel number */
   /* Full-screen button: always visible, in the status line of the lower-right box. */
-  .preview .fs.fs-inbox { position: absolute; top: .4em; right: .4em; opacity: 1; width: 1.9em; height: 1.9em; }
+  .preview .fs.fs-inbox { position: static; opacity: 1; width: 1.9em; height: 1.9em; flex: none; }
   .preview .fs.fs-inbox svg { width: 1.2em; height: 1.2em; }
   .ovl-meters .mt-wrap { height: 7.2em; }  /* 9em -20 % (Jack, Dec 15) */
   .ovl-title { font-size: .9em; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em;
@@ -64,7 +64,10 @@
                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .62fr); gap: .6em; align-items: end; }
   .ovl-strip > .ovl-panel { position: static; min-width: 0; overflow: hidden; }
   .ovl-strip .tbl-wrap { border-radius: 0; overflow: hidden; }
-  .ovl-video { padding: .4em .7em; align-self: stretch; }
+  /* The right-hand box is exactly as tall as the readout tables (Jack,
+     Dec 17): contain: size stops its own content from growing the row, and
+     stretch fills it to the tables' height. */
+  .ovl-video { padding: .4em .7em; align-self: stretch; contain: size; }
   .ovl-video dl.info { grid-template-columns: max-content minmax(0, 1fr); gap: .25em .8em; font-size: 1em; }
   .ovl-video dl.info dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   #readout2-panel[hidden] { display: none; }
@@ -140,7 +143,13 @@
   .ovl-banners .banner.uncal { background: rgba(61, 46, 0, .88); }
   .ovl-banners .banner.bad { background: rgba(74, 23, 21, .92); }
   .ovl-strip > .ovl-video { display: flex; flex-direction: column; gap: .35em; position: relative; }
-  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .2em .6em; white-space: nowrap; padding-right: 2.3em; min-height: 1.9em; }
+  .vid-status { display: flex; flex-wrap: wrap; align-items: center; gap: .2em .6em; white-space: nowrap; }
+  .vid-status:not(:has(.badge:not([hidden]))) { display: none; }
+  /* Status & Controls: everything under Video Timing, controls on its bottom line. */
+  .sc { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid rgba(255,255,255,.14); border-radius: 3px; }
+  .sc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .35em; padding: .35em .5em; }
+  .sc-body .vid-ctl { margin-top: auto; flex-wrap: nowrap; }
+  .vid-ctl .spacer { flex: 1; }
   .vid-status .badge { margin-left: 0; font-size: .85em; padding: .15em .5em; }
   .vid-status .off-badge { background: var(--red); color: #fff; }
   .ovl-video dl.info .rawmed-dd b { font-family: var(--mono); font-size: 1.15em; }
@@ -168,8 +177,8 @@
   .vid-ctl .listen select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; font: inherit; font-size: .9em; padding: .15em .3em; }
   .vid-ctl .listen input[type=range] { width: 5em; accent-color: var(--green); }
   .preview .vid-ctl button.gear svg { position: static; inset: auto; width: 1.1em; height: 1.1em; }
+  .preview .vid-ctl .listen svg { position: static; inset: auto; }
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
-  .vid-foot { margin-top: auto; color: var(--dim); font-size: .8em; }
   /* Video Timing (ms), as on the MatchBox analyser (manual 8.3.8-8.3.11):
      one row per input (this analyzer has one), a Ref radio marking the
      reference input, the format, and one timing column that a dropdown
@@ -190,10 +199,8 @@
   .vt td.vt-ref { width: 1%; }
   .vt input[type=radio] { margin: 0; width: .9em; height: .9em; vertical-align: -.1em; accent-color: var(--text, #e6edf3); }
   .vt td.vt-fmt { text-align: left; }
-  .vt td.vt-time { text-align: right; min-width: 4.5em; }
-  .vt select { font: inherit; font-weight: 600; color: inherit; background: transparent; border: 1px solid rgba(230,237,243,.35);
-               border-radius: 2px; padding: 0 .2em; }
-  .vt select option { color: #000; }
+  .vt td.vt-time { text-align: right; min-width: 3.5em; }
+  .vt th.vt-time { text-align: right; }
   .vt td.dim { color: var(--dim); }
   /* Glass: a purple band across the ident area (5.1 roles through GLITS)
      of every row, saying GLASS (Jack, Dec 15). */
@@ -480,6 +487,7 @@
   dl.info { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; font-size: 14px; }
   dl.info dt { color: var(--dim); } dl.info dd { margin: 0; font-weight: 600; }
   dl.info dd.dim { color: var(--dim); font-weight: 400; }
+  dl.set-info { margin: 4px 0 6px; font-size: 13px; gap: 4px 18px; }
   .set-panel > .gen-sub:first-child { margin-top: 0; }
   .gen-status { font-size: 12px; color: var(--amber); }
   .gen-status:empty { display: none; }
@@ -560,33 +568,40 @@
   </table></div>
       </div>
       <div class="ovl-panel ovl-video">
+      <!-- Right-hand box (Jack, Dec 17): as tall as the readout tables.
+           Video Timing on top (two inputs, Content and Latency side by
+           side), then Status & Controls, with the listen, Settings and
+           full-screen controls on its bottom line. -->
+      <div class="vt" id="vt"><div class="vt-title">Video Timing (ms)</div>
+        <table><thead><tr><th title="Reference input">Ref</th><th></th><th class="vt-fmt">Format</th>
+          <th class="vt-time" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0).">Content</th>
+          <th class="vt-time" title="Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours.">Latency</th></tr></thead>
+        <tbody id="vt-rows"></tbody></table></div>
+      <div class="sc" id="sc"><div class="vt-title">Status &amp; Controls</div>
+        <div class="sc-body">
         <div class="vid-status">
           <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: rows show raw readings, which include this capture path's own A/V offset until it is calibrated.">UNCAL</span>
           <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator)">OFFSETS ACTIVE</span>
           <!-- kept for the page's own bookkeeping (document title, A/V median), not shown -->
           <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
-          <button type="button" class="fs fs-inbox" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
-      <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
-    </button>
         </div>
+        <span id="pv-meta" hidden></span>
+      <dl class="info">
+        <dt>Input</dt><dd id="input-dd"><span id="format">–</span> · <span id="source">–</span></dd>
+        <dt title="Transport timing: where this input's frames start against the PTP frame grid (SMPTE ST 2059 house timing), from the card's ST 2110 RTP timestamps. + = late. Needs a PTP-locked ST 2110 input.">Transport</dt><dd id="transport">–</dd>
+        <dt title="ST 2110 diagnostics: the card's PTP lock and margin of error, and how the input audio is split into flows (from each flow's SDP). Hover the line for the grandmaster, channel numbers and addresses.">2110</dt><dd id="st2110" class="ip-line">–</dd>
+      </dl>
         <div class="vid-ctl"><label class="listen" title="Listen to the input audio in this browser (monitoring only; the analyzer is not affected)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
           <select id="listen-ch" aria-label="Listen to"></select>
           <input type="range" id="listen-vol" min="0" max="100" value="50" aria-label="Listen volume" title="Volume"></label>
-          <button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button></div>
-        <span id="pv-meta" hidden></span>
-      <div class="vt" id="vt"><div class="vt-title">Video Timing (ms)</div>
-        <table><thead><tr><th title="Reference input">Ref</th><th></th><th class="vt-fmt">Format</th><th class="vt-time"><select id="vt-mode" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0). Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours."><option value="content">Content</option><option value="latency">Latency</option></select></th></tr></thead>
-        <tbody id="vt-rows"></tbody></table></div>
-      <dl class="info">
-        <dt>Input</dt><dd id="format">–</dd>
-        <dt>Source</dt><dd id="source">–</dd>
-        <dt>Cycle</dt><dd id="period">–</dd>
-        <dt>Video event</dt><dd id="method">–</dd>
-        <dt title="Transport timing: where this input's frames start against the PTP frame grid (SMPTE ST 2059 house timing), from the card's ST 2110 RTP timestamps. + = late. Needs a PTP-locked ST 2110 input.">Transport</dt><dd id="transport">–</dd>
-        <dt title="ST 2110 diagnostics: the card's PTP lock and margin of error, and how the input audio is split into flows (from each flow's SDP). Hover the line for the grandmaster, channel numbers and addresses.">2110</dt><dd id="st2110" class="ip-line">–</dd>
-      </dl>
-        <div class="vid-foot"><span id="updated">No data yet.</span> · <span id="health"></span></div>
+          <span class="spacer"></span>
+          <button class="ctl gear" type="button" id="set-open" title="Settings: generator, columns, controls, events (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>SETTINGS</button>
+          <button type="button" class="fs fs-inbox" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
+      <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button></div>
+        </div>
+      </div>
       </div>
     </div>
   </div>
@@ -705,6 +720,13 @@
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
+      <h3 class="gen-sub">Analyzer status</h3>
+      <dl class="info set-info">
+        <dt>Cycle</dt><dd id="period">–</dd>
+        <dt>Video event</dt><dd id="method">–</dd>
+        <dt>Updated</dt><dd id="updated">No data yet.</dd>
+        <dt>Stream</dt><dd id="health">–</dd>
+      </dl>
       <h3 class="gen-sub">Analyzer profile</h3>
       <div class="ctl-note" style="margin-top:0"><b id="profile">–</b><br>Picked automatically from the detected input format.</div>
       <h3 class="gen-sub">Time servers (NTP) <span class="meta" id="ntp-live"></span></h3>
@@ -877,6 +899,7 @@ function render(s) {
                               : st === "PROFILE_MISMATCH" || st === "REFUSED" || st === "NO_INPUT" ? "bad" : "");
   $("format").textContent = s.format || "–";
   $("source").textContent = s.source || "–";
+  $("input-dd").title = `${s.format || "–"} · ${s.source || "–"}`;
   $("profile").innerHTML = "";
   $("profile").append(s.profile || "–");
   if (s.profile && s.profile_verified === false) {
@@ -1064,7 +1087,7 @@ function render(s) {
   divider();
   if (s.events) { events.length = 0; for (const e of s.events) events.push(e); drawEvents(); }
   drawOverlay(s);
-  $("health").textContent = s.discontinuities != null ? `${s.discontinuities} discontinuities · stream ${(s.stream_t || 0).toFixed(1)} s` : "";
+  $("health").textContent = s.discontinuities != null ? `${(s.stream_t || 0).toFixed(1)} s, ${s.discontinuities} discontinuities` : "–";
 }
 
 // Transport timing against the PTP frame grid: "+3 lines 120 px", as a
@@ -1096,20 +1119,16 @@ function transportTiming(tr) {
   dd.title = lines.filter(Boolean).join("\n");
 }
 
-// Video Timing (ms), MatchBox style: one row per input (rows 1-4 shown;
-// this analyzer has one input, the reference), Ref radio, format, and
-// Content or Latency as the dropdown picks.
-const vtMode = $("vt-mode");
-vtMode.value = localStorage.getItem("valid.vtmode") === "latency" ? "latency" : "content";
-vtMode.addEventListener("change", () => { try { localStorage.setItem("valid.vtmode", vtMode.value); } catch (e) {} if (last) videoTiming(last); });
+// Video Timing (ms), MatchBox style: one row per input, two rows (this
+// box takes two inputs; Jack, Dec 17), Ref radio, format, and Content and
+// Latency side by side (no dropdown).
 function videoTiming(s) {
   const body = $("vt-rows");
   body.textContent = "";
   const vt = s.video_timing || {};
   const inputs = vt.inputs || [];
   const ntp = s.clock || {};
-  const latency = vtMode.value === "latency";
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     const v = inputs.find(x => x.input === i + 1);
     const tr = document.createElement("tr");
     const rb = document.createElement("input");
@@ -1118,15 +1137,15 @@ function videoTiming(s) {
     cell(tr, "", "vt-ref").append(rb);
     cell(tr, (i + 1) + ".", "vt-n");
     cell(tr, v ? v.format || "" : "", "vt-fmt");
-    let text = "", dim = false;
-    if (v && latency) {
-      if (v.latency_ms != null) text = `${Math.round(v.latency_ms)} (${v.quality}/5)`;
-      else { text = v.quality != null ? `– (${v.quality}/5)` : "–"; dim = true; }
-    } else if (v) {
-      if (v.content_ms != null) text = Math.abs(v.content_ms) < 0.05 ? "0.0" : v.content_ms.toFixed(1);
-      else { text = "–"; dim = true; }
+    let ct = "", cdim = false, lt = "", ldim = false;
+    if (v) {
+      if (v.content_ms != null) ct = Math.abs(v.content_ms) < 0.05 ? "0.0" : v.content_ms.toFixed(1);
+      else { ct = "–"; cdim = true; }
+      if (v.latency_ms != null) lt = `${Math.round(v.latency_ms)} (${v.quality}/5)`;
+      else { lt = v.quality != null ? `– (${v.quality}/5)` : "–"; ldim = true; }
     }
-    cell(tr, text, "vt-time" + (dim ? " dim" : ""));
+    cell(tr, ct, "vt-time" + (cdim ? " dim" : ""));
+    cell(tr, lt, "vt-time" + (ldim ? " dim" : ""));
     if (v) {
       const lines = [`Input ${v.input}${v.ref ? " (reference)" : ""}, ${v.format}`];
       lines.push(v.source ? `Source: ${v.source}` : "No QR source in the picture");
@@ -1168,7 +1187,7 @@ function tick() {
     $("state").textContent = "DISCONNECTED"; $("state").className = "pill bad";
   }
   const age = lastUpdate ? (Date.now() - lastUpdate) / 1000 : null;
-  $("updated").textContent = age === null ? "No data yet." : `Updated ${age < 1.5 ? "just now" : age.toFixed(0) + " s ago"}`;
+  $("updated").textContent = age === null ? "No data yet." : age < 1.5 ? "just now" : age.toFixed(0) + " s ago";
   const stale = connected && !stopped && age !== null && age > 5;
   $("b-stale").classList.toggle("show", stale);
   if (stale) $("b-stale").textContent = `NO UPDATES for ${age.toFixed(0)} s — readings below are stale.`;
