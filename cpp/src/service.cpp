@@ -1335,6 +1335,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         ingest::OwnedUnit owned;
         std::size_t next_lane = 0;
+        auto stall_web_at = std::chrono::steady_clock::now(), stall_log_at = stall_web_at;
         for (;;) {
             // Round robin: one unit from each input that has one.
             bool any = false, live = false;
@@ -1377,10 +1378,29 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     l.stalled = true;
                     l.an->discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", l.stream_t);
                     drain(l);
+                    stall_web_at = now;   // show it at once
+                    if (&l == &ref_lane()) stall_log_at = now;
                 }
                 stalled_any = stalled_any || l.stalled;
             }
-            if (stalled_any && !any) publish_status();
+            // While an input is stalled nothing drives the status timers
+            // (they run on stream time): refresh the web UI at its normal
+            // rate, and keep the log's status lines coming (NO_INPUT) while
+            // the shown input is the stalled one, both on the wall clock.
+            // Before audit 4 (F3) this published on every pass, up to 50
+            // times a second with two inputs, and logged nothing.
+            if (stalled_any && !any) {
+                if (now >= stall_web_at) {
+                    publish_status();
+                    stall_web_at = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                             std::chrono::duration<double>(kWebStatusIntervalS));
+                }
+                if (ref_lane().stalled && now >= stall_log_at) {
+                    write(status(false), "status_log");
+                    stall_log_at = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                             std::chrono::duration<double>(cfg.status_interval_s));
+                }
+            }
         }
         if (web) web->set_controls({});  // nothing left to operate
         for (auto& lp : lanes) {

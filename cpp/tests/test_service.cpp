@@ -463,6 +463,7 @@ void test_input_stall(const fs::path& root) {
     service::Config cfg;
     cfg.mode = "VALID";
     cfg.profile_dir = (root / "docs" / "profiles").string();
+    cfg.status_interval_s = 1.0;
     web::Options wo;
     wo.port = 0;
     web::Server ws(wo);
@@ -488,6 +489,14 @@ void test_input_stall(const fs::path& root) {
         } catch (const std::exception&) {
         }
     }
+    // While stalled (audit 4, F3): status pushes at the web UI's normal
+    // rate (2 a second), not on every pass of the loop, and NO_INPUT status
+    // lines keep coming in the log.
+    int pushes = 0;
+    if (no_input) {
+        const std::string ev = sh("curl -sN --max-time 4 http://127.0.0.1:" + std::to_string(ws.port()) + "/api/events");
+        for (std::size_t at = 0; (at = ev.find("event: status\n", at)) != std::string::npos; ++at) ++pushes;
+    }
     stop = true;
     src.interrupt();
     t.join();
@@ -495,6 +504,14 @@ void test_input_stall(const fs::path& root) {
     const bool logged = out.str().find("no input for 2 s") != std::string::npos;
     expect(locked_before && no_input && !stale && logged,
            "stalled input: LOCKED before, then NO_INPUT with no LOCKED channel, event logged");
+    int no_input_lines = 0;
+    {
+        std::istringstream in(out.str());
+        for (std::string l; std::getline(in, l);)
+            if (l.find("\"type\":\"status\"") != std::string::npos && l.find("\"state\":\"NO_INPUT\"") != std::string::npos) ++no_input_lines;
+    }
+    expect(pushes >= 4 && pushes <= 10, std::to_string(pushes) + " status pushes in 4 s while stalled (want about 8)");
+    expect(no_input_lines >= 3, std::to_string(no_input_lines) + " NO_INPUT status lines in the log (status every 1 s)");
 }
 
 }  // namespace
