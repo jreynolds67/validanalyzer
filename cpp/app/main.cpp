@@ -120,7 +120,7 @@ int cmd_run(int argc, char** argv) {
     }
     // Generator out (spec 15.3) first, so a loop through the card (or the
     // mock) has signal on the wire when capture starts. Declared before
-    // `src`, so capture stops first.
+    // the inputs, so capture stops first.
     std::unique_ptr<decklink::GeneratorOutput> output;
     try {
         output = service::open_output(cfg);
@@ -136,13 +136,23 @@ int cmd_run(int argc, char** argv) {
     // boot, another app holding it) is retried every few seconds rather
     // than ending the service; the web UI shows NO_INPUT with the reason.
     // Any other input that cannot open is a configuration error.
-    const bool retry_input = cfg.input_type == "decklink";
-    std::unique_ptr<source::Source> src;
+    bool retry_input = false;
+    for (const auto& in : cfg.inputs) retry_input = retry_input || in.type == "decklink";
+    // Every configured input (dual-input analysis: two at once).
+    std::vector<std::unique_ptr<source::Source>> srcs;
     auto open_input = [&]() -> bool {
         std::string last;
         while (!g_stop) {
             try {
-                src = service::open_source(cfg, &g_stop);
+                srcs.clear();
+                for (const auto& in : cfg.inputs) {
+                    try {
+                        srcs.push_back(service::open_source(in, &g_stop));
+                    } catch (const std::exception& e) {
+                        if (cfg.inputs.size() < 2) throw;
+                        throw std::runtime_error("input " + std::to_string(in.index + 1) + ": " + e.what());
+                    }
+                }
                 if (!last.empty()) {
                     json::Object o;
                     o.add("t", service::utc_now()).add("type", "event").add("text", "input opened");
@@ -173,27 +183,32 @@ int cmd_run(int argc, char** argv) {
     // The web UI's generator editor (spec 15.6): its own thread, so it keeps
     // working whatever the measurement loop is doing. With the loopback
     // input or a generator output it drives that generator live; the
-    // analyzer below still gets only frames and audio from `src`. Declared
-    // after `src` and `output`, so it stops before either is destroyed.
+    // analyzer below still gets only frames and audio from the inputs. Declared
+    // after the inputs and `output`, so it stops before either is destroyed.
     std::unique_ptr<genpanel::Panel> panel;
     if (web && cfg.panel_enabled) {
         gen::LiveGenerator* live = output ? static_cast<gen::LiveGenerator*>(output.get())
-                                          : dynamic_cast<gen::LiveGenerator*>(src.get());
+                                          : dynamic_cast<gen::LiveGenerator*>(srcs.front().get());
         gen::GeneratorConfig base;  // renders without a loopback: the deployment format
         base.format = gen::find_format("1080p59.94");
         panel = std::make_unique<genpanel::Panel>(cfg.panel, *web, genbridge::hooks(base, live, cfg.panel.fonts_dir));
         panel->start();
     }
-    auto sum = service::run(cfg, *src, out, g_stop, web.get(), output.get());
+    auto views = [&] {
+        std::vector<source::Source*> v;
+        for (auto& s : srcs) v.push_back(s.get());
+        return v;
+    };
+    auto sum = service::run(cfg, views(), out, g_stop, web.get(), output.get());
     // A DeckLink input that fails mid-run (card removed, driver restarted)
     // is re-opened and the reader restarted, so an unattended appliance
     // comes back without a supervisor. A refused profile is final.
     while (retry_input && !g_stop && sum.exit_code == service::kError) {
         std::fprintf(stderr, "valid run: %s; re-opening the input\n", sum.reason.c_str());
-        src.reset();
+        srcs.clear();
         for (int i = 0; i < 50 && !g_stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         if (!open_input()) break;
-        sum = service::run(cfg, *src, out, g_stop, web.get(), output.get());
+        sum = service::run(cfg, views(), out, g_stop, web.get(), output.get());
     }
     if (g_stop && sum.exit_code == service::kError) sum.exit_code = service::kOk;
     if (sum.exit_code != service::kOk) std::fprintf(stderr, "valid run: %s\n", sum.reason.c_str());

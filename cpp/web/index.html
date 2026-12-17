@@ -185,7 +185,7 @@
   .preview .vid-ctl .listen svg { position: static; inset: auto; }
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
   /* Video Timing (ms), as on the MatchBox analyser (manual 8.3.8-8.3.11):
-     one row per input (this analyzer has one), a Ref radio marking the
+     one row per input (two at most), a Ref radio marking the
      reference input, the format, and one timing column that a dropdown
      switches between Content (the picture's timing against the reference
      input, matched by QR source; 0.0 on the reference) and Latency (picture
@@ -207,6 +207,9 @@
   .vt td.vt-n { text-align: right; }
   .sec-title { text-align: center; }
   .vt td.vt-time { min-width: 3.5em; }
+  .vt td.vt-qr { width: 1%; font-weight: 700; }
+  .vt td.vt-qr.ok { color: var(--green); }
+  .vt td.vt-qr.warn { color: var(--amber, #d29922); }
   .vt td .unit { font-size: .75em; color: var(--dim); margin-left: .2em; }
   .vt td.dim { color: var(--dim); }
   /* Glass: a purple band across the ident area (5.1 roles through GLITS)
@@ -624,6 +627,7 @@
            full-screen controls on its bottom line. -->
       <div class="vt" id="vt"><div class="sec-title"><span class="h1">Video Timing</span></div>
         <table><thead><tr><th title="Reference input"><span class="h1">Ref</span></th><th></th><th class="vt-fmt"><span class="h1">Format</span></th>
+          <th class="vt-qr" title="QR: a green tick while this input's QR code is being read (Content needs the same QR source on both inputs; Latency also needs its time). Amber: read, but it carries no usable time."><span class="h1">QR</span></th>
           <th class="vt-time" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0)."><span class="h1">Content</span></th>
           <th class="vt-time" title="Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours."><span class="h1">Latency</span></th></tr></thead>
         <tbody id="vt-rows"></tbody></table></div>
@@ -633,7 +637,7 @@
           <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
         <span id="pv-meta" hidden></span>
       <dl class="info">
-        <dt>Input</dt><dd id="input-dd"><span id="format">–</span> · <span id="source">–</span></dd>
+        <dt id="input-dt">Input</dt><dd id="input-dd"><span id="format">–</span> · <span id="source">–</span></dd>
         <dt title="Transport timing: where this input's frames start against the PTP frame grid (SMPTE ST 2059 house timing), from the card's ST 2110 RTP timestamps. + = late. Needs a PTP-locked ST 2110 input.">Transport</dt><dd id="transport">–</dd>
         <dt title="ST 2110 diagnostics: the card's PTP lock and margin of error, and how the input audio is split into flows (from each flow's SDP). Hover the line for the grandmaster, channel numbers and addresses.">2110</dt><dd id="st2110" class="ip-line">–</dd>
       </dl>
@@ -960,6 +964,8 @@ function render(s) {
                               : st === "PROFILE_MISMATCH" || st === "REFUSED" || st === "NO_INPUT" ? "bad" : "");
   $("format").textContent = s.format || "–";
   $("source").textContent = s.source || "–";
+  // Two inputs: the page shows the reference input's readings (Jack, Dec 17).
+  $("input-dt").textContent = s.inputs > 1 ? `Input ${s.input}` : "Input";
   $("input-dd").title = `${s.format || "–"} · ${s.source || "–"}`;
   $("profile").innerHTML = "";
   $("profile").append(s.profile || "–");
@@ -1176,10 +1182,21 @@ function videoTiming(s) {
     const tr = document.createElement("tr");
     const rb = document.createElement("input");
     rb.type = "radio"; rb.name = "vt-ref"; rb.checked = !!(v && vt.ref === v.input); rb.disabled = !v;
-    rb.title = v ? (rb.checked ? "Reference input" : "") : "No input";
+    rb.title = v ? (rb.checked ? "Reference input: the readout tables show this input" : "Make this the reference input and show its readings") : "No input";
+    if (v && inputs.length > 1) rb.onchange = () => {
+      const c = controls.find(x => x.id === "ref_input");
+      if (c && rb.checked) send(c, String(v.input));
+    };
     cell(tr, "", "vt-ref").append(rb);
     cell(tr, (i + 1) + ".", "vt-n");
     cell(tr, v ? v.format || "" : "", "vt-fmt");
+    // QR lock (Jack, Dec 17): a tick while the code is being read, so
+    // nobody has to guess whether Content and Latency have a source.
+    const qtd = cell(tr, "", "vt-qr");
+    if (v) {
+      if (v.qr) { qtd.textContent = "✓"; qtd.classList.add(v.qr_time ? "ok" : "warn"); }
+      else { qtd.textContent = "–"; qtd.classList.add("dim"); }
+    }
     let ct = "", cdim = false, lt = "", ldim = false;
     if (v) {
       if (v.content_ms != null) ct = Math.abs(v.content_ms) < 0.05 ? "0.0" : v.content_ms.toFixed(1);
@@ -1195,7 +1212,7 @@ function videoTiming(s) {
     const lm = /^(\S+)(?: (.*))?$/.exec(lt || "");
     withUnit(cell(tr, "", "vt-time" + (ldim ? " dim" : "")), lm ? lm[1] : "", lm ? lm[2] : "");
     if (v) {
-      const lines = [`Input ${v.input}${v.ref ? " (reference)" : ""}, ${v.format}`];
+      const lines = [`Input ${v.input}${v.ref ? " (reference)" : ""}, ${v.format}` + (v.state && v.state !== "LOCKED" ? `, ${v.state}` : "")];
       lines.push(v.source ? `Source: ${v.source}` : "No QR source in the picture");
       const q = ((s.qr || {}).sources || []).find(x => x.id === v.source_id);
       if (q) {
@@ -1210,6 +1227,8 @@ function videoTiming(s) {
         lines.push(`Picture delay ${v.latency_ms.toFixed(2)} ms over ${v.n} events` + (tm && tm.audio_ms != null ? `; sound ${tm.audio_ms.toFixed(2)} ms` : ""));
       }
       if (v.content_ms != null) lines.push(`Content ${v.content_ms.toFixed(1)} ms against input ${vt.ref}`);
+      if (!v.ref && v.transport_us != null) lines.push(`Transport ${v.transport_us.toFixed(1)} µs against input ${vt.ref}`);
+      lines.push(v.qr ? (v.qr_time ? "QR code read: locked" : "QR code read, but it carries no usable time") : "No QR code being read");
       tr.title = lines.join("\n");
     } else tr.title = "No input";
     body.append(tr);
@@ -1466,6 +1485,7 @@ function renderControls(list) {
   box.textContent = "";
   const groups = new Map();
   for (const c of list) {
+    if (c.id === "ref_input") continue;  // Video Timing's Ref radio operates it
     if (c.id === "preview_fps" && c.value !== previewFps) {
       // The open stream follows a rate change by itself; only Off <-> on needs a new one.
       const restart = previewFps === null || previewFps === "0" || c.value === "0";

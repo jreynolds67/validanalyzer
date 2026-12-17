@@ -1,4 +1,5 @@
-// MockCard: a software DeckLink whose playout is wired to its own capture,
+// MockCard: a software DeckLink whose playout is wired to its own capture
+// (and to up to three more delayed captures, mock_tap),
 // the in-process stand-in for the spec 15.4 hardware loopback (generator
 // out -> reader in on one card). It runs one card clock for both
 // directions, as a real card's reference does:
@@ -94,8 +95,16 @@ public:
     struct State;
 
 private:
+    friend std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms);
     std::shared_ptr<State> s_;
 };
+
+// Another input of the same mock (up to 4 in all): a Card whose capture
+// sees the wire `delay_frames` ticks late, as a second path from the same
+// generator with a frame sync in it, its sound by the same time plus
+// `audio_delay_ms`. Same card clock and PTP stamps (transport timing does
+// not move; content timing does). Throws CardError on a bad delay.
+std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms = 0);
 
 // The process-wide mock that open_card("mock") returns, created on first
 // use with `opt` (later calls ignore `opt`).

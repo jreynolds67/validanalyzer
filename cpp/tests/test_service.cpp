@@ -79,9 +79,9 @@ void test_config() {
         "log":{"stdout":false,"file":"logs/v.jsonl"},"status_interval_s":5,
         "analyzer":{"filter_window":7}})");
     const auto c = service::load_config((d / "ok.json").string());
-    expect(c.input_path == (d / "media/x.mov").lexically_normal().string(), "input path relative to the config");
+    expect(c.inputs.size() == 1 && c.inputs[0].path == (d / "media/x.mov").lexically_normal().string(), "input path relative to the config");
     expect(c.profile_dir == (d.parent_path() / "profiles").lexically_normal().string(), "profile_dir resolved");
-    expect(!c.realtime && !c.loop && !c.log_stdout && c.log_file == (d / "logs/v.jsonl").lexically_normal().string(), "flags and log file");
+    expect(!c.inputs[0].realtime && !c.inputs[0].loop && !c.log_stdout && c.log_file == (d / "logs/v.jsonl").lexically_normal().string(), "flags and log file");
     expect(c.channel_labels.size() == 2 && c.channel_labels.at(16) == "X", "channel labels");
     expect(c.filter_window == 7 && c.status_interval_s == 5 && c.analysis_interval_s == 1.0, "analyzer settings, defaults");
 
@@ -103,7 +103,7 @@ void test_config() {
     expect(throws(d / "b8.json"), "negative max_frames refused");
     write(d / "g.json", R"({"input":{"type":"generator","format":"720p59.94","level_dbfs":-24,"max_frames":600},"profile":"p"})");
     const auto g = service::load_config((d / "g.json").string());
-    expect(g.generator.audio.tone_dbfs == -24 && g.generator_max_frames == 600, "generator level and max_frames");
+    expect(g.inputs[0].generator.audio.tone_dbfs == -24 && g.inputs[0].generator_max_frames == 600, "generator level and max_frames");
     expect(c.clock.ntp_server == "time.nist.gov" && c.clock.fallback_server == "time.google.com",
            "NTP by default: time.nist.gov, falling back to time.google.com");
     write(d / "k.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"time.apple.com","interval_s":32}})");
@@ -112,7 +112,8 @@ void test_config() {
     write(d / "m1.sdp", "v=0\r\ns=x\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/8\r\n");
     write(d / "m.json", R"J({"input":{"type":"decklink","device":"mock","mock_st2110":{"ptp_locked":false,
         "margin_ns":-7,"channel_order":"SMPTE2110.(51,ST)","audio_sdp_files":["m1.sdp"]}},"profile":"p"})J");
-    const auto m = service::load_config((d / "m.json").string());
+    const auto m0 = service::load_config((d / "m.json").string());
+    const auto& m = m0.inputs[0];
     expect(m.decklink_mock_ip && !m.decklink_mock_ip->ptp_locked && m.decklink_mock_ip->margin_ns == -7 &&
                m.decklink_mock_ip->channel_order == "SMPTE2110.(51,ST)" && m.decklink_mock_ip->audio_sdps.size() == 1 &&
                m.decklink_mock_ip->audio_sdps[0].find("L24/48000/8") != std::string::npos,
@@ -121,6 +122,23 @@ void test_config() {
     expect(throws(d / "m2.json"), "mock_st2110 on a real device refused");
     write(d / "m3.json", R"({"input":{"type":"decklink","device":"mock","mock_st2110":{"audio_sdp_files":["none.sdp"]}},"profile":"p"})");
     expect(throws(d / "m3.json"), "missing SDP file refused");
+    // Two inputs (dual-input analysis): "inputs", the second a delayed tap of the mock.
+    write(d / "two.json", R"({"inputs":[{"type":"decklink","device":"mock"},
+        {"type":"decklink","device":"mock","mock_delay_frames":2,"mock_audio_delay_ms":3.5}],"profile":"p"})");
+    const auto two = service::load_config((d / "two.json").string());
+    expect(two.inputs.size() == 2 && two.inputs[1].index == 1 && two.inputs[1].mock_delay_frames == 2 &&
+               two.inputs[1].mock_audio_delay_ms == 3.5 && two.inputs[0].mock_delay_frames == 0,
+           "inputs list with a delayed mock tap");
+    write(d / "two1.json", R"({"input":{"path":"x"},"inputs":[{"path":"y"}],"profile":"p"})");
+    expect(throws(d / "two1.json"), "input and inputs together refused");
+    write(d / "two2.json", R"({"inputs":[{"path":"x"},{"path":"y"},{"path":"z"}],"profile":"p"})");
+    expect(throws(d / "two2.json"), "three inputs refused");
+    write(d / "two3.json", R"({"inputs":[{"type":"generator"},{"type":"decklink","device":"mock"}],"profile":"p"})");
+    expect(throws(d / "two3.json"), "in-app loopback with a second input refused");
+    write(d / "two4.json", R"({"input":{"type":"decklink","device":"mock","mock_delay_frames":1},"profile":"p"})");
+    expect(throws(d / "two4.json"), "mock delay on input 1 refused");
+    write(d / "two5.json", R"({"inputs":[{"path":"x"},{"type":"decklink","device":"0","mock_delay_frames":1}],"profile":"p"})");
+    expect(throws(d / "two5.json"), "mock delay on a real device refused");
     write(d / "k0.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"","fallback_server":""}})");
     expect(service::load_config((d / "k0.json").string()).clock.ntp_server.empty(), "ntp_server \"\" turns NTP off");
     write(d / "clock_settings.json", R"({"ntp_server":"ntp.plant.local","fallback_server":""})");
@@ -483,6 +501,72 @@ void test_input_stall(const fs::path& root) {
 
 // test_service <repo-root>          configuration, calibration, loopback end to end
 // test_service <repo-root> --media  the 720p reference end to end (exit 77 if absent)
+// Two inputs at once (dual-input analysis, MatchBox manual 8.3.8): every
+// input is measured in full, each line says which input, Video Timing has
+// a row per input with Content against the reference (input 1), and the
+// run ends once both inputs have ended.
+void test_two_inputs(const fs::path& root) {
+    std::printf("two inputs (two generator loopbacks, 720p)\n");
+    const auto d = tmp_dir();
+    json::Object in;
+    in.add("type", "generator").add("format", "720p59.94").add("realtime", false);
+    json::Object o;
+    o.add_raw("input", in.str()).add("mode", "VALID").add("profile_dir", (root / "docs" / "profiles").string());
+    write(d / "two.json", o.str());
+    const auto cfg = service::load_config((d / "two.json").string());
+    std::atomic<bool> no_stop{false};
+    gen::LoopbackOptions lo;
+    lo.realtime = false;
+    lo.max_frames = 60 + 5 * 240;
+    auto gc = cfg.inputs[0].generator;
+    gen::LoopbackSource a(gc, lo);
+    lo.max_frames = 60 + 4 * 240;  // input 2 ends first; the run goes on
+    gen::LoopbackSource b(gc, lo);
+    web::Options wo;
+    wo.port = 0;
+    web::Server ws(wo);
+    std::ostringstream out;
+    const auto sum = service::run(cfg, std::vector<source::Source*>{&a, &b}, {&out}, no_stop, &ws);
+    std::istringstream is(out.str());
+    std::vector<json::Value> lines;
+    for (std::string l; std::getline(is, l);) lines.push_back(json::parse(l));
+    int m1 = 0, m2 = 0, starts = 0;
+    bool ended2 = false;
+    for (const auto& l : lines) {
+        const auto type = l.string("type").value_or("");
+        if (type == "start") ++starts;
+        if (type == "measurement") {
+            const auto* n = l.find("input");
+            (n && n->as_number() == 2 ? m2 : m1) += n ? 1 : 0;
+        }
+        ended2 = ended2 || (type == "event" && l.string("text").value_or("").rfind("input 2: ended", 0) == 0);
+    }
+    expect(sum.exit_code == 0 && lines.back().string("type") == "stop" && starts == 2,
+           "one start line per input, stop last, exit 0");
+    expect(m1 >= 16 * 2 && m2 >= 16 * 2, "both inputs measured on every channel (" + std::to_string(m1) + ", " +
+                                              std::to_string(m2) + ")");
+    expect(ended2, "input 2 ending is an event; input 1 carries on");
+    const json::Value* last = nullptr;
+    for (const auto& l : lines) if (l.string("type") == "status") last = &l;
+    const auto* vt = last ? last->find("video_timing") : nullptr;
+    const auto* rows = vt ? vt->find("inputs") : nullptr;
+    bool ok = rows && rows->is_array() && rows->as_array().size() == 2 && vt->find("ref")->as_number() == 1;
+    if (ok) {
+        const auto& r1 = rows->as_array()[0];
+        const auto& r2 = rows->as_array()[1];
+        ok = r1.find("ref")->as_bool() && !r2.find("ref")->as_bool() && r1.find("qr") && r2.find("qr") &&
+             r2.string("state") == "ENDED";
+        const auto* c1 = r1.find("content_ms");
+        ok = ok && c1 && c1->is_number() && c1->as_number() == 0.0;
+        std::printf("  input 1 qr %d content %s; input 2 qr %d content %s\n", r1.find("qr")->as_bool(),
+                    c1 && c1->is_number() ? std::to_string(c1->as_number()).c_str() : "-", r2.find("qr")->as_bool(),
+                    r2.find("content_ms")->is_number() ? std::to_string(r2.find("content_ms")->as_number()).c_str() : "-");
+    }
+    expect(ok, "Video Timing: two rows, input 1 the reference at 0.0, QR state on each, input 2 ENDED");
+    expect(last && last->find("input")->as_number() == 1 && last->find("inputs")->as_number() == 2,
+           "the status shows input 1 of 2");
+}
+
 int main(int argc, char** argv) {
     const fs::path root = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("..")).lexically_normal();
     if (argc > 2 && std::string(argv[2]) == "--media") {
@@ -493,6 +577,7 @@ int main(int argc, char** argv) {
         test_calibration();
         test_loopback_end_to_end(root);
         test_input_stall(root);
+        test_two_inputs(root);
     }
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

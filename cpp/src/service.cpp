@@ -169,72 +169,103 @@ Config load_config(const std::string& path) {
     }
     if (!doc.is_object()) throw std::runtime_error(path + ": not a JSON object");
 
-    const auto* in = doc.find("input");
-    if (!in || !in->is_object()) throw std::runtime_error(path + ": missing \"input\" object");
-    c.input_type = in->string("type").value_or("file");
-    if (c.input_type == "file") {
-        c.input_path = resolve(base, in->string("path").value_or(""));
-        if (c.input_path.empty()) throw std::runtime_error(path + ": input.path is required for a file input");
-        c.input_audio_path = resolve(base, in->string("audio_path").value_or(""));
-        c.realtime = get_bool(*in, "realtime", true, path);
-        c.loop = get_bool(*in, "loop", false, path);
-    } else if (c.input_type == "generator") {
-        // The in-app loopback: generator output straight into the reader.
-        c.generator = parse_generator(*in, base, path + ": input");
-        c.realtime = get_bool(*in, "realtime", true, path);
-        const double mf = in->number("max_frames").value_or(0.0);
-        if (!(mf >= 0 && mf == std::floor(mf))) throw std::runtime_error(path + ": input.max_frames must be a whole number >= 0");
-        c.generator_max_frames = static_cast<long long>(mf);
-    } else if (c.input_type == "decklink") {
-        // Live capture (spec 5.2). "device": an index from `valid devices`,
-        // part of a device name, or "mock" (the software loopback card).
-        c.decklink_device = in->string("device").value_or("0");
-        c.decklink_mode = in->string("mode").value_or("1080p59.94");
-        c.decklink_channels = static_cast<int>(in->number("channels").value_or(16));
-        try {
-            decklink::find_mode(c.decklink_mode);
-        } catch (const std::exception& e) {
-            throw std::runtime_error(path + ": input.mode: " + e.what());
-        }
-        if (c.decklink_channels < 1 || c.decklink_channels > 64)
-            throw std::runtime_error(path + ": input.channels must be 1-64");
-        if (const auto v = in->number("mock_ptp_offset_us")) {
-            if (c.decklink_device != "mock")
-                throw std::runtime_error(path + ": input.mock_ptp_offset_us is for device \"mock\" only");
-            if (!(std::fabs(*v) <= 1e6)) throw std::runtime_error(path + ": input.mock_ptp_offset_us must be within ±1 s");
-            c.mock_ptp_offset_us = *v;
-        }
-        if (const auto* m = in->find("mock_st2110")) {
-            if (c.decklink_device != "mock")
-                throw std::runtime_error(path + ": input.mock_st2110 needs device \"mock\"");
-            if (m->type() == json::Value::Type::Bool) {
-                if (m->as_bool()) c.decklink_mock_ip = decklink::MockIp{};
-            } else if (m->is_object()) {
-                decklink::MockIp ip;
-                ip.ptp_locked = get_bool(*m, "ptp_locked", true, path);
-                ip.margin_ns = static_cast<long long>(m->number("margin_ns").value_or(double(ip.margin_ns)));
-                ip.grandmaster = m->string("grandmaster").value_or(ip.grandmaster);
-                ip.channel_order = m->string("channel_order").value_or("");
-                ip.ptime_ms = m->number("ptime_ms").value_or(ip.ptime_ms);
-                if (const auto* files = m->find("audio_sdp_files")) {
-                    if (!files->is_array())
-                        throw std::runtime_error(path + ": input.mock_st2110.audio_sdp_files must be a list");
-                    for (const auto& f : files->as_array()) {
-                        if (!f.is_string())
-                            throw std::runtime_error(path + ": input.mock_st2110.audio_sdp_files must be file names");
-                        const auto file = resolve(base, f.as_string());
-                        std::ifstream is(file, std::ios::binary);
-                        if (!is) throw std::runtime_error(path + ": cannot read SDP file " + file);
-                        ip.audio_sdps.emplace_back(std::istreambuf_iterator<char>(is), std::istreambuf_iterator<char>());
-                    }
-                }
-                c.decklink_mock_ip = std::move(ip);
-            } else {
-                throw std::runtime_error(path + ": input.mock_st2110 must be true/false or an object");
+    const auto* in1 = doc.find("input");
+    const auto* ins = doc.find("inputs");
+    if (in1 && ins) throw std::runtime_error(path + ": give \"input\" or \"inputs\", not both");
+    std::vector<const json::Value*> in_list;
+    if (ins) {
+        if (!ins->is_array() || ins->as_array().empty() || ins->as_array().size() > std::size_t(kMaxInputs))
+            throw std::runtime_error(path + ": \"inputs\" must be a list of 1 to " + std::to_string(kMaxInputs) + " inputs");
+        for (const auto& v : ins->as_array()) in_list.push_back(&v);
+    } else if (in1) {
+        in_list.push_back(in1);
+    }
+    if (in_list.empty()) throw std::runtime_error(path + ": missing \"input\" object");
+    for (std::size_t i = 0; i < in_list.size(); ++i) {
+        const json::Value* in = in_list[i];
+        const std::string where = in_list.size() > 1 ? "inputs[" + std::to_string(i) + "]" : std::string("input");
+        if (!in->is_object()) throw std::runtime_error(path + ": " + where + " must be an object");
+        InputConfig x;
+        x.index = static_cast<int>(i);
+        x.type = in->string("type").value_or("file");
+        if (x.type == "file") {
+            x.path = resolve(base, in->string("path").value_or(""));
+            if (x.path.empty()) throw std::runtime_error(path + ": " + where + ".path is required for a file input");
+            x.audio_path = resolve(base, in->string("audio_path").value_or(""));
+            x.realtime = get_bool(*in, "realtime", true, path);
+            x.loop = get_bool(*in, "loop", false, path);
+        } else if (x.type == "generator") {
+            // The in-app loopback: generator output straight into the reader.
+            if (in_list.size() > 1)
+                throw std::runtime_error(path + ": the in-app loopback input works alone; for two inputs use \"output\" "
+                                         "with decklink inputs on device \"mock\"");
+            x.generator = parse_generator(*in, base, path + ": " + where);
+            x.realtime = get_bool(*in, "realtime", true, path);
+            const double mf = in->number("max_frames").value_or(0.0);
+            if (!(mf >= 0 && mf == std::floor(mf))) throw std::runtime_error(path + ": " + where + ".max_frames must be a whole number >= 0");
+            x.generator_max_frames = static_cast<long long>(mf);
+        } else if (x.type == "decklink") {
+            // Live capture (spec 5.2). "device": an index from `valid devices`,
+            // part of a device name, or "mock" (the software loopback card).
+            x.decklink_device = in->string("device").value_or("0");
+            x.decklink_mode = in->string("mode").value_or("1080p59.94");
+            x.decklink_channels = static_cast<int>(in->number("channels").value_or(16));
+            const bool mock = x.decklink_device == "mock";
+            try {
+                decklink::find_mode(x.decklink_mode);
+            } catch (const std::exception& e) {
+                throw std::runtime_error(path + ": " + where + ".mode: " + e.what());
             }
+            if (x.decklink_channels < 1 || x.decklink_channels > 64)
+                throw std::runtime_error(path + ": " + where + ".channels must be 1-64");
+            if (const auto v = in->number("mock_ptp_offset_us")) {
+                if (!mock) throw std::runtime_error(path + ": " + where + ".mock_ptp_offset_us is for device \"mock\" only");
+                if (!(std::fabs(*v) <= 1e6)) throw std::runtime_error(path + ": " + where + ".mock_ptp_offset_us must be within ±1 s");
+                x.mock_ptp_offset_us = *v;
+            }
+            const auto df = in->number("mock_delay_frames");
+            const auto da = in->number("mock_audio_delay_ms");
+            if ((df || da) && (!mock || i == 0))
+                throw std::runtime_error(path + ": " + where + ".mock_delay_frames and mock_audio_delay_ms are for a second "
+                                         "input on device \"mock\"");
+            if (df && !(*df >= 0 && *df <= 600 && *df == std::floor(*df)))
+                throw std::runtime_error(path + ": " + where + ".mock_delay_frames must be a whole number 0-600");
+            if (da && !(*da >= 0 && *da <= 1000))
+                throw std::runtime_error(path + ": " + where + ".mock_audio_delay_ms must be 0-1000");
+            x.mock_delay_frames = static_cast<int>(df.value_or(0));
+            x.mock_audio_delay_ms = da.value_or(0);
+            if (const auto* m = in->find("mock_st2110")) {
+                if (!mock) throw std::runtime_error(path + ": " + where + ".mock_st2110 needs device \"mock\"");
+                if (m->type() == json::Value::Type::Bool) {
+                    if (m->as_bool()) x.decklink_mock_ip = decklink::MockIp{};
+                } else if (m->is_object()) {
+                    decklink::MockIp ip;
+                    ip.ptp_locked = get_bool(*m, "ptp_locked", true, path);
+                    ip.margin_ns = static_cast<long long>(m->number("margin_ns").value_or(double(ip.margin_ns)));
+                    ip.grandmaster = m->string("grandmaster").value_or(ip.grandmaster);
+                    ip.channel_order = m->string("channel_order").value_or("");
+                    ip.ptime_ms = m->number("ptime_ms").value_or(ip.ptime_ms);
+                    if (const auto* files = m->find("audio_sdp_files")) {
+                        if (!files->is_array())
+                            throw std::runtime_error(path + ": " + where + ".mock_st2110.audio_sdp_files must be a list");
+                        for (const auto& f : files->as_array()) {
+                            if (!f.is_string())
+                                throw std::runtime_error(path + ": " + where + ".mock_st2110.audio_sdp_files must be file names");
+                            const auto file = resolve(base, f.as_string());
+                            std::ifstream is(file, std::ios::binary);
+                            if (!is) throw std::runtime_error(path + ": cannot read SDP file " + file);
+                            ip.audio_sdps.emplace_back(std::istreambuf_iterator<char>(is), std::istreambuf_iterator<char>());
+                        }
+                    }
+                    x.decklink_mock_ip = std::move(ip);
+                } else {
+                    throw std::runtime_error(path + ": " + where + ".mock_st2110 must be true/false or an object");
+                }
+            }
+        } else {
+            throw std::runtime_error(path + ": " + where + ".type must be \"file\", \"generator\" or \"decklink\"");
         }
-    } else {
-        throw std::runtime_error(path + ": input.type must be \"file\", \"generator\" or \"decklink\"");
+        c.inputs.push_back(std::move(x));
     }
 
     // Generator out (spec 5.2c, 15.3): the generator played out of a card.
@@ -248,7 +279,7 @@ Config load_config(const std::string& path) {
         if (c.output_preroll_frames < 2 || c.output_preroll_frames > 600)
             throw std::runtime_error(path + ": output.preroll_frames must be 2-600");
         c.output_generator = parse_generator(*o, base, path + ": output");
-        if (c.output_enabled && c.input_type == "generator")
+        if (c.output_enabled && c.inputs.front().type == "generator")
             throw std::runtime_error(path + ": \"output\" and the in-app loopback input are exclusive "
                                      "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
@@ -399,44 +430,54 @@ Config load_config(const std::string& path) {
     return c;
 }
 
-std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic<bool>* stop) {
-    if (cfg.input_type == "file") {
+std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::atomic<bool>* stop) {
+    if (in.type == "file") {
         source::FileOptions o;
-        o.path = cfg.input_path;
-        o.audio_path = cfg.input_audio_path;
-        o.realtime = cfg.realtime;
-        o.loop = cfg.loop;
+        o.path = in.path;
+        o.audio_path = in.audio_path;
+        o.realtime = in.realtime;
+        o.loop = in.loop;
         o.stop = stop;
         return std::make_unique<source::FileSource>(std::move(o));
     }
-    if (cfg.input_type == "generator") {
+    if (in.type == "generator") {
         gen::LoopbackOptions o;
-        o.realtime = cfg.realtime;
-        o.max_frames = cfg.generator_max_frames;
+        o.realtime = in.realtime;
+        o.max_frames = in.generator_max_frames;
         o.stop = stop;
         o.utc_now = [] { return utc::process_clock().now_ns(); };
         o.utc_quality = [] { return utc::quality(utc::process_clock().status()); };
         try {
-            return std::make_unique<gen::LoopbackSource>(cfg.generator, o);
+            return std::make_unique<gen::LoopbackSource>(in.generator, o);
         } catch (const std::exception& e) {
             throw source::SourceError(std::string("generator: ") + e.what());
         }
     }
-    if (cfg.input_type == "decklink") {
+    if (in.type == "decklink") {
         decklink::CaptureOptions o;
-        o.device = cfg.decklink_device;
-        o.mode = cfg.decklink_mode;
-        o.audio_channels = cfg.decklink_channels;
+        o.device = in.decklink_device;
+        o.mode = in.decklink_mode;
+        o.audio_channels = in.decklink_channels;
         o.stop = stop;
-        if (cfg.decklink_device == "mock") {
+        if (in.decklink_device == "mock") {
             auto mock = decklink::shared_mock();
-            mock->set_ip(cfg.decklink_mock_ip);
-            mock->set_ptp(cfg.mock_ptp_offset_us.has_value(), std::llround(cfg.mock_ptp_offset_us.value_or(0) * 1000));
-            o.card = mock;
+            if (in.index == 0) {
+                // The card's own settings come from input 1.
+                mock->set_ip(in.decklink_mock_ip);
+                mock->set_ptp(in.mock_ptp_offset_us.has_value(), std::llround(in.mock_ptp_offset_us.value_or(0) * 1000));
+                o.card = mock;
+            } else {
+                o.card = decklink::mock_tap(mock, in.mock_delay_frames, in.mock_audio_delay_ms);
+            }
         }
         return std::make_unique<decklink::DeckLinkSource>(std::move(o));
     }
-    throw source::SourceError("input type \"" + cfg.input_type + "\" is not implemented yet");
+    throw source::SourceError("input type \"" + in.type + "\" is not implemented yet");
+}
+
+std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic<bool>* stop) {
+    if (cfg.inputs.empty()) throw source::SourceError("no input configured");
+    return open_source(cfg.inputs.front(), stop);
 }
 
 std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
@@ -453,9 +494,88 @@ std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
     }
 }
 
+namespace {
+
+// One input's whole analysis (MatchBox manual 8.3.8: every input is
+// measured all the time): its source and capture queue, profile and K_cal,
+// readers, QR sources, UTC timeline and watchdog.
+struct Lane {
+    int index = 0;                    // 0-based
+    source::Source* src = nullptr;
+    profile::InputFormat fmt;
+    std::string src_class;
+    std::string format_short;         // "1080p59.94"
+    profile::SourceProfile prof;
+    bool use_valid = true, use_glass = true;
+    std::string no_valid_why;
+    profile::FormatCheck check;
+    bool overridden = false;
+    std::optional<calibration::Entry> kcal_valid, kcal_glass;
+    std::string glass_cfg_mode, glass_cal_mode;
+    std::unique_ptr<live::AutoReader> an;
+    utc::Timeline input_utc;
+    std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
+    std::unique_ptr<ingest::Ingest> capture;
+    meter::Meter meters;
+    st2110::Status ip_now;
+    std::string ip_why;
+    int ip_channels = 0;
+    std::chrono::steady_clock::time_point next_ip_check, last_unit;
+    std::deque<double> analysis_errors;
+    double stream_t = 0;
+    bool stalled = false, ended = false;
+    bool empty = false;               // its queue was empty when last polled
+    long long frames = 0;
+    // Built-in generator self-calibration (loopback input only).
+    gen::LoopbackSource* loopback = nullptr;
+    bool self_cal = false;
+    double self_cal_from = -1;
+    std::vector<double> self_cal_deltas;
+    std::set<long long> self_cal_cycles;
+
+    std::optional<calibration::Entry> kcal_for(std::string_view mode) const {
+        return mode == "GLASS" ? kcal_glass : kcal_valid;
+    }
+};
+
+std::string short_format(const profile::InputFormat& fmt) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%d%c%.2f", fmt.height, fmt.progressive ? 'p' : 'i', fmt.fps());
+    std::string r = b;
+    while (r.back() == '0') r.pop_back();
+    if (r.back() == '.') r.pop_back();
+    return r;
+}
+
+// A QR source counts as locked while its codes keep being read.
+constexpr double kQrLockS = 2.0;
+
+}  // namespace
+
 Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
             const std::atomic<bool>& stop, web::Server* web, const decklink::GeneratorOutput* output) {
+    return run(cfg, std::vector<source::Source*>{&src}, out, stop, web, output);
+}
+
+Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const std::vector<std::ostream*>& out,
+            const std::atomic<bool>& stop, web::Server* web, const decklink::GeneratorOutput* output) {
     Summary sum;
+    if (srcs.empty()) throw std::invalid_argument("service::run: no input");
+    const bool multi = srcs.size() > 1;
+    std::vector<std::unique_ptr<Lane>> lanes;
+    for (std::size_t i = 0; i < srcs.size(); ++i) {
+        auto l = std::make_unique<Lane>();
+        l->index = static_cast<int>(i);
+        l->src = srcs[i];
+        l->fmt = srcs[i]->format();
+        l->src_class = srcs[i]->source_class();
+        l->format_short = short_format(l->fmt);
+        lanes.push_back(std::move(l));
+    }
+    // The input the web UI shows: the Video Timing reference (Jack, Dec 17).
+    std::atomic<int> shown{0};
+    auto ref_lane = [&]() -> Lane& { return *lanes[static_cast<std::size_t>(shown.load())]; };
+
     // Recent events, for clients that connect later.
     std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
     // A log stream that stops taking lines (a full disk, a removed drive)
@@ -498,11 +618,19 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         while (recent.size() > 50) recent.pop_front();
         write(o, "event");
     };
+    // An input's own event: says which input when there are several.
+    auto lane_event = [&](const Lane& l, double t, const std::string& text) {
+        event(t, multi ? "input " + std::to_string(l.index + 1) + ": " + text : text);
+    };
+    auto tag = [&](json::Object& o, const Lane& l) -> json::Object& {
+        if (multi) o.add("input", l.index + 1);
+        return o;
+    };
     auto fail = [&](int code, const std::string& msg) {
         if (web) {
             json::Object st;
             st.add("type", "status").add("state", code == kRefused ? "REFUSED" : "ERROR").add("error", msg)
-                .add("format", src.format().describe()).add("source", src.source_class());
+                .add("format", ref_lane().fmt.describe()).add("source", ref_lane().src_class);
             web->set_status(st.str());
         }
         write(line("error").add("message", msg), "error");
@@ -512,42 +640,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                   .add("measurements", sum.measurements), "stop");
         return sum;
     };
-
-    const auto fmt = src.format();
-    const std::string src_class = src.source_class();
-
-    // Profile: explicit, or selected from a directory by the input format.
-    // Readers: AUTO runs both and shows whichever signal is present;
-    // VALID or GLASS pins one. The VALID reader needs a source profile;
-    // in AUTO, an input no profile covers (a 720p30 camera) reads Glass only.
-    profile::SourceProfile prof;
-    bool use_valid = cfg.mode != "GLASS";
-    const bool use_glass = cfg.mode != "VALID";
-    std::string no_valid_why;
-    try {
-        if (!use_valid) {
-            // Glass only: no clock to profile.
-        } else if (!cfg.profile_path.empty()) {
-            prof = profile::load(cfg.profile_path);
-        } else if (!cfg.profile_dir.empty()) {
-            std::vector<std::string> report;
-            auto sel = profile::select(cfg.profile_dir, fmt, &report);
-            if (!sel) {
-                std::string why = "no profile in '" + cfg.profile_dir + "' matches input " + fmt.describe();
-                for (const auto& r : report) why += "; " + r;
-                if (!use_glass) return fail(kRefused, why);
-                use_valid = false;
-                no_valid_why = why;
-            } else {
-                prof = *sel;
-            }
-        } else {
-            use_valid = false;
-            no_valid_why = "no profile configured";
-        }
-    } catch (const std::exception& e) {
-        return fail(kError, std::string("profile: ") + e.what());
-    }
+    auto input_name = [&](const Lane& l) { return multi ? "input " + std::to_string(l.index + 1) + " " : std::string(); };
 
     calibration::Store cal;
     try {
@@ -555,160 +648,190 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     } catch (const std::exception& e) {
         return fail(kError, std::string("calibration: ") + e.what());
     }
-    // K_cal keys: Glass calibrates per phone model (spec 8.3). The model
-    // comes from the phone's own QR code (field 03) once one is read; until
-    // then from the config's glass.phone_model, if any.
-    const std::string glass_cfg_mode =
-        cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
-    std::string glass_cal_mode = glass_cfg_mode;
-    auto kcal_valid = use_valid ? cal.find("VALID", fmt.video_key(), src_class) : std::nullopt;
-    auto kcal_glass = use_glass ? cal.find(glass_cal_mode, fmt.video_key(), src_class) : std::nullopt;
-    auto kcal_for = [&](std::string_view mode) { return mode == "GLASS" ? kcal_glass : kcal_valid; };
-    const auto& kcal = use_valid ? kcal_valid : kcal_glass;  // the start line's
 
-    {
-        auto s = line("start");
-        s.add("version", kVersion).add("config", cfg.config_path).add("source", src_class)
-            .add("input", src.describe()).add("format", fmt.describe()).add("mode", cfg.mode).add("valid_reader", use_valid)
-            .add("glass_reader", use_glass).add("profile", prof.name)
-            .add("profile_path", prof.path).add("profile_verified", prof.verified);
-        if (kcal) s.add("k_cal_ms", kcal->k_cal_ms, 4).add("calibration", cal.path);
-        else s.add_null("k_cal_ms").add("calibration", cal.path.empty() ? "none" : cal.path);
-        write(s, "start");
-    }
-    auto check = use_valid ? profile::check(prof, fmt) : profile::FormatCheck{};
-    if (!use_valid) check.ok = true;
-    if (!check.ok && !cfg.allow_profile_mismatch) {
-        std::string why = "profile '" + prof.name + "' does not match input " + fmt.describe();
-        for (const auto& p : check.problems) why += "; " + p;
-        return fail(kRefused, why);
-    }
-    if (!no_valid_why.empty()) event(0.0, "VALID reader off (" + no_valid_why + "); reading MatchBox Glass only");
-    // The built-in generator calibrates itself (Jack, Dec 14) from the
-    // live stream: every offset, inversion and phase shift goes to 0 and
-    // offset/tone changes are refused until the reader has measured
-    // kSelfCalCycles cycles of it (LOCKED readings only); the median of those readings is the
-    // path's K_cal. Then the configured offsets go back on air. An entry
-    // in the calibration file still wins.
-    auto* loopback = dynamic_cast<gen::LoopbackSource*>(&src);
-    bool self_cal = use_valid && !kcal_valid && loopback;
-    double self_cal_from = -1;            // stream time the zeroed signal is on air
-    std::vector<double> self_cal_deltas;  // cycle readings since then
-    std::set<long long> self_cal_cycles;
-    struct ReleaseOnExit {
-        gen::LoopbackSource* src;
-        web::Server* web;
-        bool* active;
-        ~ReleaseOnExit() {
-            if (!*active) return;
-            src->end_hold();
-            if (web) web->set_generator_lock("");
+    for (auto& lp : lanes) {
+        Lane& l = *lp;
+        // Profile: explicit, or selected from a directory by the input format.
+        // Readers: AUTO runs both and shows whichever signal is present;
+        // VALID or GLASS pins one. The VALID reader needs a source profile;
+        // in AUTO, an input no profile covers (a 720p30 camera) reads Glass only.
+        l.use_valid = cfg.mode != "GLASS";
+        l.use_glass = cfg.mode != "VALID";
+        try {
+            if (!l.use_valid) {
+                // Glass only: no clock to profile.
+            } else if (!cfg.profile_path.empty()) {
+                l.prof = profile::load(cfg.profile_path);
+            } else if (!cfg.profile_dir.empty()) {
+                std::vector<std::string> report;
+                auto sel = profile::select(cfg.profile_dir, l.fmt, &report);
+                if (!sel) {
+                    std::string why = "no profile in '" + cfg.profile_dir + "' matches " + input_name(l) + "input " + l.fmt.describe();
+                    for (const auto& r : report) why += "; " + r;
+                    if (!l.use_glass) return fail(kRefused, why);
+                    l.use_valid = false;
+                    l.no_valid_why = why;
+                } else {
+                    l.prof = *sel;
+                }
+            } else {
+                l.use_valid = false;
+                l.no_valid_why = "no profile configured";
+            }
+        } catch (const std::exception& e) {
+            return fail(kError, std::string("profile: ") + e.what());
         }
-    } self_cal_guard{loopback, web, &self_cal};
-    if (self_cal) {
-        loopback->begin_hold();
-        if (web) web->set_generator_lock(kSelfCalLock);
-        event(0.0, "built-in generator: calibrating its path bias from the live stream, all offsets at 0; offset changes are locked until done");
-    } else if (use_valid && !kcal_valid) {
-        event(0.0, "no K_cal for VALID " + fmt.video_key() + " from a " + src_class + " source: readings are UNCAL");
-    }
-    if (use_glass && !kcal_glass)
-        event(0.0, "no K_cal for " + glass_cal_mode + " " + fmt.video_key() + " from a " + src_class +
-                       " source: Glass readings are UNCAL");
+        // K_cal keys: Glass calibrates per phone model (spec 8.3). The model
+        // comes from the phone's own QR code (field 03) once one is read; until
+        // then from the config's glass.phone_model, if any.
+        l.glass_cfg_mode = cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
+        l.glass_cal_mode = l.glass_cfg_mode;
+        if (l.use_valid) l.kcal_valid = cal.find("VALID", l.fmt.video_key(), l.src_class);
+        if (l.use_glass) l.kcal_glass = cal.find(l.glass_cal_mode, l.fmt.video_key(), l.src_class);
+        const auto& kcal = l.use_valid ? l.kcal_valid : l.kcal_glass;  // the start line's
 
-    live::Config lc;
-    lc.profile = prof;
-    lc.format = fmt;
-    lc.allow_profile_mismatch = cfg.allow_profile_mismatch;
-    lc.filter_window = cfg.filter_window;
-    lc.analysis_interval_s = cfg.analysis_interval_s;
-    lc.video_window_cycles = cfg.video_window_cycles;
-    std::unique_ptr<live::Analyzer> valid_reader;
-    std::unique_ptr<glass::Analyzer> glass_reader;
-    if (use_glass) {
-        glass::Config gc;
-        gc.format = fmt;
-        gc.distance_m = cfg.glass_distance_m;
-        gc.shutter_fraction = cfg.glass_shutter_fraction;
-        gc.roi = cfg.glass_roi;
-        gc.filter_window = std::min(cfg.filter_window, 3);  // Glass sessions are short: 3 cycles = 12 s
-        glass_reader = std::make_unique<glass::Analyzer>(gc);
+        {
+            auto s = line("start");
+            tag(s, l);
+            s.add("version", kVersion).add("config", cfg.config_path).add("source", l.src_class)
+                .add("input", l.src->describe()).add("format", l.fmt.describe()).add("mode", cfg.mode).add("valid_reader", l.use_valid)
+                .add("glass_reader", l.use_glass).add("profile", l.prof.name)
+                .add("profile_path", l.prof.path).add("profile_verified", l.prof.verified);
+            if (multi) s.add("inputs", static_cast<int>(lanes.size()));
+            if (kcal) s.add("k_cal_ms", kcal->k_cal_ms, 4).add("calibration", cal.path);
+            else s.add_null("k_cal_ms").add("calibration", cal.path.empty() ? "none" : cal.path);
+            write(s, "start");
+        }
+        l.check = l.use_valid ? profile::check(l.prof, l.fmt) : profile::FormatCheck{};
+        if (!l.use_valid) l.check.ok = true;
+        if (!l.check.ok && !cfg.allow_profile_mismatch) {
+            std::string why = "profile '" + l.prof.name + "' does not match " + input_name(l) + "input " + l.fmt.describe();
+            for (const auto& p : l.check.problems) why += "; " + p;
+            return fail(kRefused, why);
+        }
+        l.overridden = !l.check.ok;
+        if (!l.no_valid_why.empty()) lane_event(l, 0.0, "VALID reader off (" + l.no_valid_why + "); reading MatchBox Glass only");
+        // The built-in generator calibrates itself (Jack, Dec 14) from the
+        // live stream: every offset, inversion and phase shift goes to 0 and
+        // offset/tone changes are refused until the reader has measured
+        // kSelfCalCycles cycles of it (LOCKED readings only); the median of those readings is the
+        // path's K_cal. Then the configured offsets go back on air. An entry
+        // in the calibration file still wins.
+        l.loopback = dynamic_cast<gen::LoopbackSource*>(l.src);
+        l.self_cal = l.use_valid && !l.kcal_valid && l.loopback;
+        if (l.self_cal) {
+            l.loopback->begin_hold();
+            if (web) web->set_generator_lock(kSelfCalLock);
+            lane_event(l, 0.0, "built-in generator: calibrating its path bias from the live stream, all offsets at 0; offset changes are locked until done");
+        } else if (l.use_valid && !l.kcal_valid) {
+            lane_event(l, 0.0, "no K_cal for VALID " + l.fmt.video_key() + " from a " + l.src_class + " source: readings are UNCAL");
+        }
+        if (l.use_glass && !l.kcal_glass)
+            lane_event(l, 0.0, "no K_cal for " + l.glass_cal_mode + " " + l.fmt.video_key() + " from a " + l.src_class +
+                                   " source: Glass readings are UNCAL");
+
+        live::Config lc;
+        lc.profile = l.prof;
+        lc.format = l.fmt;
+        lc.allow_profile_mismatch = cfg.allow_profile_mismatch;
+        lc.filter_window = cfg.filter_window;
+        lc.analysis_interval_s = cfg.analysis_interval_s;
+        lc.video_window_cycles = cfg.video_window_cycles;
+        std::unique_ptr<live::Analyzer> valid_reader;
+        std::unique_ptr<glass::Analyzer> glass_reader;
+        if (l.use_glass) {
+            glass::Config gc;
+            gc.format = l.fmt;
+            gc.distance_m = cfg.glass_distance_m;
+            gc.shutter_fraction = cfg.glass_shutter_fraction;
+            gc.roi = cfg.glass_roi;
+            gc.filter_window = std::min(cfg.filter_window, 3);  // Glass sessions are short: 3 cycles = 12 s
+            glass_reader = std::make_unique<glass::Analyzer>(gc);
+        }
+        if (l.use_valid) valid_reader = std::make_unique<live::Analyzer>(lc);
+        l.an = std::make_unique<live::AutoReader>(std::move(valid_reader), std::move(glass_reader));
     }
-    if (use_valid) valid_reader = std::make_unique<live::Analyzer>(lc);
-    live::AutoReader an(std::move(valid_reader), std::move(glass_reader));
+    struct ReleaseOnExit {
+        std::vector<std::unique_ptr<Lane>>* lanes;
+        web::Server* web;
+        ~ReleaseOnExit() {
+            for (auto& l : *lanes) {
+                if (!l->self_cal) continue;
+                l->loopback->end_hold();
+                if (web) web->set_generator_lock("");
+            }
+        }
+    } self_cal_guard{&lanes, web};
 
     auto label = [&](int ch) {
         const auto it = cfg.channel_labels.find(ch);
         return it == cfg.channel_labels.end() ? std::string() : it->second;
     };
-    auto corrected = [&](double raw, std::string_view mode) -> std::optional<double> {
-        const auto k = kcal_for(mode);
+    auto corrected = [&](const Lane& l, double raw, std::string_view mode) -> std::optional<double> {
+        const auto k = l.kcal_for(mode);
         if (!k) return std::nullopt;
         return raw - k->k_cal_ms;
     };
-    const bool overridden = !check.ok;
 
-    // Wall-clock time (QR Notes part 7): NTP status, and the input's
-    // timeline on UTC, for absolute latency against a QR code's T.
+    // Wall-clock time (QR Notes part 7): NTP status, and each input's
+    // timeline on UTC, for absolute latency against a QR code's T and for
+    // Content between inputs.
     utc::Clock& clock = utc::process_clock();
-    utc::Timeline input_utc;
-    // QR sources in the picture: Glass phones, MatchBox generators (ours too).
-    qrmon::Monitor qr_sources;
     // Auto K_cal key: GLASS:<model> from the Glass phone's QR code. A
     // model with no entry falls back to the configured key's entry.
-    auto glass_model_from_qr = [&](double t) {
-        const auto* p = qr_sources.primary();
+    auto glass_model_from_qr = [&](Lane& l, double t) {
+        const auto* p = l.qr->primary();
         if (!p || !p->is_glass() || !p->device || p->device->model.empty()) return;
         const std::string want = "GLASS:" + p->device->model;
-        if (want == glass_cal_mode) return;
-        glass_cal_mode = want;
-        kcal_glass = cal.find(want, fmt.video_key(), src_class);
+        if (want == l.glass_cal_mode) return;
+        l.glass_cal_mode = want;
+        l.kcal_glass = cal.find(want, l.fmt.video_key(), l.src_class);
         std::string text = "Glass phone " + p->device->model + " read from its QR code: ";
         char b[96];
-        if (kcal_glass) {
-            std::snprintf(b, sizeof b, "K_cal %+.4f ms (", kcal_glass->k_cal_ms);
+        if (l.kcal_glass) {
+            std::snprintf(b, sizeof b, "K_cal %+.4f ms (", l.kcal_glass->k_cal_ms);
             text += b + want + ")";
-        } else if (const auto fb = cal.find(glass_cfg_mode, fmt.video_key(), src_class)) {
-            kcal_glass = fb;
-            std::snprintf(b, sizeof b, "no K_cal for %s, using %s's %+.4f ms", want.c_str(), glass_cfg_mode.c_str(), fb->k_cal_ms);
+        } else if (const auto fb = cal.find(l.glass_cfg_mode, l.fmt.video_key(), l.src_class)) {
+            l.kcal_glass = fb;
+            std::snprintf(b, sizeof b, "no K_cal for %s, using %s's %+.4f ms", want.c_str(), l.glass_cfg_mode.c_str(), fb->k_cal_ms);
             text += b;
         } else {
-            text += "no K_cal for " + want + " " + fmt.video_key() + " from a " + src_class + " source: Glass readings are UNCAL";
+            text += "no K_cal for " + want + " " + l.fmt.video_key() + " from a " + l.src_class + " source: Glass readings are UNCAL";
         }
-        event(t, text);
+        lane_event(l, t, text);
     };
-    auto drain = [&] {
+    auto drain = [&](Lane& l) {
         bool any = false;
-        for (const auto& e : an.take_events()) event(e.t_s, e.text);
-        for (const auto& m : an.take_measurements()) {
+        for (const auto& e : l.an->take_events()) lane_event(l, e.t_s, e.text);
+        for (const auto& m : l.an->take_measurements()) {
             ++sum.measurements;
             any = true;
             auto o = line("measurement");
-            o.add("stream_t", m.audio_epoch_s).add("mode", m.mode).add("family", m.family).add("source", src_class)
-                .add("format", fmt.video_key()).add("channel", m.channel);
-            if (const auto l = label(m.channel); !l.empty()) o.add("label", l);
-            o.add("status", analysis::status_name(m.status)).add("calibrated", kcal_for(m.mode).has_value())
-                .add("offset_ms", corrected(m.headline_ms, m.mode), 4).add("raw_ms", m.headline_ms, 4)
+            tag(o, l);
+            o.add("stream_t", m.audio_epoch_s).add("mode", m.mode).add("family", m.family).add("source", l.src_class)
+                .add("format", l.fmt.video_key()).add("channel", m.channel);
+            if (const auto lb = label(m.channel); !lb.empty()) o.add("label", lb);
+            o.add("status", analysis::status_name(m.status)).add("calibrated", l.kcal_for(m.mode).has_value())
+                .add("offset_ms", corrected(l, m.headline_ms, m.mode), 4).add("raw_ms", m.headline_ms, 4)
                 .add("cycle_raw_ms", m.delta_ms, 4).add("audio_epoch_s", m.audio_epoch_s, 6)
                 .add("video_epoch_s", m.video_epoch_s, 6);
-            if (overridden) o.add("profile_overridden", true);
+            if (l.overridden) o.add("profile_overridden", true);
             write(o, "measurement");
             // Absolute latency against QR event times (QR Notes part 7).
-            if (const auto v = input_utc.to_utc(m.video_epoch_s))
-                qr_sources.epoch(*v, input_utc.to_utc(m.audio_epoch_s));
-            if (self_cal && self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && std::string_view(m.family) == "VALID" && m.status == analysis::Status::Locked &&
-                m.audio_epoch_s > self_cal_from) {
-                self_cal_deltas.push_back(m.delta_ms);
-                self_cal_cycles.insert(std::llround(m.audio_epoch_s / prof.cycle_period_s.value_or(4.004)));
+            if (const auto v = l.input_utc.to_utc(m.video_epoch_s))
+                l.qr->epoch(*v, l.input_utc.to_utc(m.audio_epoch_s));
+            if (l.self_cal && l.self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && std::string_view(m.family) == "VALID" &&
+                m.status == analysis::Status::Locked && m.audio_epoch_s > l.self_cal_from) {
+                l.self_cal_deltas.push_back(m.delta_ms);
+                l.self_cal_cycles.insert(std::llround(m.audio_epoch_s / l.prof.cycle_period_s.value_or(4.004)));
             }
         }
         return any;
     };
-    bool input_stalled = false;  // the input watchdog fired; see kInputStallS
     // The display model (spec 9.2): header, every channel, recent events.
     // The same object is the log's periodic status line (without events)
-    // and the web UI's /api/status.
-    auto clock_json = [&] {
+    // and the web UI's /api/status. It shows the reference input.
+    auto clock_json = [&](const Lane& l) {
         const auto c = clock.status();
         json::Object k;
         if (c.server.empty()) k.add_null("ntp_server");
@@ -716,14 +839,14 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         k.add("primary", c.primary).add("fallback", c.fallback).add("on_fallback", c.on_fallback);
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
-            .add("stratum", c.stratum).add("input_on_utc", input_utc.to_utc(0).has_value());
+            .add("stratum", c.stratum).add("input_on_utc", l.input_utc.to_utc(0).has_value());
         if (c.error.empty()) k.add_null("error");
         else k.add("error", c.error);
         return k.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).
-    auto transport_json = [&] {
-        const auto r = src.transport();
+    auto transport_json = [&](const Lane& l) {
+        const auto r = l.src->transport();
         json::Object o;
         o.add("state", transport::state_name(r.state));
         if (r.why.empty()) o.add_null("why");
@@ -741,41 +864,54 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         else o.add_null("margin_ns");
         return o.str();
     };
-    // Video Timing (MatchBox manual 8.3.8-8.3.11), one row per input; this
-    // analyzer has one input, which is therefore the reference. Content =
-    // its picture timing against the reference input's (0.0 for the
-    // reference itself). Latency = picture delay from the QR source's T,
-    // with (n/5) the lower of the source's clock score and ours.
-    const std::string format_short = [&] {
-        char b[32];
-        std::snprintf(b, sizeof b, "%d%c%.2f", fmt.height, fmt.progressive ? 'p' : 'i', fmt.fps());
-        std::string r = b;
-        while (r.back() == '0') r.pop_back();
-        if (r.back() == '.') r.pop_back();
-        return r;
-    }();
-    auto video_timing = [&](double t, const utc::Quality& ours) {
-        const auto now_utc = input_utc.to_utc(t);
-        json::Object in;
-        in.add("input", 1).add("ref", true).add("format", format_short)
-            .add("content_ms", qrmon::content_ms(qr_sources, qr_sources), 1);
-        const auto* p = qr_sources.primary();
-        if (p) in.add("source", qrmon::describe(*p)).add("source_id", p->id).add("kind", p->is_glass() ? "GLASS" : "MATCHBOX");
-        else in.add_null("source");
-        std::optional<double> latency;
-        std::optional<int> quality;
-        int n = 0;
-        if (p && p->time_usable() && now_utc) {
-            const auto tm = qr_sources.timing(*p, *now_utc);
-            latency = tm.video_ms;
-            n = tm.n;
-            quality = qrmon::clock_score(*p, ours);
+    // Video Timing (MatchBox manual 8.3.8-8.3.11), one row per input.
+    // Content = the input's picture timing against the reference input's
+    // (0.0 for the reference itself; inputs with QR codes must share a
+    // source). Latency = picture delay from the QR source's T, with (n/5)
+    // the lower of the source's clock score and ours. "qr": the input's QR
+    // source is being read now (Jack, Dec 17: a check so nobody guesses),
+    // "qr_time": and it carries a usable time. Transport: the input's
+    // offset from the PTP grid minus the reference's (both measuring).
+    auto video_timing = [&](const utc::Quality& ours) {
+        Lane& rl = ref_lane();
+        const auto ref_tr = rl.src->transport();
+        std::string rows = "[";
+        for (auto& lp : lanes) {
+            Lane& l = *lp;
+            const double t = l.stream_t;
+            const auto now_utc = l.input_utc.to_utc(t);
+            json::Object in;
+            const bool is_ref = &l == &rl;
+            in.add("input", l.index + 1).add("ref", is_ref).add("format", l.format_short)
+                .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(l.an->snapshot().state))
+                .add("content_ms", qrmon::content_ms(*l.qr, *rl.qr), 1);
+            const auto* p = l.qr->primary();
+            const bool reading = p && !l.ended && !l.stalled && t - p->last_seen_s <= kQrLockS;
+            in.add("qr", reading).add("qr_time", reading && p->time_usable());
+            if (p) in.add("source", qrmon::describe(*p)).add("source_id", p->id).add("kind", p->is_glass() ? "GLASS" : "MATCHBOX");
+            else in.add_null("source");
+            std::optional<double> latency;
+            std::optional<int> quality;
+            int n = 0;
+            if (p && p->time_usable() && now_utc) {
+                const auto tm = l.qr->timing(*p, *now_utc);
+                latency = tm.video_ms;
+                n = tm.n;
+                quality = qrmon::clock_score(*p, ours);
+            }
+            in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours));
+            if (quality) in.add("quality", *quality);
+            else in.add_null("quality");
+            if (p) in.add("source_score", utc::score(qrmon::source_quality(*p, ours)));
+            const auto tr = l.src->transport();
+            std::optional<double> tr_us;
+            if (tr.state == transport::State::Measuring && ref_tr.state == transport::State::Measuring)
+                tr_us = tr.offset_us - ref_tr.offset_us;
+            in.add("transport_us", tr_us, 1);
+            if (rows.size() > 1) rows += ',';
+            rows += in.str();
         }
-        in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours));
-        if (quality) in.add("quality", *quality);
-        else in.add_null("quality");
-        if (p) in.add("source_score", utc::score(qrmon::source_quality(*p, ours)));
-        return json::Object().add("ref", 1).add_raw("inputs", "[" + in.str() + "]").str();
+        return json::Object().add("ref", rl.index + 1).add_raw("inputs", rows + "]").str();
     };
     bool clock_was_synced = false, clock_was_fallback = false;
     auto check_clock = [&](double t) {
@@ -794,14 +930,10 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // PTP lock and margin of error and the input audio flow layout from its
     // SDPs, polled about once a second on the wall clock. Not a measurement
     // input: the reader still learns offsets from the signal alone.
-    const std::string ip_why = src_class == "generator" ? "loopback" : src_class == "file" ? "file input" : src_class;
-    const int ip_channels = cfg.input_type == "decklink" ? cfg.decklink_channels : 0;
-    auto read_ip = [&] {
-        const auto r = src.ip_report();
-        return r ? st2110::summarize(*r, ip_channels) : st2110::no_input(ip_why);
+    auto read_ip = [&](const Lane& l) {
+        const auto r = l.src->ip_report();
+        return r ? st2110::summarize(*r, l.ip_channels) : st2110::no_input(l.ip_why);
     };
-    st2110::Status ip_now = read_ip();
-    if (ip_now.input == st2110::InputKind::Ip) event(0.0, "2110 input: " + ip_now.text);
     auto ip_layout = [](const st2110::Status& s) {
         std::string k;
         for (const auto& a : s.audio)
@@ -809,38 +941,48 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
                  st2110::compact_order(a.info.groups) + ";";
         return k;
     };
-    auto next_ip_check = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    auto check_ip = [&](double t) {
+    for (auto& lp : lanes) {
+        Lane& l = *lp;
+        l.ip_why = l.src_class == "generator" ? "loopback" : l.src_class == "file" ? "file input" : l.src_class;
+        const auto ci = static_cast<std::size_t>(l.index);
+        l.ip_channels = ci < cfg.inputs.size() && cfg.inputs[ci].type == "decklink" ? cfg.inputs[ci].decklink_channels : 0;
+        l.ip_now = read_ip(l);
+        if (l.ip_now.input == st2110::InputKind::Ip) lane_event(l, 0.0, "2110 input: " + l.ip_now.text);
+        l.next_ip_check = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    }
+    auto check_ip = [&](Lane& l, double t) {
         const auto now = std::chrono::steady_clock::now();
-        if (now < next_ip_check) return;
-        next_ip_check = now + std::chrono::seconds(1);
-        st2110::Status was = std::move(ip_now);
-        ip_now = read_ip();
-        if (ip_now.input != st2110::InputKind::Ip) return;
-        const auto& p = ip_now.ptp;
+        if (now < l.next_ip_check) return;
+        l.next_ip_check = now + std::chrono::seconds(1);
+        st2110::Status was = std::move(l.ip_now);
+        l.ip_now = read_ip(l);
+        if (l.ip_now.input != st2110::InputKind::Ip) return;
+        const auto& p = l.ip_now.ptp;
         // Transport timing holds its reading while the card's PTP is unlocked.
-        if (auto* dl = dynamic_cast<decklink::DeckLinkSource*>(&src); dl && p.available)
+        if (auto* dl = dynamic_cast<decklink::DeckLinkSource*>(l.src); dl && p.available)
             dl->set_ptp_status(p.locked, p.margin_ns);
         if (was.input == st2110::InputKind::Ip && was.ptp.locked != p.locked)
-            event(t, p.locked ? "PTP locked to grandmaster " + p.grandmaster : std::string("PTP lock LOST"));
+            lane_event(l, t, p.locked ? "PTP locked to grandmaster " + p.grandmaster : std::string("PTP lock LOST"));
         else if (was.ptp.locked && p.locked && was.ptp.grandmaster != p.grandmaster)
-            event(t, "PTP grandmaster changed: " + was.ptp.grandmaster + " -> " + p.grandmaster);
-        if (was.input == st2110::InputKind::Ip && ip_layout(was) != ip_layout(ip_now))
-            event(t, "2110 audio layout changed: " + ip_now.text);
+            lane_event(l, t, "PTP grandmaster changed: " + was.ptp.grandmaster + " -> " + p.grandmaster);
+        if (was.input == st2110::InputKind::Ip && ip_layout(was) != ip_layout(l.ip_now))
+            lane_event(l, t, "2110 audio layout changed: " + l.ip_now.text);
     };
-    auto status = [&](double t, bool with_events) {
+    auto status = [&](bool with_events) {
+        Lane& l = ref_lane();
+        const double t = l.stream_t;
         const auto ours = utc::quality(clock.status());
-        const auto s = an.snapshot();
+        const auto s = l.an->snapshot();
         const auto& broles = s.blits;  // BLITS roles, groups and downmixes (live reader)
         std::optional<double> blits_period;
         const bool glass_shown = s.mode == "GLASS";
-        const auto shown_kcal = kcal_for(s.mode);
+        const auto shown_kcal = l.kcal_for(s.mode);
         std::string chans = "[";
         for (const auto& c : s.channels) {
             if (chans.size() > 1) chans += ',';
             json::Object o;
             o.add("channel", c.channel);
-            if (const auto l = label(c.channel); !l.empty()) o.add("label", l);
+            if (const auto lb = label(c.channel); !lb.empty()) o.add("label", lb);
             // Group, measured as MatchBox does: GLITS A-H from the carrier
             // frequency, BLITS 1/2 from the section-3 tone (2 / 1.5 kHz).
             const auto bi = static_cast<std::size_t>(c.channel - 1);
@@ -871,7 +1013,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             if (!c.family.empty()) o.add("family", c.family);
             if (!glass_shown) o.add("level_dbfs", c.level_dbfs, 2);
             o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
-                .add("offset_ms", c.headline_ms ? corrected(*c.headline_ms, s.mode) : std::nullopt, 4)
+                .add("offset_ms", c.headline_ms ? corrected(l, *c.headline_ms, s.mode) : std::nullopt, 4)
                 .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
                 .add("min_raw_ms", c.min_ms, 4).add("max_raw_ms", c.max_ms, 4).add("std_ms", c.std_ms, 4)
                 .add("n", c.n_total).add("f0_hz", c.f0_hz, 3)
@@ -896,12 +1038,14 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         }
         auto o = line("status");
         o.add_raw("coherence_ref", cref.str());
-        o.add("stream_t", t).add("state", input_stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode).add("source", src_class)
-            .add("format", fmt.describe()).add("profile", glass_shown ? std::string() : prof.name)
-            .add("profile_verified", prof.verified)
-            .add("profile_overridden", overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", self_cal)
+        o.add("input", l.index + 1).add("inputs", static_cast<int>(lanes.size()));
+        o.add("stream_t", t).add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode)
+            .add("source", l.src_class)
+            .add("format", l.fmt.describe()).add("profile", glass_shown ? std::string() : l.prof.name)
+            .add("profile_verified", l.prof.verified)
+            .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
-            .add("k_cal_key", glass_shown ? glass_cal_mode : std::string("VALID"))
+            .add("k_cal_key", glass_shown ? l.glass_cal_mode : std::string("VALID"))
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
         if (s.video_method.empty()) o.add_null("video_method");
         else o.add("video_method", s.video_method);
@@ -919,7 +1063,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         if (s.glass_roi) {
             const auto& r = *s.glass_roi;
             o.add_raw("glass_roi", json::Object().add("x", r[0]).add("y", r[1]).add("w", r[2]).add("h", r[3])
-                                         .add("frame_width", fmt.width).add("frame_height", fmt.height).str());
+                                         .add("frame_width", l.fmt.width).add("frame_height", l.fmt.height).str());
         }
         if (s.glass_fade_peak) o.add("glass_fade_peak", *s.glass_fade_peak, 3);
         // The clock ring's BLITS map, from video alone (display only).
@@ -929,11 +1073,11 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
             .add("discontinuities", s.discontinuities)
             .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
-            .add_raw("clock", clock_json())
-            .add_raw("transport", transport_json())
-            .add_raw("st2110", st2110::to_json(ip_now))
-            .add_raw("qr", qr_sources.json(t, input_utc.to_utc(t), ours))
-            .add_raw("video_timing", video_timing(t, ours))
+            .add_raw("clock", clock_json(l))
+            .add_raw("transport", transport_json(l))
+            .add_raw("st2110", st2110::to_json(l.ip_now))
+            .add_raw("qr", l.qr->json(t, l.input_utc.to_utc(t), ours))
+            .add_raw("video_timing", video_timing(ours))
             .add_raw("channels", chans);
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
@@ -947,9 +1091,9 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         }
         return o;
     };
-    auto publish_status = [&](double t) {
+    auto publish_status = [&] {
         if (!web) return;
-        const std::string st = status(t, true).str();
+        const std::string st = status(true).str();
         web->set_status(st);
         web->publish("status", st);
     };
@@ -977,11 +1121,23 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         cs[2].choices.push_back({"auto", "Auto"});
         for (int ch = 1; ch <= 16; ++ch) cs[2].choices.push_back({std::to_string(ch), std::to_string(ch)});
         cs[2].value = "auto";
+        // The reference input (Video Timing's Ref radio): Content is read
+        // against it, and the page shows its readings.
+        web::Control ri;
+        ri.id = "ref_input";
+        ri.label = "Reference input";
+        ri.kind = web::Control::Kind::Choice;
+        ri.group = "Inputs";
+        ri.help = "The input Video Timing measures the others against; the readout tables show this input.";
+        for (const auto& lp : lanes) ri.choices.push_back({std::to_string(lp->index + 1), std::to_string(lp->index + 1)});
+        ri.value = "1";
+        ri.enabled = multi;
+        cs.push_back(std::move(ri));
         web->set_controls(std::move(cs));
     }
-    double stream_t = 0;
     auto apply_controls = [&] {
         if (!web) return;
+        const double stream_t = ref_lane().stream_t;
         for (const auto& n : web->take_notes()) event(stream_t, n);
         for (const auto& a : web->take_actions()) {
             auto o = line("control");
@@ -989,13 +1145,23 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
             if (!a.value.empty()) o.add("value", a.value);
             o.add("peer", a.peer);
             write(o, "control");
-            if (a.id == "restart") an.restart("operator restart (" + a.peer + ")", stream_t);
-            else if (a.id == "marker") event(stream_t, "operator marker (" + a.peer + ")");
-            else if (a.id == "coherence_ref") {
+            if (a.id == "restart") {
+                for (auto& l : lanes) l->an->restart("operator restart (" + a.peer + ")", l->stream_t);
+            } else if (a.id == "marker") {
+                event(stream_t, "operator marker (" + a.peer + ")");
+            } else if (a.id == "coherence_ref") {
                 try {
-                    an.set_coherence_ref(a.value == "auto" ? std::nullopt : std::optional<int>(std::stoi(a.value)));
+                    for (auto& l : lanes)
+                        l->an->set_coherence_ref(a.value == "auto" ? std::nullopt : std::optional<int>(std::stoi(a.value)));
                 } catch (const std::exception& e) {
                     event(stream_t, std::string("coherence reference not changed: ") + e.what());
+                }
+            } else if (a.id == "ref_input") {
+                const int n = std::atoi(a.value.c_str());
+                if (n >= 1 && n <= static_cast<int>(lanes.size()) && n - 1 != shown.load()) {
+                    shown = n - 1;
+                    event(stream_t, "reference input set to " + std::to_string(n) + " (" + a.peer + ")");
+                    publish_status();
                 }
             }
             else if (a.id == "preview_fps")
@@ -1009,10 +1175,9 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     };
 
     double next_status = cfg.status_interval_s, next_web = 0;
-    // Audio meters (display only): the reader's input levels, published
+    // Audio meters (display only): the shown input's levels, published
     // on the wall clock so a faster-than-real-time file does not flood
     // the browser.
-    meter::Meter meters;
     auto next_meter = std::chrono::steady_clock::now();
     // Generator out health (spec 15.3: an underrun is a fault), polled on
     // the wall clock.
@@ -1025,6 +1190,7 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
         next_out_check = now + std::chrono::seconds(1);
         const auto st = output->stats();
         const long long late = st.late - out_seen.late, dropped = st.dropped - out_seen.dropped;
+        const double stream_t = ref_lane().stream_t;
         if (late > 0 || dropped > 0)
             event(stream_t, "generator out: " + std::to_string(late) + " late, " + std::to_string(dropped) +
                                 " dropped frame(s) (" + std::to_string(st.late) + " / " + std::to_string(st.dropped) +
@@ -1035,138 +1201,202 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
     // An exception inside the analysis restarts the measurement instead of
     // ending the service (an appliance must keep running). Repeated
     // failures within a minute of stream time still end it.
-    std::deque<double> analysis_errors;
-    auto analysis_failed = [&](const char* what) {
-        event(stream_t, std::string("analysis error: ") + what + "; measurement restarted");
-        analysis_errors.push_back(stream_t);
-        while (!analysis_errors.empty() && analysis_errors.front() < stream_t - 60.0) analysis_errors.pop_front();
-        if (analysis_errors.size() >= kMaxAnalysisErrors)
-            throw std::runtime_error(std::string("analysis failed ") + std::to_string(kMaxAnalysisErrors) +
+    auto analysis_failed = [&](Lane& l, const char* what) {
+        lane_event(l, l.stream_t, std::string("analysis error: ") + what + "; measurement restarted");
+        l.analysis_errors.push_back(l.stream_t);
+        while (!l.analysis_errors.empty() && l.analysis_errors.front() < l.stream_t - 60.0) l.analysis_errors.pop_front();
+        if (l.analysis_errors.size() >= kMaxAnalysisErrors)
+            throw std::runtime_error(input_name(l) + "analysis failed " + std::to_string(kMaxAnalysisErrors) +
                                      " times within 60 s; last: " + what);
-        an.restart("analysis error", stream_t);
+        l.an->restart("analysis error", l.stream_t);
     };
-    publish_status(0);
-    try {
-        // Capture thread (spec 5.3): reads the source and feeds the preview;
-        // this thread only measures.
-        ingest::Ingest capture(src, kIngestBufferBytes, [web, &src](const video::Frame& f, double t) {
-            if (!web) return;
-            web->offer_frame(f, t);
-            // Chroma only for frames the colour preview will take (display
-            // only; the analysis queue gets luma either way).
-            src.set_want_color(web->preview_wants_color());
-        });
-        auto last_unit = std::chrono::steady_clock::now();
-        for (ingest::OwnedUnit owned;; capture.recycle(std::move(owned))) {
-            if (!capture.pop_for(0.25, owned)) {
-                // Nothing from the source: keep the controls and the UI
-                // alive, and after kInputStallS stop showing old readings.
-                apply_controls();
-                const double idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - last_unit).count();
-                if (!input_stalled && idle >= kInputStallS) {
-                    input_stalled = true;
-                    an.discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", stream_t);
-                                drain();
-                }
-                if (input_stalled) publish_status(stream_t);
-                continue;
-            }
-            last_unit = std::chrono::steady_clock::now();
-            if (input_stalled) {
-                input_stalled = false;
-                event(owned.t_s, "input resumed");
-            }
-            const source::Unit u = owned.view();
-            if (u.kind == source::Unit::Kind::End) {
-                if (!owned.error.empty()) throw std::runtime_error(owned.error);
+    // One input keeps its last state at the end, as before; with two, an
+    // input that has ended says so ("ENDED").
+    // Status timing follows the shown input's stream time (or, once it has
+    // ended, any input's).
+    auto timers = [&](Lane& l, bool measured) {
+        if (&l != &ref_lane() && !ref_lane().ended) {
+            if (measured) publish_status();
+            return;
+        }
+        if (l.stream_t >= next_status) {
+            write(status(false), "status_log");
+            next_status = l.stream_t + cfg.status_interval_s;
+        }
+        if (measured || l.stream_t >= next_web) {
+            publish_status();
+            next_web = l.stream_t + kWebStatusIntervalS;
+        }
+    };
+    auto self_calibrate = [&](Lane& l) {
+        if (l.self_cal && l.self_cal_from < 0 && !l.loopback->change_pending()) l.self_cal_from = l.stream_t;
+        if (!l.self_cal || static_cast<int>(l.self_cal_cycles.size()) < kSelfCalCycles) return;
+        const double k = dsp::median(l.self_cal_deltas);
+        const auto [lo, hi] = std::minmax_element(l.self_cal_deltas.begin(), l.self_cal_deltas.end());
+        calibration::Entry e;
+        e.format = l.fmt.video_key();
+        e.source = l.src_class;
+        e.k_cal_ms = k;
+        e.note = "built-in generator self-calibration (live stream, offsets 0)";
+        l.kcal_valid = e;
+        l.self_cal = false;
+        l.loopback->end_hold();
+        if (web) web->set_generator_lock("");
+        char buf[200];
+        std::snprintf(buf, sizeof buf,
+                      "built-in generator self-calibrated: K_cal %+.4f ms (%zu readings over %d cycles, spread %.4f ms); offsets unlocked",
+                      k, l.self_cal_deltas.size(), kSelfCalCycles, *hi - *lo);
+        lane_event(l, l.stream_t, buf);
+    };
+    // One unit from an input. False: the input has ended.
+    auto process = [&](Lane& l, ingest::OwnedUnit& owned) -> bool {
+        l.last_unit = std::chrono::steady_clock::now();
+        if (l.stalled) {
+            l.stalled = false;
+            lane_event(l, owned.t_s, "input resumed");
+        }
+        const source::Unit u = owned.view();
+        if (u.kind == source::Unit::Kind::End) {
+            if (!owned.error.empty()) throw std::runtime_error(input_name(l) + owned.error);
+            l.ended = true;
+            if (sum.reason.empty() || &l == &ref_lane())
                 sum.reason = stop.load() ? "stopped" : (u.text.empty() ? "end of input" : u.text);
-                break;
-            }
-            if (u.t_s < stream_t - 1.0) {
-                // Stream time restarted lower (a card's streams restarted):
-                // the status timers follow it.
+            if (multi && !stop.load()) lane_event(l, l.stream_t, "ended (" + (u.text.empty() ? std::string("end of input") : u.text) + ")");
+            return false;
+        }
+        const bool shown_now = &l == &ref_lane();
+        if (u.t_s < l.stream_t - 1.0) {
+            // Stream time restarted lower (a card's streams restarted):
+            // the status timers follow it.
+            if (shown_now) {
                 next_status = u.t_s;
                 next_web = u.t_s;
-                stream_t = u.t_s;
             }
-            stream_t = std::max(stream_t, u.t_s);
-            try {
-                switch (u.kind) {
-                    case source::Unit::Kind::Frame:
-                        ++sum.frames;
-                        input_utc.observe(u.t_s, owned.arrived_ns + clock.offset_ns());
-                        an.push_frame(u.frame, u.t_s);
-                        qr_sources.push(u.frame, u.t_s);
-                        for (const auto& [et, text] : qr_sources.take_events()) event(et, text);
-                        if (use_glass) glass_model_from_qr(u.t_s);
-                        break;
-                    case source::Unit::Kind::Audio:
-                        an.push_audio(u.audio, u.channels, u.t_s);
-                        if (web) {
-                            meters.push(u.audio, u.channels);
-                            web->offer_audio(u.audio, u.channels, fmt.sample_rate);
-                        }
-                        break;
-                    case source::Unit::Kind::Discontinuity:
-                        an.discontinuity(u.text, u.t_s);
-                                        break;
-                    case source::Unit::Kind::End: break;
-                }
-            } catch (const std::exception& e) {
-                analysis_failed(e.what());
+            l.stream_t = u.t_s;
+        }
+        l.stream_t = std::max(l.stream_t, u.t_s);
+        try {
+            switch (u.kind) {
+                case source::Unit::Kind::Frame:
+                    ++sum.frames;
+                    ++l.frames;
+                    l.input_utc.observe(u.t_s, owned.arrived_ns + clock.offset_ns());
+                    l.an->push_frame(u.frame, u.t_s);
+                    l.qr->push(u.frame, u.t_s);
+                    for (const auto& [et, text] : l.qr->take_events()) lane_event(l, et, text);
+                    if (l.use_glass) glass_model_from_qr(l, u.t_s);
+                    break;
+                case source::Unit::Kind::Audio:
+                    l.an->push_audio(u.audio, u.channels, u.t_s);
+                    if (web && shown_now) {
+                        l.meters.push(u.audio, u.channels);
+                        web->offer_audio(u.audio, u.channels, l.fmt.sample_rate);
+                    }
+                    break;
+                case source::Unit::Kind::Discontinuity:
+                    l.an->discontinuity(u.text, u.t_s);
+                    break;
+                case source::Unit::Kind::End: break;
             }
-            check_output();
-            check_clock(stream_t);
-            check_ip(stream_t);
-            apply_controls();
-            if (self_cal && self_cal_from < 0 && !loopback->change_pending()) self_cal_from = stream_t;
-            if (self_cal && static_cast<int>(self_cal_cycles.size()) >= kSelfCalCycles) {
-                const double k = dsp::median(self_cal_deltas);
-                const auto [lo, hi] = std::minmax_element(self_cal_deltas.begin(), self_cal_deltas.end());
-                calibration::Entry e;
-                e.format = fmt.video_key();
-                e.source = src_class;
-                e.k_cal_ms = k;
-                e.note = "built-in generator self-calibration (live stream, offsets 0)";
-                kcal_valid = e;
-                self_cal = false;
-                loopback->end_hold();
-                if (web) web->set_generator_lock("");
-                char buf[200];
-                std::snprintf(buf, sizeof buf,
-                              "built-in generator self-calibrated: K_cal %+.4f ms (%zu readings over %d cycles, spread %.4f ms); offsets unlocked",
-                              k, self_cal_deltas.size(), kSelfCalCycles, *hi - *lo);
-                event(stream_t, buf);
-            }
-            if (web && !meters.empty()) {
-                const auto now = std::chrono::steady_clock::now();
-                if (now >= next_meter) {
-                    web->publish("meters", meters.take_json());
-                    next_meter = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                           std::chrono::duration<double>(kMeterIntervalS));
-                }
-            }
-            const bool measured = drain();
-            if (stream_t >= next_status) {
-                write(status(stream_t, false), "status_log");
-                next_status = stream_t + cfg.status_interval_s;
-            }
-            if (measured || stream_t >= next_web) {
-                publish_status(stream_t);
-                next_web = stream_t + kWebStatusIntervalS;
+        } catch (const std::exception& e) {
+            analysis_failed(l, e.what());
+        }
+        check_output();
+        check_clock(ref_lane().stream_t);
+        check_ip(l, l.stream_t);
+        apply_controls();
+        self_calibrate(l);
+        if (web && shown_now && !l.meters.empty()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next_meter) {
+                web->publish("meters", l.meters.take_json());
+                next_meter = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                       std::chrono::duration<double>(kMeterIntervalS));
             }
         }
+        timers(l, drain(l));
+        return true;
+    };
+    publish_status();
+    try {
+        // Capture threads (spec 5.3), one per input: each reads its source
+        // and feeds the preview when it is the shown input; this thread only
+        // measures.
+        for (auto& lp : lanes) {
+            Lane* l = lp.get();
+            l->capture = std::make_unique<ingest::Ingest>(*l->src, kIngestBufferBytes, [web, l, &shown](const video::Frame& f, double t) {
+                if (!web || shown.load() != l->index) return;
+                web->offer_frame(f, t);
+                // Chroma only for frames the colour preview will take (display
+                // only; the analysis queue gets luma either way).
+                l->src->set_want_color(web->preview_wants_color());
+            });
+            l->last_unit = std::chrono::steady_clock::now();
+        }
+        ingest::OwnedUnit owned;
+        std::size_t next_lane = 0;
+        for (;;) {
+            // Round robin: one unit from each input that has one.
+            bool any = false, live = false;
+            for (std::size_t k = 0; k < lanes.size(); ++k) {
+                Lane& l = *lanes[(next_lane + k) % lanes.size()];
+                if (l.ended) continue;
+                live = true;
+                l.empty = !l.capture->pop_for(0.0, owned);
+                if (l.empty) continue;
+                any = true;
+                process(l, owned);
+                l.capture->recycle(std::move(owned));
+            }
+            next_lane = (next_lane + 1) % lanes.size();
+            if (!live) break;
+            if (!any) {
+                // Nothing queued: wait on the first live input a little.
+                Lane* w = nullptr;
+                for (auto& lp : lanes)
+                    if (!lp->ended) { w = lp.get(); break; }
+                if (w->capture->pop_for(multi ? 0.02 : 0.25, owned)) {
+                    w->empty = false;
+                    process(*w, owned);
+                    w->capture->recycle(std::move(owned));
+                    continue;
+                }
+                apply_controls();
+            }
+            // Input watchdog: after kInputStallS with nothing from an input,
+            // stop showing its old readings. Only an input whose queue is
+            // empty counts: one still queued is waiting on this thread (the
+            // other input's analysis burst), not on its source.
+            const auto now = std::chrono::steady_clock::now();
+            bool stalled_any = false;
+            for (auto& lp : lanes) {
+                Lane& l = *lp;
+                if (l.ended || !l.empty) continue;
+                const double idle = std::chrono::duration<double>(now - l.last_unit).count();
+                if (!l.stalled && idle >= kInputStallS) {
+                    l.stalled = true;
+                    l.an->discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", l.stream_t);
+                    drain(l);
+                }
+                stalled_any = stalled_any || l.stalled;
+            }
+            if (stalled_any && !any) publish_status();
+        }
         if (web) web->set_controls({});  // nothing left to operate
-        if (!stop.load()) an.flush();
-        drain();
-        write(status(stream_t, false), "status_log");
-        publish_status(stream_t);
+        for (auto& lp : lanes) {
+            if (!stop.load()) lp->an->flush();
+            drain(*lp);
+        }
+        write(status(false), "status_log");
+        publish_status();
     } catch (const std::exception& e) {
         if (web) web->set_controls({});
         return fail(kError, e.what());
     }
-    sum.discontinuities = an.snapshot().discontinuities;
-    write(line("stop").add("reason", sum.reason).add("exit_code", sum.exit_code).add("stream_t", stream_t)
+    for (auto& lp : lanes) sum.discontinuities += lp->an->snapshot().discontinuities;
+    double end_t = 0;
+    for (auto& lp : lanes) end_t = std::max(end_t, lp->stream_t);
+    write(line("stop").add("reason", sum.reason).add("exit_code", sum.exit_code).add("stream_t", end_t)
               .add("frames", sum.frames).add("measurements", sum.measurements)
               .add("discontinuities", sum.discontinuities), "stop");
     return sum;

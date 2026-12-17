@@ -8,6 +8,8 @@
 // Configuration (JSON; relative paths are relative to the config file):
 //
 //   {
+//     // "inputs": [ {...}, {...} ] instead analyses two inputs at once; a second
+//     // mock DeckLink input may add "mock_delay_frames": 1, "mock_audio_delay_ms": 0
 //     "input": { "type": "file", "path": "media/x.mov",
 //                "audio_path": "...", "realtime": true, "loop": false },
 //     // or { "type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16 }
@@ -89,26 +91,45 @@
 
 namespace valid::service {
 
-struct Config {
-    std::string config_path;
-
-    std::string input_type = "file";  // "file" | "generator" | "decklink"
-    std::string input_path, input_audio_path;
+// One input (spec 5.2): a file, the in-app loopback, or a DeckLink.
+struct InputConfig {
+    int index = 0;                    // 0-based position in "inputs" (input 1 is 0)
+    std::string type = "file";        // "file" | "generator" | "decklink"
+    std::string path, audio_path;
     bool realtime = true, loop = false;
-    // input.type "generator": the in-app loopback (spec 15). Its settings
+    // type "generator": the in-app loopback (spec 15). Its settings
     // stay with the source; the analyzer never sees them.
     gen::GeneratorConfig generator;
     long long generator_max_frames = 0;  // 0: until stopped
-    // input.type "decklink": live capture (spec 5.2).
+    // type "decklink": live capture (spec 5.2).
     std::string decklink_device = "0", decklink_mode = "1080p59.94";
     int decklink_channels = 16;
     // Device "mock" only: model an ST 2110 card whose PTP-locked RTP stamps
     // put the source this far from the PTP frame grid (transport timing
     // demo and tests). Unset: the mock gives no stamps, as an SDI card.
     std::optional<double> mock_ptp_offset_us;
-    // input.mock_st2110 (device "mock" only): the mock card pretends to be
+    // mock_st2110 (device "mock" only): the mock card pretends to be
     // an ST 2110 card for the diagnostics line.
     std::optional<decklink::MockIp> decklink_mock_ip;
+    // Device "mock", second and later inputs: the same mock card's wire
+    // seen this many frames late, its sound by that plus mock_audio_delay_ms
+    // (decklink::mock_tap): two paths from one generator.
+    int mock_delay_frames = 0;
+    double mock_audio_delay_ms = 0;
+};
+
+// Inputs analysed at once (MatchBox manual 8.3.8: Video Timing between
+// inputs). The DeckLink IP card has two capture channels.
+inline constexpr int kMaxInputs = 2;
+
+struct Config {
+    std::string config_path;
+
+    // "input" (one) or "inputs" (1 to kMaxInputs). Every input is analysed
+    // in full all the time; the web UI shows the one picked as the
+    // reference in Video Timing (Jack, Dec 17), and Content is each input's
+    // picture timing against it.
+    std::vector<InputConfig> inputs;
 
     // Top-level "output": the generator played out of a DeckLink (15.3).
     bool output_enabled = false;
@@ -153,6 +174,8 @@ struct Config {
 // Throws std::runtime_error (with the file name) on any invalid setting.
 Config load_config(const std::string& path);
 
+std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::atomic<bool>* stop);
+// Input 1.
 std::unique_ptr<source::Source> open_source(const Config& cfg, const std::atomic<bool>* stop);
 // The configured generator output, started; nullptr if none. Throws
 // std::runtime_error naming the device or setting the card refused.
@@ -171,6 +194,12 @@ struct Summary {
 // `output`, when given, is the generator out (spec 15.3) running beside
 // the reader: its late and dropped frames and a feeder failure are logged
 // as events (the reader carries on).
+// `srcs` are the configured inputs, in order (one per cfg.inputs entry).
+// With more than one, every log line from an input carries "input" (1-based)
+// and its events say which input; the run ends when every input has ended.
+Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const std::vector<std::ostream*>& out,
+            const std::atomic<bool>& stop, web::Server* web = nullptr,
+            const decklink::GeneratorOutput* output = nullptr);
 Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostream*>& out,
             const std::atomic<bool>& stop, web::Server* web = nullptr,
             const decklink::GeneratorOutput* output = nullptr);
