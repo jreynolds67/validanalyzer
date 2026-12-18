@@ -28,6 +28,9 @@ constexpr double kLearnGiveUpS = 24.0;
 // (Jack, Dec 18: 25 %): a reading on any VALID matters more than refusing
 // every dip a camera might make. A missed flash (2x) stays out.
 constexpr double kFlashCycleTolerance = 0.25;
+// The drawn-ring fit replaces the motion map's clock only when it moves the
+// centre or radius by more than this fraction of the radius.
+constexpr double kSnapMinFraction = 0.04;
 constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
 constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
 constexpr double kF0EstimateS = 6.0;      // audio needed before estimating f0
@@ -281,6 +284,7 @@ void Analyzer::set_clock(const video::ClockGeometry& g, video::PolarBand band) {
     extractor_.emplace(g, band);
     state_ = State::Running;
     hand_good_t_ = NAN;  // first frame starts the clock (see video_feature)
+    hand_seen_here_ = false;
 }
 
 void Analyzer::video_clock(double t_s) {
@@ -317,7 +321,7 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
     switch (state_) {
         case State::Acquiring:
             if (const auto g = locate_step(f, t_s, false)) {
-                geom_ = *g;
+                geom_ = snap_to_ring(f, *g, t_s);
                 band_meter_.emplace(*geom_);
                 state_ = State::MeasuringBand;
                 emit(t_s, fmt("clock located at (%.1f, %.1f), radius %.1f px", geom_->center_x,
@@ -332,6 +336,7 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
                 extractor_.emplace(*geom_, *band_);
                 state_ = State::Running;
                 hand_good_t_ = t_s;
+                hand_seen_here_ = false;
                 emit(t_s, fmt("hand band %.0f-%.0f px; running", band_->lo, band_->hi));
             }
             break;
@@ -345,7 +350,8 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
             if (!std::isnan(hand_good_t_) && t_s - hand_good_t_ > kRelocateCycles * period()) {
                 // Anywhere in the picture: a DVE can put it far from where
                 // the profile expects; the hand fit then checks it is one.
-                if (const auto g = locate_step(f, t_s, true)) {
+                if (auto g = locate_step(f, t_s, true)) {
+                    g = snap_to_ring(f, *g, t_s);
                     const double r = geom_->ring_radius;
                     const bool moved = std::hypot(g->center_x - geom_->center_x, g->center_y - geom_->center_y) > kRelocateMoveFraction * r ||
                                        std::abs(g->ring_radius - r) > kRelocateMoveFraction * r;
@@ -368,6 +374,23 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
         }
         case State::ProfileMismatch: break;
     }
+}
+
+video::ClockGeometry Analyzer::snap_to_ring(const video::Frame& f, const video::ClockGeometry& g, double t_s) {
+    // The motion map is right on the VALID8 clock (its hand turns about the
+    // centre) and is kept as it is there; it is only replaced when the drawn
+    // ring is clearly elsewhere, as on a card whose marker is an arc
+    // travelling round the ring (the motion then sits off centre).
+    const auto r = video::refine_ring(f, g);
+    if (!r) return g;
+    const double shift = std::hypot(r->center_x - g.center_x, r->center_y - g.center_y);
+    if (shift < kSnapMinFraction * g.ring_radius && std::abs(r->ring_radius - g.ring_radius) < kSnapMinFraction * g.ring_radius)
+        return g;
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "clock fitted to the drawn ring: (%.1f, %.1f), radius %.1f px (motion map gave (%.1f, %.1f), %.1f px)",
+                  r->center_x, r->center_y, r->ring_radius, g.center_x, g.center_y, g.ring_radius);
+    emit(t_s, buf);
+    return *r;
 }
 
 std::optional<video::ClockGeometry> Analyzer::locate_step(const video::Frame& f, double t_s, bool anywhere) {
@@ -776,6 +799,7 @@ void Analyzer::analyze_video(bool final) {
         for (double e : hand.epochs_s) video_epochs_.push_back(frame_time(e * fps_));
         video_method_ = "hand";
         hand_good_t_ = video_.back().t;
+        hand_seen_here_ = true;
         if (motion_.frames() > 0) {  // the clock is back where it was: stop looking
             motion_ = video::MotionAccumulator{};
             qr_boxes_.clear();
@@ -790,6 +814,12 @@ void Analyzer::analyze_video(bool final) {
     } else {
         for (double r : flash_rel) video_epochs_.push_back(frame_time(r * fps_));
         video_method_ = flash_rel.empty() ? "none" : "flash";
+        // On a card with no hand (an arc marker), a flash on the VALID cycle
+        // shows the clock is where it was: no looking for it elsewhere, or
+        // it would be re-located every few cycles, dropping its video each
+        // time. Where a hand has been read, losing it still means the
+        // picture may have moved (a DVE), and the flash does not hold it.
+        if (hand.rejected && !flash_rel.empty() && !hand_seen_here_) hand_good_t_ = video_.back().t;
     }
 
     // Freeze each epoch the first time it is settled in the window.

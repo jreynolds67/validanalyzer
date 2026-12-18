@@ -1437,14 +1437,17 @@ function drawOverlay(s) {
   ov.setAttribute("viewBox", `0 0 ${g.width} ${g.height}`);
   const { center_x: cx, center_y: cy, ring_radius: r } = g;
   ov.append(svg("circle", { class: "ring", cx, cy, r }));
-  if (g.band_lo != null) {
+  // The hand band and event angle only mean something while a hand is
+  // read: on a flash-only card (an arc marker, no hand) they are hidden.
+  const handRead = s.video_method !== "flash";
+  if (handRead && g.band_lo != null) {
     ov.append(svg("circle", { class: "band", cx, cy, r: g.band_lo }));
     ov.append(svg("circle", { class: "band", cx, cy, r: g.band_hi }));
   }
   const k = r * 0.06;
   ov.append(svg("line", { class: "cross", x1: cx - k, y1: cy, x2: cx + k, y2: cy }));
   ov.append(svg("line", { class: "cross", x1: cx, y1: cy - k, x2: cx, y2: cy + k }));
-  if (s.event_angle_deg != null) {
+  if (handRead && s.event_angle_deg != null) {
     // Polar convention of the analyzer: x = cx + r cos θ, y = cy + r sin θ (y down).
     const a = s.event_angle_deg * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
     const r0 = g.band_lo != null ? g.band_lo : r * 0.5, r1 = r * 1.12;
