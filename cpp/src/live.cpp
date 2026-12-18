@@ -24,6 +24,10 @@ constexpr std::size_t kFlashAngleHistory = 5;  // ~20 s of flashes
 // whose flash never teaches it (no flash found, or a mirrored clock) falls
 // back to the profile's angle after this long.
 constexpr double kLearnGiveUpS = 24.0;
+// How far a flash interval may sit from the profile's cycle and still count
+// (Jack, Dec 18: 25 %): a reading on any VALID matters more than refusing
+// every dip a camera might make. A missed flash (2x) stays out.
+constexpr double kFlashCycleTolerance = 0.25;
 constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
 constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
 constexpr double kF0EstimateS = 6.0;      // audio needed before estimating f0
@@ -207,13 +211,12 @@ double Analyzer::period() const {
 }
 
 bool Analyzer::flash_train_on_cycle() const {
-    // The last three flashes, two intervals each within 1 % of the profile's
-    // cycle: a camera or graphics does not dip on the VALID cycle by chance.
-    if (flash_times_.size() < 3) return false;
+    // The last two flashes one cycle apart, within kFlashCycleTolerance (the
+    // same band the flash period is learned in).
+    if (flash_times_.size() < 2) return false;
     const double nominal = cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
     const std::size_t n = flash_times_.size();
-    for (std::size_t i = n - 2; i < n; ++i)
-        if (std::abs(flash_times_[i] - flash_times_[i - 1] - nominal) > 0.01 * nominal) return false;
+    if (std::abs(flash_times_[n - 1] - flash_times_[n - 2] - nominal) > kFlashCycleTolerance * nominal) return false;
     // ...and still flashing: the newest within one and a half cycles.
     return !video_.empty() && video_.back().t - flash_times_.back() < 1.5 * nominal;
 }
@@ -710,7 +713,7 @@ void Analyzer::analyze_video(bool final) {
         if (!flash_times_.empty() && t > flash_times_.back()) {
             const double d = t - flash_times_.back();
             const double nominal = cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
-            if (std::abs(d - nominal) < 0.05 * nominal) {
+            if (std::abs(d - nominal) < kFlashCycleTolerance * nominal) {
                 flash_intervals_.push_back(d);
                 if (flash_intervals_.size() > 16) flash_intervals_.pop_front();
             }
