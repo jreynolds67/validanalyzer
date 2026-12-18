@@ -87,12 +87,15 @@ FormatCheck check(const SourceProfile& p, const InputFormat& f) {
         std::snprintf(buf, sizeof buf, "sample rate: input %d Hz, profile %d Hz", f.sample_rate, *p.sample_rate);
         c.problems.push_back(buf);
     }
-    if (p.channels > 0 && f.audio_channels < p.channels) {
-        // Spec 5.2b: fewer channels than the profile (e.g. a 2110-30 flow
-        // split across inputs) is a configuration error, never silent NO_TONE.
-        std::snprintf(buf, sizeof buf, "audio channels: input delivers %d, profile expects %d",
-                      f.audio_channels, p.channels);
-        c.problems.push_back(buf);
+    if (f.audio_channels < 1) c.problems.push_back("input carries no audio channels");
+    if (p.channels > 0 && f.audio_channels > 0 && f.audio_channels < p.channels) {
+        // Fewer channels than the generator makes is normal: a mixer or a
+        // 2110-30 flow often returns only two or three of the 16. Each
+        // channel is identified by its own tone, so read what arrives and
+        // say so once; channels that carry no tone show NO_TONE as usual.
+        std::snprintf(buf, sizeof buf, "input delivers %d audio channels; the profile describes %d. "
+                      "Reading the %d that arrive", f.audio_channels, p.channels, f.audio_channels);
+        c.warnings.push_back(buf);
     }
     if (!p.verified) c.warnings.push_back("profile '" + p.name + "' is marked unverified (predicted, not measured)");
     if (p.event_angle_line_model)

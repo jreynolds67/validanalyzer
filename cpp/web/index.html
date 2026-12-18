@@ -815,7 +815,7 @@ const $ = (id) => document.getElementById(id);
 const STATUS_TEXT = { LOCKED: "LOCKED", ACQUIRING: "ACQUIRING", NO_TONE: "NO TONE",
                       NO_VIDEO_EVENT: "NO VIDEO EVENT", RANGE_WARNING: "RANGE WARNING",
                       FAMILY_MISMATCH: "NOT VALID", MONO_SUM_SUSPECT: "MONO SUMMED?",
-                      LOW_SNR: "TOO NOISY" };
+                      LOW_SNR: "TOO NOISY", NOT_DELIVERED: "NOT DELIVERED (the input carries no audio on this channel)" };
 let last = null, lastUpdate = 0, connected = false, stopped = null;
 const events = [];
 
@@ -827,7 +827,7 @@ function median(v) {
 
 function colour(ch, value, th) {
   if (ch.status === "ACQUIRING") return "c-blue";
-  if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
+  if (ch.status === "NO_TONE" || ch.status === "NOT_DELIVERED" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
   const a = Math.abs(value);
   if (ch.status === "LOCKED" && a <= th.green_ms) return "c-ok";
   return a <= th.amber_ms ? "c-amber" : "c-red";
@@ -1437,14 +1437,17 @@ function drawOverlay(s) {
   ov.setAttribute("viewBox", `0 0 ${g.width} ${g.height}`);
   const { center_x: cx, center_y: cy, ring_radius: r } = g;
   ov.append(svg("circle", { class: "ring", cx, cy, r }));
-  if (g.band_lo != null) {
+  // The hand band and event angle only mean something while a hand is
+  // read: on a flash-only card (an arc marker, no hand) they are hidden.
+  const handRead = s.video_method !== "flash";
+  if (handRead && g.band_lo != null) {
     ov.append(svg("circle", { class: "band", cx, cy, r: g.band_lo }));
     ov.append(svg("circle", { class: "band", cx, cy, r: g.band_hi }));
   }
   const k = r * 0.06;
   ov.append(svg("line", { class: "cross", x1: cx - k, y1: cy, x2: cx + k, y2: cy }));
   ov.append(svg("line", { class: "cross", x1: cx, y1: cy - k, x2: cx, y2: cy + k }));
-  if (s.event_angle_deg != null) {
+  if (handRead && s.event_angle_deg != null) {
     // Polar convention of the analyzer: x = cx + r cos θ, y = cy + r sin θ (y down).
     const a = s.event_angle_deg * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
     const r0 = g.band_lo != null ? g.band_lo : r * 0.5, r1 = r * 1.12;
@@ -2297,11 +2300,13 @@ function mtPaint(st) {
   st.val.classList.toggle("hot", st.holdDb != null && st.holdDb > MT.amber);
 }
 function mtUpdate(d) {
-  mtBuild(d.channels || 0);
+  // Always the generator's 16 meters (Jack, Dec 18); channels the input
+  // does not carry stay empty.
+  mtBuild(Math.max(16, d.channels || 0));
   const now = performance.now() / 1000;
   mt.last = now;
   mt.ch.forEach((st, c) => {
-    st.peak = d.peak_dbfs[c];
+    st.peak = c < (d.channels || 0) ? d.peak_dbfs[c] : null;
     if (st.peak != null && (st.holdDb == null || st.peak >= st.holdDb)) { st.holdDb = st.peak; st.holdT = now; }
     if (d.clip[c]) { st.clip = true; st.clipT = now; st.clipEl.classList.add("on"); }
     mtPaint(st);

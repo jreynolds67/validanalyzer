@@ -76,6 +76,16 @@ private:
 // edge. Throws std::runtime_error if no clock is found.
 ClockGeometry locate_clock(std::span<const float> activity, int width, int height);
 
+// Snaps a located clock onto the ring drawn in the picture: on rays from
+// the located centre, the strongest radial luma edge between 0.7 and 1.4
+// radii; the edges of the most common radius (one concentric edge of the
+// ring) are circle-fitted, with outliers dropped. nullopt when the picture
+// shows no clean circle there (fewer than half the rays agree, or the fit
+// is loose or far from the located clock). The motion map finds the clock
+// on any card; this puts the centre and radius on its drawn ring when the
+// motion is not a centred hand (an arc travelling round the ring).
+std::optional<ClockGeometry> refine_ring(const Frame& f, const ClockGeometry& g);
+
 // Radial band where the hand's motion lives, from the median per-frame
 // difference profile across radii.
 PolarBand measure_polar_band(std::span<const Frame> frames, const ClockGeometry& geom);

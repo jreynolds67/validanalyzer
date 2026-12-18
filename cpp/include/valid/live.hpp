@@ -307,6 +307,7 @@ private:
     // One frame of clock acquisition (motion map, QR boxes kept out); every
     // kAcquireFrames a located, plausible clock, else nullopt. anywhere: see
     // implausible_clock.
+    video::ClockGeometry snap_to_ring(const video::Frame& f, const video::ClockGeometry& g, double t_s);
     std::optional<video::ClockGeometry> locate_step(const video::Frame& f, double t_s, bool anywhere);
     // Forget the picture's timing (a moved clock); audio state is kept.
     void drop_video(double t_s);
@@ -321,6 +322,7 @@ private:
     void analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput& out);
     double audio_time(std::int64_t abs_index) const;
     double period() const;
+    bool flash_train_on_cycle() const;
     void emit(double t, std::string text);
     // Why a located clock cannot be the VALID clock (off the picture, or
     // far from the profile's geometry); nullopt when plausible.
@@ -367,6 +369,7 @@ private:
     // Stream time of the last window that gave hand epochs (NaN: none yet
     // since running began); long without one, the clock is looked for again.
     double hand_good_t_ = NAN;
+    bool hand_seen_here_ = false;  // a hand was read at the current clock geometry
 
     // Video ring and its analysis
     std::deque<VideoSample> video_;

@@ -65,7 +65,13 @@ int main(int argc, char** argv) {
     refuse(fmt(1280, 720, 60, 1), "720p60");
     refuse(fmt(1280, 720, 50, 1), "720p50");
     refuse(fmt(1280, 720, 60000, 1001, 16, 48000, false), "interlaced");
-    refuse(fmt(1280, 720, 60000, 1001, 8), "8 audio channels");
+    {
+        const auto c = profile::check(p, fmt(1280, 720, 60000, 1001, 3));
+        bool warned = false;
+        for (const auto& w : c.warnings) warned = warned || w.find("delivers 3 audio channels") != std::string::npos;
+        expect(c.ok && warned, "3 audio channels: accepted, with a warning");
+    }
+    refuse(fmt(1280, 720, 60000, 1001, 0), "no audio channels");
     refuse(fmt(1280, 720, 60000, 1001, 16, 44100), "44.1 kHz");
 
     profile::SourceProfile bare = p;
