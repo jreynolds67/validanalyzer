@@ -321,6 +321,7 @@ private:
     void analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput& out);
     double audio_time(std::int64_t abs_index) const;
     double period() const;
+    bool flash_train_on_cycle() const;
     void emit(double t, std::string text);
     // Why a located clock cannot be the VALID clock (off the picture, or
     // far from the profile's geometry); nullopt when plausible.

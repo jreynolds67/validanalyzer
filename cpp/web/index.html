@@ -815,7 +815,7 @@ const $ = (id) => document.getElementById(id);
 const STATUS_TEXT = { LOCKED: "LOCKED", ACQUIRING: "ACQUIRING", NO_TONE: "NO TONE",
                       NO_VIDEO_EVENT: "NO VIDEO EVENT", RANGE_WARNING: "RANGE WARNING",
                       FAMILY_MISMATCH: "NOT VALID", MONO_SUM_SUSPECT: "MONO SUMMED?",
-                      LOW_SNR: "TOO NOISY" };
+                      LOW_SNR: "TOO NOISY", NOT_DELIVERED: "NOT DELIVERED (the input carries no audio on this channel)" };
 let last = null, lastUpdate = 0, connected = false, stopped = null;
 const events = [];
 
@@ -827,7 +827,7 @@ function median(v) {
 
 function colour(ch, value, th) {
   if (ch.status === "ACQUIRING") return "c-blue";
-  if (ch.status === "NO_TONE" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
+  if (ch.status === "NO_TONE" || ch.status === "NOT_DELIVERED" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
   const a = Math.abs(value);
   if (ch.status === "LOCKED" && a <= th.green_ms) return "c-ok";
   return a <= th.amber_ms ? "c-amber" : "c-red";
@@ -2297,11 +2297,13 @@ function mtPaint(st) {
   st.val.classList.toggle("hot", st.holdDb != null && st.holdDb > MT.amber);
 }
 function mtUpdate(d) {
-  mtBuild(d.channels || 0);
+  // Always the generator's 16 meters (Jack, Dec 18); channels the input
+  // does not carry stay empty.
+  mtBuild(Math.max(16, d.channels || 0));
   const now = performance.now() / 1000;
   mt.last = now;
   mt.ch.forEach((st, c) => {
-    st.peak = d.peak_dbfs[c];
+    st.peak = c < (d.channels || 0) ? d.peak_dbfs[c] : null;
     if (st.peak != null && (st.holdDb == null || st.peak >= st.holdDb)) { st.holdDb = st.peak; st.holdT = now; }
     if (d.clip[c]) { st.clip = true; st.clipT = now; st.clipEl.classList.add("on"); }
     mtPaint(st);

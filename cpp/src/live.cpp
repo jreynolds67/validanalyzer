@@ -206,6 +206,18 @@ double Analyzer::period() const {
     return cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
 }
 
+bool Analyzer::flash_train_on_cycle() const {
+    // The last three flashes, two intervals each within 1 % of the profile's
+    // cycle: a camera or graphics does not dip on the VALID cycle by chance.
+    if (flash_times_.size() < 3) return false;
+    const double nominal = cfg_.profile.cycle_period_s.value_or(kNominalPeriod);
+    const std::size_t n = flash_times_.size();
+    for (std::size_t i = n - 2; i < n; ++i)
+        if (std::abs(flash_times_[i] - flash_times_[i - 1] - nominal) > 0.01 * nominal) return false;
+    // ...and still flashing: the newest within one and a half cycles.
+    return !video_.empty() && video_.back().t - flash_times_.back() < 1.5 * nominal;
+}
+
 double Analyzer::audio_time(std::int64_t abs_index) const {
     return audio_t0_.value_or(0.0) + static_cast<double>(abs_index) / fs_;
 }
@@ -765,9 +777,12 @@ void Analyzer::analyze_video(bool final) {
             motion_ = video::MotionAccumulator{};
             qr_boxes_.clear();
         }
-    } else if (hand.rejected) {
+    } else if (hand.rejected && !flash_train_on_cycle()) {
         // Frames that move but do not follow a hand (a camera, graphics):
         // no clock in the picture, and its "flashes" are not the flash.
+        // A flash that repeats on the profile's cycle is the clock's own,
+        // though, whatever else moves (an older card whose marker is an arc
+        // on the ring, not a hand): that case falls through to the flash.
         video_method_ = "none";
     } else {
         for (double r : flash_rel) video_epochs_.push_back(frame_time(r * fps_));
