@@ -171,6 +171,110 @@ std::vector<float> motion_activity(std::span<const Frame> frames) {
     return acc.activity();
 }
 
+namespace {
+
+// Kasa circle fit: x^2 + y^2 = a x + b y + c, on centred coordinates.
+bool fit_circle(const std::vector<double>& xs, const std::vector<double>& ys, double& cx, double& cy, double& r) {
+    const std::size_t n = xs.size();
+    if (n < 3) return false;
+    double mx = 0, my = 0;
+    for (std::size_t i = 0; i < n; ++i) { mx += xs[i]; my += ys[i]; }
+    mx /= static_cast<double>(n);
+    my /= static_cast<double>(n);
+    double suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, svuu = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double u = xs[i] - mx, v = ys[i] - my;
+        suu += u * u; svv += v * v; suv += u * v;
+        suuu += u * u * u; svvv += v * v * v; suvv += u * v * v; svuu += v * u * u;
+    }
+    const double det = suu * svv - suv * suv;
+    if (std::abs(det) < 1e-9) return false;
+    const double bu = 0.5 * (suuu + suvv), bv = 0.5 * (svvv + svuu);
+    const double uc = (bu * svv - bv * suv) / det, vc = (bv * suu - bu * suv) / det;
+    cx = uc + mx;
+    cy = vc + my;
+    r = std::sqrt(uc * uc + vc * vc + (suu + svv) / static_cast<double>(n));
+    return std::isfinite(r);
+}
+
+}  // namespace
+
+std::optional<ClockGeometry> refine_ring(const Frame& f, const ClockGeometry& g) {
+    constexpr int kRays = 720;
+    const double r0 = 0.7 * g.ring_radius, r1 = 1.4 * g.ring_radius;
+    if (!f.data || g.ring_radius < 8) return std::nullopt;
+    auto luma = [&](double x, double y) {  // bilinear, nan outside the picture
+        const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
+        if (x0 < 0 || y0 < 0 || x0 + 1 >= f.width || y0 + 1 >= f.height) return kNaN;
+        const double fx = x - x0, fy = y - y0;
+        return (1 - fy) * ((1 - fx) * f.at(x0, y0) + fx * f.at(x0 + 1, y0)) +
+               fy * ((1 - fx) * f.at(x0, y0 + 1) + fx * f.at(x0 + 1, y0 + 1));
+    };
+    // Strongest radial edge on each ray (half-pixel steps, a 3-step difference).
+    std::vector<double> edge_r(kRays, kNaN), ang(kRays);
+    const int steps = static_cast<int>((r1 - r0) * 2) + 1;
+    std::vector<double> prof(static_cast<std::size_t>(steps));
+    for (int k = 0; k < kRays; ++k) {
+        const double a = 2 * std::numbers::pi * k / kRays, c = std::cos(a), s = std::sin(a);
+        ang[k] = a;
+        bool ok = true;
+        for (int j = 0; j < steps && ok; ++j) {
+            const double rr = r0 + 0.5 * j;
+            prof[j] = luma(g.center_x + rr * c, g.center_y + rr * s);
+            ok = std::isfinite(prof[j]);
+        }
+        if (!ok) continue;
+        double best = 0;
+        for (int j = 3; j + 3 < steps; ++j) {
+            const double d = std::abs(prof[j + 3] - prof[j - 3]);
+            if (d > best) { best = d; edge_r[k] = r0 + 0.5 * j; }
+        }
+        if (best < 24) edge_r[k] = kNaN;  // no real edge on this ray
+    }
+    // The most common edge radius (2 px bins) picks one concentric edge.
+    std::vector<int> hist(static_cast<std::size_t>(r1 / 2) + 2, 0);
+    for (double e : edge_r) if (std::isfinite(e)) ++hist[static_cast<std::size_t>(e / 2)];
+    std::size_t mode = 0;
+    for (std::size_t i = 0; i < hist.size(); ++i) {
+        const int w = hist[i] + (i ? hist[i - 1] : 0) + (i + 1 < hist.size() ? hist[i + 1] : 0);
+        const int wb = hist[mode] + (mode ? hist[mode - 1] : 0) + (mode + 1 < hist.size() ? hist[mode + 1] : 0);
+        if (w > wb) mode = i;
+    }
+    std::vector<double> xs, ys;
+    auto collect = [&](double cx, double cy, double r, double tol) {
+        xs.clear();
+        ys.clear();
+        for (int k = 0; k < kRays; ++k) {
+            if (!std::isfinite(edge_r[k])) continue;
+            const double x = g.center_x + edge_r[k] * std::cos(ang[k]), y = g.center_y + edge_r[k] * std::sin(ang[k]);
+            if (std::abs(std::hypot(x - cx, y - cy) - r) <= tol) { xs.push_back(x); ys.push_back(y); }
+        }
+    };
+    double cx = g.center_x, cy = g.center_y, r = static_cast<double>(mode) * 2 + 1;
+    // The located centre may be off, so the first pass takes a wide band
+    // round the common radius; each refit tightens it.
+    for (const double tol : {0.12 * g.ring_radius, 0.05 * g.ring_radius, 3.0, 2.0}) {
+        collect(cx, cy, r, tol);
+        if (!fit_circle(xs, ys, cx, cy, r)) return std::nullopt;
+    }
+    collect(cx, cy, r, 2.0);
+    if (xs.size() < kRays / 2) return std::nullopt;
+    double ss = 0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        const double d = std::hypot(xs[i] - cx, ys[i] - cy) - r;
+        ss += d * d;
+    }
+    const double rms = std::sqrt(ss / static_cast<double>(xs.size()));
+    if (rms > 2.5 || std::hypot(cx - g.center_x, cy - g.center_y) > 0.25 * g.ring_radius ||
+        std::abs(r - g.ring_radius) > 0.25 * g.ring_radius)
+        return std::nullopt;
+    ClockGeometry out = g;
+    out.center_x = cx;
+    out.center_y = cy;
+    out.ring_radius = r;
+    return out;
+}
+
 ClockGeometry locate_clock(std::span<const float> activity, int width, int height) {
     std::vector<float> smoothed(activity.begin(), activity.end());
     gaussian_axis(smoothed, width, height, 2.0, true);   // axis 0 first, as scipy

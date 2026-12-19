@@ -37,6 +37,10 @@ namespace valid::service {
 
 namespace {
 
+// Channel rows the status always lists: the generator's 16, whatever the
+// input delivers (missing ones are NOT_DELIVERED).
+constexpr int kShownChannels = 16;
+
 constexpr double kWebStatusIntervalS = 0.5;  // display model refresh to the web UI
 // Built-in generator self-calibration: cycles of the zero-offset live
 // stream read before its K_cal is set (every channel reads each cycle).
@@ -1023,6 +1027,22 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (c.inverted) o.add("inverted", *c.inverted);
             else o.add_null("inverted");
             chans += o.str();
+        }
+        // The page keeps one fixed layout (Jack, Dec 18): always at least the
+        // generator's 16 channels. Channels the input does not deliver (a
+        // mixer or a 2110 flow often returns two or three) are listed as
+        // NOT_DELIVERED so the cards never move.
+        {
+            int top = 0;
+            for (const auto& c : s.channels) top = std::max(top, c.channel);
+            for (int ch = top + 1; ch <= kShownChannels; ++ch) {
+                if (chans.size() > 1) chans += ',';
+                json::Object o;
+                o.add("channel", ch);
+                if (const auto lb = label(ch); !lb.empty()) o.add("label", lb);
+                o.add("leg", "none").add("status", "NOT_DELIVERED");
+                chans += o.str();
+            }
         }
         chans += "]";
         // Coherence reference (spec 3.6): the channel every coherence
