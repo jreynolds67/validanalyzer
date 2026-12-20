@@ -172,3 +172,7 @@ Use the exact `format` and `source` strings in the log line. Restart valid after
 - Rows show UNCAL: expected until section 7 step 6.
 - Cannot change controls from another PC: the token, and the firewall.
 - Send me the last `logs\valid.jsonl` start line plus a screenshot of Desktop Video Setup's status page and I can diagnose.
+
+## 11. Using the same box for development
+
+`setup-dev.ps1` (in the release zip and in `deploy/windows`) installs Git, GitHub CLI, Visual Studio Build Tools (C++), ffmpeg, Python 3.12 and Claude Code, adds a Defender exclusion for `C:\src`, optionally enables Remote Desktop and/or the OpenSSH server for one address only, clones the repo into `C:\src\validanalyzer`, builds it, exports the test vectors and copies media and local config from a folder you name. Preview with `-WhatIf`. Still manual: `gh auth login`, signing in to Claude Code, and your Mac's key or password. Keep dev builds in `C:\src` and the appliance in `C:\valid`; stop the `valid` task before a dev run on the card and use another web port (8081).

@@ -43,7 +43,7 @@ jobs:
           mkdir -p "$dir/docs"
           cp build/cpp/Release/valid.exe "$dir/"
           cp -r docs/profiles "$dir/docs/profiles"
-          cp deploy/windows/setup-windows.ps1 "$dir/"
+          cp deploy/windows/setup-windows.ps1 deploy/windows/setup-dev.ps1 "$dir/"
           cp docs/WINDOWS_DEPLOYMENT.md "$dir/"
           cp config/valid.decklink-mock.example.json "$dir/"
           7z a "$dir.zip" "$dir"
