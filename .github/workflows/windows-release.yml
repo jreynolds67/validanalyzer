@@ -26,13 +26,14 @@ jobs:
         run: cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release -DVALID_DECKLINK=ON "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
       - name: Build
         run: cmake --build build/cpp --config Release -j 4 --target valid
+      - uses: ilammy/msvc-dev-cmd@v1
       - name: Smoke check
         shell: bash
         run: |
           build/cpp/Release/valid.exe version
           build/cpp/Release/valid.exe devices
           # A static C runtime means no vcruntime/msvcp DLL imports.
-          dumpbin //dependents build/cpp/Release/valid.exe | tee deps.txt
+          dumpbin -dependents build/cpp/Release/valid.exe | tee deps.txt
           ! grep -i -E "vcruntime|msvcp|ucrtbase" deps.txt
       - name: Package
         shell: bash
