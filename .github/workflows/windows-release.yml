@@ -1,0 +1,63 @@
+# Builds valid.exe for the Windows appliance and packages it with the setup
+# script and the profiles. Pull requests that touch the packaging upload the
+# zip as a build artifact so it can be checked. Running this workflow by hand
+# (Actions > windows-release > Run workflow) or pushing a tag "win-*" also
+# publishes a GitHub release with the zip, which the appliance can download
+# without a login because the repository is public.
+name: windows-release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["win-*"]
+  pull_request:
+    paths: ["deploy/windows/**", ".github/workflows/windows-release.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (static C runtime: no Visual C++ redistributable needed on the appliance)
+        run: cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release -DVALID_DECKLINK=ON "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+      - name: Build
+        run: cmake --build build/cpp --config Release -j 4 --target valid
+      - name: Smoke check
+        shell: bash
+        run: |
+          build/cpp/Release/valid.exe version
+          build/cpp/Release/valid.exe devices
+          # A static C runtime means no vcruntime/msvcp DLL imports.
+          dumpbin //dependents build/cpp/Release/valid.exe | tee deps.txt
+          ! grep -i -E "vcruntime|msvcp|ucrtbase" deps.txt
+      - name: Package
+        shell: bash
+        run: |
+          short=$(git rev-parse --short HEAD)
+          dir="valid-windows-$short"
+          mkdir -p "$dir/docs"
+          cp build/cpp/Release/valid.exe "$dir/"
+          cp -r docs/profiles "$dir/docs/profiles"
+          cp deploy/windows/setup-windows.ps1 "$dir/"
+          cp docs/WINDOWS_DEPLOYMENT.md "$dir/"
+          cp config/valid.decklink-mock.example.json "$dir/"
+          7z a "$dir.zip" "$dir"
+          echo "ZIP=$dir.zip" >> "$GITHUB_ENV"
+          echo "TAG=windows-$short" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: valid-windows
+          path: ${{ env.ZIP }}
+      - name: Publish release
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --prerelease \
+            --title "valid for Windows ($TAG)" \
+            --notes "valid.exe, profiles and setup-windows.ps1. See WINDOWS_DEPLOYMENT.md inside the zip."

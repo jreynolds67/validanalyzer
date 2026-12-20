@@ -99,6 +99,8 @@ in separately:
 
 ## Windows appliance setup
 
+First deployment on a DeckLink IP box: follow [docs/WINDOWS_DEPLOYMENT.md](docs/WINDOWS_DEPLOYMENT.md). `deploy/windows/setup-windows.ps1` (shipped in the `windows-release` zip) automates the Windows side.
+
 **Windows 10/11 IoT Enterprise LTSC** if you can license it (no feature
 updates, ten-year servicing), otherwise Windows 11 Pro. Either way:
 
