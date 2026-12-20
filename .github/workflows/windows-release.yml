@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Configure (static C runtime: no Visual C++ redistributable needed on the appliance)
+      - name: "Configure (static C runtime, so no Visual C++ redistributable is needed)"
         run: cmake -S cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release -DVALID_DECKLINK=ON "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
       - name: Build
         run: cmake --build build/cpp --config Release -j 4 --target valid
