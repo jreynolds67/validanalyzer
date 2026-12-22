@@ -62,10 +62,6 @@
       "enabled": true
     }
   },
-  "display": {
-    "green_ms": 5,
-    "amber_ms": 15
-  },
   "generator": {
     "enabled": true,
     "text_file": "generator_text.json",

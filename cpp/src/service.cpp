@@ -441,12 +441,8 @@ Config load_config(const std::string& path) {
         c.web.generator = c.panel_enabled;
         c.web.fonts_dir = o.fonts_dir;
     }
-    if (const auto* d = doc.find("display")) {
-        c.green_ms = d->number("green_ms").value_or(c.green_ms);
-        c.amber_ms = d->number("amber_ms").value_or(c.amber_ms);
-        if (c.green_ms <= 0 || c.amber_ms < c.green_ms)
-            throw std::runtime_error(path + ": display thresholds need 0 < green_ms <= amber_ms");
-    }
+    // An old config's "display" (offset colour limits) is ignored: the page
+    // colours offsets by the AV timing bar's own limits.
     return c;
 }
 
@@ -1123,7 +1119,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         o.add("event_angle_deg", s.event_angle_deg, 3);
         o.add("hand_fit_rms_deg", s.hand_fit_rms_deg, 3).add("event_angle_source", s.event_angle_source)
             .add("discontinuities", s.discontinuities)
-            .add_raw("thresholds", json::Object().add("green_ms", cfg.green_ms, 2).add("amber_ms", cfg.amber_ms, 2).str())
             .add_raw("clock", clock_json(l))
             .add_raw("transport", transport_json(l))
             .add_raw("st2110", st2110::to_json(l.ip_now))

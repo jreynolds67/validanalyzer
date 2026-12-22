@@ -377,8 +377,7 @@ bool test_end_to_end(const fs::path& root) {
                    *g->number("ring_radius") > 50 && *g->number("band_lo") < *g->number("band_hi") &&
                    m.number("event_angle_deg").has_value();
         model_ok = model_ok && m.string("state") == "RUNNING" && m.string("video_method") == "hand" &&
-                   !m.find("calibrated")->as_bool() && m.find("events")->as_array().size() >= 3 &&
-                   m.find("thresholds")->number("amber_ms") == 15.0;
+                   !m.find("calibrated")->as_bool() && m.find("events")->as_array().size() >= 3;
         const auto* k = m.find("clock");
         model_ok = model_ok && k && k->find("ntp_server")->is_null() && !k->find("synced")->as_bool() &&
                    k->find("input_on_utc")->as_bool();
@@ -396,7 +395,7 @@ bool test_end_to_end(const fs::path& root) {
     }
     expect(model_ok && groups == "AABBCCDDEEFFGGHH",
            "web display model: RUNNING, hand, UNCAL, 16 LOCKED, groups " + groups +
-               ", events, thresholds, clock geometry for the overlay");
+               ", events, clock geometry for the overlay");
 
     // Wrong profile refused.
     const auto c = run_service(cfg("wrong.json", "", false, root / "docs/profiles/valid8_1080p5994.json"), no_stop);
