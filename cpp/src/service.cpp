@@ -552,6 +552,9 @@ std::string short_format(const profile::InputFormat& fmt) {
     return r;
 }
 
+// A live input that cannot wait for the analysis (the mock card behaves so).
+bool is_card(const std::string& source_class) { return source_class == "decklink" || source_class == "mock"; }
+
 // Luma and audio as the capture queue holds them, bytes per second.
 double queued_bytes_per_s(const profile::InputFormat& f) {
     return double(f.width) * f.height * f.fps() + double(f.sample_rate) * f.audio_channels * sizeof(double);
@@ -580,6 +583,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         l->fmt = srcs[i]->format();
         l->src_class = srcs[i]->source_class();
         l->format_short = short_format(l->fmt);
+        if (is_card(l->src_class)) {
+            qrmon::Options q;
+            q.background = true;
+            l->qr = std::make_unique<qrmon::Monitor>(q);
+        }
         lanes.push_back(std::move(l));
     }
     // The input the web UI shows: the Video Timing reference (Jack, Dec 17).
@@ -747,6 +755,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         lc.filter_window = cfg.filter_window;
         lc.analysis_interval_s = cfg.analysis_interval_s;
         lc.video_window_cycles = cfg.video_window_cycles;
+        lc.background_estimates = is_card(l.src_class);
         std::unique_ptr<live::Analyzer> valid_reader;
         std::unique_ptr<glass::Analyzer> glass_reader;
         if (l.use_glass) {
@@ -1350,7 +1359,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         // measures.
         for (auto& lp : lanes) {
             Lane* l = lp.get();
-            const bool card = l->src_class == "decklink" || l->src_class == "mock";
+            const bool card = is_card(l->src_class);
             const std::size_t buffer = card ? ingest::live_buffer_bytes(cfg.buffer_s, queued_bytes_per_s(l->fmt), lanes.size(),
                                                                         ingest::physical_memory_bytes())
                                             : kIngestBufferBytes;

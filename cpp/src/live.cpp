@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -33,8 +34,11 @@ constexpr double kFlashCycleTolerance = 0.25;
 constexpr double kSnapMinFraction = 0.04;
 constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
 constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
-constexpr double kF0EstimateS = 6.0;      // audio needed before estimating f0
-constexpr std::size_t kFirstEstimatesPerPass = 4;  // first f0 estimates per analysis pass
+// An f0 estimate reads the largest power of two of samples within this
+// (5.46 s at 48 kHz): its transform of the whole window then costs half
+// what 6 s did.
+constexpr double kF0EstimateMaxS = 6.0;
+constexpr std::size_t kFirstEstimatesPerPass = 4;  // first f0 estimates run inside one analysis pass
 constexpr double kSearchOverlapS = 1.0;   // > gap length (375 ms) + fit context
 constexpr double kMinSearchS = 1.0;
 constexpr double kDedupS = 0.05;          // two gap starts closer are one gap
@@ -160,6 +164,11 @@ Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)), blits_(cfg_.format.sample
     bt_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
     workers_ = cfg_.analysis_threads > 0 ? static_cast<std::size_t>(cfg_.analysis_threads)
                                          : std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
+    f0_window_ = std::bit_floor(static_cast<std::size_t>(kF0EstimateMaxS * std::max(fs_, 1)));
+    // Half the machine's threads: the estimates are bound by memory, not by
+    // arithmetic, and the capture and analysis threads need the rest.
+    if (cfg_.background_estimates)
+        f0_pool_ = std::make_unique<EstimatePool>(std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2, 1, 16));
     ch_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
     check_ = profile::check(cfg_.profile, cfg_.format);
     for (const auto& w : check_.warnings) emit(0, "profile warning: " + w);
@@ -513,7 +522,7 @@ void Analyzer::push_audio(std::span<const double> interleaved, int channels, dou
     const auto keep_from = audio_next_ - static_cast<std::int64_t>(cfg_.audio_history_s * fs_);
     for (auto& c : ch_) {
         // A channel with no f0 yet has searched nothing: keep only the
-        // history (the f0 estimate needs the last kF0EstimateS of it).
+        // history (the f0 estimate needs the last f0_window_ of it).
         const std::int64_t need = c.f0 ? std::min<std::int64_t>(keep_from, c.searched_until - static_cast<std::int64_t>(kSearchOverlapS * fs_))
                                        : keep_from;
         if (need > c.ring_base + static_cast<std::int64_t>(fs_)) {  // trim in >= 1 s steps
@@ -543,19 +552,22 @@ void Analyzer::maybe_analyze(bool final) {
     // kFirstEstimatesPerPass per pass, in channel order; a constant, not the
     // worker count, so the result does not depend on the machine. The rest
     // follow on the next passes and still search everything buffered, so no
-    // cycle is lost.
+    // cycle is lost. With background_estimates none runs in the pass: every
+    // candidate's goes to f0_pool_ at once.
     // Candidates are channels with signal in the last second: a silent
     // channel cannot be estimated, and letting it take a slot starved every
     // channel after it (channels 1-4 silent left 5-16 with no f0 at all).
     // Channels whose estimates keep failing go to the back of the queue.
     std::vector<char> allow_f0(ch_.size(), 0);
     {
-        std::size_t budget = final ? ch_.size() : kFirstEstimatesPerPass;
-        const auto need = static_cast<std::size_t>(kF0EstimateS * fs_);
+        const std::size_t budget = final ? ch_.size() : kFirstEstimatesPerPass;
+        const auto need = f0_window_;
         std::vector<std::size_t> cand;
         for (std::size_t i = 0; i < ch_.size(); ++i) {
             const Channel& c = ch_[i];
             if (c.f0) continue;
+            if (final) ch_[i].f0_job.reset();  // no later pass to pick it up: estimate now
+            if (c.f0_job) continue;
             if (c.signal_from < 0) continue;
             if (audio_next_ - std::max(c.ring_base, c.signal_from) < static_cast<std::int64_t>(need) && !final) continue;
             const std::size_t n = std::min<std::size_t>(c.ring.size(), static_cast<std::size_t>(fs_));
@@ -566,7 +578,14 @@ void Analyzer::maybe_analyze(bool final) {
         }
         std::stable_sort(cand.begin(), cand.end(),
                          [&](std::size_t a, std::size_t b) { return ch_[a].f0_failures < ch_[b].f0_failures; });
-        for (std::size_t k = 0; k < cand.size() && k < budget; ++k) allow_f0[cand[k]] = 1;
+        if (f0_pool_ && !final) {
+            for (const std::size_t i : cand) {
+                Channel& c = ch_[i];
+                c.f0_job = f0_pool_->submit(std::vector<double>(c.ring.end() - static_cast<std::ptrdiff_t>(need), c.ring.end()), fs_);
+            }
+        } else {
+            for (std::size_t k = 0; k < cand.size() && k < budget; ++k) allow_f0[cand[k]] = 1;
+        }
     }
     std::atomic<std::size_t> next{0};
     auto work = [&] {
@@ -930,6 +949,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
                 c.window = std::move(c.paused->window);
                 c.stepped = c.paused->stepped;
                 c.paused.reset();
+                c.f0_job.reset();
                 c.f0_power = 0;
                 c.f0_incoherent = c.f0_unclassified = 0;
                 c.family_mismatch = false;
@@ -942,12 +962,21 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     }
 
     if (!c.f0) {
-        if (avail < static_cast<std::int64_t>(kF0EstimateS * fs_) && !final) return;
-        if (!allow_f0) return;  // budgeted per pass; see maybe_analyze
         const std::int64_t from = std::max({c.ring_base, c.signal_from < 0 ? c.ring_base : c.signal_from,
-                                            audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_)});
-        if (audio_next_ - from < fs_ / 2) return;  // final flush with too little tone
-        const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
+                                            audio_next_ - static_cast<std::int64_t>(f0_window_)});
+        double f0 = 0;
+        if (c.f0_job) {
+            // From an earlier pass; checked below on the audio as it is now.
+            if (!c.f0_job->done.load(std::memory_order_acquire)) return;
+            if (audio_next_ - from < static_cast<std::int64_t>(kF0CheckS * fs_)) return;
+            f0 = c.f0_job->f0_hz;
+            c.f0_job.reset();
+        } else {
+            if (avail < static_cast<std::int64_t>(f0_window_) && !final) return;
+            if (!allow_f0) return;  // budgeted per pass; see maybe_analyze
+            if (audio_next_ - from < fs_ / 2) return;  // final flush with too little tone
+            f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
+        }
         // Implausible, or not where the window's energy is (an estimate
         // across a change of tone): no f0, try again on later audio.
         bool ok = std::isfinite(f0) && f0 >= kMinF0Hz && f0 <= kMaxF0Hz;
@@ -974,6 +1003,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.f0_unclassified = e.at_f0 < kF0Share * e.total ? c.f0_unclassified + 1 : 0;
         if (c.f0_unclassified >= 2) {
             c.f0.reset();
+            c.f0_job.reset();
             c.f0_unclassified = 0;
             c.starts.clear();
             c.signal_from = audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_);
@@ -1175,11 +1205,20 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.carriers.push_back({ring_t0 + ce->t_s, a, ce->inverted, ce->residual_deg, ce->amplitude});
         while (c.carriers.size() > kCoherenceCycles) c.carriers.pop_front();
     }
-    if (c.carrier_rejects >= kF0RefitRejects &&
-        audio_next_ - c.ring_base >= static_cast<std::int64_t>(kF0EstimateS * fs_)) {
+    std::optional<double> refit;
+    if (c.f0_job && c.f0_job->done.load(std::memory_order_acquire)) {
+        refit = c.f0_job->f0_hz;
+        c.f0_job.reset();
         c.carrier_rejects = 0;
-        const std::int64_t from = audio_next_ - static_cast<std::int64_t>(kF0EstimateS * fs_);
-        const double f0 = audio::estimate_frequency(span_of(from, audio_next_), fs_).f0_hz;
+    } else if (!c.f0_job && c.carrier_rejects >= kF0RefitRejects &&
+               audio_next_ - c.ring_base >= static_cast<std::int64_t>(f0_window_)) {
+        c.carrier_rejects = 0;
+        const auto w = span_of(audio_next_ - static_cast<std::int64_t>(f0_window_), audio_next_);
+        if (f0_pool_ && !final) c.f0_job = f0_pool_->submit(std::vector<double>(w.begin(), w.end()), fs_);
+        else refit = audio::estimate_frequency(w, fs_).f0_hz;
+    }
+    if (refit) {
+        const double f0 = *refit;
         bool ok = std::isfinite(f0) && f0 >= kMinF0Hz && f0 <= kMaxF0Hz && std::abs(f0 - *c.f0) > 0.01 &&
                   std::abs(f0 - *c.f0) < 0.01 * *c.f0;  // a refinement, not a new tone
         if (ok) {

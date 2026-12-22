@@ -30,18 +30,86 @@ std::string describe(const Source& s) {
 }
 
 Monitor::Monitor(Options o) : opt_(o), finder_(std::make_unique<qr::Finder>()) {}
-Monitor::~Monitor() = default;
+Monitor::~Monitor() {
+    {
+        std::lock_guard lk(m_);
+        quit_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+void Monitor::search_loop() {
+    std::unique_lock lk(m_);
+    for (;;) {
+        cv_.wait(lk, [&] { return quit_ || (busy_ && !ready_); });
+        if (quit_) return;
+        lk.unlock();
+        std::vector<qr::Found> found;
+        try {
+            found = finder_->find(pixels_.data(), width_, height_, width_);
+        } catch (const std::exception&) {
+            // As a frame with no code in it.
+        }
+        lk.lock();
+        found_ = std::move(found);
+        ready_ = true;
+        cv_.notify_all();
+    }
+}
 
 void Monitor::reset() {
+    {
+        // A search still running is of a frame from before.
+        std::unique_lock lk(m_);
+        cv_.wait(lk, [&] { return !busy_ || ready_; });
+        busy_ = ready_ = false;
+        found_.clear();
+    }
     sources_.clear();
     epochs_.clear();
     frames_ = 0;
 }
 
+void Monitor::file_all(const std::vector<qr::Found>& found, double t_s) {
+    for (const auto& w : found)
+        if (const auto m = qr::parse(w.payload)) file(*m, w, t_s);
+}
+
 void Monitor::push(const video::Frame& f, double t_s) {
-    if (frames_++ % std::max(1, opt_.every_n_frames) != 0) return;
-    for (const auto& found : finder_->find(f.data, f.width, f.height, static_cast<int>(f.stride)))
-        if (const auto m = qr::parse(found.payload)) file(*m, found, t_s);
+    const bool due = frames_++ % std::max(1, opt_.every_n_frames) == 0;
+    if (opt_.background) {
+        std::vector<qr::Found> found;
+        double found_t = 0;
+        bool idle = false;
+        {
+            std::lock_guard lk(m_);
+            if (ready_) {
+                found.swap(found_);
+                found_t = search_t_;
+                busy_ = ready_ = false;
+            }
+            idle = !busy_;
+        }
+        file_all(found, found_t);
+        if (due && idle) {
+            // The thread does not touch these until busy_ is set.
+            width_ = f.width;
+            height_ = f.height;
+            search_t_ = t_s;
+            pixels_.resize(static_cast<std::size_t>(f.width) * static_cast<std::size_t>(f.height));
+            for (int y = 0; y < f.height; ++y)
+                std::copy_n(f.data + y * f.stride, f.width, pixels_.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(f.width));
+            if (!thread_.joinable()) thread_ = std::thread([this] { search_loop(); });
+            {
+                std::lock_guard lk(m_);
+                busy_ = true;
+            }
+            cv_.notify_all();
+        }
+    }
+    if (!due) return;
+    if (!opt_.background) file_all(finder_->find(f.data, f.width, f.height, static_cast<int>(f.stride)), t_s);
     for (auto it = sources_.begin(); it != sources_.end();) {
         if (t_s - it->second.last_seen_s > opt_.forget_s || t_s < it->second.last_seen_s - 1.0) {
             events_.emplace_back(t_s, describe(it->second) + " out of picture");
