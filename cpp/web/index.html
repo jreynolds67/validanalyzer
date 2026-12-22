@@ -672,13 +672,13 @@
            Video Timing on top (two inputs, Content and Latency side by
            side), then Status & Controls, with the listen, Settings and
            full-screen controls on its bottom line. -->
-      <div class="vt" id="vt"><div class="sec-title"><span class="h1">Video Timing</span></div>
+      <div class="vt" id="vt"><div class="sec-title" data-help="vt"><span class="h1">Video Timing</span></div>
         <table><thead><tr><th data-help="vt_ref"><span class="h1">Ref</span></th><th></th><th class="vt-fmt" data-help="vt_format"><span class="h1">Format</span></th>
           <th class="vt-qr" data-help="vt_qr"><span class="h1">QR</span></th>
           <th class="vt-time" data-help="vt_content"><span class="h1">Content</span></th>
           <th class="vt-time" data-help="vt_latency"><span class="h1">Latency</span></th></tr></thead>
         <tbody id="vt-rows"></tbody></table></div>
-      <div class="sc" id="sc"><div class="sec-title"><span class="h1">Status &amp; Controls</span></div>
+      <div class="sc" id="sc"><div class="sec-title" data-help="sc"><span class="h1">Status &amp; Controls</span></div>
         <div class="sc-body">
           <!-- kept for the page's own bookkeeping (document title, A/V median), not shown -->
           <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
@@ -2980,7 +2980,7 @@ const TIPS = {
   polarity: ["Polarity", `Whether this channel's waveform is upside down. Normally there is no mark: a pulsing ↓ means it is inverted, and an amber ? means its phase is shifted too far to tell.
     A phase-invert switch or a reversed balanced cable (pins 2 and 3) causes the ↓. An EQ or filter in the path can cause the ?.`],
   glass: ["Glass", `The test signal comes from a MatchBox Glass phone in front of the camera, so the timing includes the camera and microphone. Keep the phone close to the microphone, because sound takes about 3 ms to travel each meter.`],
-  av: ["AV timing", `Lip sync at a glance. The bar runs right when audio is late and left when it is early, one box per ms. In sync, it stays close to the center: green reaches 10 ms, amber 15 ms, and red is anything beyond. A blue marker is still settling.
+  av: ["AV timing", `Lip sync at a glance: how far each channel's audio is from the picture. The bar runs right when audio is late and left when it is early, one box per ms. In sync, it stays close to the center: green reaches 10 ms, amber 15 ms, and red is anything beyond. A blue marker is still settling.
     It moves with the same delays as the number beside it.`],
   offset: ["Offset", `How far this channel's audio is from the picture: + when audio is late, − when it is early. In sync it reads 0.0 ms. Like the bar, it is green up to ${AVBAR.green_ms} ms, amber up to ${AVBAR.amber_ms} ms and red beyond.
     Video processing such as frame syncs, scalers and switchers makes audio early, and audio processing makes it late. One frame at 59.94 is 16.7 ms. To correct it, delay whichever is early.`],
@@ -3001,6 +3001,8 @@ const TIPS = {
     The clip light means a sample reached full scale, and clears after 5 s. Click a channel to clear its peak and clip light.`],
   peak_hold: ["Peak hold", `The highest level on this channel in dBFS, held for 2 s before it falls. Line-up tone from our generator reads −20, and EBU tone −18. Click the channel to clear it.`],
   // Video Timing
+  vt: ["Video Timing", `Compares the picture on each input, separately from the audio. Content is how far one input's picture is behind the other's, and Latency is how long the picture took to get here from the generator.
+    With matched paths Content reads 0.0 ms, and Latency is only the delay of the equipment in between. Video processing in a path changes both. For lip sync, use AV timing in the channel tables.`],
   vt_ref: ["Reference input", `The input the other one is compared with, so choose the one you trust. The tables, meters, picture and Listen all follow it.
     Both inputs are measured all the time, so switching is immediate. With one input, it is always input 1.`],
   vt_format: ["Format", `The video format this input is receiving, for example 1080p59.94. If it is not what you meant to send, check the source's output setting and any converter in the path.`],
@@ -3011,6 +3013,7 @@ const TIPS = {
   vt_latency: ["Latency", `How long the picture took to get here from the generator, using the time in its QR code. Looped straight back it is near 0, and each video device in between adds to it, often by a frame (16.7 ms at 59.94).
     The (n/5) is how far to trust it, set by the worse of the two clocks: 5 is PTP, 4 a good local NTP server, 2 typical internet NTP. A reading below 0 means the clocks disagree.`],
   // Status & Controls
+  sc: ["Status & Controls", `What the analyzer is receiving and how it is timed, with the controls for listening, Settings and full screen below. A yellow UNCAL or red OFFSETS ACTIVE badge here means the readings need care.`],
   input: ["Input", `The format being received and where it comes from: the capture card, a file or the built-in generator. The format follows the source's output, and the source is chosen in the analyzer's config file.`],
   transport: ["Transport timing", `Where this input's frames start compared with house timing (the PTP frame grid), with + meaning late. A source locked to house timing reads 0 lines 0 px. SDI, files and the built-in generator show “No PTP”, which is normal.
     It changes with the source's PTP lock and its output timing adjustment. Network delay is not part of it.`],
