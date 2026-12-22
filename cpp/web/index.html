@@ -254,7 +254,7 @@
   .offset .unit { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
   .c-green { color: var(--green); } .c-amber { color: var(--amber); } .c-red { color: var(--red); }
   .c-gray { color: var(--gray); } .c-blue { color: var(--blue); }
-  /* A good coherence reading is white, not green (Jack, Dec 13). */
+  /* In-spec numbers are white, not green (Jack, Dec 13 and 22). */
   .c-ok { color: var(--text); }
   .status { font-size: 13px; font-weight: 600; letter-spacing: .03em; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px;
@@ -924,13 +924,13 @@ function median(v) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-// The offset number takes the AV timing bar's colours and limits (AVBAR;
-// Jack, Dec 22), so the two always agree.
+// The offset number is white while the AV timing bar is green, then turns
+// amber and red at the bar's own limits (AVBAR; Jack, Dec 22).
 function colour(ch, value) {
   if (ch.status === "ACQUIRING") return "c-blue";
   if (ch.status === "NO_TONE" || ch.status === "NOT_DELIVERED" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
   const a = Math.abs(value);
-  if (ch.status === "LOCKED" && a <= AVBAR.green_ms) return "c-green";
+  if (ch.status === "LOCKED" && a <= AVBAR.green_ms) return "c-ok";
   return a <= AVBAR.amber_ms ? "c-amber" : "c-red";
 }
 
@@ -940,7 +940,7 @@ function colour(ch, value) {
 // to 10 ms, one amber box per ms from 11 to 15 ms, then a single red box
 // for anything beyond 15 ms. All boxes are the same width; the marker
 // becomes an arrow in the red box beyond 15 ms. The offset
-// number beside the bar is coloured by the same limits.
+// number beside the bar changes colour at the same limits.
 const AVBAR = { green_ms: 10, amber_ms: 15 };
 // Units per side: 15 one-ms boxes, then the red end block, made 2.5 boxes
 // wide so the white marker inside it stays easy to see (Jack, Dec 13).
@@ -2982,7 +2982,7 @@ const TIPS = {
   glass: ["Glass", `The test signal comes from a MatchBox Glass phone in front of the camera, so the timing includes the camera and microphone. Keep the phone close to the microphone, because sound takes about 3 ms to travel each meter.`],
   av: ["AV timing", `Lip sync at a glance: how far each channel's audio is from the picture. The bar runs right when audio is late and left when it is early, one box per ms. In sync, it stays close to the center: green reaches 10 ms, amber 15 ms, and red is anything beyond. A blue marker is still settling.
     It moves with the same delays as the number beside it.`],
-  offset: ["Offset", `How far this channel's audio is from the picture: + when audio is late, − when it is early. In sync it reads 0.0 ms. Like the bar, it is green up to ${AVBAR.green_ms} ms, amber up to ${AVBAR.amber_ms} ms and red beyond.
+  offset: ["Offset", `How far this channel's audio is from the picture: + when audio is late, − when it is early. In sync it reads 0.0 ms. It stays white up to ${AVBAR.green_ms} ms, then turns amber, and red past ${AVBAR.amber_ms} ms.
     Video processing such as frame syncs, scalers and switchers makes audio early, and audio processing makes it late. One frame at 59.94 is 16.7 ms. To correct it, delay whichever is early.`],
   raw: ["Raw offset", `How far this channel's audio is from the picture before calibration: + when audio is late, − when it is early. It includes a small fixed error from the input itself, the same on every channel, so compare channels with each other until UNCAL clears.
     Video processing makes audio early and audio processing makes it late. One frame at 59.94 is 16.7 ms.`],

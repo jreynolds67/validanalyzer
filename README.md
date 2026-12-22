@@ -294,7 +294,7 @@ With `"web": {"enabled": true}` (the default in the example config) `valid run`
 serves the operator view and prints its address to stderr; open
 http://127.0.0.1:8080/ in any browser. It shows the input, profile and
 state, the 16 channels (label, group, leg, offset, status, σ, cycles, tone)
-coloured like the AV timing bar (green to 10 ms, amber to 15 ms, red beyond), the
+with the offset in white to 10 ms, amber to 15 ms and red beyond, the
 live preview, the controls and the event list. Until K_cal exists for the
 input it is marked UNCAL and each row shows its channel's *raw* reading, which
 includes the capture path's own A/V offset until that is calibrated. The
