@@ -18,6 +18,7 @@
 //     (DNS rebinding), or without the token when one is configured
 
 #include "valid/json.hpp"
+#include "valid/password.hpp"
 #include "valid/web.hpp"
 
 #include <cmath>
@@ -28,6 +29,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 
@@ -565,6 +568,81 @@ int main() {
            "token mode: right token from any Host -> 202");
     expect(get(tp, "/api/controls").find("\"access\":\"token\"") != std::string::npos, "access reported as token");
     ts.stop();
+
+    // Generator password: needed for every generator change, also on the
+    // appliance; the control token neither opens it nor is asked for.
+    {
+        expect(password::pbkdf2_hex("password", "salt", 4096) ==
+                   "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
+               "PBKDF2-HMAC-SHA256 known answer");
+        const auto dir = std::filesystem::temp_directory_path() / ("valid_pw_test_" + std::to_string(clk::now().time_since_epoch().count()));
+        std::filesystem::remove_all(dir);
+        web::Options go;
+        go.port = 0;
+        go.generator = true;
+        go.control_token = "s3cret";
+        go.generator_password_file = (dir / "pw.json").string();
+        const std::string render = "/api/generator/render", unlock = "/api/generator/unlock", setpw = "/api/generator/password";
+        auto token_of = [](const std::string& resp) { return json::parse(body_of(resp)).string("token").value_or(""); };
+        std::string bearer;
+        {
+            web::Server gs(go);
+            gs.start();
+            const int gp = gs.port();
+            const std::string h = "Host: 127.0.0.1:" + std::to_string(gp) + "\r\nContent-Type: application/json\r\n";
+            const std::string remote = "Host: valid.plant\r\nContent-Type: application/json\r\n";
+            expect(get(gp, "/api/generator").find(R"("mode":"password","password_set":false,"allowed":false)") != std::string::npos,
+                   "generator: locked before a password is chosen");
+            expect(status_code(post(gp, render, "{}", h)) == 401 &&
+                       status_code(post(gp, render, "{}", h + "Authorization: Bearer s3cret\r\n")) == 401,
+                   "generator: refused on the appliance, and with the control token");
+            for (const char* p : {"/api/generator", "/api/generator/offsets", "/api/generator/tones", "/api/generator/voice",
+                                  "/api/generator/qr", "/api/generator/picture"})
+                expect(status_code(post(gp, p, "{}", h)) == 401, std::string("generator: locked: ") + p);
+            expect(status_code(post(gp, unlock, R"({"password":""})", h)) == 409, "generator: nothing to unlock with yet");
+            expect(status_code(post(gp, setpw, R"({"password":"hunter2"})", remote)) == 403, "first password only on the appliance");
+            expect(status_code(post(gp, setpw, R"({"password":"abc"})", h)) == 400, "password too short -> 400");
+            auto r1 = post(gp, setpw, R"({"password":"hunter2"})", h);
+            bearer = "Authorization: Bearer " + token_of(r1) + "\r\n";
+            expect(status_code(r1) == 200 && token_of(r1).size() == 48, "first password set, browser unlocked");
+            expect(status_code(post(gp, render, "{}", h + bearer)) == 202, "generator: unlocked");
+            expect(status_code(post(gp, setpw, R"({"password":"other"})", h)) == 401, "changing needs the current password");
+            std::ifstream f(go.generator_password_file);
+            const std::string saved((std::istreambuf_iterator<char>(f)), {});
+            expect(!saved.empty() && saved.find("hunter2") == std::string::npos, "the file does not hold the password");
+            gs.stop();
+        }
+        {
+            web::Server gs(go);  // restart: the password stays, unlocked browsers do not
+            gs.start();
+            const int gp = gs.port();
+            const std::string h = "Host: valid.plant\r\nContent-Type: application/json\r\n";
+            expect(status_code(post(gp, render, "{}", h + bearer)) == 401, "restart locks every browser");
+            auto r1 = post(gp, unlock, R"({"password":"hunter2"})", h);
+            const std::string b1 = "Authorization: Bearer " + token_of(r1) + "\r\n";
+            expect(status_code(r1) == 200 && status_code(post(gp, render, "{}", h + b1)) == 202, "unlocked from the network");
+            gs.take_generator_actions();
+            auto r2 = post(gp, setpw, R"({"password":"newpass","current":"hunter2"})", h);
+            const std::string b2 = "Authorization: Bearer " + token_of(r2) + "\r\n";
+            expect(status_code(r2) == 200 && status_code(post(gp, render, "{}", h + b1)) == 401, "a change locks other browsers");
+            expect(status_code(post(gp, render, "{}", h + b2)) == 202, "and keeps the one that made it");
+            post(gp, "/api/generator/lock", "{}", h + b2);
+            expect(status_code(post(gp, render, "{}", h + b2)) == 401, "lock forgets this browser");
+            bool all401 = true;
+            for (int i = 0; i < 5; ++i) all401 &= status_code(post(gp, unlock, R"({"password":"hunter2"})", h)) == 401;
+            expect(all401 && status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 429, "five wrong passwords -> wait");
+            gs.stop();
+        }
+        {
+            std::ofstream(go.generator_password_file, std::ios::trunc) << "";
+            web::Server gs(go);
+            gs.start();
+            const std::string h = "Host: 127.0.0.1\r\nContent-Type: application/json\r\n";
+            expect(status_code(post(gs.port(), setpw, R"({"password":"mine"})", h)) == 401, "a damaged file stays locked");
+            gs.stop();
+        }
+        std::filesystem::remove_all(dir);
+    }
 
     // Page layout defaults (readout columns): GET /api/ui, PUT saves to
     // ui_file and survives a restart, DELETE goes back to the config's.

@@ -58,6 +58,7 @@ add_library(valid_core
   src/service.cpp
   src/logfile.cpp
   src/web.cpp
+  src/password.cpp
   src/jpeg.cpp
   src/ingest.cpp
   src/idents.cpp

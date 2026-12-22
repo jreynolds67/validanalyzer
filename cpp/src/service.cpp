@@ -425,6 +425,9 @@ Config load_config(const std::string& path) {
             throw std::runtime_error(path + ": \"generator\" needs \"web\" enabled (it is edited in the web UI)");
         c.web.generator = c.panel_enabled;
         c.web.fonts_dir = o.fonts_dir;
+        // "password_file": "" turns the generator password off.
+        const auto pf = g->string("password_file").value_or("generator_password.json");
+        if (!pf.empty()) c.web.generator_password_file = resolve(base, pf);
     }
     if (const auto* d = doc.find("display")) {
         c.green_ms = d->number("green_ms").value_or(c.green_ms);
@@ -1144,12 +1147,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         cs[0].confirm = "Restart measurement on all channels? Readings are unavailable until re-acquired.";
         cs[1].id = "marker";
         cs[1].label = "Insert log marker";
-        cs[1].group = "Log";
+        cs[1].group = "Measurement";
         cs[1].help = "Write an operator marker into the event list and the JSON log, to find this moment later.";
         cs[2].id = "coherence_ref";
         cs[2].label = "Coherence reference";
         cs[2].kind = web::Control::Kind::Choice;
-        cs[2].group = "Measurement";
+        cs[2].group = "Coherence reference";
         cs[2].help = "The channel coherence is measured against (it reads 0.00). Automatic uses channel 1, checks it "
                      "against the median of channels 1-6 and moves to the next good one in 1-6 if it is off; a channel "
                      "picked here is never moved, only flagged.";

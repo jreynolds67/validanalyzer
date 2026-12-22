@@ -60,7 +60,8 @@ paths such as `generator.fonts_dir`.
 
 The web UI binds to `127.0.0.1` by default. Set `web.host` to `0.0.0.0` to
 reach it from the plant network, and set `web.controls.token` so that only
-operators with the token can change settings.
+operators with the token can change settings. The generator has a separate
+password, chosen in Settings › Generator (see the README).
 
 ## Tests
 

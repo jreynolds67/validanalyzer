@@ -56,6 +56,9 @@
 // "generator" adds the ident text editor to the web UI (spec 15.6; needs
 // "web"). Text is saved to text_file; fonts are the .ttf/.otf files in
 // fonts_dir; "Render file" writes into output_dir. See genpanel.hpp.
+// Changing anything there needs the generator password, chosen on the page
+// and kept (hashed) in "password_file" (default generator_password.json
+// next to the config; "" turns the password off).
 //
 // The web UI (spec 9) is served by the same process when "web" is present
 // (and not disabled): /api/status carries the display model built here,

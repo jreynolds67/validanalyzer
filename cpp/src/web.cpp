@@ -3,6 +3,7 @@
 #include "valid/idents.hpp"
 #include "valid/jpeg.hpp"
 #include "valid/json.hpp"
+#include "valid/password.hpp"
 #include "valid/utc.hpp"
 
 #include <algorithm>
@@ -146,13 +147,6 @@ bool loopback_host(const std::string& host_header) {
     return h == "localhost" || h.rfind("127.", 0) == 0;
 }
 
-bool same(const std::string& a, const std::string& b) {  // constant time in the length of b
-    unsigned d = a.size() == b.size() ? 0u : 1u;
-    for (std::size_t i = 0; i < b.size(); ++i) d |= static_cast<unsigned>(static_cast<unsigned char>(i < a.size() ? a[i] : 0) ^
-                                                                          static_cast<unsigned char>(b[i]));
-    return d == 0;
-}
-
 std::string fps_value(double fps) {
     char b[32];
     std::snprintf(b, sizeof b, "%g", fps);
@@ -221,7 +215,7 @@ Server::Server(Options opt) : opt_(std::move(opt)) {
         preview_color_ = opt_.preview_color;
         Control col;
         col.id = kColorControl;
-        col.label = "Preview color";
+        col.label = "Preview color/luma";
         col.kind = Control::Kind::Choice;
         col.group = "Preview";
         col.help = "Color sends the picture as 4:2:0 Y'CbCr; Luma sends the grey picture the analyzer measures. "
@@ -233,12 +227,12 @@ Server::Server(Options opt) : opt_(std::move(opt)) {
         preview_width_ = std::max(64, opt_.preview_width);
         Control wc;
         wc.id = kWidthControl;
-        wc.label = "Preview size";
+        wc.label = "Preview resolution";
         wc.kind = Control::Kind::Choice;
         wc.group = "Preview";
         wc.help = "Width the preview is scaled to (never above the source's). Larger is sharper full screen but costs "
                   "more to encode and send: 1280 is about four times the work of 640.";
-        wc.choices = {{"640", "640"}, {"960", "960"}, {"1280", "1280"}, {"1920", "1920"}};
+        wc.choices = {{"640", "640 × 360"}, {"960", "960 × 540"}, {"1280", "1280 × 720"}, {"1920", "1920 × 1080"}};
         wc.value = std::to_string(preview_width_.load());
         if (std::none_of(wc.choices.begin(), wc.choices.end(), [&](const Choice& x) { return x.value == wc.value; }))
             wc.choices.push_back({wc.value, wc.value});
@@ -255,6 +249,7 @@ std::string Server::url() const {
 
 void Server::start() {
     load_ui();
+    load_generator_password();
 #ifdef _WIN32
     static WsaInit wsa;
 #endif
@@ -562,15 +557,7 @@ std::string Server::access_json(const Client* c) const {
 
 bool Server::authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
                        const std::string& auth) {
-    if (!opt_.controls) { c.out = json_response(403, "Forbidden", error_json("controls are disabled")); return false; }
-    if (lower(content_type).rfind("application/json", 0) != 0) {
-        c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
-        return false;
-    }
-    if (!origin.empty() && origin != "http://" + host) {
-        c.out = json_response(403, "Forbidden", error_json("cross-origin request refused"));
-        return false;
-    }
+    if (!authorize_request(c, content_type, origin, host)) return false;
     if (opt_.control_token.empty()) {
         if (!c.loopback || !loopback_host(host)) {
             c.out = json_response(403, "Forbidden",
@@ -578,7 +565,7 @@ bool Server::authorize(Client& c, const std::string& content_type, const std::st
                                              "(set web.control_token to allow them from the network)"));
             return false;
         }
-    } else if (!same(auth, "Bearer " + opt_.control_token)) {
+    } else if (!password::same(auth, "Bearer " + opt_.control_token)) {
         c.out = json_response(401, "Unauthorized", error_json("control token required"), "WWW-Authenticate: Bearer\r\n");
         return false;
     }
@@ -711,6 +698,159 @@ const char* font_type(const std::string& name) {
 
 }  // namespace
 
+// ---- generator password -----------------------------------------------------
+
+namespace {
+constexpr std::size_t kMinPassword = 4, kMaxPassword = 128;
+constexpr int kMaxWrong = 5;            // wrong passwords in a row, per peer
+constexpr double kWrongPauseS = 30.0;   // then this long before the next try
+constexpr std::size_t kMaxGenSessions = 64;
+}  // namespace
+
+void Server::load_generator_password() {
+    gen_password_.clear();
+    if (opt_.generator_password_file.empty()) return;
+    std::error_code ec;
+    // Anything but a clear "no such file" counts as set: a file that cannot
+    // be read keeps the settings locked instead of opening them.
+    if (!std::filesystem::exists(opt_.generator_password_file, ec) && !ec) return;
+    std::ifstream f(opt_.generator_password_file, std::ios::binary);
+    gen_password_.assign((std::istreambuf_iterator<char>(f)), {});
+    if (gen_password_.empty()) gen_password_ = "unreadable";
+}
+
+bool Server::generator_unlocked(const std::string& auth) const {
+    bool ok = false;
+    for (const auto& t : gen_sessions_) ok |= password::same(auth, "Bearer " + t);
+    return ok;
+}
+
+std::string Server::generator_access_json(const Client& c, const std::string& auth, bool on_appliance) const {
+    if (opt_.generator_password_file.empty()) return access_json(&c);
+    json::Object o;
+    o.add("mode", "password").add("password_set", !gen_password_.empty());
+    if (!opt_.controls) o.add("allowed", false).add("reason", "controls are disabled in the configuration");
+    else if (generator_unlocked(auth)) o.add("allowed", true);
+    else o.add("allowed", false).add("reason", "the generator settings are locked");
+    return o.add("can_set", opt_.controls && gen_password_.empty() && on_appliance).str();
+}
+
+bool Server::authorize_request(Client& c, const std::string& content_type, const std::string& origin,
+                               const std::string& host) {
+    if (!opt_.controls) { c.out = json_response(403, "Forbidden", error_json("controls are disabled")); return false; }
+    if (lower(content_type).rfind("application/json", 0) != 0) {
+        c.out = json_response(415, "Unsupported Media Type", error_json("Content-Type must be application/json"));
+        return false;
+    }
+    if (!origin.empty() && origin != "http://" + host) {
+        c.out = json_response(403, "Forbidden", error_json("cross-origin request refused"));
+        return false;
+    }
+    return true;
+}
+
+bool Server::authorize_generator(Client& c, const std::string& content_type, const std::string& origin,
+                                 const std::string& host, const std::string& auth) {
+    if (opt_.generator_password_file.empty()) return authorize(c, content_type, origin, host, auth);
+    if (!authorize_request(c, content_type, origin, host)) return false;
+    if (generator_unlocked(auth)) return true;
+    c.out = json_response(401, "Unauthorized", error_json("generator password required"), "WWW-Authenticate: Bearer\r\n");
+    return false;
+}
+
+void Server::handle_generator_password(Client& c, const std::string& what, const std::string& body,
+                                       const std::string& content_type, const std::string& origin,
+                                       const std::string& host, const std::string& auth) {
+    if (opt_.generator_password_file.empty()) {
+        c.out = json_response(409, "Conflict", error_json("the generator password is turned off in the configuration"));
+        return;
+    }
+    if (!authorize_request(c, content_type, origin, host)) return;
+    if (what == "lock") {
+        std::erase_if(gen_sessions_, [&](const std::string& t) { return password::same(auth, "Bearer " + t); });
+        c.out = json_response(200, "OK", json::Object().add("ok", true).str());
+        return;
+    }
+
+    std::string given, current;
+    try {
+        const auto v = json::parse(body);
+        if (v.is_object()) {
+            given = v.string("password").value_or("");
+            current = v.string("current").value_or("");
+        }
+    } catch (const std::exception&) {
+        c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+        return;
+    }
+    const auto check = [&](const std::string& pw) {
+        const double now = now_s();
+        if (gen_wrong_.size() > 256) gen_wrong_.clear();
+        auto& w = gen_wrong_[c.peer];
+        if (w.count >= kMaxWrong && now - w.last < kWrongPauseS) {
+            c.out = json_response(429, "Too Many Requests", error_json("too many wrong passwords, wait 30 seconds"),
+                                  "Retry-After: 30\r\n");
+            return false;
+        }
+        if (w.count >= kMaxWrong) w.count = 0;
+        if (pw.size() <= kMaxPassword && password::verify(gen_password_, pw)) {
+            gen_wrong_.erase(c.peer);
+            return true;
+        }
+        ++w.count;
+        w.last = now;
+        c.out = json_response(401, "Unauthorized", error_json("wrong password"), "WWW-Authenticate: Bearer\r\n");
+        return false;
+    };
+
+    if (what == "unlock") {
+        if (gen_password_.empty()) { c.out = json_response(409, "Conflict", error_json("no generator password has been set")); return; }
+        if (!check(given)) return;
+    } else {
+        if (gen_password_.empty()) {
+            // The first password: only at the analyzer itself, so nobody on
+            // the network can claim the generator first.
+            if (!c.loopback || !loopback_host(host)) {
+                c.out = json_response(403, "Forbidden",
+                                      error_json("set the first generator password in a browser on the analyzer itself"));
+                return;
+            }
+        } else if (!check(current)) {
+            return;
+        }
+        if (given.size() < kMinPassword || given.size() > kMaxPassword) {
+            c.out = json_response(400, "Bad Request", error_json("the password must be 4 to 128 characters"));
+            return;
+        }
+        const std::string record = password::make_record(given);
+        const std::filesystem::path file(opt_.generator_password_file), tmp(opt_.generator_password_file + ".tmp");
+        std::error_code ec;
+        if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+        bool ok = false;
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            std::error_code perm;  // best effort: Windows keeps the folder's permissions
+            std::filesystem::permissions(tmp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, perm);
+            f << record << "\n";
+            f.close();
+            ok = !f.fail();
+        }
+        if (ok) { std::filesystem::rename(tmp, file, ec); ok = !ec; }
+        if (!ok) {
+            std::filesystem::remove(tmp, ec);
+            c.out = json_response(500, "Internal Server Error", error_json("the password could not be saved"));
+            return;
+        }
+        add_note(std::string("generator password ") + (gen_password_.empty() ? "set" : "changed") + " (" + c.peer + ")");
+        gen_password_ = record;
+        gen_sessions_.clear();  // every other browser has to unlock again
+    }
+    const std::string token = password::random_hex(24);
+    gen_sessions_.push_back(token);
+    if (gen_sessions_.size() > kMaxGenSessions) gen_sessions_.erase(gen_sessions_.begin());
+    c.out = json_response(200, "OK", json::Object().add("ok", true).add("token", token).str());
+}
+
 void Server::handle_generator(Client& c, const std::string& method, const std::string& path, const std::string& body,
                               const std::string& content_type, const std::string& origin, const std::string& host,
                               const std::string& auth) {
@@ -726,8 +866,13 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         // The stored state plus this client's access, so the page knows
         // whether to offer editing.
         if (st.size() >= 2 && st.back() == '}')
-            st = st.substr(0, st.size() - 1) + (st.size() > 2 ? "," : "") + "\"access\":" + access_json(&c) + "}";
+            st = st.substr(0, st.size() - 1) + (st.size() > 2 ? "," : "") + "\"access\":" + generator_access_json(c, auth, c.loopback && loopback_host(host)) + "}";
         c.out = json_response(200, "OK", st);
+        return;
+    }
+    if (path == "/api/generator/unlock" || path == "/api/generator/lock" || path == "/api/generator/password") {
+        if (method != "POST") { c.out = response(405, "Method Not Allowed", "text/plain", "\n", "Allow: POST\r\n"); return; }
+        handle_generator_password(c, path.substr(path.rfind('/') + 1), body, content_type, origin, host, auth);
         return;
     }
     if (path.rfind(fonts_prefix, 0) == 0 && (method == "GET" || method == "HEAD")) {
@@ -748,7 +893,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         return;
     }
     if (path == "/api/generator" && (method == "PUT" || method == "POST")) {
-        if (!authorize(c, content_type, origin, host, auth)) return;
+        if (!authorize_generator(c, content_type, origin, host, auth)) return;
         idents::Text t;
         try {
             t = idents::parse(json::parse(body), idents::font_list(opt_.fonts_dir));
@@ -803,7 +948,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         return;
     }
     if (path == "/api/generator/offsets" && (method == "PUT" || method == "POST")) {
-        if (!authorize(c, content_type, origin, host, auth)) return;
+        if (!authorize_generator(c, content_type, origin, host, auth)) return;
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (!gen_lock_.empty()) {
@@ -830,7 +975,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         return;
     }
     if (path == "/api/generator/tones" && (method == "PUT" || method == "POST")) {
-        if (!authorize(c, content_type, origin, host, auth)) return;
+        if (!authorize_generator(c, content_type, origin, host, auth)) return;
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (!gen_lock_.empty()) {
@@ -857,7 +1002,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         return;
     }
     if (path == "/api/generator/voice" && (method == "PUT" || method == "POST")) {
-        if (!authorize(c, content_type, origin, host, auth)) return;
+        if (!authorize_generator(c, content_type, origin, host, auth)) return;
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (!gen_lock_.empty()) {
@@ -884,7 +1029,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         return;
     }
     if (path == "/api/generator/qr" && (method == "PUT" || method == "POST")) {
-        if (!authorize(c, content_type, origin, host, auth)) return;
+        if (!authorize_generator(c, content_type, origin, host, auth)) return;
         bool show = true;
         try {
             const auto v = json::parse(body);
@@ -907,7 +1052,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         return;
     }
     if (path == "/api/generator/picture" && (method == "PUT" || method == "POST")) {
-        if (!authorize(c, content_type, origin, host, auth)) return;
+        if (!authorize_generator(c, content_type, origin, host, auth)) return;
         std::string circle;
         bool edges = true;
         try {
@@ -937,7 +1082,7 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         return;
     }
     if (path == "/api/generator/render" && method == "POST") {
-        if (!authorize(c, content_type, origin, host, auth)) return;
+        if (!authorize_generator(c, content_type, origin, host, auth)) return;
         {
             std::lock_guard<std::mutex> lk(mu_);
             const bool queued = std::any_of(gen_actions_.begin(), gen_actions_.end(), [](const GeneratorAction& a) {

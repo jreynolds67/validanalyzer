@@ -319,6 +319,33 @@
   #ctl-msg.err { color: var(--red); } #ctl-msg.ok { color: var(--green); }
   #events li { padding: 5px 0; border-bottom: 1px solid var(--line); }
   #events .when { font-family: var(--mono); color: var(--dim); margin-right: 8px; }
+  /* Analyzer tab: one control per line, labels in one column. */
+  .ctl-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; align-items: center; }
+  .ctl-rows { display: contents; }
+  .ctl-grid .wide { grid-column: 1 / -1; }
+  .ctl-grid .ctl-label { min-width: 0; }
+  .ctl-grid .seg button.ctl { min-width: 76px; }
+  .seg.wide { display: grid; grid-template-columns: 64px repeat(auto-fit, minmax(40px, 1fr)); }
+  .ctl-grid .seg.wide button.ctl { min-width: 0; padding-left: 0; padding-right: 0; }
+  #controls > div { margin-top: 24px; }
+  /* Generator tab: password form, then subtabs. */
+  .pw-grid { display: grid; grid-template-columns: max-content minmax(0, 20em); gap: 8px 14px; align-items: center; }
+  .pw-grid [hidden], .pw-form [hidden] { display: none; }
+  #pw-msg.err { color: var(--red); } #pw-msg.ok { color: var(--green); }
+  .subtabs { display: flex; align-items: center; gap: 8px; margin: -6px 0 12px; }
+  .subtabs .spacer { flex: 1; }
+  .subtabs .tabs { margin-left: -10px; }
+  .pw-form .gen-sub { margin-top: 0; }
+  .subtabs button.ctl { padding: 3px 9px; font-size: 12px; }
+  .subtabs [hidden] { display: none; }
+  /* The window's tabs scroll under its head. On the Text subtab the picture
+     takes whatever height the list of lines leaves, so all of it fits. */
+  dialog#set-dlg[open] { display: flex; flex-direction: column; overflow: hidden; }
+  #set-dlg > .card { flex: 1; min-height: 0; overflow: auto; }
+  #tab-generator:not([hidden]), #gen-body:not([hidden]), #tab-text:not([hidden]) { display: flex; flex-direction: column; }
+  #gen-body, #tab-text { flex: 1; min-height: 0; }
+  #tab-text > * { flex: none; }
+  #tab-text > .gen-canvas { flex: 0 1 540px; min-height: 240px; max-width: 100%; align-self: center; }
   /* ---- generator text editor ---- */
   .gen-canvas { position: relative; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #3a3540;
                 touch-action: none; user-select: none; }
@@ -327,7 +354,7 @@
   .gen-canvas .clock { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 2; }
   .gen-canvas .clock-zone { fill: none; stroke: rgba(255,255,255,.18); stroke-dasharray: 5 5; stroke-width: 1.5; }
   .gen-canvas .gl { cursor: grab; }
-  .gen-canvas .gl.dragging { cursor: grabbing; }
+  .gen-canvas svg.dragging, .gen-canvas svg.dragging .gl { cursor: grabbing; }
   .gen-canvas .box { fill: none; stroke: transparent; stroke-width: 1.5; stroke-dasharray: 4 3; }
   .gen-canvas .gl.sel .box { stroke: #39c5cf; }
   .gen-canvas .gl.warn .box { stroke: var(--amber); }
@@ -543,14 +570,15 @@
   .tab-count { background: var(--text); color: #000; }
   .gen-sub, .ctl-group h3, .ctl-group:first-child h3 { margin: 16px 0 8px; padding-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--text);
              text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--line); }
-  .set-panel > .gen-sub:first-child, .set-panel > .gen-status:first-child + .gen-sub, .set-panel > .ctl-group:first-child h3 { margin-top: 0; }
+  .set-panel > .gen-sub:first-child, .set-panel > .ctl-group:first-child h3 { margin-top: 0; }
   .gen-sub .meta { color: var(--dim); }
+  .gen-sub .meta.gen-status { color: var(--amber); }
   button.ctl { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; color: var(--text);
                padding: 5px 11px; }
   button.ctl:hover:not(:disabled) { border-color: rgba(255,255,255,.6); }
   button.ctl[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: #000; }
   .seg button.ctl:first-child { border-radius: 3px 0 0 3px; } .seg button.ctl:last-child { border-radius: 0 3px 3px 0; }
-  dialog.dlg input[type=text], dialog.dlg input[type=number], dialog.dlg select, .gen-row input, .gen-font select,
+  dialog.dlg input[type=text], dialog.dlg input[type=password], dialog.dlg input[type=number], dialog.dlg select, .gen-row input, .gen-font select,
   .off-global input, .off-grid input, .off-global select {
     background: rgba(255,255,255,.04); color: var(--text); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; }
   dialog.dlg select option { color: #000; }
@@ -647,7 +675,7 @@
           <input type="range" id="listen-vol" min="0" max="100" value="50" aria-label="Listen volume" title="Volume"></label>
           <span class="spacer"></span>
           <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: rows show raw readings, which include this capture path's own A/V offset until it is calibrated.">UNCAL</span>
-          <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Offsets)">OFFSETS ACTIVE</span>
+          <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator › Offsets)">OFFSETS ACTIVE</span>
           <button class="ibtn" type="button" id="set-open" title="Settings (S)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
           <button type="button" class="ibtn" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
       <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
@@ -661,106 +689,14 @@
 <dialog class="dlg" id="set-dlg" aria-label="Settings">
     <div class="dlg-head">
       <div class="tabs" role="tablist" aria-label="Settings">
-        <button type="button" role="tab" class="tab gen-tab" id="tabb-text" data-tab="text" aria-controls="tab-text" hidden>Text</button>
-        <button type="button" role="tab" class="tab gen-tab" id="tabb-offsets" data-tab="offsets" aria-controls="tab-offsets" hidden>Offsets</button>
-        <button type="button" role="tab" class="tab gen-tab" id="tabb-tones" data-tab="tones" aria-controls="tab-tones" hidden>Tones</button>
-        <button type="button" role="tab" class="tab gen-tab" id="tabb-voice" data-tab="voice" aria-controls="tab-voice" hidden>Voice</button>
-        <button type="button" role="tab" class="tab gen-tab" id="tabb-picture" data-tab="picture" aria-controls="tab-picture" hidden>Picture</button>
-        <button type="button" role="tab" class="tab gen-tab" id="tabb-render" data-tab="render" aria-controls="tab-render" hidden>Test file</button>
         <button type="button" role="tab" class="tab" id="tabb-columns" data-tab="columns" aria-controls="tab-columns">Columns</button>
         <button type="button" role="tab" class="tab" id="tabb-analyzer" data-tab="analyzer" aria-controls="tab-analyzer">Analyzer</button>
         <button type="button" role="tab" class="tab" id="tabb-status" data-tab="status" aria-controls="tab-status">Status</button>
         <button type="button" role="tab" class="tab" id="tabb-clock" data-tab="clock" aria-controls="tab-clock">Clock</button>
         <button type="button" role="tab" class="tab" id="tabb-events" data-tab="events" aria-controls="tab-events">Events<span class="tab-count" id="ev-unread" hidden></span></button>
+        <button type="button" role="tab" class="tab" id="tabb-generator" data-tab="generator" aria-controls="tab-generator" hidden>Generator</button>
       </div><span class="spacer"></span>
       <button class="ibtn" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft." aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <section class="card set-panel" id="tab-text" role="tabpanel" aria-labelledby="tabb-text" hidden>
-      <div class="gen-status meta" id="gen-meta"></div>
-      <h3 class="gen-sub">Ident text</h3>
-      <div class="gen-canvas" id="gen-canvas">
-        <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
-      </div>
-      <div class="gen-font"><span>Font</span><select id="gen-font"></select></div>
-      <div class="gen-row gen-head"><span>Text</span><span>Col</span><span>Size %</span><span>X %</span><span>Y %</span><span></span></div>
-      <div id="gen-lines"></div>
-      <div class="gen-actions">
-        <button class="ctl" type="button" id="gen-add">Add line</button>
-        <span class="spacer"></span>
-        <button class="ctl" type="button" id="gen-revert" disabled>Revert</button>
-        <button class="ctl" type="button" id="gen-save" disabled>Save</button>
-      </div>
-      <div id="gen-msg"></div>
-    </section>
-    <section class="card set-panel" id="tab-offsets" role="tabpanel" aria-labelledby="tabb-offsets" hidden>
-      <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
-      <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
-        <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label></div>
-      <div class="off-grid" id="off-grid"></div>
-      <div class="gen-actions">
-        <button class="ctl" type="button" id="off-zero">Zero all</button>
-        <span class="spacer"></span>
-        <button class="ctl" type="button" id="off-revert" disabled>Revert</button>
-        <button class="ctl" type="button" id="off-apply" disabled>Apply offsets</button>
-      </div>
-      <div id="off-msg" class="ctl-note"></div>
-    </section>
-    <section class="card set-panel" id="tab-tones" role="tabpanel" aria-labelledby="tabb-tones" hidden>
-      <h3 class="gen-sub">Channel tones <span class="meta" id="tone-live"></span></h3>
-      <div class="off-grid" id="tone-grid"></div>
-      <div class="gen-actions">
-        <button class="ctl" type="button" id="tone-valid">All VALID</button>
-        <button class="ctl" type="button" id="tone-blits" title="BLITS 5.1 on channels 1-6 (L R C LFE Ls Rs), VALID on the rest">BLITS on 1–6</button>
-        <button class="ctl" type="button" id="tone-blits2" title="BLITS1 on channels 1-6 and BLITS2 (last section 1.5 kHz) on 7-12, VALID on 13-16">BLITS1 + BLITS2</button>
-        <button class="ctl" type="button" id="tone-downmix" title="BLITS 5.1 on 1-6, then downmixes: 7 = Lo (L + C + Ls), 8 = Ro (R + C + Rs), 9 = mono (Lo + Ro), 10 = VALID mono (the 9-10 GLITS pair summed); VALID on the rest">Downmix test</button>
-        <span class="spacer"></span>
-        <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
-        <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
-      </div>
-      <div id="tone-msg" class="ctl-note"></div>
-    </section>
-    <section class="card set-panel" id="tab-voice" role="tabpanel" aria-labelledby="tabb-voice" hidden>
-      <h3 class="gen-sub">Voice idents <span class="meta" id="voice-live"></span></h3>
-      <div class="voice-top">
-        <label class="qr-show"><input type="checkbox" id="voice-on"> Idents</label>
-        <label class="qr-show" title="Seconds of tone between ident blocks">Tone length
-          <select id="voice-len"><option value="24">24 s</option><option value="36">36 s</option><option value="48">48 s</option><option value="60">60 s</option><option value="96">96 s</option><option value="120">120 s</option></select></label>
-        <label class="qr-show" title="Play each group's intro on all its channels at once, before the channel idents"><input type="checkbox" id="voice-intro"> Common intro</label>
-        <label class="qr-show" title="A group's channels speak one after another, in channel order, so each is heard on its own"><input type="checkbox" id="voice-stagger"> Ident stagger</label>
-        <label class="qr-show" title="A channel whose ident says L F E also carries a 55 Hz tone that follows the words, so the subwoofer idents too"><input type="checkbox" id="voice-sub"> LFE sub ident</label>
-      </div>
-      <div class="voice-intros" id="voice-intros"></div>
-      <div class="off-grid" id="voice-grid"></div>
-      <div class="gen-actions">
-        <span class="spacer"></span>
-        <button class="ctl" type="button" id="voice-revert" disabled>Revert</button>
-        <button class="ctl" type="button" id="voice-apply" disabled>Apply idents</button>
-      </div>
-      <div id="voice-msg" class="ctl-note"></div>
-    </section>
-    <section class="card set-panel" id="tab-picture" role="tabpanel" aria-labelledby="tabb-picture" hidden>
-      <h3 class="gen-sub">Circle and edges <span class="meta" id="pic-live"></span></h3>
-      <div class="gen-actions" style="margin-top:0">
-        <label class="qr-show">Circle <select class="ctl" id="pic-circle" title="What the centre circle shows, as on a MatchBox generator">
-          <option value="blits">BLITS (ring paints the 12 s BLITS map)</option>
-          <option value="glits">GLITS (ring paints the GLITS gaps)</option>
-          <option value="blank">Blank (plain comet)</option>
-          <option value="bounce">Bounce (small bouncing ball)</option>
-          <option value="off">Off</option>
-        </select></label>
-        <label class="qr-show"><input type="checkbox" id="pic-edges"> Edge markers</label>
-      </div>
-      <div id="pic-msg" class="ctl-note"></div>
-      <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
-      <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label></div>
-      <div id="qr-msg" class="ctl-note"></div>
-    </section>
-    <section class="card set-panel" id="tab-render" role="tabpanel" aria-labelledby="tabb-render" hidden>
-      <h3 class="gen-sub">Test file</h3>
-      <div class="gen-actions" style="margin-top:0">
-        <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
-      </div>
-      <div id="gen-render"></div>
-    </section>
     <section class="card set-panel" id="tab-columns" role="tabpanel" aria-labelledby="tabb-columns" hidden>
 
       <h3 class="gen-sub">Show columns</h3>
@@ -775,9 +711,13 @@
       <div id="col-msg"></div>
     </section>
     <section class="card set-panel" id="tab-analyzer" role="tabpanel" aria-labelledby="tabb-analyzer" hidden>
-      <div class="ctl-group"><h3 class="gen-sub">Picture overlay</h3>
+      <h3 class="gen-sub">Preview</h3>
+      <div class="ctl-grid">
+        <div class="ctl-rows" id="ctl-preview"></div>
+        <span class="ctl-label">Overlay</span>
         <div class="ctl-row"><label class="ctl-check"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
-          <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div></div>
+          <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div>
+      </div>
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
@@ -807,6 +747,117 @@
 
       <h3 class="gen-sub">Events</h3>
       <ul id="events"></ul>
+    </section>
+    <section class="card set-panel" id="tab-generator" role="tabpanel" aria-labelledby="tabb-generator" hidden>
+      <form id="gen-lock" class="pw-form" hidden>
+        <h3 class="gen-sub" id="pw-title">Generator password</h3>
+        <div class="pw-grid" id="pw-fields">
+          <label for="pw-current">Current password</label><input type="password" id="pw-current" autocomplete="current-password">
+          <label for="pw-new">Password</label><input type="password" id="pw-new" maxlength="128">
+          <label for="pw-again">Repeat password</label><input type="password" id="pw-again" maxlength="128" autocomplete="new-password">
+        </div>
+        <div class="gen-actions" id="pw-actions"><button class="ctl" type="submit" id="pw-ok">Unlock</button>
+          <button class="ctl" type="button" id="pw-cancel">Cancel</button></div>
+        <div id="pw-msg" class="ctl-note"></div>
+      </form>
+      <div id="gen-body" hidden>
+        <div class="subtabs"><div class="tabs" role="tablist" aria-label="Generator settings">
+          <button type="button" role="tab" class="tab" id="tabb-text" data-tab="text" aria-controls="tab-text">Text</button>
+          <button type="button" role="tab" class="tab" id="tabb-offsets" data-tab="offsets" aria-controls="tab-offsets">Offsets</button>
+          <button type="button" role="tab" class="tab" id="tabb-tones" data-tab="tones" aria-controls="tab-tones">Tones</button>
+          <button type="button" role="tab" class="tab" id="tabb-voice" data-tab="voice" aria-controls="tab-voice">Voice</button>
+          <button type="button" role="tab" class="tab" id="tabb-picture" data-tab="picture" aria-controls="tab-picture">Picture</button>
+          <button type="button" role="tab" class="tab" id="tabb-render" data-tab="render" aria-controls="tab-render">Test file</button>
+        </div><span class="spacer"></span>
+          <button class="ctl" type="button" id="pw-change">Change password</button>
+          <button class="ctl" type="button" id="pw-lock">Lock</button></div>
+      <section class="set-panel" id="tab-text" role="tabpanel" aria-labelledby="tabb-text" hidden>
+        <h3 class="gen-sub">Ident text <span class="meta gen-status" id="gen-meta"></span></h3>
+        <div class="gen-canvas" id="gen-canvas">
+          <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div class="gen-font"><span>Font</span><select id="gen-font"></select></div>
+        <div class="gen-row gen-head"><span>Text</span><span>Col</span><span>Size %</span><span>X %</span><span>Y %</span><span></span></div>
+        <div id="gen-lines"></div>
+        <div class="gen-actions">
+          <button class="ctl" type="button" id="gen-add">Add line</button>
+          <span class="spacer"></span>
+          <button class="ctl" type="button" id="gen-revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="gen-save" disabled>Save</button>
+        </div>
+        <div id="gen-msg"></div>
+      </section>
+      <section class="set-panel" id="tab-offsets" role="tabpanel" aria-labelledby="tabb-offsets" hidden>
+        <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
+        <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
+          <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label></div>
+        <div class="off-grid" id="off-grid"></div>
+        <div class="gen-actions">
+          <button class="ctl" type="button" id="off-zero">Zero all</button>
+          <span class="spacer"></span>
+          <button class="ctl" type="button" id="off-revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="off-apply" disabled>Apply offsets</button>
+        </div>
+        <div id="off-msg" class="ctl-note"></div>
+      </section>
+      <section class="set-panel" id="tab-tones" role="tabpanel" aria-labelledby="tabb-tones" hidden>
+        <h3 class="gen-sub">Channel tones <span class="meta" id="tone-live"></span></h3>
+        <div class="off-grid" id="tone-grid"></div>
+        <div class="gen-actions">
+          <button class="ctl" type="button" id="tone-valid">All VALID</button>
+          <button class="ctl" type="button" id="tone-blits" title="BLITS 5.1 on channels 1-6 (L R C LFE Ls Rs), VALID on the rest">BLITS on 1–6</button>
+          <button class="ctl" type="button" id="tone-blits2" title="BLITS1 on channels 1-6 and BLITS2 (last section 1.5 kHz) on 7-12, VALID on 13-16">BLITS1 + BLITS2</button>
+          <button class="ctl" type="button" id="tone-downmix" title="BLITS 5.1 on 1-6, then downmixes: 7 = Lo (L + C + Ls), 8 = Ro (R + C + Rs), 9 = mono (Lo + Ro), 10 = VALID mono (the 9-10 GLITS pair summed); VALID on the rest">Downmix test</button>
+          <span class="spacer"></span>
+          <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
+        </div>
+        <div id="tone-msg" class="ctl-note"></div>
+      </section>
+      <section class="set-panel" id="tab-voice" role="tabpanel" aria-labelledby="tabb-voice" hidden>
+        <h3 class="gen-sub">Voice idents <span class="meta" id="voice-live"></span></h3>
+        <div class="voice-top">
+          <label class="qr-show"><input type="checkbox" id="voice-on"> Idents</label>
+          <label class="qr-show" title="Seconds of tone between ident blocks">Tone length
+            <select id="voice-len"><option value="24">24 s</option><option value="36">36 s</option><option value="48">48 s</option><option value="60">60 s</option><option value="96">96 s</option><option value="120">120 s</option></select></label>
+          <label class="qr-show" title="Play each group's intro on all its channels at once, before the channel idents"><input type="checkbox" id="voice-intro"> Common intro</label>
+          <label class="qr-show" title="A group's channels speak one after another, in channel order, so each is heard on its own"><input type="checkbox" id="voice-stagger"> Ident stagger</label>
+          <label class="qr-show" title="A channel whose ident says L F E also carries a 55 Hz tone that follows the words, so the subwoofer idents too"><input type="checkbox" id="voice-sub"> LFE sub ident</label>
+        </div>
+        <div class="voice-intros" id="voice-intros"></div>
+        <div class="off-grid" id="voice-grid"></div>
+        <div class="gen-actions">
+          <span class="spacer"></span>
+          <button class="ctl" type="button" id="voice-revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="voice-apply" disabled>Apply idents</button>
+        </div>
+        <div id="voice-msg" class="ctl-note"></div>
+      </section>
+      <section class="set-panel" id="tab-picture" role="tabpanel" aria-labelledby="tabb-picture" hidden>
+        <h3 class="gen-sub">Circle and edges <span class="meta" id="pic-live"></span></h3>
+        <div class="gen-actions" style="margin-top:0">
+          <label class="qr-show">Circle <select class="ctl" id="pic-circle" title="What the centre circle shows, as on a MatchBox generator">
+            <option value="blits">BLITS (ring paints the 12 s BLITS map)</option>
+            <option value="glits">GLITS (ring paints the GLITS gaps)</option>
+            <option value="blank">Blank (plain comet)</option>
+            <option value="bounce">Bounce (small bouncing ball)</option>
+            <option value="off">Off</option>
+          </select></label>
+          <label class="qr-show"><input type="checkbox" id="pic-edges"> Edge markers</label>
+        </div>
+        <div id="pic-msg" class="ctl-note"></div>
+        <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
+        <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label></div>
+        <div id="qr-msg" class="ctl-note"></div>
+      </section>
+      <section class="set-panel" id="tab-render" role="tabpanel" aria-labelledby="tabb-render" hidden>
+        <h3 class="gen-sub">Test file</h3>
+        <div class="gen-actions" style="margin-top:0">
+          <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
+        </div>
+        <div id="gen-render"></div>
+      </section>
+      </div>
     </section>
 </dialog>
 <script>
@@ -1469,7 +1520,7 @@ async function loadControls() {
   try {
     const d = await (await fetch("api/controls", { cache: "no-store" })).json();
     ctlAllowed = !!d.allowed;
-    $("ctl-note").textContent = d.allowed ? (d.access === "token" ? "Controls need this analyzer's control token." : "")
+    $("ctl-note").textContent = d.allowed ? ""
                                           : (d.reason || "Controls are not available.");
     renderControls(d.controls || []);
   } catch (e) { /* the event stream retries */ }
@@ -1484,9 +1535,9 @@ function ctlButton(text, onclick, enabled, pressed) {
 
 function renderControls(list) {
   controls = list;
-  const box = $("controls");
-  box.textContent = "";
-  const groups = new Map();
+  const box = $("controls"), preview = $("ctl-preview");
+  box.textContent = preview.textContent = "";
+  const groups = new Map([["Preview", { rows: preview }]]);
   for (const c of list) {
     if (c.id === "ref_input") continue;  // Video Timing's Ref radio operates it
     if (c.id === "preview_fps" && c.value !== previewFps) {
@@ -1499,26 +1550,27 @@ function renderControls(list) {
     if (c.id === "preview_color" && c.value !== previewColor) { previewColor = c.value; if (last) drawOverlay(last); }
     const name = c.group || "General";
     if (!groups.has(name)) {
-      const g = document.createElement("div"); g.className = "ctl-group";
-      const h = document.createElement("h3"); h.textContent = name;
-      const row = document.createElement("div"); row.className = "ctl-row";
-      g.append(h, row); box.append(g); groups.set(name, row);
+      const g = document.createElement("div"), h = document.createElement("h3"), rows = document.createElement("div");
+      h.className = "gen-sub"; h.textContent = name; rows.className = "ctl-grid";
+      g.append(h, rows); box.append(g); groups.set(name, { rows });
     }
-    const row = groups.get(name), on = ctlAllowed && c.enabled;
-    if (c.kind === "button") {
-      const b = ctlButton(c.label, () => { if (!c.confirm || confirm(c.confirm)) send(c, null); }, on);
-      b.title = c.help || ""; row.append(b);
-    } else if (c.kind === "toggle") {
-      const b = ctlButton(c.label, () => send(c, !c.value), on, c.value);
-      b.title = c.help || ""; row.append(b);
-    } else if (c.kind === "choice") {
-      const lab = document.createElement("span"); lab.className = "ctl-label"; lab.textContent = c.label; lab.title = c.help || "";
-      const seg = document.createElement("span"); seg.className = "seg";
+    // Choices stack one per line, label left; a group's buttons share a line.
+    const grp = groups.get(name), on = ctlAllowed && c.enabled;
+    if (c.kind === "choice") {
+      const seg = document.createElement("div"); seg.className = "seg"; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", c.label);
       for (const ch of c.choices) seg.append(ctlButton(ch.label, () => { if (ch.value !== c.value) send(c, ch.value); }, on, ch.value === c.value));
-      row.append(lab, seg);
+      if (c.label === name) { seg.classList.add("wide"); seg.title = c.help || ""; grp.rows.append(seg); continue; }
+      const lab = document.createElement("span"); lab.className = "ctl-label"; lab.title = c.help || "";
+      const short = c.label.startsWith(name + " ") ? c.label.slice(name.length + 1) : c.label;  // "Preview rate" under Preview: "Rate"
+      lab.textContent = short[0].toUpperCase() + short.slice(1);
+      grp.rows.append(lab, seg);
+    } else {
+      if (!grp.buttons) { grp.buttons = document.createElement("div"); grp.buttons.className = "ctl-row wide"; grp.rows.append(grp.buttons); }
+      const b = c.kind === "toggle" ? ctlButton(c.label, () => send(c, !c.value), on, c.value)
+                                    : ctlButton(c.label, () => { if (!c.confirm || confirm(c.confirm)) send(c, null); }, on);
+      b.title = c.help || ""; grp.buttons.append(b);
     }
   }
-  if (!list.length) box.textContent = "None available.";
 }
 
 function ctlMessage(text, ok) { const m = $("ctl-msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
@@ -1629,7 +1681,7 @@ function genDraw() {
   if (!gen.draft) return;
   gen.draft.lines.forEach((l, i) => {
     const b = genBox(l), warn = genWarnings(l).length > 0;
-    const g = svg("g", { class: "gl" + (i === gen.sel ? " sel" : "") + (warn ? " warn" : ""), "data-i": i });
+    const g = svg("g", { class: "gl" + (i === gen.sel ? " sel" : "") + (warn ? " warn" : ""), "data-i": i, "data-x": b.x, "data-y": b.y });
     g.append(svg("rect", { class: "box", x: b.x - 3, y: b.y - 3, width: b.w + 6, height: b.h + 6 }));
     if (b.exact && b.exact.png) {
       // Glyph coverage as a luminance mask over a rect in the line's colour.
@@ -1792,7 +1844,8 @@ function genStatus() {
   $("gen-meta").textContent = gen.dirty ? "text not saved" : "";
   $("gen-save").disabled = !gen.allowed || !gen.dirty;
   $("gen-revert").disabled = !gen.dirty;
-  if (!$("gen-msg").classList.contains("err")) genMessage(warns.join(" "), warns.length ? "warn" : "");
+  const said = $("gen-msg").className;  // an error stays until the next edit, "Saved." unless there is a warning
+  if (said !== "err" && (said !== "ok" || warns.length)) genMessage(warns.join(" "), warns.length ? "warn" : "");
   const r = gen.server && gen.server.render, rb = $("gen-renderbtn"), rs = $("gen-render");
   const canRender = !!(gen.server && gen.server.can_render);
   rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
@@ -1805,7 +1858,7 @@ function genStatus() {
 
 function genChanged(rebuildRows) {
   gen.dirty = true;
-  $("gen-msg").classList.remove("err");
+  genMessage("");
   if (rebuildRows) genRows();
   genDraw(); genStatus();
 }
@@ -1813,6 +1866,7 @@ function genChanged(rebuildRows) {
 function genApplyServer(st, force) {
   gen.server = st;
   if (st.access) gen.allowed = !!st.access.allowed;
+  genGate();
   // Another browser's save does not overwrite edits in progress here.
   if (force || !gen.dirty) {
     gen.draft = { font: st.font || "", lines: (st.lines || []).map((l) => ({ ...l })) };
@@ -1829,20 +1883,36 @@ function genApplyServer(st, force) {
 
 async function loadGenerator() {
   let r;
-  try { r = await fetch("api/generator", { cache: "no-store" }); } catch (e) { return; }
-  for (const k of GEN_TABS) $("tabb-" + k).hidden = r.status !== 200;
-  if (r.status !== 200 && GEN_TABS.includes(setTab)) showTab("columns");
+  const token = sessionStorage.getItem(GEN_TOKEN);
+  try { r = await fetch("api/generator", { cache: "no-store", headers: token ? { Authorization: "Bearer " + token } : {} }); }
+  catch (e) { return; }
+  $("tabb-generator").hidden = r.status !== 200;
+  if (r.status !== 200 && setTab === "generator") showTab("columns");
   gen.enabled = r.status === 200;
   if (r.ok) genApplyServer(await r.json(), false);
 }
 
+// The generator has its own password (POST api/generator/unlock gives this
+// browser tab a token). With the password turned off in the config it
+// follows the controls' rules, control token included.
+const GEN_TOKEN = "valid.generator.token";
+function genPassworded() { return !!(gen.server && gen.server.access && gen.server.access.mode === "password"); }
+function genHeaders() {
+  const token = sessionStorage.getItem(genPassworded() ? GEN_TOKEN : "valid.token");
+  return token ? { "Content-Type": "application/json", Authorization: "Bearer " + token } : { "Content-Type": "application/json" };
+}
+
 async function genSend(method, url, body, retried) {
-  const headers = { "Content-Type": "application/json" };
-  const token = sessionStorage.getItem("valid.token");
-  if (token) headers.Authorization = "Bearer " + token;
   let r;
-  try { r = await fetch(url, { method, headers, body: JSON.stringify(body) }); }
+  try { r = await fetch(url, { method, headers: genHeaders(), body: JSON.stringify(body) }); }
   catch (e) { genMessage("Not sent: no connection to the analyzer.", "err"); return null; }
+  if (r.status === 401 && genPassworded()) {  // locked meanwhile (analyzer restarted, password changed)
+    sessionStorage.removeItem(GEN_TOKEN);
+    genMessage("Not sent: the generator is locked.", "err");
+    await loadGenerator();
+    pwMessage("Locked. Unlock to continue; your changes are kept.", "err");
+    return null;
+  }
   if (r.status === 401 && !retried) {
     const t = prompt("Control token for this analyzer:");
     if (!t) { genMessage("Not sent: a control token is required.", "err"); return null; }
@@ -1855,31 +1925,105 @@ async function genSend(method, url, body, retried) {
   return d;
 }
 
+// The Generator tab shows the password form until this browser is unlocked.
+let pwMode = "unlock";  // unlock, set (none chosen yet), change
+let pwChanging = false;
+function pwMessage(text, cls) { const m = $("pw-msg"); m.textContent = text; m.className = "ctl-note " + (cls || ""); }
+function genGate() {
+  const a = (gen.server && gen.server.access) || {}, pw = a.mode === "password";
+  if (!a.allowed) pwChanging = false;
+  const locked = pw && (!a.allowed || pwChanging);
+  $("gen-lock").hidden = !locked; $("gen-body").hidden = locked;
+  $("pw-change").hidden = $("pw-lock").hidden = !pw;
+  if (!locked) return;
+  const mode = pwChanging ? "change" : a.password_set ? "unlock" : "set";
+  const usable = mode !== "set" || a.can_set;
+  if (mode !== pwMode) { for (const id of ["pw-current", "pw-new", "pw-again"]) $(id).value = ""; pwMessage(""); }
+  pwMode = mode;
+  $("pw-title").textContent = { unlock: "Generator locked", set: "Choose a generator password", change: "Change generator password" }[mode];
+  $("pw-ok").textContent = { unlock: "Unlock", set: "Set password", change: "Change password" }[mode];
+  document.querySelector('label[for="pw-new"]').textContent = mode === "change" ? "New password" : "Password";
+  $("pw-new").autocomplete = mode === "unlock" ? "current-password" : "new-password";
+  $("pw-cancel").hidden = mode !== "change";
+  for (const id of ["pw-current", "pw-again"]) {
+    const show = id === "pw-current" ? mode === "change" : mode !== "unlock";
+    $(id).hidden = document.querySelector(`label[for="${id}"]`).hidden = !show;
+  }
+  $("pw-fields").hidden = $("pw-actions").hidden = !usable;
+  if (!usable) pwMessage("No password has been chosen yet. Choose it in a browser on the analyzer itself.");
+}
+function pwFocus() { if (!$("gen-lock").hidden) $(pwMode === "change" ? "pw-current" : "pw-new").focus(); }
+$("gen-lock").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pw = $("pw-new").value;
+  if (pwMode !== "unlock" && pw !== $("pw-again").value) { pwMessage("The two passwords are not the same.", "err"); return; }
+  const body = pwMode === "change" ? { password: pw, current: $("pw-current").value } : { password: pw };
+  let r;
+  try {
+    r = await fetch("api/generator/" + (pwMode === "unlock" ? "unlock" : "password"),
+                    { method: "POST", headers: genHeaders(), body: JSON.stringify(body) });
+  } catch (err) { pwMessage("No connection to the analyzer.", "err"); return; }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const t = d.error || String(r.status); pwMessage(t[0].toUpperCase() + t.slice(1) + ".", "err"); return; }
+  sessionStorage.setItem(GEN_TOKEN, d.token);
+  for (const id of ["pw-current", "pw-new", "pw-again"]) $(id).value = "";
+  pwMessage(""); genMessage(""); pwChanging = false;
+  await loadGenerator();
+});
+$("pw-change").addEventListener("click", () => { pwChanging = true; genGate(); pwFocus(); });
+$("pw-cancel").addEventListener("click", () => { pwChanging = false; genGate(); });
+$("pw-lock").addEventListener("click", async () => {
+  try { await fetch("api/generator/lock", { method: "POST", headers: genHeaders(), body: "{}" }); } catch (e) { /* forgotten here anyway */ }
+  sessionStorage.removeItem(GEN_TOKEN);
+  await loadGenerator(); pwFocus();
+});
+
+// Moves one line without rebuilding the picture (it was drawn at data-x/y).
+function genPlace(i) {
+  const l = gen.draft.lines[i], g = $("gen-svg").querySelector(`.gl[data-i="${i}"]`);
+  if (!l || !g) return;
+  const b = genBox(l);
+  g.setAttribute("transform", `translate(${b.x - g.dataset.x} ${b.y - g.dataset.y})`);
+  g.classList.toggle("warn", genWarnings(l).length > 0);
+  const row = $("gen-lines").children[i], n = row ? row.querySelectorAll("input[type=number]") : [];
+  if (n.length === 3) { n[1].value = genPct(l.x); n[2].value = genPct(l.y); n[1].classList.remove("bad"); n[2].classList.remove("bad"); }
+}
+
+// Dragging a line. The picture itself holds the pointer until release, not
+// the line: lines are rebuilt whenever the picture is redrawn, and removing
+// the element that holds the pointer makes the browser let go of it.
+$("gen-svg").addEventListener("dragstart", (e) => e.preventDefault());
 $("gen-svg").addEventListener("pointerdown", (ev) => {
-  const g = ev.target.closest(".gl");
-  if (!g || !gen.allowed) { if (g) { gen.sel = +g.dataset.i; genRows(); genDraw(); } return; }
-  const i = +g.dataset.i, l = gen.draft.lines[i], svgEl = $("gen-svg");
-  gen.sel = i;
-  const toPic = (e) => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svgEl.getScreenCTM().inverse()); return p; };
-  const p0 = toPic(ev), x0 = l.x, y0 = l.y;
+  const g = ev.target.closest(".gl"), svgEl = $("gen-svg");
+  if (!g || ev.button !== 0 || svgEl.classList.contains("dragging")) return;
+  ev.preventDefault();  // no text selection or native picture drag
+  const i = +g.dataset.i;
+  gen.sel = i; genRows(); genDraw();
+  if (!gen.allowed) return;
+  const toPic = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svgEl.getScreenCTM().inverse());
+  const p0 = toPic(ev), x0 = gen.draft.lines[i].x, y0 = gen.draft.lines[i].y;
   const lim = (gen.server.limits || {}).max_pos ?? 0.98;
-  g.setPointerCapture(ev.pointerId);
-  g.classList.add("dragging");
-  let moved = false;
+  const at = (v) => Math.min(lim, Math.max(0, Math.round(v * 1000) / 1000));
+  svgEl.setPointerCapture(ev.pointerId);
+  svgEl.classList.add("dragging");
   const move = (e) => {
-    const p = toPic(e);
-    l.x = Math.min(lim, Math.max(0, Math.round((x0 + (p.x - p0.x) / GEN.W) * 1000) / 1000));
-    l.y = Math.min(lim, Math.max(0, Math.round((y0 + (p.y - p0.y) / GEN.H) * 1000) / 1000));
-    moved = true;
-    genDraw(); genStatus();
+    if (e.pointerId !== ev.pointerId) return;
+    const p = toPic(e), l = gen.draft.lines[i];
+    if (!l) return;
+    l.x = at(x0 + (p.x - p0.x) / GEN.W); l.y = at(y0 + (p.y - p0.y) / GEN.H);
+    gen.dirty = true;  // another browser's save must not replace the draft mid-drag
+    genMessage("");
+    genPlace(i); genStatus();
   };
-  const up = () => {
-    g.removeEventListener("pointermove", move);
-    if (moved) genChanged(true); else { genRows(); genDraw(); }
+  const up = (e) => {
+    if (e.pointerId !== ev.pointerId) return;
+    svgEl.removeEventListener("pointermove", move);
+    svgEl.removeEventListener("lostpointercapture", up);
+    svgEl.classList.remove("dragging");
+    genDraw();
   };
-  g.addEventListener("pointermove", move);
-  g.addEventListener("pointerup", up, { once: true });
-  g.addEventListener("pointercancel", up, { once: true });
+  svgEl.addEventListener("pointermove", move);
+  svgEl.addEventListener("lostpointercapture", up);  // follows every pointerup and pointercancel
 });
 
 $("gen-font").addEventListener("change", (e) => { gen.draft.font = e.target.value; genEnsureFont(gen.draft.font); genChanged(false); });
@@ -1890,7 +2034,7 @@ $("gen-add").addEventListener("click", () => {
   gen.sel = gen.draft.lines.length - 1;
   genChanged(true);
 });
-$("gen-revert").addEventListener("click", () => { $("gen-msg").classList.remove("err"); genApplyServer(gen.server, true); });
+$("gen-revert").addEventListener("click", () => { genMessage(""); genApplyServer(gen.server, true); });
 $("gen-save").addEventListener("click", async () => {
   const d = await genSend("PUT", "api/generator", gen.draft);
   if (!d) return;
@@ -2333,15 +2477,14 @@ requestAnimationFrame(mtTick);
 
 // ---- settings window ------------------------------------------------------
 // Everything that isn't the live readout lives in one modal window opened
-// from the header's SETTINGS button, in tabs: Generator (ident text, test
-// offsets, channel tones, test file; only when the generator is on),
-// Columns, Controls and Events. The page itself stays a readout. Closing
-// keeps any unsaved generator edits as a draft; the last tab is remembered
-// in this browser.
+// from the gear button, in tabs. Generator (only when the generator is on)
+// is behind its own password and has a subtab per section. The page itself
+// stays a readout. Closing keeps any unsaved generator edits as a draft;
+// the last tab and subtab are remembered in this browser.
 const setDlg = $("set-dlg");
-const TABS = ["text", "offsets", "tones", "voice", "picture", "render", "columns", "analyzer", "status", "clock", "events"];
+const TABS = ["columns", "analyzer", "status", "clock", "events", "generator"];
 const GEN_TABS = ["text", "offsets", "tones", "voice", "picture", "render"];
-let setTab = null, evSeen = null;
+let setTab = null, genTab = "text", evSeen = null;
 function tabAvailable(t) { return !$("tabb-" + t).hidden; }
 
 // Time servers (Settings › Clock): GET/PUT/DELETE /api/clock.
@@ -2379,35 +2522,57 @@ async function ntpSend(method, body, retried) {
 }
 $("ntp-save").addEventListener("click", () => ntpSend("PUT", { ntp_server: $("ntp-primary").value.trim(), fallback_server: $("ntp-fallback").value.trim() }));
 $("ntp-reset").addEventListener("click", () => ntpSend("DELETE"));
-function showTab(t) {
-  if (!TABS.includes(t) || !tabAvailable(t)) t = TABS.find(tabAvailable);
-  setTab = t;
-  for (const k of TABS) {
+function selectTab(list, t) {
+  for (const k of list) {
     const on = k === t;
     $("tab-" + k).hidden = !on;
     $("tabb-" + k).setAttribute("aria-selected", String(on));
     $("tabb-" + k).tabIndex = on ? 0 : -1;
   }
-  try { localStorage.setItem("valid.settings.tab", t); } catch (e) { /* private mode */ }
-  if (t === "text") genDraw();
-  else if (t === "columns") loadColumns();
+}
+function remember(key, t) { try { localStorage.setItem(key, t); } catch (e) { /* private mode */ } }
+function showTab(t) {
+  if (!TABS.includes(t) || !tabAvailable(t)) t = TABS.find(tabAvailable);
+  setTab = t;
+  selectTab(TABS, t);
+  remember("valid.settings.tab", t);
+  if (t === "columns") loadColumns();
   else if (t === "clock") ntpLoad();
   else if (t === "events") eventsSeen();
+  else if (t === "generator") { showGenTab(genTab); pwFocus(); }
+}
+function showGenTab(t) {
+  genTab = GEN_TABS.includes(t) ? t : "text";
+  selectTab(GEN_TABS, genTab);
+  remember("valid.settings.gentab", genTab);
+  if (genTab === "text") genDraw();
 }
 function openSettings(t) {
   if (!setDlg.open) setDlg.showModal();
-  showTab(t || setTab || localStorage.getItem("valid.settings.tab") || "text");
+  genTab = localStorage.getItem("valid.settings.gentab") || genTab;
+  showTab(t || setTab || localStorage.getItem("valid.settings.tab") || "columns");
 }
-for (const k of TABS) $("tabb-" + k).addEventListener("click", () => showTab(k));
-$("set-dlg").querySelector(".tabs").addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-  const vis = TABS.filter(tabAvailable), i = vis.indexOf(setTab);
-  const t = vis[(i + (e.key === "ArrowRight" ? 1 : vis.length - 1)) % vis.length];
-  showTab(t); $("tabb-" + t).focus(); e.preventDefault();
-});
+for (const [list, bar, show, now] of [[TABS, setDlg.querySelector(".dlg-head .tabs"), showTab, () => setTab],
+                                      [GEN_TABS, setDlg.querySelector(".subtabs .tabs"), showGenTab, () => genTab]]) {
+  for (const k of list) $("tabb-" + k).addEventListener("click", () => show(k));
+  bar.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const vis = list.filter(tabAvailable), i = vis.indexOf(now());
+    const t = vis[(i + (e.key === "ArrowRight" ? 1 : vis.length - 1)) % vis.length];
+    show(t); $("tabb-" + t).focus(); e.preventDefault();
+  });
+}
 $("set-open").addEventListener("click", () => openSettings());
 $("set-close").addEventListener("click", () => setDlg.close());
-setDlg.addEventListener("click", (e) => { if (e.target === setDlg) setDlg.close(); });  // click on the backdrop
+// A click on the backdrop closes the window, but not a drag from inside it
+// that ends out there, nor a click on the window's own empty space.
+let downOutside = false;
+const outsideDlg = (e) => {
+  const b = setDlg.getBoundingClientRect();
+  return e.target === setDlg && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom);
+};
+setDlg.addEventListener("pointerdown", (e) => { downOutside = outsideDlg(e); });
+setDlg.addEventListener("click", (e) => { if (downOutside && outsideDlg(e)) setDlg.close(); });
 document.addEventListener("keydown", (e) => {
   if (setDlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
   if (e.key === "s" || e.key === "S") { e.preventDefault(); openSettings(); }

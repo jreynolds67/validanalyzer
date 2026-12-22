@@ -25,6 +25,10 @@
 //                                {"circle": "off"|"blits"|"glits"|"blank"|"bounce",
 //                                 "edge_markers": true|false}
 //   PUT  /api/generator/voice    voice idents: idents::parse_voice() document
+//   POST /api/generator/unlock   {"password"} -> {"token"}, sent as "Authorization: Bearer"
+//                                with every generator request that changes something
+//   POST /api/generator/lock     forget this browser's token
+//   POST /api/generator/password {"password", "current"}: set (only on the appliance) or change it
 //   POST /api/generator/render   render a file with the current settings
 //   POST /api/generator/layout   the generator's own rendering of draft text, per
 //                                line: box size and glyph coverage (PNG), so the
@@ -62,7 +66,10 @@
 // POST must be Content-Type application/json and, when the browser sends
 // an Origin, same-origin -- so another web site cannot drive the controls
 // through an operator's browser. The generator endpoints that change
-// anything follow exactly the same access rules as the controls.
+// anything need the generator password instead (generator_password_file),
+// from every browser including one on the appliance; the control token is
+// not needed for them and does not open them. With no
+// generator_password_file they follow the controls' rules.
 #pragma once
 
 #include "valid/idents.hpp"
@@ -113,6 +120,10 @@ struct Options {
     // is attached; fonts are listed from, and served out of, fonts_dir.
     bool generator = false;
     std::string fonts_dir;
+    // Holds the hash of the password that unlocks the generator settings
+    // (written by the page). Empty: no password; the generator then follows
+    // the controls' access rules.
+    std::string generator_password_file;
 
     // Readout table columns (page layout). default_hidden_columns comes from
     // the config (web.columns.hidden); an operator can save another default
@@ -249,7 +260,17 @@ private:
     void load_ui();
     bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
                    const std::string& auth);
+    // The part of the access check that does not depend on who is asking.
+    bool authorize_request(Client& c, const std::string& content_type, const std::string& origin, const std::string& host);
     std::string access_json(const Client* c) const;
+    bool authorize_generator(Client& c, const std::string& content_type, const std::string& origin,
+                             const std::string& host, const std::string& auth);
+    std::string generator_access_json(const Client& c, const std::string& auth, bool on_appliance) const;
+    bool generator_unlocked(const std::string& auth) const;
+    void handle_generator_password(Client& c, const std::string& what, const std::string& body,
+                                   const std::string& content_type, const std::string& origin, const std::string& host,
+                                   const std::string& auth);
+    void load_generator_password();
     std::string controls_json(const Client* c);
     void encode_preview(std::vector<Client>& clients, double now);
     void close_client(Client& c);
@@ -269,6 +290,13 @@ private:
     // Server thread only: last /api/generator/layout per peer address, so
     // one viewer cannot keep the server thread rasterizing.
     std::map<std::string, double> layout_last_;
+    // Generator password, server thread only once running: the stored hash
+    // record (empty: none set yet), the unlocked browsers' tokens (lost on
+    // a restart), and wrong attempts per peer.
+    struct WrongPassword { int count = 0; double last = 0; };
+    std::string gen_password_;
+    std::vector<std::string> gen_sessions_;
+    std::map<std::string, WrongPassword> gen_wrong_;
     std::vector<Control> controls_;    // server's own first, then the application's
     std::vector<Action> actions_;
     std::string gen_state_ = "{}";

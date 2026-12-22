@@ -263,7 +263,7 @@ the next epoch without telling the reader, as on a real wire: the reader
 finds the step in the signal (its step reset). The
 source class is `generator`, so no file or live K_cal is applied.
 
-**Voice idents.** `--voice` (config `voice`, Settings › Voice
+**Voice idents.** `--voice` (config `voice`, Settings › Generator › Voice
 idents) adds spoken idents after each run of tone (`--voice-tone-s`, 24 to
 120 s in 12 s steps, default 48). Every channel's tone then stops for an
 ident block of whole 12 s BLITS lengths, so the clock ring's BLITS map stays
@@ -323,7 +323,7 @@ analysis never sees it), and the 709 picture is converted to the 601
 matrix browsers decode JPEG with. **Controls › Preview colour** switches to
 **Luma**, the grey picture the analyzer measures. Colour costs ≈ 0.3 ms more
 encoding per frame at 640 px, plus ≈ 0.9 ms to unpack chroma from a 1080p
-v210 capture, and ≈ 7 kB more per frame. **Preview size** (640, 960, 1280,
+v210 capture, and ≈ 7 kB more per frame. **Preview resolution** (640, 960, 1280,
 1920) trades sharpness, mainly full screen, against cost: 1280 is about
 four times the encoding of 640 (≈ 7 ms colour). The full-screen button on
 the picture (or **F**, or a double-click) shows the picture and overlay
@@ -336,8 +336,8 @@ bursts never hold up the input or the preview.
 **Controls.** The page draws whatever controls the analyzer declares
 (buttons, toggles, choices, in groups), so adding one is a server-side
 change only. Today: *Restart measurement* (re-acquires clock, band and
-tones; asks first), *Insert log marker*, *Preview rate*, *Preview colour*
-and *Preview size*. Each operation
+tones; asks first), *Insert log marker*, *Preview rate*, *Preview color/luma*
+and *Preview resolution*. Each operation
 is applied on the measurement thread between frames and written to the log
 as a `control` line with the requesting address.
 
@@ -347,6 +347,17 @@ the reason. With a token, any browser that enters it (asked once per tab
 session). Every request must be JSON and same-origin, so another web site
 open in an operator's browser cannot press the buttons. `"enabled": false`
 turns controls off entirely.
+
+**Generator password.** Everything that changes the generator is in
+Settings › Generator, behind its own password, also on the appliance itself.
+Choose it the first time that tab is opened, in a browser on the appliance.
+It alone unlocks the generator: the control token is not asked for there and
+does not open it. A browser tab stays unlocked until *Lock*, until it is
+closed, or until the analyzer restarts. Only a hash is stored, in
+`generator.password_file` (default `generator_password.json` next to the
+config); if the password is lost, delete that file and restart the analyzer.
+`"password_file": ""` turns the password off, and the generator then follows
+the rules for the controls above.
 
 **Channel table.** Each row has the 5.1 role slots (L C Ls over R LFE Rs),
 the leg (L red, R green) and group letter, an AV timing bar (green in the
