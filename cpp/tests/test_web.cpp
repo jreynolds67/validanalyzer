@@ -601,6 +601,7 @@ int main() {
             expect(status_code(post(gp, setpw, R"({"password":"other"})", h)) == 401, "changing needs the current password");
             std::ifstream f(go.generator_password_file);
             const std::string saved((std::istreambuf_iterator<char>(f)), {});
+ f.close();  // Windows does not replace a file that is open
             expect(!saved.empty() && saved.find("hunter2") == std::string::npos, "the file does not hold the password");
             gs.stop();
         }
@@ -644,6 +645,7 @@ int main() {
             }
             std::ifstream f(go.generator_password_file);
             std::string saved((std::istreambuf_iterator<char>(f)), {});
+            f.close();  // Windows does not replace a file that is open
             for (auto& ch : saved) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             expect(saved.find("old rex") == std::string::npos, "the file does not hold the answer");
             web::Server gs(go);
