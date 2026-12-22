@@ -415,10 +415,26 @@ bool test_end_to_end(const fs::path& root) {
     std::string marker_code, restart_code, snap;
     std::thread t([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        const std::string post = "curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' ";
-        marker_code = sh(post + base + "/api/controls/marker");
+        // Double quotes: cmd.exe hands single ones to curl as they are.
+#ifdef _WIN32
+        const std::string quiet = "curl -s -o NUL ";
+#else
+        const std::string quiet = "curl -s -o /dev/null ";
+#endif
+        const std::string post = quiet + "-w \"%{http_code}\" -X POST -H \"Content-Type: application/json\" -d \"{}\" ";
+        // A slow machine is still opening the file: no controls, and no
+        // preview frame, until the run has started.
+        for (int i = 0; i < 100; ++i) {
+            marker_code = sh(post + base + "/api/controls/marker");
+            if (marker_code != "404") break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
         restart_code = sh(post + base + "/api/controls/restart");
-        snap = sh("curl -s -o /dev/null -w '%{http_code} %{content_type}' " + base + "/api/preview.jpg");
+        for (int i = 0; i < 100; ++i) {
+            snap = sh(quiet + "-w \"%{http_code} %{content_type}\" " + base + "/api/preview.jpg");
+            if (snap.rfind("503", 0) != 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         stop = true;
     });

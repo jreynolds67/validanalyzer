@@ -406,7 +406,7 @@ Requirements specific to the Windows appliance:
   - Left template: gate low for 375 ms at t=0.
   - Right template: gate low 375 ms at t=+750 ms and t=+1500 ms.
 - Peak correlation identifies leg (L/R) and gives the coarse cycle epoch (±1 ms class).
-- Validation gates: gap duration within 375 ± 40 ms; gap depth below −20 dB (full break) — depth between −6 and −20 dB flags **"mono-summed"** diagnostic (two legs mixed: dips, not breaks); reject candidates failing structure. *Implemented Dec 2026 as `MONO_SUM_SUSPECT`:* a channel with tone at f₀ and no VALID leg whose gap-length drops are all −4.4 to −20 dB dips (a summed loopback pair dips −6.7 dB).
+- Validation gates: gap duration within 375 ± 40 ms (the live reader: within 5 ms of the channel's own gap length, 375 ms unless three gaps in a row agree on another inside ± 40 ms, so that a gap a dropout or a cut has altered is not timed); gap depth below −20 dB (full break) — depth between −6 and −20 dB flags **"mono-summed"** diagnostic (two legs mixed: dips, not breaks); reject candidates failing structure. *Implemented Dec 2026 as `MONO_SUM_SUSPECT`:* a channel with tone at f₀ and no VALID leg whose gap-length drops are all −4.4 to −20 dB dips (a summed loopback pair dips −6.7 dB).
 - Track the measured cycle period continuously (PLL-lite: exponential average of epoch deltas); expected 4.004 s (SDI VALID @ 59.94) or about 4.0 s (Glass, §4.2) but always measured.
 
 ### 6.4 Fine edge timing (per gap-start)

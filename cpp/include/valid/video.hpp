@@ -123,7 +123,10 @@ private:
     int width_ = 0;
 };
 
-struct FlashEvent { double vertex_frame, depth, width_frames; };
+struct FlashEvent {
+    double vertex_frame, depth, width_frames;
+    std::size_t first = 0, last = 0;  // the frames the vertex was taken from
+};
 
 // Symmetric darkening pulses; vertex by centroid of the whole dip.
 std::vector<FlashEvent> detect_flashes(std::span<const double> metric,
@@ -143,6 +146,11 @@ struct Polar {
 // Per-frame hand angle (degrees, NaN where untracked) from the leading
 // edge: the bin that brightens most since the previous frame.
 std::vector<double> hand_angles_from_polar(const Polar& polar);
+
+// Per frame: the ring and hand are on screen (1), or the picture has gone
+// (0): the frame's light-to-dark range round the ring is under half the
+// window's median. The clock's own flash does not touch the ring.
+std::vector<char> picture_present(const Polar& polar);
 
 // How the hand's phase is fitted (rate is constrained either way).
 //   Eccentric -- line plus a once-per-revolution sin/cos term, which absorbs

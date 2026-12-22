@@ -503,12 +503,26 @@ std::vector<FlashEvent> detect_flashes(std::span<const double> metric, double mi
                     swx += wt * static_cast<double>(i);
                 }
                 if (sw > 0)
-                    events.push_back({swx / sw, depth[core] / baseline, static_cast<double>(hi - lo + 1)});
+                    events.push_back({swx / sw, depth[core] / baseline, static_cast<double>(hi - lo + 1), w_lo, w_hi});
             }
         }
         g0 = g1 + 1;
     }
     return events;
+}
+
+std::vector<char> picture_present(const Polar& polar) {
+    std::vector<double> range(polar.frames, 0.0);
+    for (std::size_t i = 0; i < polar.frames; ++i) {
+        const auto r = polar.row(i);
+        const auto [lo, hi] = std::minmax_element(r.begin(), r.end());
+        if (lo != r.end()) range[i] = static_cast<double>(*hi) - static_cast<double>(*lo);
+    }
+    std::vector<char> out(polar.frames, 1);
+    if (range.empty()) return out;
+    const double usual = dsp::median(range);
+    for (std::size_t i = 0; i < range.size(); ++i) out[i] = range[i] >= 0.5 * usual;
+    return out;
 }
 
 std::vector<double> hand_angles_from_polar(const Polar& polar) {
@@ -553,6 +567,10 @@ struct LineFit {
         return slope * x[i] + intercept + ecc_sin * std::sin(th) + ecc_cos * std::cos(th);
     }
 };
+
+// A flash this far (0.7 ms of hand travel) from the window's others is not
+// averaged with them (calibrate_event_angle).
+constexpr double kFlashStrayDeg = 0.06;
 
 // Shared by calibrate_event_angle and hand_epochs_from_polar: unwrap the
 // tracked angles, robust line fit, optional rate constraint.
@@ -651,13 +669,26 @@ std::optional<double> calibrate_event_angle(const Polar& polar, double fps,
     if (flash_epochs_s.empty()) return std::nullopt;
     const auto f = fit_hand(polar, fps, cycle_period_s, model);
     if (!f) return std::nullopt;
+    std::vector<double> angles;
+    for (double t : flash_epochs_s) angles.push_back(pymod(f->slope * (t * fps) + f->intercept, 360.0));
+    // With three or more, one flash that disagrees with the rest (a picture
+    // fault on top of it) is left out rather than averaged in.
+    if (angles.size() >= 3) {
+        const auto mid = robust_circular_mean_deg(angles);
+        std::vector<double> dev;
+        for (double a : angles) dev.push_back(std::abs(wrap_deg(a - *mid)));
+        const double limit = std::max(kFlashStrayDeg, 5.0 * 1.4826 * dsp::median(dev));
+        std::vector<double> kept;
+        for (std::size_t i = 0; i < angles.size(); ++i) if (dev[i] <= limit) kept.push_back(angles[i]);
+        if (2 * kept.size() > angles.size()) angles = std::move(kept);
+    }
     double ss = 0, sc = 0;
-    for (double t : flash_epochs_s) {
-        const double a = pymod(f->slope * (t * fps) + f->intercept, 360.0) * (kPi / 180.0);
+    for (double deg : angles) {
+        const double a = deg * (kPi / 180.0);
         ss += std::sin(a);
         sc += std::cos(a);
     }
-    const double n = static_cast<double>(flash_epochs_s.size());
+    const double n = static_cast<double>(angles.size());
     const double mean = std::atan2(ss / n, sc / n) * (180.0 / kPi);
     return pymod(mean + 180.0, 360.0) - 180.0;
 }

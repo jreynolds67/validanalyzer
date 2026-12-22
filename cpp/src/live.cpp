@@ -87,6 +87,16 @@ constexpr double kGapToneShare = 0.5;
 // that epochs_from_starts accepts) apart.
 constexpr double kGridTolS = 0.05;
 constexpr double kRightIntraS = 0.75, kRightIntraTolS = 0.06;
+// A gap is timed only if it is as long as this channel's gaps are (375 ms
+// nominal; 374.5-375.8 measured on the reference recording): a dropout, or
+// a gap that a dropout or a change of source has cut short or stretched,
+// has at least one edge that is not the signal's. A path whose gaps are all
+// another length (within kGapNominalTolS, the spec's gate) is learned from
+// kGapLearn of them in a row that agree.
+constexpr double kGapNominalS = 0.375, kGapNominalTolS = 0.040, kGapLengthTolS = 0.005;
+constexpr std::size_t kGapLearn = 3;
+constexpr double kBadGapMemoryS = 34.0;  // as long as kKeepStarts gaps of a left leg last
+constexpr int kMaxStrays = 4;            // gaps in a row fitting no other: not VALID
 // Early left-leg guess (see early_left_leg): a single gap, with clean tone
 // from before it to after the time a right leg's second gap would have
 // ended. R1 -> R2 is at most 0.80 s (epochs_from_starts), so its gap ends
@@ -152,6 +162,79 @@ std::string fmt(const char* f, double a, double b = 0, double c = 0) {
     char buf[256];
     std::snprintf(buf, sizeof buf, f, a, b, c);
     return buf;
+}
+
+bool one_cycle(double d) { return d >= 3.9 && d <= 4.1; }
+bool is_right_pair(double d) { return d >= 0.70 && d <= 0.80; }  // R1 -> R2
+
+bool whole_periods(double d, double per, double tol = kGridTolS) {
+    return std::abs(d - std::round(d / per) * per) < tol;
+}
+
+// The leg most of the gaps agree on. `seen` counts every gap, timed or not,
+// over the members' span: a VALID signal's own gaps are most of them.
+struct LegFit {
+    audio::Leg leg = audio::Leg::None;
+    std::vector<double> members;
+    std::size_t seen = 0;
+};
+LegFit classify_leg(const std::deque<double>& starts, const std::deque<double>& bad, double per) {
+    LegFit best;
+    auto seen_over = [&](double t0, double t1) {
+        std::size_t n = 0;
+        for (double t : starts) n += t >= t0 && t <= t1;
+        for (double t : bad) n += t >= t0 && t <= t1;
+        return n;
+    };
+    for (const double a : starts) {
+        std::vector<double> one, both;
+        std::size_t n1 = 0, n2 = 0, pairs = 0;
+        for (const double t : starts) {
+            const bool r1 = whole_periods(t - a, per), r2 = whole_periods(t - a - kRightIntraS, per, kRightIntraTolS);
+            if (r1) one.push_back(t);
+            if (!r1 && !r2) continue;
+            pairs += r2 && !both.empty() && is_right_pair(t - both.back());
+            both.push_back(t);
+            n1 += r1;
+            n2 += r2 && !r1;
+        }
+        bool close = true;  // no two members more than two cycles apart
+        for (std::size_t i = 1; i < one.size(); ++i) close = close && one[i] - one[i - 1] < 2.1 * per;
+        // One pair can be a left gap and a dropout as long as a gap, unless
+        // the rest are as many of the one as of the other.
+        const bool right = both.size() >= 3 && (pairs >= 2 || (pairs == 1 && (n1 > n2 ? n1 - n2 : n2 - n1) <= 1));
+        const auto& m = right ? both : one;
+        if (m.size() <= best.members.size()) continue;
+        best.members = m;
+        best.leg = right ? audio::Leg::Right : m.size() >= 3 && close ? audio::Leg::Left : audio::Leg::None;
+    }
+    if (best.members.empty()) return best;
+    best.seen = seen_over(best.members.front(), best.members.back());
+    if (best.leg == audio::Leg::None) best.seen = seen_over(-1e300, 1e300);
+    else if (2 * best.members.size() <= best.seen) best.leg = audio::Leg::None;
+    return best;
+}
+
+// Cycle epochs of a known leg. As audio::epochs_from_starts on an unbroken
+// run; with a gap missing, a right leg's starts are still told apart (that
+// function alternates them, and would read 750 ms off from there on).
+std::vector<double> leg_epochs(const std::vector<double>& starts, audio::Leg leg, double per, double lead_s) {
+    std::vector<double> out;
+    if (leg == audio::Leg::Left) {
+        for (double t : starts) out.push_back(t + lead_s);
+        return out;
+    }
+    std::vector<double> intra, first;
+    for (std::size_t i = 1; i < starts.size(); ++i)
+        if (is_right_pair(starts[i] - starts[i - 1])) {
+            intra.push_back(starts[i] - starts[i - 1]);
+            first.push_back(starts[i - 1]);
+        }
+    if (intra.empty()) return out;
+    const double d = dsp::median(intra);
+    for (double t : starts)
+        if (std::any_of(first.begin(), first.end(), [&](double f) { return whole_periods(t - f, per); })) out.push_back(t - d);
+    return out;
 }
 
 }  // namespace
@@ -251,6 +334,7 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     video_.clear();
     video_epochs_.clear();
     paired_video_.clear();
+    video_cut_ = -1e300;
     flash_times_.clear();
     flash_angles_.clear();
     learn_since_.reset();
@@ -721,6 +805,7 @@ void Analyzer::analyze_video(bool final) {
     // after the cut, and drop what was learned or frozen from across it.
     if (const auto b = video::hand_track_break(polar, fps_, period()); b && *b > 0) {
         const double tb = video_[*b].t;
+        video_cut_ = tb;
         emit(tb, fmt("picture cut at %.2f s: the clock hand changed phase; video fit restarted", tb));
         video_.erase(video_.begin(), video_.begin() + static_cast<std::ptrdiff_t>(*b));
         paired_video_.erase(std::remove_if(paired_video_.begin(), paired_video_.end(),
@@ -752,8 +837,15 @@ void Analyzer::analyze_video(bool final) {
     // times for the session's cycle-period estimate.
     std::vector<double> flash_rel;
     bool new_flash = false;
+    // A flash the picture was missing from for even one frame (a black, a
+    // fade) has lost part of its dip, and its middle is somewhere else.
+    const auto present = video::picture_present(polar);
     for (const auto& e : video::detect_flashes(flash)) {
         if (e.vertex_frame < kFlashEdgeFrames || e.vertex_frame > static_cast<double>(n) - 1 - kFlashEdgeFrames) continue;
+        if (std::find(present.begin() + static_cast<std::ptrdiff_t>(e.first),
+                      present.begin() + static_cast<std::ptrdiff_t>(e.last) + 1, char{0}) !=
+            present.begin() + static_cast<std::ptrdiff_t>(e.last) + 1)
+            continue;
         flash_rel.push_back(e.vertex_frame / fps_);
         const double t = frame_time(e.vertex_frame);
         const bool seen = std::any_of(flash_times_.begin(), flash_times_.end(),
@@ -861,6 +953,18 @@ void Analyzer::analyze_video(bool final) {
     while (paired_video_.size() > kKeepPairedVideo) paired_video_.pop_front();
 }
 
+bool Analyzer::near_bad_gap(const Channel& c, double g) const {
+    return std::any_of(c.bad_gaps.begin(), c.bad_gaps.end(),
+                       [&](double b) { return b > g - kEarlyBeforeS - kGapNominalS && b < g + kEarlyAfterS; });
+}
+
+bool Analyzer::lone_gap(const Channel& c, double g) const {
+    if (audio_time(c.search_from) > g - kEarlyBeforeS || audio_time(c.searched_until) < g + kEarlyAfterS) return false;
+    if (near_bad_gap(c, g)) return false;
+    return std::none_of(c.starts.begin(), c.starts.end(),
+                        [&](double x) { return x != g && x > g - kEarlyBeforeS && x < g + kEarlyAfterS; });
+}
+
 std::optional<Analyzer::Channel::Paused> Analyzer::pause_of(const Channel& c) const {
     if (c.f0 && c.leg && !c.leg_provisional && !c.window.empty())
         return Channel::Paused{*c.f0, *c.leg, c.window, c.stepped, now_};
@@ -879,10 +983,9 @@ std::optional<Analyzer::Channel::Paused> Analyzer::pause_of(const Channel& c) co
 // do not fit a left leg.
 bool Analyzer::early_left_leg(const Channel& c) const {
     if (!c.f0 || c.starts.empty() || c.starts.size() > 2) return false;
-    if (c.starts.size() == 2) {
-        const double d = c.starts[1] - c.starts[0];
-        return d >= 3.9 && d <= 4.1;
-    }
+    if (c.starts.size() == 2)
+        return one_cycle(c.starts[1] - c.starts[0]) && !near_bad_gap(c, c.starts[0]) && !near_bad_gap(c, c.starts[1]);
+    if (near_bad_gap(c, c.starts.front())) return false;
     const double g = c.starts.front();
     const std::int64_t first = std::max(c.ring_base, c.signal_from < 0 ? c.ring_base : c.signal_from);
     if (audio_time(first) > g - kEarlyBeforeS) return false;            // joined too close to this gap
@@ -987,6 +1090,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
                 out.events.push_back(Event{now_, fmt("ch%.0f: tone back at %.0f Hz; resuming", ci + 1, c.paused->f0)});
                 c.f0 = c.paused->f0;
                 c.leg = c.paused->leg;
+                c.leg_unsure = true;
                 c.window = std::move(c.paused->window);
                 c.stepped = c.paused->stepped;
                 c.paused.reset();
@@ -995,8 +1099,10 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
                 c.f0_incoherent = c.f0_unclassified = 0;
                 c.family_mismatch = false;
                 c.starts.clear();
+                c.bad_gaps.clear();
                 c.carriers.clear();
                 c.searched_until = audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_);
+                c.search_from = c.searched_until;
                 c.tone_since = now_;
             }
         }
@@ -1032,6 +1138,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.f0 = f0;
         c.f0_incoherent = 0;
         c.searched_until = c.ring_base;  // search everything already buffered
+        c.search_from = c.ring_base;
     }
 
     // An f0 on a channel with no VALID leg yet must keep most of the
@@ -1047,6 +1154,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
             c.f0_job.reset();
             c.f0_unclassified = 0;
             c.starts.clear();
+            c.bad_gaps.clear();
             c.signal_from = audio_next_ - static_cast<std::int64_t>(kF0CheckS * fs_);
             return;
         }
@@ -1107,27 +1215,58 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     if (audio_next_ - from >= static_cast<std::int64_t>(kMinSearchS * fs_) || final) {
         const double t_from = audio_time(from);
         const std::int64_t pre = static_cast<std::int64_t>(kGapLeadInS * fs_);
-        std::vector<double> floors;
-        const auto found = audio::gap_starts(span_of(from, audio_next_), fs_, *c.f0, floors, kMaxGapS);
-        for (std::size_t k = 0; k < found.size(); ++k) {
-            const double s = found[k];
+        for (const auto& gap : audio::fitted_gaps(span_of(from, audio_next_), fs_, *c.f0)) {
+            const double s = gap.start_s;
             const double t = t_from + s;
+            auto reject = [&] {
+                const bool known = std::any_of(c.starts.begin(), c.starts.end(), [&](double x) { return std::abs(x - t) < kGapNominalS; }) ||
+                                   std::any_of(c.bad_gaps.begin(), c.bad_gaps.end(), [&](double x) { return std::abs(x - t) < kDedupS; });
+                if (!known) c.bad_gaps.insert(std::upper_bound(c.bad_gaps.begin(), c.bad_gaps.end(), t), t);
+                return !known;
+            };
+            if (gap.length_s > kMaxGapS) {
+                reject();
+                continue;
+            }
             // Tone at f0 right before the gap, or it is not a VALID gap
             // (a dip between words of a voice ident, say).
             const std::int64_t at = from + static_cast<std::int64_t>(s * fs_);
             if (at - pre >= c.ring_base) {
                 const auto e = audio::tone_energy(span_of(at - pre, at), fs_, *c.f0);
-                if (e.at_f0 < kGapToneShare * e.total) continue;
+                if (e.at_f0 < kGapToneShare * e.total) {
+                    reject();
+                    continue;
+                }
+            }
+            // Not this channel's gap length (see kGapLengthTolS). A dip that
+            // does not break is judged by its depth instead, below.
+            if (gap.floor <= kDipFloor && std::abs(gap.length_s - c.gap_length) > kGapLengthTolS) {
+                if (!reject()) continue;
+                if (std::abs(gap.length_s - kGapNominalS) > kGapNominalTolS) {
+                    c.bad_lengths.clear();
+                    continue;
+                }
+                c.bad_lengths.push_back(gap.length_s);
+                while (c.bad_lengths.size() > kGapLearn) c.bad_lengths.pop_front();
+                const auto [lo, hi] = std::minmax_element(c.bad_lengths.begin(), c.bad_lengths.end());
+                if (c.bad_lengths.size() == kGapLearn && *hi - *lo <= kGapLengthTolS) {
+                    c.gap_length = dsp::median(std::vector<double>(c.bad_lengths.begin(), c.bad_lengths.end()));
+                    c.bad_lengths.clear();
+                    out.events.push_back(Event{now_, fmt("ch%.0f: this channel's gaps are %.1f ms long (375 nominal)", ci + 1, c.gap_length * 1e3)});
+                }
+                continue;
             }
             const bool dup = std::any_of(c.starts.begin(), c.starts.end(),
                                          [&](double x) { return std::abs(x - t) < kDedupS; });
             if (dup) continue;
+            c.bad_lengths.clear();
             c.starts.insert(std::upper_bound(c.starts.begin(), c.starts.end(), t), t);
             // A dip that only just crosses half level is a mono-summed
             // pair's (one leg still sounding), not a VALID break.
-            c.dip_run = floors[k] > kDipFloor ? c.dip_run + 1 : 0;
+            c.dip_run = gap.floor > kDipFloor ? c.dip_run + 1 : 0;
         }
         while (c.starts.size() > kKeepStarts) c.starts.pop_front();
+        while (!c.bad_gaps.empty() && c.bad_gaps.front() < audio_time(audio_next_) - kBadGapMemoryS) c.bad_gaps.pop_front();
         c.searched_until = audio_next_;
     }
 
@@ -1146,8 +1285,8 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
 
     // Leg classification needs three starts (two spacings), as the batch
     // reference; until then the channel is acquiring.
-    // A channel resumed after a pause already knows its leg: a left leg
-    // times each gap at once, a right leg each R1-R2 pair (0.75 s apart).
+    // A channel resumed after a pause remembers its leg; the gaps since
+    // then must bear it out first (leg_unsure, below).
     // A jump in the tone's timing (a switcher cut between VALID sources, an
     // audio breakaway): gaps from before and after it do not fit one leg's
     // grid, and together they read "not VALID-shaped" until the old ones
@@ -1160,14 +1299,11 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     // by the gaps that follow, before anything else is trusted: until
     // three starts agree it has no grid to fit them to.
     if (c.leg_provisional) {
-        const auto in_cycle = [](double d) { return d >= 3.9 && d <= 4.1; };
         bool withdraw = false;
         if (c.starts.size() == 2) {
-            withdraw = !in_cycle(c.starts[1] - c.starts[0]);
+            withdraw = !one_cycle(c.starts[1] - c.starts[0]);
         } else if (c.starts.size() >= 3) {
-            const std::vector<double> all(c.starts.begin(), c.starts.end());
-            const auto ep3 = audio::epochs_from_starts(all, fs_, cfg_.profile.left_gate_lead_samples);
-            if (!ep3.family_mismatch && ep3.leg == audio::Leg::Left) c.leg_provisional = false;  // confirmed
+            if (classify_leg(c.starts, c.bad_gaps, period()).leg == audio::Leg::Left) c.leg_provisional = false;  // confirmed
             else withdraw = true;
         }
         if (withdraw) {
@@ -1184,22 +1320,69 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
             c.video_missing = false;
         }
     }
+    // Which side is it? A left leg has no gap 0.75 s from another; a right
+    // leg has no gap that stands alone. Checked on a channel resumed after
+    // a pause before anything is read, and watched from then on: the two
+    // sides of a pair share a tone, so a swap shows in nothing else.
+    if (c.leg && !c.leg_provisional && !c.starts.empty()) {
+        const double per = period();
+        const double newest = c.starts.back();
+        auto take_leg = [&](audio::Leg leg, double from_t) {
+            out.events.push_back(Event{now_, fmt(leg == audio::Leg::Right ? "ch%.0f: gaps are a right leg's, was left; re-acquiring"
+                                                                          : "ch%.0f: gaps are a left leg's, was right; re-acquiring", ci + 1)});
+            c.leg = leg;
+            c.leg_unsure = false;
+            c.window.clear();
+            c.stepped = false;
+            c.instant.reset();
+            c.carriers.clear();
+            c.last_pair = -1e300;
+            while (c.starts.front() < from_t) c.starts.pop_front();
+        };
+        const bool pair = c.starts.size() >= 2 && is_right_pair(newest - c.starts[c.starts.size() - 2]);
+        if (*c.leg == audio::Leg::Left) {
+            if (pair && newest != c.last_pair) {
+                const double r1 = c.starts[c.starts.size() - 2];
+                // One gap of the pair on the grid of most gaps before it: the
+                // other may be a dropout of a gap's length, so nothing is
+                // read from the two until another gap, or a second pair.
+                std::size_t on_grid = 0;
+                for (std::size_t i = 0; i + 2 < c.starts.size(); ++i)
+                    on_grid += whole_periods(r1 - c.starts[i], per) || whole_periods(newest - c.starts[i], per);
+                if (2 * on_grid <= c.starts.size() - 2 || newest - c.last_pair < 1.2 * per) take_leg(audio::Leg::Right, r1);
+                else c.last_pair = newest;
+            } else if (c.leg_unsure) {
+                for (const double g : c.starts) if (lone_gap(c, g)) c.leg_unsure = false;
+                if (c.starts.size() >= 2 && one_cycle(newest - c.starts[c.starts.size() - 2]) &&
+                    !near_bad_gap(c, newest) && !near_bad_gap(c, c.starts[c.starts.size() - 2]))
+                    c.leg_unsure = false;
+            }
+        } else if (pair) {
+            c.leg_unsure = false;
+        } else if (c.starts.size() >= 2 && one_cycle(newest - c.starts[c.starts.size() - 2]) && lone_gap(c, newest) &&
+                   lone_gap(c, c.starts[c.starts.size() - 2])) {
+            take_leg(audio::Leg::Left, c.starts[c.starts.size() - 2]);
+        } else if (c.leg_unsure && lone_gap(c, newest)) {
+            take_leg(audio::Leg::Left, newest);
+        }
+        if (c.leg_unsure || newest == c.last_pair) return;
+    }
     if (c.leg && !c.leg_provisional && c.starts.size() >= 2) {
         const double per = period();
         const bool right = *c.leg == audio::Leg::Right;
         auto fits = [&](double a, double b) {
-            const double r = std::fmod(b - a, per);
-            if (r < kGridTolS || per - r < kGridTolS) return true;
-            return right && (std::abs(r - kRightIntraS) < kRightIntraTolS || std::abs(r - (per - kRightIntraS)) < kRightIntraTolS);
+            return whole_periods(b - a, per) ||
+                   (right && (whole_periods(b - a - kRightIntraS, per, kRightIntraTolS) ||
+                              whole_periods(b - a + kRightIntraS, per, kRightIntraTolS)));
         };
+        const double newest = c.starts.back();
         std::size_t fit = 0;
-        for (double t : c.starts) fit += fits(t, c.starts.back()) || t == c.starts.back();
+        for (double t : c.starts) fit += fits(t, newest);
+        if (fit >= 2 || c.starts.size() < 2) c.strays = 0;
         if (fit < c.starts.size()) {
             if (fit >= 2) {
                 const std::size_t dropped = c.starts.size() - fit;
-                const double newest = c.starts.back();
-                c.starts.erase(std::remove_if(c.starts.begin(), c.starts.end(),
-                                              [&](double t) { return t != newest && !fits(t, newest); }),
+                c.starts.erase(std::remove_if(c.starts.begin(), c.starts.end(), [&](double t) { return !fits(t, newest); }),
                                c.starts.end());
                 if (dropped >= 2)
                     out.events.push_back(Event{now_, fmt("ch%.0f: tone timing jumped; %.0f earlier gaps dropped", ci + 1, double(dropped))});
@@ -1207,7 +1390,19 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
                 while (!c.carriers.empty() && c.carriers.front().edge < from_t) c.carriers.pop_front();
             } else {
                 hold_newest = true;
+                if (newest != c.last_stray) ++c.strays;
+                c.last_stray = newest;
             }
+        }
+        // Gap after gap that fits no other: the tone is no longer VALID's.
+        if (c.strays >= kMaxStrays) {
+            if (!c.family_mismatch)
+                out.events.push_back(Event{now_, fmt("ch%.0f: tone is not VALID-shaped (family mismatch)", ci + 1)});
+            c.family_mismatch = true;
+            c.leg.reset();
+            c.window.clear();
+            c.strays = 0;
+            return;
         }
     }
     if (!c.leg && !c.family_mismatch && !c.mono_sum && early_left_leg(c)) {
@@ -1217,44 +1412,36 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.leg = audio::Leg::Left;
         c.leg_provisional = true;
     }
-    const std::size_t need = !c.leg ? 3 : (*c.leg == audio::Leg::Left ? 1 : 2);
-    if (c.starts.size() - (hold_newest ? 1 : 0) < need) return;
-    const std::vector<double> starts(c.starts.begin(), c.starts.end() - (hold_newest ? 1 : 0));
-    audio::ChannelEpochs ep;
-    if (starts.size() < 3) {
-        ep.leg = *c.leg;
-        if (*c.leg == audio::Leg::Left) {
-            for (double t : starts) ep.epochs_s.push_back(t + static_cast<double>(cfg_.profile.left_gate_lead_samples) / fs_);
-        } else {
-            for (std::size_t i = 1; i < starts.size(); ++i) {
-                const double d = starts[i] - starts[i - 1];
-                if (d >= 0.70 && d <= 0.80) ep.epochs_s.push_back(starts[i - 1] - d);
-            }
-            if (ep.epochs_s.empty()) return;
+    if (!c.leg) {
+        // Three gaps (two spacings) that agree, whatever else is among them.
+        const LegFit f = classify_leg(c.starts, c.bad_gaps, period());
+        if (f.leg == audio::Leg::Left) {
+            int clean = 0;
+            for (double t : f.members)
+                clean += !near_bad_gap(c, t) && std::none_of(c.starts.begin(), c.starts.end(), [&](double x) { return is_right_pair(std::abs(x - t)); });
+            if (clean < 2) return;  // a right leg's other gap may be hidden
         }
-    } else {
-        ep = audio::epochs_from_starts(starts, fs_, cfg_.profile.left_gate_lead_samples);
+        if (f.leg == audio::Leg::None) {
+            if (f.seen >= 4 ? 2 * f.members.size() <= f.seen : c.starts.size() >= 3 && f.members.size() < 2) {
+                if (!c.family_mismatch)
+                    out.events.push_back(Event{now_, fmt("ch%.0f: tone is not VALID-shaped (family mismatch)", ci + 1)});
+                c.family_mismatch = true;
+                c.window.clear();
+            }
+            return;
+        }
+        c.leg = f.leg;
+        c.starts.assign(f.members.begin(), f.members.end());
     }
-    if (ep.family_mismatch) {
-        if (!c.family_mismatch)
-            out.events.push_back(Event{now_, fmt("ch%.0f: tone is not VALID-shaped (family mismatch)", ci + 1)});
-        c.family_mismatch = true;
-        c.window.clear();
-        c.leg.reset();
-        return;
-    }
+    audio::ChannelEpochs ep;
+    ep.leg = *c.leg;
+    ep.epochs_s = leg_epochs(std::vector<double>(c.starts.begin(), c.starts.end() - (hold_newest ? 1 : 0)), *c.leg, period(),
+                             static_cast<double>(cfg_.profile.left_gate_lead_samples) / fs_);
+    if (ep.epochs_s.empty()) return;
     if (c.family_mismatch) {
         out.events.push_back(Event{now_, fmt("ch%.0f: VALID tone found; acquiring", ci + 1)});
         c.family_mismatch = false;
     }
-    if (c.leg && *c.leg != ep.leg) {
-        out.events.push_back(Event{now_, fmt("ch%.0f: leg changed; re-acquiring", ci + 1)});
-        c.starts.clear();
-        c.window.clear();
-        c.leg.reset();
-        return;
-    }
-    c.leg = ep.leg;
     // VALID-shaped gaps are VALID evidence from the audio alone: restart
     // the no-VALID timer here, not only on a paired measurement, or a lost
     // picture would read as "tone of another family" after kNoValidS.
@@ -1317,8 +1504,11 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         // (1 - kEarlyPairFraction) away. Otherwise (a large offset, or the
         // picture has lost its clock) wait until every video epoch in the
         // pairing range is frozen.
+        // Never across a picture cut: the sound after it goes with the
+        // picture after it, and an epoch from before belongs to the other.
+        const auto usable = [&](double e) { return (a < video_cut_) == (e < video_cut_); };
         const bool early = std::any_of(paired_video_.begin(), paired_video_.end(),
-                                       [&](double e) { return std::abs(a - e) < kEarlyPairFraction * per; });
+                                       [&](double e) { return usable(e) && std::abs(a - e) < kEarlyPairFraction * per; });
         if (!final && !early && video_latest < a + half + kVideoSettleS) break;
         c.last_reported = a;
         // An audio epoch with no video epoch to pair: the picture has lost
@@ -1327,9 +1517,8 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         // At end of stream the last cycle can outrun the video: that is not
         // a missing event.
         const bool covered = video_latest >= a + half;
-        if (paired_video_.empty()) { c.video_missing = c.video_missing || covered; continue; }
-        double v = paired_video_.front();
-        for (double e : paired_video_) if (std::abs(a - e) < std::abs(a - v)) v = e;
+        double v = 1e300;
+        for (double e : paired_video_) if (usable(e) && std::abs(a - e) < std::abs(a - v)) v = e;
         if (std::abs(a - v) > half) { c.video_missing = c.video_missing || covered; continue; }
         c.video_missing = false;
         c.last_measured = now_;

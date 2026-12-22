@@ -264,6 +264,20 @@ private:
         // The leg is a guess from one or two gaps (see early_left_leg in
         // live.cpp), not yet confirmed by three. A wrong guess is withdrawn.
         bool leg_provisional = false;
+        // The leg is remembered from before a pause (see pause_of): the
+        // sides of a pair share a tone and may have been swapped meanwhile,
+        // so nothing is read until the gaps since then show which it is.
+        bool leg_unsure = false;
+        // Starts of other drops in the tone: dropouts, cut-short or
+        // stretched gaps. Never timed; kept because a gap that belongs to
+        // the leg may be hidden under one.
+        std::deque<double> bad_gaps;
+        std::deque<double> bad_lengths;  // of the newest ones near a VALID gap's length
+        double gap_length = 0.375;       // this channel's gaps, s
+        std::int64_t search_from = 0;    // absolute index the first gap search began at
+        double last_pair = -1e300;       // newest R1-R2 pair seen on a channel held to be a left leg
+        double last_stray = -1e300;      // newest gap that fitted none of the others
+        int strays = 0;                  // such gaps in a row
         double last_reported = -1e300;  // last paired audio epoch time
         std::deque<double> window;      // filter window, ms
         std::optional<double> instant;
@@ -315,6 +329,10 @@ private:
     std::optional<Channel::Paused> pause_of(const Channel& c) const;
     // An unclassified channel's gaps are already a left leg's (live.cpp).
     bool early_left_leg(const Channel& c) const;
+    // The gap at g stands alone: nothing else, readable or not, where a
+    // right leg's other gap would be on either side of it.
+    bool lone_gap(const Channel& c, double g) const;
+    bool near_bad_gap(const Channel& c, double g) const;
 
     void reset_measurement(const std::string& why, double t_s);
     // One frame of clock acquisition (motion map, QR boxes kept out); every
@@ -392,6 +410,7 @@ private:
     // window: every channel pairs a cycle with the same video epoch (else
     // the two legs of a pair could see different window fits).
     std::deque<double> paired_video_;
+    double video_cut_ = -1e300;  // stream time of the last picture cut (analyze_video)
     std::deque<double> flash_times_;     // absolute, deduplicated
     std::deque<double> flash_intervals_;
     std::optional<double> event_angle_, hand_rms_;

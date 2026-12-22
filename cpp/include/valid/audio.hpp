@@ -138,6 +138,10 @@ std::vector<double> gap_starts(std::span<const double> x, int fs, double f0,
 // `floors`: a VALID break goes below 0.1, a mono-summed pair's only to ~0.5.
 std::vector<double> gap_starts(std::span<const double> x, int fs, double f0, std::vector<double>& floors,
                                double max_gap_s = std::numeric_limits<double>::infinity());
+// The same, with each gap's length too (between the envelope's half-level
+// crossings: 375 ms on a VALID gap, whatever the noise, within ~1 ms).
+struct FittedGap { double start_s, length_s, floor; };
+std::vector<FittedGap> fitted_gaps(std::span<const double> x, int fs, double f0);
 
 // Leg classification and epochs from a run of consecutive gap starts.
 // The family gate checks the VALID shape on the medians: left legs repeat

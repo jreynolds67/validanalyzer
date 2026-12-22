@@ -2,6 +2,7 @@
 #include "valid/subprocess.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -67,7 +68,9 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     for (std::size_t pos = 0; pos < tracks.size();) {
         auto eol = tracks.find('\n', pos);
         int c = 0;
-        if (std::sscanf(tracks.c_str() + pos, "%d", &c) == 1 && c > 0) { ++tracks_; total += c; }
+        // Only a line that starts with the number: ffprobe 9 prints an
+        // empty line first, and %d would skip it and count a track twice.
+        if (std::isdigit(static_cast<unsigned char>(tracks[pos])) && std::sscanf(tracks.c_str() + pos, "%d", &c) == 1 && c > 0) { ++tracks_; total += c; }
         if (eol == std::string::npos) break;
         pos = eol + 1;
     }
