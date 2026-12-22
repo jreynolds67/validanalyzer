@@ -356,6 +356,16 @@
   .gen-canvas .clock-zone { fill: none; stroke: rgba(255,255,255,.18); stroke-dasharray: 5 5; stroke-width: 1.5; }
   .gen-canvas .gl { cursor: grab; }
   .gen-canvas svg.dragging, .gen-canvas svg.dragging .gl { cursor: grabbing; }
+  .gen-canvas .center { stroke: rgba(255,255,255,.3); stroke-width: 1; stroke-dasharray: 6 5; pointer-events: none; }
+  .gen-canvas .snap { stroke: #fff; stroke-width: 1.5; pointer-events: none; }
+  .gen-canvas .tick { stroke: #fff; stroke-width: 1.5; pointer-events: none; }
+  .gen-canvas .tick.other { opacity: .5; }
+  .gen-canvas .gh .hit { fill: transparent; }
+  .gen-canvas .gh .knob { fill: #fff; stroke: #000; stroke-width: 1; }
+  .gen-canvas .gh.nw, .gen-canvas .gh.se, .gen-canvas svg.resizing.nw, .gen-canvas svg.resizing.se,
+  .gen-canvas svg.resizing.nw .gl, .gen-canvas svg.resizing.se .gl { cursor: nwse-resize; }
+  .gen-canvas .gh.ne, .gen-canvas .gh.sw, .gen-canvas svg.resizing.ne, .gen-canvas svg.resizing.sw,
+  .gen-canvas svg.resizing.ne .gl, .gen-canvas svg.resizing.sw .gl { cursor: nesw-resize; }
   .gen-canvas .fixed { opacity: .6; pointer-events: none; }
   .gen-canvas .box { fill: none; stroke: transparent; stroke-width: 1.5; stroke-dasharray: 4 3; }
   .gen-canvas .gl.sel .box { stroke: #39c5cf; }
@@ -1700,7 +1710,8 @@ function genDraw() {
   if (!gen.draft) return;
   gen.draft.lines.forEach((l, i) => {
     const b = genBox(l), warn = genWarnings(l).length > 0;
-    const g = svg("g", { class: "gl" + (i === gen.sel ? " sel" : "") + (warn ? " warn" : ""), "data-i": i, "data-x": b.x, "data-y": b.y });
+    const g = svg("g", { class: "gl" + (i === gen.sel ? " sel" : "") + (warn ? " warn" : ""), "data-i": i,
+                          "data-x": b.x, "data-y": b.y, "data-w": b.w, "data-h": b.h, "data-size": l.size });
     g.append(svg("rect", { class: "box", x: b.x - 3, y: b.y - 3, width: b.w + 6, height: b.h + 6 }));
     if (b.exact && b.exact.png) {
       // Glyph coverage as a luminance mask over a rect in the line's colour.
@@ -1727,7 +1738,48 @@ function genDraw() {
     g.append(m, svg("rect", { ...box, fill: "#fff", mask: `url(#${id})` }));
     svgEl.append(g);
   });
+  svgEl.append(svg("g", { id: "gen-over" }));
+  genOverlay();
   genRequestLayout();
+}
+
+// A line's box where it is now, in picture pixels. While it is being resized
+// this scales the box last drawn; its exact layout comes after release.
+function genBoxNow(i) {
+  const l = gen.draft.lines[i], g = $("gen-svg").querySelector(`.gl[data-i="${i}"]`);
+  if (!g) return genBox(l);
+  const k = l.size / g.dataset.size;
+  return { x: Math.round(l.x * GEN.W) & ~1, y: Math.round(l.y * GEN.H), w: g.dataset.w * k, h: g.dataset.h * k };
+}
+
+// Drawn over the lines: the picture's center lines, the center ticks of the
+// selected box (of every box while one is dragged), the selected box's size
+// handles, and the line a drag has snapped to.
+function genOverlay(snap) {
+  const over = $("gen-over"), svgEl = $("gen-svg"), ctm = svgEl.getScreenCTM();
+  if (!over || !gen.draft) return;
+  const px = ctm && ctm.a > 0 ? 1 / ctm.a : 2;  // picture pixels per screen pixel
+  const line = (cls, x1, y1, x2, y2) => over.append(svg("line", { class: cls, x1, y1, x2, y2 }));
+  over.textContent = "";
+  line("center", GEN.W / 2, 0, GEN.W / 2, GEN.H); line("center", 0, GEN.H / 2, GEN.W, GEN.H / 2);
+  if (snap && snap.x != null) line("snap", snap.x, 0, snap.x, GEN.H);
+  if (snap && snap.y != null) line("snap", 0, snap.y, GEN.W, snap.y);
+  const dragging = svgEl.classList.contains("dragging");
+  gen.draft.lines.forEach((l, i) => {
+    if (i !== gen.sel && !dragging) return;
+    const b = genBoxNow(i), x0 = b.x - 3, y0 = b.y - 3, x1 = b.x + b.w + 3, y1 = b.y + b.h + 3;
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, t = 7 * px, cls = i === gen.sel ? "tick" : "tick other";
+    line(cls, cx, y0 - t, cx, y0); line(cls, cx, y1, cx, y1 + t);
+    line(cls, x0 - t, cy, x0, cy); line(cls, x1, cy, x1 + t, cy);
+    if (i !== gen.sel || !gen.allowed) return;
+    for (const c of ["nw", "ne", "sw", "se"]) {
+      const x = c[1] === "w" ? x0 : x1, y = c[0] === "n" ? y0 : y1, h = 4 * px, hit = 9 * px;
+      const g = svg("g", { class: "gh " + c, "data-c": c });
+      g.append(svg("rect", { class: "hit", x: x - hit, y: y - hit, width: 2 * hit, height: 2 * hit }),
+               svg("rect", { class: "knob", x: x - h, y: y - h, width: 2 * h, height: 2 * h }));
+      over.append(g);
+    }
+  });
 }
 
 // Ask the server for any line it has not laid out yet (debounced).
@@ -2030,49 +2082,84 @@ $("pw-lock").addEventListener("click", async () => {
 function genPlace(i) {
   const l = gen.draft.lines[i], g = $("gen-svg").querySelector(`.gl[data-i="${i}"]`);
   if (!l || !g) return;
-  const b = genBox(l);
-  g.setAttribute("transform", `translate(${b.x - g.dataset.x} ${b.y - g.dataset.y})`);
+  const b = genBoxNow(i), k = l.size / g.dataset.size;
+  g.setAttribute("transform", `translate(${b.x - g.dataset.x * k} ${b.y - g.dataset.y * k}) scale(${k})`);
   g.classList.toggle("warn", genWarnings(l).length > 0);
   const row = $("gen-lines").children[i], n = row ? row.querySelectorAll("input[type=number]") : [];
-  if (n.length === 3) { n[1].value = genPct(l.x); n[2].value = genPct(l.y); n[1].classList.remove("bad"); n[2].classList.remove("bad"); }
+  if (n.length === 3) [l.size, l.x, l.y].forEach((v, k) => { n[k].value = genPct(v); n[k].classList.remove("bad"); });
 }
 
-// Dragging a line. The picture itself holds the pointer until release, not
-// the line: lines are rebuilt whenever the picture is redrawn, and removing
-// the element that holds the pointer makes the browser let go of it.
+// Dragging a line, or a size handle of the selected one. The picture itself
+// holds the pointer until release, not the line: lines are rebuilt whenever
+// the picture is redrawn, and removing the element that holds the pointer
+// makes the browser let go of it.
+const GEN_SNAP_PX = 7;  // on screen
 $("gen-svg").addEventListener("dragstart", (e) => e.preventDefault());
 $("gen-svg").addEventListener("pointerdown", (ev) => {
-  const g = ev.target.closest(".gl"), svgEl = $("gen-svg");
-  if (!g || ev.button !== 0 || svgEl.classList.contains("dragging")) return;
+  const handle = ev.target.closest(".gh"), g = ev.target.closest(".gl"), svgEl = $("gen-svg");
+  if ((!g && !handle) || ev.button !== 0 || svgEl.classList.contains("dragging")) return;
   ev.preventDefault();  // no text selection or native picture drag
-  const i = +g.dataset.i;
-  gen.sel = i; genRows(); genDraw();
+  const i = handle ? gen.sel : +g.dataset.i;
+  if (!handle) { gen.sel = i; genRows(); genDraw(); }
   if (!gen.allowed) return;
   const toPic = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svgEl.getScreenCTM().inverse());
-  const p0 = toPic(ev), x0 = gen.draft.lines[i].x, y0 = gen.draft.lines[i].y;
-  const lim = (gen.server.limits || {}).max_pos ?? 0.98;
-  const at = (v) => Math.min(lim, Math.max(0, Math.round(v * 1000) / 1000));
+  const p0 = toPic(ev), b0 = genBoxNow(i), { x: x0, y: y0, size: size0 } = gen.draft.lines[i];
+  const lim = gen.server.limits || {}, max = lim.max_pos ?? 0.98;
+  const at = (v) => Math.min(max, Math.max(0, Math.round(v * 10000) / 10000));  // 0.01 %, so a snap lands on the pixel
   svgEl.setPointerCapture(ev.pointerId);
   svgEl.classList.add("dragging");
+  if (handle) svgEl.classList.add("resizing", handle.dataset.c);
+
+  // Moves the box; its center snaps to the picture's and to the other
+  // boxes' centers (not while Shift is held).
+  const drag = (l, p, free) => {
+    l.x = at(x0 + (p.x - p0.x) / GEN.W); l.y = at(y0 + (p.y - p0.y) / GEN.H);
+    if (free) return null;
+    const near = GEN_SNAP_PX / svgEl.getScreenCTM().a, cx = l.x * GEN.W + b0.w / 2, cy = l.y * GEN.H + b0.h / 2;
+    const xs = [GEN.W / 2], ys = [GEN.H / 2], snap = {};
+    gen.draft.lines.forEach((_, k) => { if (k !== i) { const b = genBoxNow(k); xs.push(b.x + b.w / 2); ys.push(b.y + b.h / 2); } });
+    const nearest = (ts, c) => ts.filter((t) => Math.abs(t - c) <= near).sort((a, b) => Math.abs(a - c) - Math.abs(b - c))[0];
+    const sx = nearest(xs, cx), sy = nearest(ys, cy);
+    const nx = sx === undefined ? -1 : (sx - b0.w / 2) / GEN.W, ny = sy === undefined ? -1 : (sy - b0.h / 2) / GEN.H;
+    if (nx >= 0 && nx <= max) { l.x = at(nx); snap.x = sx; }
+    if (ny >= 0 && ny <= max) { l.y = at(ny); snap.y = sy; }
+    return snap;
+  };
+  // Scales the box about the corner opposite the handle, by how far the
+  // pointer has gone along the diagonal.
+  const resize = (l, p) => {
+    const west = handle.dataset.c[1] === "w", north = handle.dataset.c[0] === "n";
+    const dx = west ? -b0.w : b0.w, dy = north ? -b0.h : b0.h;
+    let k = 1 + ((p.x - p0.x) * dx + (p.y - p0.y) * dy) / (dx * dx + dy * dy);
+    if (west) k = Math.min(k, (b0.x + b0.w) / b0.w);  // the far corner stays put, so stop at the picture's edge
+    if (north) k = Math.min(k, (b0.y + b0.h) / b0.h);
+    const size = Math.floor(size0 * k * 1000 + 1e-6) / 1000;
+    l.size = Math.min(lim.max_size ?? 0.25, Math.max(lim.min_size ?? 0.01, size));
+    k = l.size / size0;
+    l.x = west ? at((b0.x + b0.w * (1 - k)) / GEN.W) : x0;
+    l.y = north ? at((b0.y + b0.h * (1 - k)) / GEN.H) : y0;
+    return null;
+  };
   const move = (e) => {
     if (e.pointerId !== ev.pointerId) return;
     const p = toPic(e), l = gen.draft.lines[i];
     if (!l) return;
-    l.x = at(x0 + (p.x - p0.x) / GEN.W); l.y = at(y0 + (p.y - p0.y) / GEN.H);
+    const snap = handle ? resize(l, p) : drag(l, p, e.shiftKey);
     gen.dirty = true;  // another browser's save must not replace the draft mid-drag
     genMessage("");
-    genPlace(i); genStatus();
+    genPlace(i); genOverlay(snap); genStatus();
   };
   const up = (e) => {
     if (e.pointerId !== ev.pointerId) return;
     svgEl.removeEventListener("pointermove", move);
     svgEl.removeEventListener("lostpointercapture", up);
-    svgEl.classList.remove("dragging");
+    svgEl.classList.remove("dragging", "resizing", "nw", "ne", "sw", "se");
     genDraw();
   };
   svgEl.addEventListener("pointermove", move);
   svgEl.addEventListener("lostpointercapture", up);  // follows every pointerup and pointercancel
 });
+new ResizeObserver(() => genOverlay()).observe($("gen-canvas"));  // handles keep their size on screen
 
 $("gen-font").addEventListener("change", (e) => { gen.draft.font = e.target.value; genEnsureFont(gen.draft.font); genChanged(false); });
 $("gen-add").addEventListener("click", () => {

@@ -396,7 +396,9 @@ them. Sample peak, not true-peak or PPM ballistics.
 **Generator text** (spec §15.6). With a `"generator"` block in the config,
 the page has a *Generator text* card for the generator's ident lines: what
 each line says, its colour, size and position, and the font. Lines can be
-dragged on a placement preview that marks the clock ring (text crossing it
+dragged and resized (corner handles) on a placement preview that snaps box
+centers to the picture's and each other's centers (Shift: no snapping) and
+marks the clock ring (text crossing it
 is drawn over by the ring) and warns about text running off the picture.
 Positions use the generator's own coordinates (x = left edge, y = top of
 the line box, size = line height, all fractions of the picture), so the
