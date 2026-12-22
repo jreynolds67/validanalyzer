@@ -276,12 +276,8 @@ void Analyzer::time_fade(std::size_t j, bool was_roi) {
     if (!cfg_.roi) {
         if (const auto r = locate(j)) {
             if (!roi_ || *roi_ != *r) {
-                const bool first = !roi_;
                 roi_ = r;
                 ++roi_version_;
-                if (first)
-                    emit(frames_[j].t, fmt("glass: phone found at %d,%d %dx%d", (*r)[0] * scale_, (*r)[1] * scale_,
-                                           (*r)[2] * scale_, (*r)[3] * scale_));
             }
             found = true;
         }
@@ -357,6 +353,12 @@ void Analyzer::time_fade(std::size_t j, bool was_roi) {
     fd.rms = rms;
     fd.roi_found = in_roi;
     if (roi_) fd.roi = {(*roi_)[0] * scale_, (*roi_)[1] * scale_, (*roi_)[2] * scale_, (*roi_)[3] * scale_};
+    // Only now is it a phone: a brief black, or a code hidden for a moment,
+    // dips and comes back too but does not have the fade's shape.
+    if (in_roi && !cfg_.roi && !roi_told_) {
+        roi_told_ = true;
+        emit(tj, fmt("glass: phone found at %d,%d %dx%d", fd.roi[0], fd.roi[1], fd.roi[2], fd.roi[3]));
+    }
     if (fades_.empty()) emit(c, fmt("glass: first fade at %.4f s (peak %.2f)", c, best.a));
     fades_.push_back(fd);
     while (fades_.size() > 16) fades_.pop_front();
@@ -598,6 +600,7 @@ void Analyzer::reset(const std::string& why, double t_s) {
     frames_.clear();
     fades_.clear();
     if (!cfg_.roi) roi_.reset();
+    roi_told_ = false;
     ++roi_version_;
     scanned_t_ = -1e300;
     last_frame_t_.reset();

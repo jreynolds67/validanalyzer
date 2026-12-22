@@ -142,6 +142,7 @@ private:
     std::deque<SmallFrame> frames_;       // last ~1.2 s
     std::optional<std::array<int, 4>> roi_;  // small-frame pixels, current phone region
     int roi_version_ = 0;
+    bool roi_told_ = false;  // "phone found" has been reported
     double scanned_t_ = -1e300;           // video scanned through this time
     std::optional<double> last_frame_t_;
     std::deque<Fade> fades_;              // recent, absolute seconds

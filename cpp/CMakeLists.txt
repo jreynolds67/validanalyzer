@@ -281,6 +281,13 @@ add_executable(test_live_cuts tests/test_live_cuts.cpp)
 target_link_libraries(test_live_cuts PRIVATE valid_core valid_gen)
 add_test(NAME live_cuts COMMAND test_live_cuts "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 
+add_executable(test_live_dropouts tests/test_live_dropouts.cpp)
+target_link_libraries(test_live_dropouts PRIVATE valid_core valid_gen)
+# One test per kind of fault, so they can run side by side.
+foreach(kind swap mute start black shift)
+  add_test(NAME live_dropouts_${kind} COMMAND test_live_dropouts "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" ${kind})
+endforeach()
+
 # Tone estimates and QR search on their own threads read what they do on
 # the measurement thread.
 add_executable(test_background tests/test_background.cpp)

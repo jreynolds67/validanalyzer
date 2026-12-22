@@ -391,19 +391,27 @@ std::vector<double> gap_starts(std::span<const double> x, int fs, double f0, dou
 
 std::vector<double> gap_starts(std::span<const double> x, int fs, double f0, std::vector<double>& floors,
                                double max_gap_s) {
-    const auto env = narrowband_envelope(x, fs, f0);
     std::vector<double> starts;
     floors.clear();
+    for (const auto& g : fitted_gaps(x, fs, f0)) {
+        if (g.length_s > max_gap_s) continue;
+        starts.push_back(g.start_s);
+        floors.push_back(g.floor);
+    }
+    return starts;
+}
+
+std::vector<FittedGap> fitted_gaps(std::span<const double> x, int fs, double f0) {
+    const auto env = narrowband_envelope(x, fs, f0);
+    std::vector<FittedGap> out;
     for (const auto& g : find_gaps(env, fs)) {
-        if (g.end_s - g.start_s > max_gap_s) continue;
-        starts.push_back(fit_gap_start(x, fs, refine_gap_start(x, fs, g.start_s, f0), f0));
         const auto i0 = static_cast<std::size_t>(std::max(0.0, g.start_s * fs));
         const auto i1 = std::min(env.size(), static_cast<std::size_t>(g.end_s * fs) + 1);
         double lo = 1e300;
         for (std::size_t i = i0; i < i1; ++i) lo = std::min(lo, env[i]);
-        floors.push_back(lo);
+        out.push_back({fit_gap_start(x, fs, refine_gap_start(x, fs, g.start_s, f0), f0), g.end_s - g.start_s, lo});
     }
-    return starts;
+    return out;
 }
 
 ChannelEpochs epochs_from_starts(std::span<const double> starts, int fs, int left_gate_lead_samples) {
