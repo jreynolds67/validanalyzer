@@ -10,6 +10,8 @@
 //
 //   test_live_early_left <docs/profiles dir>          two phases
 //   test_live_early_left <docs/profiles dir> sweep    8 phases, prints the table
+//   test_live_early_left <docs/profiles dir> verbose [join_s [dropout_s]]   one run, with its events
+//   test_live_early_left <docs/profiles dir> verbose [join_s [dropout_s]]   one run, with its events
 //
 // Each phase runs clean and with a short dropout on every channel, at 3.1 s
 // (before the reader has a leg) and at 8.0 s (after the early guess); a 0.3 s
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -122,11 +125,12 @@ int main(int argc, char** argv) {
     verbose = argc > 2 && std::strcmp(argv[2], "verbose") == 0;
     std::vector<double> skips = sweep ? std::vector<double>{0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5}
                                       : std::vector<double>{1.2, 2.4};
-    if (verbose) skips = {2.4};
+    const double vskip = argc > 3 ? std::atof(argv[3]) : 2.4, vdrop = argc > 4 ? std::atof(argv[4]) : 8.0;
+    if (verbose) skips = {vskip};
     std::printf("%-6s %-9s %9s %9s %10s %6s %9s %7s %8s\n", "join", "dropout", "ch1 first", "ch2 first", "16 LOCKED",
                 "wrong", "withdrawn", "locked", "spread");
     for (const double skip : skips) {
-        for (const double drop : verbose ? std::vector<double>{8.0} : std::vector<double>{-1.0, 3.1, 8.0}) {
+        for (const double drop : verbose ? std::vector<double>{vdrop} : std::vector<double>{-1.0, 3.1, 8.0}) {
             const Result r = run(dir, skip, drop, 40.0);
             std::printf("%-6.1f %-9s %9.1f %9.1f %10.1f %6d %9d %5d/16 %7.4f\n", skip, drop < 0 ? "none" : drop < 5 ? "at +3.1 s" : "at +8.0 s",
                         r.first_left, r.first_right, r.all_locked, r.wrong, r.withdrawn, r.locked_at_end, r.spread_ms);
