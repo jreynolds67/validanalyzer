@@ -273,6 +273,10 @@ add_executable(test_live_robust tests/test_live_robust.cpp)
 target_link_libraries(test_live_robust PRIVATE valid_core valid_gen)
 add_test(NAME live_robust COMMAND test_live_robust "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 
+add_executable(test_live_early_left tests/test_live_early_left.cpp)
+target_link_libraries(test_live_early_left PRIVATE valid_core valid_gen)
+add_test(NAME live_early_left COMMAND test_live_early_left "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
 add_executable(test_live_cuts tests/test_live_cuts.cpp)
 target_link_libraries(test_live_cuts PRIVATE valid_core valid_gen)
 add_test(NAME live_cuts COMMAND test_live_cuts "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
