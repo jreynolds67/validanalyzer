@@ -16,6 +16,7 @@
 #include "valid/calibration.hpp"
 #include "valid/gen/loopback.hpp"
 #include "valid/json.hpp"
+#include "valid/ingest.hpp"
 #include "valid/service.hpp"
 #include "valid/web.hpp"
 
@@ -71,6 +72,21 @@ void test_json() {
     expect(v.number("i") == 42 && v.find("b")->as_bool() && v.find("arr")->as_array().size() == 2, "int, bool, raw");
 }
 
+void test_live_buffer() {
+    std::printf("capture card buffer size\n");
+    using ingest::live_buffer_bytes;
+    const double rate = 130e6;  // 1080p59.94, 16 channels
+    const std::uint64_t gb = std::uint64_t(1) << 30;
+    expect(live_buffer_bytes(0, rate, 1, 16 * gb) == std::size_t(10 * rate), "automatic: 10 s on a 16 GB machine");
+    expect(live_buffer_bytes(0, rate, 1, 8 * gb) == gb, "automatic: at most an eighth of the memory");
+    expect(live_buffer_bytes(0, rate, 2, 8 * gb) == gb / 2, "two inputs share it");
+    expect(live_buffer_bytes(20, rate, 1, 16 * gb) == std::size_t(20 * rate), "a chosen length is used");
+    expect(live_buffer_bytes(1000, rate, 1, 16 * gb) == 8 * gb, "a chosen length takes at most half the memory");
+    expect(live_buffer_bytes(0, rate, 1, 0) == ingest::kMinBufferBytes && live_buffer_bytes(0.1, rate, 1, 16 * gb) == ingest::kMinBufferBytes,
+           "never below the minimum");
+    expect(ingest::physical_memory_bytes() > gb / 2, "this machine's memory is read");
+}
+
 void test_config() {
     std::printf("configuration\n");
     const auto d = tmp_dir();
@@ -84,6 +100,12 @@ void test_config() {
     expect(!c.inputs[0].realtime && !c.inputs[0].loop && !c.log_stdout && c.log_file == (d / "logs/v.jsonl").lexically_normal().string(), "flags and log file");
     expect(c.channel_labels.size() == 2 && c.channel_labels.at(16) == "X", "channel labels");
     expect(c.filter_window == 7 && c.status_interval_s == 5 && c.analysis_interval_s == 1.0, "analyzer settings, defaults");
+
+    expect(c.buffer_s == 0, "capture buffer automatic by default");
+    write(d / "buf.json", R"({"input":{"path":"x"},"profile":"p","analyzer":{"buffer_s":6}})");
+    expect(service::load_config((d / "buf.json").string()).buffer_s == 6, "capture buffer length");
+    write(d / "buf2.json", R"({"input":{"path":"x"},"profile":"p","analyzer":{"buffer_s":-1}})");
+    expect(throws(d / "buf2.json"), "negative buffer_s refused");
 
     write(d / "b1.json", R"({"profile":"p.json"})");
     expect(throws(d / "b1.json"), "missing input refused");
@@ -590,6 +612,7 @@ int main(int argc, char** argv) {
         if (!test_end_to_end(root)) return 77;
     } else {
         test_json();
+        test_live_buffer();
         test_config();
         test_calibration();
         test_loopback_end_to_end(root);

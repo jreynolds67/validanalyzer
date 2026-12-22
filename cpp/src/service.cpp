@@ -48,11 +48,11 @@ constexpr int kSelfCalCycles = 3;
 constexpr const char* kSelfCalLock =
     "the built-in generator is measuring its path bias (all offsets at 0); offsets can be changed once it is done";
 constexpr double kMeterIntervalS = 1.0 / 15;  // audio meters to the web UI (wall clock: display only)
-// Capture queue between the source and the analyzer: about 1 s of 1080p
-// luma. The longest analysis burst measured is the tone re-acquisition after
-// a discontinuity, ~0.6 s on 8 cores (16 channels' first f0 estimates);
-// steady-state bursts are ~0.05 s.
-constexpr std::size_t kIngestBufferBytes = 128u << 20;
+// Capture queue between the source and the analyzer, for sources that can
+// wait (files, the in-app loopback): about 1 s of 1080p. A capture card
+// cannot wait, and gets ingest::live_buffer_bytes: acquiring 16 tones took
+// four 1.2-1.4 s bursts back to back on a Xeon E5-1650 v3, 3-4 s behind.
+constexpr std::size_t kIngestBufferBytes = ingest::kMinBufferBytes;
 constexpr std::size_t kMaxAnalysisErrors = 5;  // within 60 s of stream time
 // Input watchdog (wall clock): no unit at all from the source for this long
 // (a card or flow that stopped calling back, a stalled decoder) resets the
@@ -361,7 +361,8 @@ Config load_config(const std::string& path) {
         c.filter_window = static_cast<int>(a->number("filter_window").value_or(c.filter_window));
         c.analysis_interval_s = a->number("analysis_interval_s").value_or(c.analysis_interval_s);
         c.video_window_cycles = a->number("video_window_cycles").value_or(c.video_window_cycles);
-        if (c.filter_window < 1 || c.analysis_interval_s <= 0 || c.video_window_cycles < 1)
+        c.buffer_s = a->number("buffer_s").value_or(c.buffer_s);
+        if (c.filter_window < 1 || c.analysis_interval_s <= 0 || c.video_window_cycles < 1 || !(c.buffer_s >= 0))
             throw std::runtime_error(path + ": analyzer settings out of range");
     }
     c.web.clock_file = clock_file;
@@ -549,6 +550,11 @@ std::string short_format(const profile::InputFormat& fmt) {
     while (r.back() == '0') r.pop_back();
     if (r.back() == '.') r.pop_back();
     return r;
+}
+
+// Luma and audio as the capture queue holds them, bytes per second.
+double queued_bytes_per_s(const profile::InputFormat& f) {
+    return double(f.width) * f.height * f.fps() + double(f.sample_rate) * f.audio_channels * sizeof(double);
 }
 
 // A QR source counts as locked while its codes keep being read.
@@ -1344,7 +1350,17 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         // measures.
         for (auto& lp : lanes) {
             Lane* l = lp.get();
-            l->capture = std::make_unique<ingest::Ingest>(*l->src, kIngestBufferBytes, [web, l, &shown](const video::Frame& f, double t) {
+            const bool card = l->src_class == "decklink" || l->src_class == "mock";
+            const std::size_t buffer = card ? ingest::live_buffer_bytes(cfg.buffer_s, queued_bytes_per_s(l->fmt), lanes.size(),
+                                                                        ingest::physical_memory_bytes())
+                                            : kIngestBufferBytes;
+            if (card) {
+                char b[96];
+                std::snprintf(b, sizeof b, "capture buffer: up to %.1f s (%.0f MB)", double(buffer) / queued_bytes_per_s(l->fmt),
+                              double(buffer) / (1 << 20));
+                lane_event(*l, 0.0, b);
+            }
+            l->capture = std::make_unique<ingest::Ingest>(*l->src, buffer, [web, l, &shown](const video::Frame& f, double t) {
                 if (!web || shown.load() != l->index) return;
                 web->offer_frame(f, t);
                 // Chroma only for frames the colour preview will take (display

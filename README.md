@@ -168,7 +168,11 @@ Desktop Video at run time and reports "no DeckLink driver" without it.
 Capture is v210 + 16 × 32-bit audio at 48 kHz, stamped only with the card's
 stream clock. A full queue drops frames and marks a discontinuity rather
 than stalling the card; no-signal, format change, card frame drops, audio
-gaps and PTP loss of lock are also discontinuities.
+gaps and PTP loss of lock are also discontinuities. Up to 10 s of input can
+wait while the analysis is busy (acquiring 16 channels takes it several
+seconds), within an eighth of the machine's memory; `"analyzer":
+{"buffer_s": 20}` sets another length, within half of it. Readings run late
+by whatever is waiting until the analysis has caught up; the preview does not.
 
 The input stays in the format the configuration names. If the signal
 changes to another format (a router take, a switcher reconfigured), the
