@@ -22,6 +22,7 @@
 #include "valid/json.hpp"
 
 #include <array>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -73,6 +74,7 @@ using Tones = std::array<std::string, kChannels>;
 Tones default_tones();  // all "valid"
 const std::vector<std::string>& tone_names();
 
+
 struct Invalid : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
@@ -92,6 +94,13 @@ std::string to_json(const Offsets& o);
 // {"tones": [16 names]}.
 Tones parse_tones(const json::Value& v);
 std::string to_json(const Tones& t);
+
+// Channel names for the analyzer's Label column: {"labels": [up to 16
+// texts]}, trimmed, at most kMaxLabelBytes each. Returned by channel
+// number, empty ones left out.
+constexpr std::size_t kMaxLabelBytes = 64;
+std::map<int, std::string> parse_labels(const json::Value& v);
+std::string labels_json(const std::map<int, std::string>& labels);
 
 // Voice idents (gen::VoiceConfig): {"enabled", "common_intro", "stagger", "lfe_sub",
 // "tone_length_s" (12, 24, ... 120), "intro": [4 texts], "group": [16 of

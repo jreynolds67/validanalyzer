@@ -250,6 +250,7 @@ std::string Server::url() const {
 void Server::start() {
     load_ui();
     load_generator_password();
+    load_labels();
 #ifdef _WIN32
     static WsaInit wsa;
 #endif
@@ -671,6 +672,90 @@ const char* font_type(const std::string& name) {
 
 }  // namespace
 
+// Writes `text` to a new file and moves it into place, so a failure leaves
+// the old one whole.
+static bool write_file(const std::string& name, const std::string& text, bool owner_only = false) {
+    if (name.empty()) return false;
+    const std::filesystem::path file(name), tmp(name + ".tmp");
+    std::error_code ec;
+    if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
+    bool ok = false;
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        std::error_code perm;  // best effort: Windows keeps the folder's permissions
+        if (owner_only)
+            std::filesystem::permissions(tmp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, perm);
+        f << text << "\n";
+        f.close();
+        ok = !f.fail();
+    }
+    if (ok) { std::filesystem::rename(tmp, file, ec); ok = !ec; }
+    if (!ok) std::filesystem::remove(tmp, ec);
+    return ok;
+}
+
+// ---- channel names ----------------------------------------------------------
+
+void Server::load_labels() {
+    std::error_code ec;
+    if (opt_.labels_file.empty() || !std::filesystem::exists(opt_.labels_file, ec)) return;
+    try {
+        opt_.channel_labels = idents::parse_labels(json::parse_file(opt_.labels_file));
+    } catch (const std::exception&) {
+        // A damaged file is ignored (the config's names apply); the next
+        // save from the page replaces it.
+    }
+}
+
+std::string Server::channel_label(int channel) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    const auto it = opt_.channel_labels.find(channel);
+    return it == opt_.channel_labels.end() ? std::string() : it->second;
+}
+
+void Server::handle_labels(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                           const std::string& origin, const std::string& host, const std::string& auth) {
+    if (method == "GET" || method == "HEAD") {
+        const std::string access = generator_access_json(auth, c.loopback && loopback_host(host));
+        std::lock_guard<std::mutex> lk(mu_);
+        std::string doc = idents::labels_json(opt_.channel_labels);
+        doc.pop_back();
+        c.out = json_response(200, "OK", doc + ",\"can_save\":" + (opt_.labels_file.empty() ? "false" : "true") + ",\"access\":" + access + "}");
+        return;
+    }
+    if (method != "PUT" && method != "POST") {
+        c.out = response(405, "Method Not Allowed", "text/plain", "\n", "Allow: GET, HEAD, PUT\r\n");
+        return;
+    }
+    if (opt_.labels_file.empty()) {
+        c.out = json_response(409, "Conflict", error_json("saving names is turned off (web.labels_file)"));
+        return;
+    }
+    if (!authorize_generator(c, content_type, origin, host, auth)) return;
+    std::map<int, std::string> labels;
+    try {
+        labels = idents::parse_labels(json::parse(body));
+    } catch (const json::ParseError&) {
+        c.out = json_response(400, "Bad Request", error_json("body is not JSON"));
+        return;
+    } catch (const idents::Invalid& e) {
+        c.out = json_response(400, "Bad Request", error_json(e.what()));
+        return;
+    }
+    const std::string doc = idents::labels_json(labels);
+    if (!write_file(opt_.labels_file, doc)) {
+        c.out = json_response(500, "Internal Server Error", error_json("the names could not be saved"));
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        opt_.channel_labels = std::move(labels);
+    }
+    add_note("channel names changed (" + c.peer + ")");
+    c.out = json_response(200, "OK", doc);
+    return;
+}
+
 // ---- generator password -----------------------------------------------------
 
 namespace {
@@ -709,20 +794,7 @@ bool Server::save_generator_password(const std::string& record, const std::strin
     std::string doc = record;
     if (!question.empty())
         doc = record.substr(0, record.size() - 1) + ",\"question\":" + json::quote(question) + ",\"answer\":" + answer + "}";
-    const std::filesystem::path file(opt_.generator_password_file), tmp(opt_.generator_password_file + ".tmp");
-    std::error_code ec;
-    if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
-    bool ok = false;
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        std::error_code perm;  // best effort: Windows keeps the folder's permissions
-        std::filesystem::permissions(tmp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, perm);
-        f << doc << "\n";
-        f.close();
-        ok = !f.fail();
-    }
-    if (ok) { std::filesystem::rename(tmp, file, ec); ok = !ec; }
-    if (!ok) { std::filesystem::remove(tmp, ec); return false; }
+    if (!write_file(opt_.generator_password_file, doc, true)) return false;
     gen_password_ = record;
     gen_question_ = question;
     gen_answer_ = answer;
@@ -870,6 +942,13 @@ void Server::handle_generator_password(Client& c, const std::string& what, const
 void Server::handle_generator(Client& c, const std::string& method, const std::string& path, const std::string& body,
                               const std::string& content_type, const std::string& origin, const std::string& host,
                               const std::string& auth) {
+    // The password also guards the channel names, which need no generator.
+    if (path == "/api/generator/unlock" || path == "/api/generator/lock" || path == "/api/generator/password" ||
+        path == "/api/generator/question" || path == "/api/generator/reset") {
+        if (method != "POST") { c.out = response(405, "Method Not Allowed", "text/plain", "\n", "Allow: POST\r\n"); return; }
+        handle_generator_password(c, path.substr(path.rfind('/') + 1), body, content_type, origin, host, auth);
+        return;
+    }
     if (!opt_.generator) { c.out = response(404, "Not Found", "text/plain", "not found\n"); return; }
     const std::string fonts_prefix = "/api/generator/fonts/";
 
@@ -884,12 +963,6 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
         if (st.size() >= 2 && st.back() == '}')
             st = st.substr(0, st.size() - 1) + (st.size() > 2 ? "," : "") + "\"access\":" + generator_access_json(auth, c.loopback && loopback_host(host)) + "}";
         c.out = json_response(200, "OK", st);
-        return;
-    }
-    if (path == "/api/generator/unlock" || path == "/api/generator/lock" || path == "/api/generator/password" ||
-        path == "/api/generator/question" || path == "/api/generator/reset") {
-        if (method != "POST") { c.out = response(405, "Method Not Allowed", "text/plain", "\n", "Allow: POST\r\n"); return; }
-        handle_generator_password(c, path.substr(path.rfind('/') + 1), body, content_type, origin, host, auth);
         return;
     }
     if (path.rfind(fonts_prefix, 0) == 0 && (method == "GET" || method == "HEAD")) {
@@ -1403,6 +1476,14 @@ void Server::handle_request(Client& c) {
     }
     if (path == "/api/clock") {
         handle_clock(c, method, body, hv("content-type"), hv("origin"), hv("host"));
+        if (method == "HEAD") {
+            const auto b = c.out.find("\r\n\r\n");
+            if (b != std::string::npos) c.out.resize(b + 4);
+        }
+        return;
+    }
+    if (path == "/api/labels") {
+        handle_labels(c, method, body, hv("content-type"), hv("origin"), hv("host"), hv("authorization"));
         if (method == "HEAD") {
             const auto b = c.out.find("\r\n\r\n");
             if (b != std::string::npos) c.out.resize(b + 4);

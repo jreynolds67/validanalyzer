@@ -414,6 +414,21 @@ Config load_config(const std::string& path) {
             }
         }
     }
+    // Names given on the page replace the config's; "web.labels_file": ""
+    // turns saving them off.
+    c.web.channel_labels = c.channel_labels;
+    {
+        const auto* w = doc.find("web");
+        const auto lf = (w && w->is_object() ? w->string("labels_file") : std::nullopt).value_or("channel_labels.json");
+        if (!lf.empty()) c.web.labels_file = resolve(base, lf);
+    }
+    {
+        // Guards the generator settings and the channel names;
+        // "generator.password_file": "" turns it off.
+        const auto* g = doc.find("generator");
+        const auto pf = (g && g->is_object() ? g->string("password_file") : std::nullopt).value_or("generator_password.json");
+        if (!pf.empty()) c.web.generator_password_file = resolve(base, pf);
+    }
     if (const auto* g = doc.find("generator")) {
         if (!g->is_object()) throw std::runtime_error(path + ": \"generator\" must be an object");
         c.panel_enabled = get_bool(*g, "enabled", true, path);
@@ -425,9 +440,6 @@ Config load_config(const std::string& path) {
             throw std::runtime_error(path + ": \"generator\" needs \"web\" enabled (it is edited in the web UI)");
         c.web.generator = c.panel_enabled;
         c.web.fonts_dir = o.fonts_dir;
-        // "password_file": "" turns the generator password off.
-        const auto pf = g->string("password_file").value_or("generator_password.json");
-        if (!pf.empty()) c.web.generator_password_file = resolve(base, pf);
     }
     if (const auto* d = doc.find("display")) {
         c.green_ms = d->number("green_ms").value_or(c.green_ms);
@@ -786,6 +798,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     } self_cal_guard{&lanes, web};
 
     auto label = [&](int ch) {
+        if (web) return web->channel_label(ch);  // can be changed on the page
         const auto it = cfg.channel_labels.find(ch);
         return it == cfg.channel_labels.end() ? std::string() : it->second;
     };

@@ -257,6 +257,38 @@ std::string to_json(const Tones& t) {
     return a + "]";
 }
 
+std::map<int, std::string> parse_labels(const json::Value& v) {
+    const json::Value* a = v.is_object() ? v.find("labels") : nullptr;
+    if (!a || !a->is_array() || a->as_array().size() > static_cast<std::size_t>(kChannels))
+        throw Invalid("\"labels\" must be an array of at most " + std::to_string(kChannels) + " names");
+    std::map<int, std::string> out;
+    int ch = 0;
+    for (const auto& x : a->as_array()) {
+        ++ch;
+        const std::string where = "channel " + std::to_string(ch) + ": ";
+        if (!x.is_string()) throw Invalid(where + "the name must be text");
+        const std::string& s = x.as_string();
+        for (const char c : s)
+            if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) throw Invalid(where + "the name must be one line of plain text");
+        const auto b = s.find_first_not_of(' ');
+        if (b == std::string::npos) continue;
+        const std::string t = s.substr(b, s.find_last_not_of(' ') - b + 1);
+        if (t.size() > kMaxLabelBytes) throw Invalid(where + "the name is too long");
+        out[ch] = t;
+    }
+    return out;
+}
+
+std::string labels_json(const std::map<int, std::string>& labels) {
+    std::string a = "[";
+    for (int ch = 1; ch <= kChannels; ++ch) {
+        if (ch > 1) a += ',';
+        const auto it = labels.find(ch);
+        a += json::quote(it == labels.end() ? "" : it->second);
+    }
+    return "{\"labels\":" + a + "]}";
+}
+
 gen::VoiceConfig parse_voice(const json::Value& v) {
     if (!v.is_object()) throw Invalid("voice: must be a JSON object");
     gen::VoiceConfig c;

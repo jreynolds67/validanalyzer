@@ -163,7 +163,7 @@ int main() {
     std::printf("endpoints\n");
     const auto page = get(port, "/");
     expect(page.rfind("HTTP/1.1 200", 0) == 0 && page.find("text/html") != std::string::npos &&
-               page.find("<title>VALID analyzer</title>") != std::string::npos,
+               page.find("<title>VALID Analyzer</title>") != std::string::npos,
            "GET / serves the compiled-in page");
     const auto st = get(port, "/api/status");
     bool st_ok = st.rfind("HTTP/1.1 200", 0) == 0;
@@ -671,6 +671,33 @@ int main() {
             gs.start();
             const std::string h = "Host: 127.0.0.1\r\nContent-Type: application/json\r\n";
             expect(status_code(post(gs.port(), setpw, R"({"password":"mine"})", h)) == 401, "a damaged file stays locked");
+            gs.stop();
+        }
+        // Channel names: behind the same password, kept across a restart.
+        std::filesystem::remove(go.generator_password_file);
+        go.generator = false;  // names describe the input: no generator needed
+        go.labels_file = (dir / "labels.json").string();
+        go.channel_labels = {{1, "Grp1 L"}, {2, "Grp1 R"}};
+        {
+            web::Server gs(go);
+            gs.start();
+            const int gp = gs.port();
+            const std::string h = "Host: 127.0.0.1\r\nContent-Type: application/json\r\n", names = "/api/labels";
+            expect(gs.channel_label(2) == "Grp1 R" && body_of(get(gp, names)).find(R"(["Grp1 L","Grp1 R","")") != std::string::npos,
+                   "names start from the config");
+            expect(status_code(post(gp, names, R"({"labels":["PGM L"]})", h)) == 401, "changing names needs the password");
+            const std::string b = "Authorization: Bearer " + token_of(post(gp, setpw, R"({"password":"mine"})", h)) + "\r\n";
+            expect(status_code(post(gp, names, R"({"labels":["  PGM L ","","SAP \"M\""]})", h + b)) == 200 && gs.channel_label(1) == "PGM L" &&
+                       gs.channel_label(2).empty() && gs.channel_label(3) == "SAP \"M\"",
+                   "names saved, trimmed; an empty one clears the config's");
+            expect(status_code(post(gp, names, R"({"labels":["a\nb"]})", h + b)) == 400 && status_code(post(gp, names, R"({"labels":7})", h + b)) == 400,
+                   "bad names -> 400");
+            gs.stop();
+        }
+        {
+            web::Server gs(go);
+            gs.start();
+            expect(gs.channel_label(1) == "PGM L" && gs.channel_label(2).empty(), "names survive a restart");
             gs.stop();
         }
         std::filesystem::remove_all(dir);

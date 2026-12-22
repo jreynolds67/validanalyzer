@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VALID analyzer</title>
+<title>VALID Analyzer</title>
 <style id="col-style"></style>
 <style>
   :root {
@@ -328,6 +328,7 @@
   .seg.wide { display: grid; grid-template-columns: 64px repeat(auto-fit, minmax(40px, 1fr)); }
   .ctl-grid .seg.wide button.ctl { min-width: 0; padding-left: 0; padding-right: 0; }
   #controls > div { margin-top: 24px; }
+  .gen-actions[hidden], .gen-actions [hidden] { display: none; }
   /* Generator tab: password form, then subtabs. */
   .pw-grid { display: grid; grid-template-columns: max-content minmax(0, 20em); gap: 8px 14px; align-items: center; }
   .pw-grid [hidden], .pw-form [hidden] { display: none; }
@@ -423,6 +424,9 @@
   @media (prefers-reduced-motion: reduce) { .sq .pol.inv { animation: none; } }
   .inv-badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--red); color: #fff; }
   #off-msg.err, #tone-msg.err { color: var(--red); } #off-msg.ok, #tone-msg.ok { color: var(--green); }
+  #names-grid input { text-align: left; }
+  #names-grid input:disabled { opacity: .5; }
+  #names-msg.err { color: var(--red); } #names-msg.ok { color: var(--green); }
   #voice-msg.err { color: var(--red); } #voice-msg.ok { color: var(--green); }
   .voice-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 6px; }
   .voice-top select { background: #0d1117; color: var(--text); border: 1px solid #363b42; border-radius: 5px; font: 11px var(--mono); padding: 3px 4px; }
@@ -722,6 +726,18 @@
       <div id="controls"></div>
       <div id="ctl-note" class="ctl-note"></div>
       <div id="ctl-msg"></div>
+      <div id="names-box" hidden>
+        <h3 class="gen-sub">Channel names</h3>
+        <div class="off-grid" id="names-grid"></div>
+        <div class="gen-actions" id="names-actions">
+          <button class="ctl" type="button" id="names-edit">Edit names</button>
+          <span class="spacer"></span>
+          <button class="ctl" type="button" id="names-revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="names-save" disabled>Save names</button>
+        </div>
+        <div id="names-msg" class="ctl-note"></div>
+        <div id="names-lock"></div>
+      </div>
     </section>
     <section class="card set-panel" id="tab-status" role="tabpanel" aria-labelledby="tabb-status" hidden>
       <h3 class="gen-sub">Analyzer status</h3>
@@ -750,6 +766,7 @@
       <ul id="events"></ul>
     </section>
     <section class="card set-panel" id="tab-generator" role="tabpanel" aria-labelledby="tabb-generator" hidden>
+      <div id="gen-lock-home"></div>
       <form id="gen-lock" class="pw-form" hidden>
         <h3 class="gen-sub" id="pw-title">Generator password</h3>
         <div class="pw-grid" id="pw-fields">
@@ -1031,7 +1048,7 @@ function render(s) {
     $("profile").append(b);
   }
   // Mode: VALID (clock + tones) or GLASS (a MatchBox Glass phone in shot).
-  if (s.mode) { $("mode").textContent = s.mode; document.title = s.mode + " analyzer"; }
+  if (s.mode) { $("mode").textContent = s.mode; document.title = s.mode + " Analyzer"; }
   $("period").textContent = (s.cycle_period_s ? s.cycle_period_s.toFixed(4) + " s" : "–")
     + (s.blits_period_s ? ` · BLITS ${s.blits_period_s.toFixed(2)} s` : "")
     // The clock ring's BLITS map, read from video alone.
@@ -1877,7 +1894,7 @@ function genChanged(rebuildRows) {
 
 function genApplyServer(st, force) {
   gen.server = st;
-  if (st.access) gen.allowed = !!st.access.allowed;
+  if (st.access) { gen.allowed = !!st.access.allowed; pwAccess = st.access; }
   genGate();
   // Another browser's save does not overwrite edits in progress here.
   if (force || !gen.dirty) {
@@ -1909,7 +1926,8 @@ async function loadGenerator() {
 // browser tab a token). With the password turned off in the config it
 // is as open as the controls.
 const GEN_TOKEN = "valid.generator.token";
-function genPassworded() { return !!(gen.server && gen.server.access && gen.server.access.mode === "password"); }
+let pwAccess = {};  // this browser's access, as the analyzer last reported it
+function genPassworded() { return pwAccess.mode === "password"; }
 function genHeaders() {
   const token = sessionStorage.getItem(GEN_TOKEN);
   return token ? { "Content-Type": "application/json", Authorization: "Bearer " + token } : { "Content-Type": "application/json" };
@@ -1922,7 +1940,8 @@ async function genSend(method, url, body) {
   if (r.status === 401 && genPassworded()) {  // locked meanwhile (analyzer restarted, password changed)
     sessionStorage.removeItem(GEN_TOKEN);
     genMessage("Not sent: the generator is locked.", "err");
-    await loadGenerator();
+    if (setTab === "analyzer") names.unlocking = true;
+    await loadAccess();
     pwMessage("Locked. Unlock to continue; your changes are kept.", "err");
     return null;
   }
@@ -1931,7 +1950,10 @@ async function genSend(method, url, body) {
   return d;
 }
 
-// The Generator tab shows the password form until this browser is unlocked.
+// The Generator tab shows the password form until this browser is unlocked;
+// on the Analyzer tab the same form opens under the channel names when
+// someone wants to edit them.
+async function loadAccess() { await loadGenerator(); await namesLoad(); }
 const PW_FIELDS = ["pw-asked", "pw-current", "pw-new", "pw-again", "pw-question", "pw-answer"];
 const PW_MODES = {
   unlock:   { title: "Generator locked", ok: "Unlock", url: "unlock", fields: ["pw-new"] },
@@ -1945,26 +1967,29 @@ let pwWant = null;  // change or question (unlocked), reset (locked): asked for 
 function pwMessage(text, cls) { const m = $("pw-msg"); m.textContent = text; m.className = "ctl-note " + (cls || ""); }
 function pwClear() { for (const id of PW_FIELDS) if ("value" in $(id)) $(id).value = ""; pwMessage(""); }
 function genGate() {
-  const a = (gen.server && gen.server.access) || {}, pw = a.mode === "password";
+  const a = pwAccess, pw = a.mode === "password", inNames = setTab === "analyzer";
+  $(inNames ? "names-lock" : "gen-lock-home").append($("gen-lock"));
   if (pwWant && (pwWant === "reset" ? a.allowed || !a.question : !a.allowed)) pwWant = null;
   const locked = pw && (!a.allowed || !!pwWant);
-  $("gen-lock").hidden = !locked; $("gen-body").hidden = locked;
+  if (a.allowed) names.unlocking = false;
+  $("gen-lock").hidden = !locked || (inNames && !names.unlocking); $("gen-body").hidden = locked;
   $("pw-setq").hidden = $("pw-change").hidden = $("pw-lock").hidden = !pw;
   if (!locked) { pwMode = null; return; }
   const mode = pwWant || (a.password_set ? "unlock" : "set"), m = PW_MODES[mode];
   const usable = mode !== "set" || a.can_set;
   if (mode !== pwMode) { pwClear(); if (mode === "question") $("pw-question").value = a.question || ""; }
   pwMode = mode;
-  $("pw-title").textContent = m.title; $("pw-ok").textContent = m.ok;
+  $("pw-title").textContent = inNames && mode !== "reset" ? "Password" : m.title; $("pw-ok").textContent = m.ok;
   $("pw-asked").textContent = a.question || "";
   document.querySelector('label[for="pw-new"]').textContent = mode === "change" || mode === "reset" ? "New password" : "Password";
   $("pw-new").autocomplete = mode === "unlock" ? "current-password" : "new-password";
-  $("pw-cancel").hidden = !pwWant; $("pw-forgot").hidden = mode !== "unlock";
+  $("pw-cancel").hidden = !pwWant && !inNames; $("pw-forgot").hidden = mode !== "unlock";
   for (const id of PW_FIELDS)
     $(id).hidden = (document.querySelector(`label[for="${id}"]`) || $(id + "-l")).hidden = !m.fields.includes(id);
   // The order on screen follows the mode's list (Forgot password asks for the answer first).
   m.fields.forEach((id) => $("pw-fields").append(document.querySelector(`label[for="${id}"]`) || $(id + "-l"), $(id)));
-  $("pw-fields").hidden = $("pw-actions").hidden = !usable;
+  $("pw-fields").hidden = !usable; $("pw-ok").hidden = !usable;
+  $("pw-actions").hidden = !usable && !inNames;
   if (!usable) pwMessage("No password has been chosen yet. Choose it in a browser on the analyzer itself.");
 }
 function pwFocus() { if (!$("gen-lock").hidden && pwMode) $(PW_MODES[pwMode].fields.find((id) => id !== "pw-asked")).focus(); }
@@ -1981,21 +2006,24 @@ $("gen-lock").addEventListener("submit", async (e) => {
   if (!r.ok) { const t = d.error || String(r.status); pwMessage(t[0].toUpperCase() + t.slice(1) + ".", "err"); return; }
   if (d.token) sessionStorage.setItem(GEN_TOKEN, d.token);
   pwClear(); genMessage(""); pwWant = null;
-  await loadGenerator();
+  await loadAccess();
 });
 function pwAsk(mode) { pwWant = mode; genGate(); pwFocus(); }
 $("pw-change").addEventListener("click", () => pwAsk("change"));
 $("pw-setq").addEventListener("click", () => pwAsk("question"));
 $("pw-forgot").addEventListener("click", async () => {
-  await loadGenerator();  // the question may have been set since this page loaded
-  if (gen.server.access.question) pwAsk("reset");
+  await loadAccess();  // the question may have been set since this page loaded
+  if (pwAccess.question) pwAsk("reset");
   else pwMessage("No security question has been set. To start over, delete the generator password file on the analyzer and restart it.", "err");
 });
-$("pw-cancel").addEventListener("click", () => { pwWant = null; genGate(); pwFocus(); });
+$("pw-cancel").addEventListener("click", () => {
+  if (pwWant) pwWant = null; else names.unlocking = false;
+  genGate(); namesShow(); pwFocus();
+});
 $("pw-lock").addEventListener("click", async () => {
   try { await fetch("api/generator/lock", { method: "POST", headers: genHeaders(), body: "{}" }); } catch (e) { /* forgotten here anyway */ }
   sessionStorage.removeItem(GEN_TOKEN);
-  await loadGenerator(); pwFocus();
+  await loadAccess(); pwFocus();
 });
 
 // Moves one line without rebuilding the picture (it was drawn at data-x/y).
@@ -2319,6 +2347,48 @@ $("voice-apply").addEventListener("click", async () => {
   voice.dirty = false;
   m.textContent = voice.draft.enabled ? "Idents applied." : "Idents off."; m.className = "ctl-note ok"; voiceShow(false);
 });
+// Channel names: the readout's Label column (GET/PUT api/labels). They
+// describe the input, so they are here and not with the generator, but
+// changing them asks for the same password.
+const names = { draft: null, dirty: false, unlocking: false };
+function namesShow() {
+  const grid = $("names-grid"), ok = !!pwAccess.allowed;
+  if (!grid.children.length) for (let i = 0; i < 16; i++) {
+    const lab = document.createElement("label"), inp = document.createElement("input");
+    lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
+    inp.type = "text"; inp.maxLength = 24; inp.spellcheck = false; inp.autocomplete = "off";
+    inp.title = "Name of channel " + (i + 1) + " in the Label column";
+    inp.addEventListener("input", () => { names.draft[i] = inp.value; names.dirty = true; namesMessage(""); namesShow(); });
+    lab.append(inp); grid.append(lab);
+  }
+  grid.querySelectorAll("input").forEach((inp, i) => {
+    if (names.draft && inp.value !== names.draft[i]) inp.value = names.draft[i];
+    inp.disabled = !ok || !names.draft;
+  });
+  $("names-actions").hidden = names.unlocking;
+  $("names-edit").hidden = ok || !genPassworded();
+  $("names-save").hidden = $("names-revert").hidden = !ok;
+  $("names-save").disabled = $("names-revert").disabled = !names.dirty;
+}
+function namesMessage(text, cls) { const m = $("names-msg"); m.textContent = text; m.className = "ctl-note " + (cls || ""); }
+async function namesLoad(force) {
+  try {
+    const r = await fetch("api/labels", { cache: "no-store", headers: genHeaders() });
+    if (!r.ok) return;
+    const d = await r.json();
+    $("names-box").hidden = !d.can_save;
+    pwAccess = d.access; genGate();
+    if (force || !names.dirty) { names.draft = d.labels; names.dirty = false; }
+  } catch (e) { namesMessage("No connection to the analyzer.", "err"); }
+  namesShow();
+}
+$("names-edit").addEventListener("click", () => { names.unlocking = true; namesMessage(""); genGate(); namesShow(); pwFocus(); });
+$("names-revert").addEventListener("click", () => { namesMessage(""); namesLoad(true); });
+$("names-save").addEventListener("click", async () => {
+  const d = await genSend("PUT", "api/labels", { labels: names.draft });
+  if (!d) { if (!names.unlocking) namesMessage($("gen-msg").textContent, "err"); return; }
+  names.draft = d.labels; names.dirty = false; namesShow(); namesMessage("Names saved.", "ok");
+});
 $("tone-revert").addEventListener("click", () => { $("tone-msg").textContent = ""; toneFromServer(true); });
 $("tone-apply").addEventListener("click", async () => {
   const d = await genSend("PUT", "api/generator/tones", { tones: tone.draft });
@@ -2545,10 +2615,13 @@ function selectTab(list, t) {
 function remember(key, t) { try { localStorage.setItem(key, t); } catch (e) { /* private mode */ } }
 function showTab(t) {
   if (!TABS.includes(t) || !tabAvailable(t)) t = TABS.find(tabAvailable);
+  if (t !== setTab) { pwWant = null; names.unlocking = false; namesMessage(""); }
   setTab = t;
   selectTab(TABS, t);
+  genGate();
   remember("valid.settings.tab", t);
   if (t === "columns") loadColumns();
+  else if (t === "analyzer") namesLoad();
   else if (t === "clock") ntpLoad();
   else if (t === "events") eventsSeen();
   else if (t === "generator") { showGenTab(genTab); pwFocus(); }

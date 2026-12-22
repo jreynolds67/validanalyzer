@@ -347,8 +347,15 @@ another web site open in an operator's browser cannot press the buttons.
 `"enabled": false` turns all changes from the page off. (`web.controls.token`
 in older configs is ignored.)
 
+**Channel names.** The Label column starts from `channel_labels` in the
+config. Names saved in Settings › Analyzer replace them all
+and are kept in `web.labels_file` (default `channel_labels.json` next to the
+config; `""` turns saving off). Changing them asks for the password below, whatever
+generator the input comes from.
+
 **Generator password.** Everything that changes the generator is in
-Settings › Generator, behind its own password, also on the appliance itself.
+Settings › Generator, behind its own password (which the channel names
+share), also on the appliance itself.
 Choose it the first time that tab is opened, in a browser on the appliance.
 A browser tab stays unlocked until *Lock*, until it is
 closed, or until the analyzer restarts. Only a hash is stored, in
