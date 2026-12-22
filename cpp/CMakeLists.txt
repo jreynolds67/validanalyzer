@@ -277,6 +277,12 @@ add_executable(test_live_cuts tests/test_live_cuts.cpp)
 target_link_libraries(test_live_cuts PRIVATE valid_core valid_gen)
 add_test(NAME live_cuts COMMAND test_live_cuts "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
 
+# Tone estimates and QR search on their own threads read what they do on
+# the measurement thread.
+add_executable(test_background tests/test_background.cpp)
+target_link_libraries(test_background PRIVATE valid_core valid_gen)
+add_test(NAME background COMMAND test_background "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
 add_executable(test_rotation tests/test_rotation.cpp)
 target_link_libraries(test_rotation PRIVATE valid_core valid_gen)
 add_test(NAME rotation COMMAND test_rotation "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")

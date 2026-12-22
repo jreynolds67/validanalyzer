@@ -16,12 +16,15 @@
 #include "valid/utc.hpp"
 #include "valid/video.hpp"
 
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace valid::qrmon {
@@ -85,6 +88,10 @@ int clock_score(const Source& s, const utc::Quality& ours);
 struct Options {
     int every_n_frames = 4;               // search one frame in n
     double forget_s = 10;                 // a source unseen this long is dropped
+    // Search on a thread of its own, for a live input: push() only copies
+    // the frame, and files what an earlier search found. A frame due while
+    // a search is still running is left out.
+    bool background = false;
 };
 
 class Monitor {
@@ -118,9 +125,21 @@ public:
 
 private:
     void file(const qr::Message& m, const qr::Found& where, double t_s);
+    void file_all(const std::vector<qr::Found>& found, double t_s);
+    void search_loop();
 
     Options opt_;
-    std::unique_ptr<qr::Finder> finder_;
+    std::unique_ptr<qr::Finder> finder_;  // background: the search thread's
+    // Background search: the frame is the thread's while busy_; results wait
+    // in found_ for the next push().
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool busy_ = false, ready_ = false, quit_ = false;
+    std::vector<std::uint8_t> pixels_;
+    int width_ = 0, height_ = 0;
+    double search_t_ = 0;
+    std::vector<qr::Found> found_;
+    std::thread thread_;
     long long frames_ = 0;
     std::map<std::string, Source> sources_;
     std::deque<Epoch> epochs_;

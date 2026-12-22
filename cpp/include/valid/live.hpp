@@ -29,6 +29,7 @@
 // clock is looked for again in the background and followed if it moved.
 #pragma once
 
+#include "valid/estimate_pool.hpp"
 #include "valid/workpool.hpp"
 #include "valid/analysis.hpp"
 #include "valid/audio.hpp"
@@ -67,6 +68,10 @@ struct Config {
     double step_sigma_factor = 3.0;
     double step_sigma_floor_ms = 0.5;
     int analysis_threads = 0;          // channels analysed in parallel; 0: one per core, up to 8
+    // Tone frequency estimates on threads of their own, picked up on a
+    // later pass: for a live input, which cannot wait for them. Off (files,
+    // tests), they run inside the pass, so a run is repeatable bit for bit.
+    bool background_estimates = false;
 };
 
 enum class State { ProfileMismatch, Acquiring, MeasuringBand, Running };
@@ -298,6 +303,9 @@ private:
             double at = 0;  // stream time the tone stopped
         };
         std::optional<Paused> paused;
+        // An estimate in progress (Config::background_estimates): the first
+        // f0 when there is none, else a re-measurement of it.
+        std::shared_ptr<EstimatePool::Job> f0_job;
     };
     // What to keep of a channel whose tone has stopped: its own state if it
     // was classified, else whatever pause it was already holding.
@@ -413,8 +421,10 @@ private:
     std::int64_t audio_next_ = 0;        // absolute index of the next sample
     double last_analysis_t_ = -1e300;
 
+    std::size_t f0_window_ = 0;       // samples an f0 estimate reads (see kF0EstimateMaxS)
     std::size_t workers_ = 1;
     std::unique_ptr<WorkPool> pool_;  // workers_ - 1 helpers, kept across passes
+    std::unique_ptr<EstimatePool> f0_pool_;  // background_estimates only
     // Audio has stopped while frames keep coming (a lost audio flow): the
     // channels were reset to NO_TONE, reported once.
     bool audio_stalled_ = false;
