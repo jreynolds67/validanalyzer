@@ -593,12 +593,16 @@
   .gen-canvas .gl.sel .box { stroke: var(--text); }
   #events li { border-bottom-color: rgba(255,255,255,.07); }
   /* Our own tooltips (Jack, Dec 17): the panels' look, fading and rising in. */
-  #tip { position: fixed; z-index: 3000; max-width: min(420px, 90vw); padding: 6px 9px; pointer-events: none;
+  #tip { position: fixed; z-index: 3000; width: max-content; max-width: min(400px, 90vw); padding: 8px 11px; pointer-events: none;
          background: #06080c; color: var(--text); border: 1px solid rgba(255,255,255,.25); border-radius: 4px;
          box-shadow: 0 6px 20px rgba(0,0,0,.55); font: 12px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
          white-space: pre-line; opacity: 0; transform: translateY(4px) scale(.98); transition: opacity .14s ease-out, transform .14s ease-out; }
   #tip.show { opacity: 1; transform: none; }
   #tip[hidden] { display: none; }
+  #tip div + div { margin-top: 5px; }
+  #tip b { font-weight: 600; }
+  #tip .tip-now { padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,.14); font-variant-numeric: tabular-nums; }
+  #tip .tip-now + div { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -623,7 +627,7 @@
       <div id="meters">
         <div class="mt-wrap">
           <div class="mt-scale" id="mt-scale"></div>
-          <div class="mt-bars" id="mt-bars" title="Clip lights clear 5 s after the last clip; click a channel to clear its peak hold and clip light now."></div>
+          <div class="mt-bars" id="mt-bars" data-help="meters"></div>
         </div>
       </div>
     </div>
@@ -631,14 +635,14 @@
       <div class="ovl-panel">
   <div class="tbl-wrap"><table class="readout" id="readout">
     <thead><tr>
-      <th><span class="h1">Ch</span><span class="h2"></span></th><th><span class="h1">Label</span><span class="h2"></span></th>
-      <th title="Idents read from the signal. Left: 5.1 roles (L C Ls over R LFE Rs), read from the signal: BLITS idents, or for VALID8 the measured tone and leg (980 Hz L/R, 432 Hz C/LFE, 990 Hz Ls/Rs). Slot colours match the clock ring block for each BLITS ident. Then GLITS: the VALID/GLITS leg, a red square under L or a green one under R (from the gap count; not shown for BLITS). A pulsing ↓ inside a lit square: the channel's polarity is inverted (amber ?: its phase is shifted too far to tell). Last, the group, measured: GLITS A-H from the tone frequency, or BLITS 1/2 in blue from the sequence's last tone (2 kHz / 1.5 kHz). A downmixed channel lights every stem heard in it.">
-        <div class="idt-box"><div class="r51"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
-      <th title="AV timing bar: one green box per ms out to 10 ms, one amber box per ms from 11 to 15 ms, then one red box for anything beyond 15 ms. + = audio late.">
-        <div class="av-flex"><div class="avbar-box av-hlabel"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
-      <th class="num coh-th" title="Coherence: this channel's tone timing against the reference channel (it reads 0.00; picked in Settings › Analyzer), in audio samples (1 sample = 0.021 ms at 48 kHz, finer than the ms column's 0.1 ms step), + = this channel later. A delay shows here as well as in the ms column (10 ms = 480 samples), and so does a phase shift without a delay (EQ, filters). The reference is channel 1 unless it is off the median of channels 1-6, when the next good one in 1-6 takes over (channel 7 or later only when none of 1-6 measures, shown amber). White up to ±0.01 samples, yellow up to ±0.05, red above."><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
-      <th class="num" title="Level: the true peak of the line-up tone in dBFS, to 0.01 dB (fitted, not the highest sample). BLITS channels: the stem ident burst; GLITS channels: the tone between gaps. The meters at the top right show everything on the channel instead."><span class="h1">Level</span><span class="h2 th-unit">dBFS</span></th>
-      <th class="num" title="Jitter: how much this channel's recent readings scatter (standard deviation, σ, of the readings in the window), in ms. Small means a steady reading; a large value means the offset is moving or the signal is noisy."><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
+      <th data-help="ch"><span class="h1">Ch</span><span class="h2"></span></th><th data-help="label"><span class="h1">Label</span><span class="h2"></span></th>
+      <th>
+        <div class="idt-box"><div class="r51" data-help="roles"><span>L</span><span>R</span><span>C</span><span>LFE</span><span>Ls</span><span>Rs</span></div><div class="glits h-glits" data-help="glits"><span class="gt">GLITS</span><span>L</span><span>R</span></div><span class="h-grp" data-help="grp"><span class="h1">Grp</span><span class="h2"></span></span></div></th>
+      <th>
+        <div class="av-flex"><div class="avbar-box av-hlabel" data-help="av"><span class="h1">AV timing</span><span class="h2">+ = audio late</span></div><span class="avnum" data-help="offset"><span class="h1 off-hlabel">Offset</span><span class="h2">ms</span></span></div></th>
+      <th class="num coh-th" data-help="coh"><span class="h1">Coherence</span><span class="h2 th-unit">samples</span></th>
+      <th class="num" data-help="level"><span class="h1">Level</span><span class="h2 th-unit">dBFS</span></th>
+      <th class="num" data-help="std"><span class="h1">Jitter</span><span class="h2 th-unit">σ ms</span></th><th class="num" data-help="cycles"><span class="h1">Cycles</span><span class="h2"></span></th><th class="num" data-help="tone"><span class="h1">Tone</span><span class="h2 th-unit">Hz</span></th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table></div>
@@ -655,10 +659,10 @@
            side), then Status & Controls, with the listen, Settings and
            full-screen controls on its bottom line. -->
       <div class="vt" id="vt"><div class="sec-title"><span class="h1">Video Timing</span></div>
-        <table><thead><tr><th title="Reference input"><span class="h1">Ref</span></th><th></th><th class="vt-fmt"><span class="h1">Format</span></th>
-          <th class="vt-qr" title="QR: a green tick while this input's QR code is being read (Content needs the same QR source on both inputs; Latency also needs its time). Amber: read, but it carries no usable time."><span class="h1">QR</span></th>
-          <th class="vt-time" title="Content: this input's picture timing against the reference input's, ms (inputs matched by the QR source; the reference reads 0.0)."><span class="h1">Content</span></th>
-          <th class="vt-time" title="Latency: picture delay from the event time T in the source's QR code, whole ms; in brackets the clock quality out of 5, the lower of the source's clock and ours."><span class="h1">Latency</span></th></tr></thead>
+        <table><thead><tr><th data-help="vt_ref"><span class="h1">Ref</span></th><th></th><th class="vt-fmt" data-help="vt_format"><span class="h1">Format</span></th>
+          <th class="vt-qr" data-help="vt_qr"><span class="h1">QR</span></th>
+          <th class="vt-time" data-help="vt_content"><span class="h1">Content</span></th>
+          <th class="vt-time" data-help="vt_latency"><span class="h1">Latency</span></th></tr></thead>
         <tbody id="vt-rows"></tbody></table></div>
       <div class="sc" id="sc"><div class="sec-title"><span class="h1">Status &amp; Controls</span></div>
         <div class="sc-body">
@@ -666,19 +670,19 @@
           <span hidden><h1 id="mode">VALID</h1><span id="state" class="pill">CONNECTING</span></span>
         <span id="pv-meta" hidden></span>
       <dl class="info">
-        <dt id="input-dt">Input</dt><dd id="input-dd"><span id="format">–</span> · <span id="source">–</span></dd>
-        <dt title="Transport timing: where this input's frames start against the PTP frame grid (SMPTE ST 2059 house timing), from the card's ST 2110 RTP timestamps. + = late. Needs a PTP-locked ST 2110 input.">Transport</dt><dd id="transport">–</dd>
-        <dt title="ST 2110 diagnostics: the card's PTP lock and margin of error, and how the input audio is split into flows (from each flow's SDP). Hover the line for the grandmaster, channel numbers and addresses.">2110</dt><dd id="st2110" class="ip-line">–</dd>
+        <dt id="input-dt" data-help="input">Input</dt><dd id="input-dd" data-help="input"><span id="format">–</span> · <span id="source">–</span></dd>
+        <dt data-help="transport">Transport</dt><dd id="transport" data-help="transport">–</dd>
+        <dt data-help="st2110">2110</dt><dd id="st2110" class="ip-line" data-help="st2110">–</dd>
       </dl>
-        <div class="vid-ctl"><label class="listen" title="Listen to the input audio in this browser (monitoring only; the analyzer is not affected)">
+        <div class="vid-ctl"><label class="listen" data-help="listen">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
           <select id="listen-ch" class="ibtn" aria-label="Listen to"></select>
-          <input type="range" id="listen-vol" min="0" max="100" value="50" aria-label="Listen volume" title="Volume"></label>
+          <input type="range" id="listen-vol" min="0" max="100" value="50" aria-label="Listen volume" data-help="listen_vol"></label>
           <span class="spacer"></span>
-          <span class="badge uncal-badge" id="uncal-badge" hidden title="No calibration for this format and source yet: rows show raw readings, which include this capture path's own A/V offset until it is calibrated.">UNCAL</span>
-          <span class="badge off-badge" id="gen-offbadge" hidden title="The generator has test offsets applied (Settings › Generator › Offsets)">OFFSETS ACTIVE</span>
-          <button class="ibtn" type="button" id="set-open" title="Settings (S)" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-          <button type="button" class="ibtn" id="pv-fs" title="Full screen (F)" aria-label="Full screen">
+          <span class="badge uncal-badge" id="uncal-badge" hidden data-help="uncal">UNCAL</span>
+          <span class="badge off-badge" id="gen-offbadge" hidden data-help="offsets_active">OFFSETS ACTIVE</span>
+          <button class="ibtn" type="button" id="set-open" data-help="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+          <button type="button" class="ibtn" id="pv-fs" data-help="fullscreen" aria-label="Full screen">
       <svg viewBox="0 0 24 24" id="pv-fs-icon"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
     </button></div>
         </div>
@@ -697,17 +701,17 @@
         <button type="button" role="tab" class="tab" id="tabb-events" data-tab="events" aria-controls="tab-events">Events<span class="tab-count" id="ev-unread" hidden></span></button>
         <button type="button" role="tab" class="tab" id="tabb-generator" data-tab="generator" aria-controls="tab-generator" hidden>Generator</button>
       </div><span class="spacer"></span>
-      <button class="ibtn" type="button" id="set-close" title="Close (Esc). Unsaved generator edits stay here as a draft." aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <button class="ibtn" type="button" id="set-close" data-help="set_close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <section class="card set-panel" id="tab-columns" role="tabpanel" aria-labelledby="tabb-columns" hidden>
 
       <h3 class="gen-sub">Show columns</h3>
       <div class="col-list" id="col-list"></div>
       <div class="gen-actions">
-        <button class="ctl" type="button" id="col-all">Show all</button>
-        <button class="ctl" type="button" id="col-default" title="Go back to the default set (this browser follows it again)">Use default</button>
+        <button class="ctl" type="button" id="col-all" data-help="col_all">Show all</button>
+        <button class="ctl" type="button" id="col-default" data-help="col_default">Use default</button>
         <span class="spacer"></span>
-        <button class="ctl" type="button" id="col-clear" title="Forget the saved default">Clear saved default</button>
-        <button class="ctl" type="button" id="col-save" title="Save these columns as the default for every browser; kept on the analyzer across restarts">Set as default</button>
+        <button class="ctl" type="button" id="col-clear" data-help="col_clear">Clear saved default</button>
+        <button class="ctl" type="button" id="col-save" data-help="col_save">Set as default</button>
       </div>
       <div id="col-msg"></div>
     </section>
@@ -715,8 +719,8 @@
       <h3 class="gen-sub">Preview</h3>
       <div class="ctl-grid">
         <div class="ctl-rows" id="ctl-preview"></div>
-        <span class="ctl-label">Overlay</span>
-        <div class="ctl-row"><label class="ctl-check"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
+        <span class="ctl-label" data-help="overlay">Overlay</span>
+        <div class="ctl-row"><label class="ctl-check" data-help="overlay"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
           <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div>
       </div>
       <div id="controls"></div>
@@ -726,43 +730,43 @@
     <section class="card set-panel" id="tab-status" role="tabpanel" aria-labelledby="tabb-status" hidden>
       <h3 class="gen-sub">Analyzer status</h3>
       <dl class="info set-info">
-        <dt>Cycle</dt><dd id="period">–</dd>
-        <dt>Video event</dt><dd id="method">–</dd>
-        <dt>Updated</dt><dd id="updated">No data yet.</dd>
-        <dt>Stream</dt><dd id="health">–</dd>
+        <dt data-help="st_cycle">Cycle</dt><dd id="period" data-help="st_cycle">–</dd>
+        <dt data-help="st_event">Video event</dt><dd id="method" data-help="st_event">–</dd>
+        <dt data-help="st_updated">Updated</dt><dd id="updated" data-help="st_updated">No data yet.</dd>
+        <dt data-help="st_stream">Stream</dt><dd id="health" data-help="st_stream">–</dd>
       </dl>
-      <h3 class="gen-sub">Analyzer profile</h3>
-      <div style="margin-top:0"><span id="profile">–</span></div>
+      <h3 class="gen-sub"><span data-help="st_profile">Analyzer profile</span></h3>
+      <div style="margin-top:0"><span id="profile" data-help="st_profile">–</span></div>
     </section>
     <section class="card set-panel" id="tab-clock" role="tabpanel" aria-labelledby="tabb-clock" hidden>
-      <h3 class="gen-sub">Time servers (NTP) <span class="meta" id="ntp-live"></span></h3>
+      <h3 class="gen-sub">Time servers (NTP) <span class="meta" id="ntp-live" data-help="ntp_live"></span></h3>
       <div class="ntp-grid">
-        <label for="ntp-primary">Primary</label><input type="text" id="ntp-primary" spellcheck="false" autocomplete="off">
-        <label for="ntp-fallback">Fallback</label><input type="text" id="ntp-fallback" spellcheck="false" autocomplete="off">
+        <label for="ntp-primary" data-help="ntp_primary">Primary</label><input type="text" id="ntp-primary" data-help="ntp_primary" spellcheck="false" autocomplete="off">
+        <label for="ntp-fallback" data-help="ntp_fallback">Fallback</label><input type="text" id="ntp-fallback" data-help="ntp_fallback" spellcheck="false" autocomplete="off">
       </div>
-      <div class="gen-actions"><button type="button" class="ctl" id="ntp-save">Save</button>
-        <button type="button" class="ctl" id="ntp-reset">Reset</button></div>
+      <div class="gen-actions"><button type="button" class="ctl" id="ntp-save" data-help="ntp_save">Save</button>
+        <button type="button" class="ctl" id="ntp-reset" data-help="ntp_reset">Reset</button></div>
       <div id="ntp-msg" class="ctl-note"></div>
     </section>
     <section class="card set-panel" id="tab-events" role="tabpanel" aria-labelledby="tabb-events" hidden>
 
-      <h3 class="gen-sub">Events</h3>
+      <h3 class="gen-sub"><span data-help="events">Events</span></h3>
       <ul id="events"></ul>
     </section>
     <section class="card set-panel" id="tab-generator" role="tabpanel" aria-labelledby="tabb-generator" hidden>
       <form id="gen-lock" class="pw-form" hidden>
         <h3 class="gen-sub" id="pw-title">Generator password</h3>
         <div class="pw-grid" id="pw-fields">
-          <span id="pw-asked-l">Security question</span><span id="pw-asked"></span>
-          <label for="pw-current">Current password</label><input type="password" id="pw-current" autocomplete="current-password">
-          <label for="pw-new">Password</label><input type="password" id="pw-new" maxlength="128">
-          <label for="pw-again">Repeat password</label><input type="password" id="pw-again" maxlength="128" autocomplete="new-password">
-          <label for="pw-question">Security question</label><input type="text" id="pw-question" maxlength="200" autocomplete="off" title="Asked by Forgot password. Anyone who opens this page can read it.">
-          <label for="pw-answer">Answer</label><input type="text" id="pw-answer" maxlength="128" autocomplete="off" spellcheck="false" title="Upper and lower case do not matter.">
+          <span id="pw-asked-l" data-help="pw_asked">Security question</span><span id="pw-asked"></span>
+          <label for="pw-current" data-help="pw_current">Current password</label><input type="password" id="pw-current" data-help="pw_current" autocomplete="current-password">
+          <label for="pw-new" data-help="pw_new">Password</label><input type="password" id="pw-new" data-help="pw_new" maxlength="128">
+          <label for="pw-again" data-help="pw_again">Repeat password</label><input type="password" id="pw-again" data-help="pw_again" maxlength="128" autocomplete="new-password">
+          <label for="pw-question" data-help="pw_question">Security question</label><input type="text" id="pw-question" maxlength="200" autocomplete="off" data-help="pw_question">
+          <label for="pw-answer" data-help="pw_answer">Answer</label><input type="text" id="pw-answer" maxlength="128" autocomplete="off" spellcheck="false" data-help="pw_answer">
         </div>
         <div class="gen-actions" id="pw-actions"><button class="ctl" type="submit" id="pw-ok">Unlock</button>
           <button class="ctl" type="button" id="pw-cancel">Cancel</button>
-          <button class="ctl" type="button" id="pw-forgot">Forgot password</button></div>
+          <button class="ctl" type="button" id="pw-forgot" data-help="pw_forgot">Forgot password</button></div>
         <div id="pw-msg" class="ctl-note"></div>
       </form>
       <div id="gen-body" hidden>
@@ -774,35 +778,35 @@
           <button type="button" role="tab" class="tab" id="tabb-picture" data-tab="picture" aria-controls="tab-picture">Picture</button>
           <button type="button" role="tab" class="tab" id="tabb-render" data-tab="render" aria-controls="tab-render">Test file</button>
         </div><span class="spacer"></span>
-          <button class="ctl" type="button" id="pw-setq">Security question</button>
-          <button class="ctl" type="button" id="pw-change">Change password</button>
-          <button class="ctl" type="button" id="pw-lock">Lock</button></div>
+          <button class="ctl" type="button" id="pw-setq" data-help="pw_setq">Security question</button>
+          <button class="ctl" type="button" id="pw-change" data-help="pw_change">Change password</button>
+          <button class="ctl" type="button" id="pw-lock" data-help="pw_lock">Lock</button></div>
       <section class="set-panel" id="tab-text" role="tabpanel" aria-labelledby="tabb-text" hidden>
         <h3 class="gen-sub">Ident text <span class="meta gen-status" id="gen-meta"></span></h3>
-        <div class="gen-canvas" id="gen-canvas">
+        <div class="gen-canvas" id="gen-canvas" data-help="g_canvas">
           <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
-        <div class="gen-font"><span>Font</span><select id="gen-font"></select></div>
-        <div class="gen-row gen-head"><span>Text</span><span>Col</span><span>Size %</span><span>X %</span><span>Y %</span><span></span></div>
+        <div class="gen-font" data-help="g_font"><span>Font</span><select id="gen-font"></select></div>
+        <div class="gen-row gen-head"><span data-help="g_text">Text</span><span data-help="g_color">Col</span><span data-help="g_size">Size %</span><span data-help="g_x">X %</span><span data-help="g_y">Y %</span><span></span></div>
         <div id="gen-lines"></div>
         <div class="gen-actions">
-          <button class="ctl" type="button" id="gen-add">Add line</button>
+          <button class="ctl" type="button" id="gen-add" data-help="g_add">Add line</button>
           <span class="spacer"></span>
-          <button class="ctl" type="button" id="gen-revert" disabled>Revert</button>
-          <button class="ctl" type="button" id="gen-save" disabled>Save</button>
+          <button class="ctl" type="button" id="gen-revert" data-help="g_revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="gen-save" data-help="g_save" disabled>Save</button>
         </div>
         <div id="gen-msg"></div>
       </section>
       <section class="set-panel" id="tab-offsets" role="tabpanel" aria-labelledby="tabb-offsets" hidden>
         <h3 class="gen-sub">Audio offsets for testing <span class="meta" id="off-live"></span></h3>
-        <div class="off-global"><label>All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
-          <label>Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label></div>
+        <div class="off-global"><label data-help="off_all">All channels <input type="number" id="off-global" step="0.1"> <span class="off-unit">ms</span></label>
+          <label data-help="off_units">Units <select id="off-unit"><option value="ms">ms</option><option value="smp">samples</option></select></label></div>
         <div class="off-grid" id="off-grid"></div>
         <div class="gen-actions">
-          <button class="ctl" type="button" id="off-zero">Zero all</button>
+          <button class="ctl" type="button" id="off-zero" data-help="off_zero">Zero all</button>
           <span class="spacer"></span>
-          <button class="ctl" type="button" id="off-revert" disabled>Revert</button>
-          <button class="ctl" type="button" id="off-apply" disabled>Apply offsets</button>
+          <button class="ctl" type="button" id="off-revert" data-help="g_revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="off-apply" data-help="off_apply" disabled>Apply offsets</button>
         </div>
         <div id="off-msg" class="ctl-note"></div>
       </section>
@@ -810,56 +814,56 @@
         <h3 class="gen-sub">Channel tones <span class="meta" id="tone-live"></span></h3>
         <div class="off-grid" id="tone-grid"></div>
         <div class="gen-actions">
-          <button class="ctl" type="button" id="tone-valid">All VALID</button>
-          <button class="ctl" type="button" id="tone-blits" title="BLITS 5.1 on channels 1-6 (L R C LFE Ls Rs), VALID on the rest">BLITS on 1–6</button>
-          <button class="ctl" type="button" id="tone-blits2" title="BLITS1 on channels 1-6 and BLITS2 (last section 1.5 kHz) on 7-12, VALID on 13-16">BLITS1 + BLITS2</button>
-          <button class="ctl" type="button" id="tone-downmix" title="BLITS 5.1 on 1-6, then downmixes: 7 = Lo (L + C + Ls), 8 = Ro (R + C + Rs), 9 = mono (Lo + Ro), 10 = VALID mono (the 9-10 GLITS pair summed); VALID on the rest">Downmix test</button>
+          <button class="ctl" type="button" id="tone-valid" data-help="tone_valid">All VALID</button>
+          <button class="ctl" type="button" id="tone-blits" data-help="tone_blits">BLITS on 1–6</button>
+          <button class="ctl" type="button" id="tone-blits2" data-help="tone_blits2">BLITS1 + BLITS2</button>
+          <button class="ctl" type="button" id="tone-downmix" data-help="tone_downmix">Downmix test</button>
           <span class="spacer"></span>
-          <button class="ctl" type="button" id="tone-revert" disabled>Revert</button>
-          <button class="ctl" type="button" id="tone-apply" disabled>Apply tones</button>
+          <button class="ctl" type="button" id="tone-revert" data-help="g_revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="tone-apply" data-help="tone_apply" disabled>Apply tones</button>
         </div>
         <div id="tone-msg" class="ctl-note"></div>
       </section>
       <section class="set-panel" id="tab-voice" role="tabpanel" aria-labelledby="tabb-voice" hidden>
         <h3 class="gen-sub">Voice idents <span class="meta" id="voice-live"></span></h3>
         <div class="voice-top">
-          <label class="qr-show"><input type="checkbox" id="voice-on"> Idents</label>
-          <label class="qr-show" title="Seconds of tone between ident blocks">Tone length
+          <label class="qr-show" data-help="voice_on"><input type="checkbox" id="voice-on"> Idents</label>
+          <label class="qr-show" data-help="voice_len">Tone length
             <select id="voice-len"><option value="24">24 s</option><option value="36">36 s</option><option value="48">48 s</option><option value="60">60 s</option><option value="96">96 s</option><option value="120">120 s</option></select></label>
-          <label class="qr-show" title="Play each group's intro on all its channels at once, before the channel idents"><input type="checkbox" id="voice-intro"> Common intro</label>
-          <label class="qr-show" title="A group's channels speak one after another, in channel order, so each is heard on its own"><input type="checkbox" id="voice-stagger"> Ident stagger</label>
-          <label class="qr-show" title="A channel whose ident says L F E also carries a 55 Hz tone that follows the words, so the subwoofer idents too"><input type="checkbox" id="voice-sub"> LFE sub ident</label>
+          <label class="qr-show" data-help="voice_intro"><input type="checkbox" id="voice-intro"> Common intro</label>
+          <label class="qr-show" data-help="voice_stagger"><input type="checkbox" id="voice-stagger"> Ident stagger</label>
+          <label class="qr-show" data-help="voice_sub"><input type="checkbox" id="voice-sub"> LFE sub ident</label>
         </div>
         <div class="voice-intros" id="voice-intros"></div>
         <div class="off-grid" id="voice-grid"></div>
         <div class="gen-actions">
           <span class="spacer"></span>
-          <button class="ctl" type="button" id="voice-revert" disabled>Revert</button>
-          <button class="ctl" type="button" id="voice-apply" disabled>Apply idents</button>
+          <button class="ctl" type="button" id="voice-revert" data-help="g_revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="voice-apply" data-help="voice_apply" disabled>Apply idents</button>
         </div>
         <div id="voice-msg" class="ctl-note"></div>
       </section>
       <section class="set-panel" id="tab-picture" role="tabpanel" aria-labelledby="tabb-picture" hidden>
         <h3 class="gen-sub">Circle and edges <span class="meta" id="pic-live"></span></h3>
         <div class="gen-actions" style="margin-top:0">
-          <label class="qr-show">Circle <select class="ctl" id="pic-circle" title="What the centre circle shows, as on a MatchBox generator">
+          <label class="qr-show" data-help="pic_circle">Circle <select class="ctl" id="pic-circle">
             <option value="blits">BLITS (ring paints the 12 s BLITS map)</option>
             <option value="glits">GLITS (ring paints the GLITS gaps)</option>
             <option value="blank">Blank (plain comet)</option>
             <option value="bounce">Bounce (small bouncing ball)</option>
             <option value="off">Off</option>
           </select></label>
-          <label class="qr-show"><input type="checkbox" id="pic-edges"> Edge markers</label>
+          <label class="qr-show" data-help="pic_edges"><input type="checkbox" id="pic-edges"> Edge markers</label>
         </div>
         <div id="pic-msg" class="ctl-note"></div>
         <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
-        <div class="gen-actions" style="margin-top:0"><label class="qr-show"><input type="checkbox" id="qr-show"> Show QR</label></div>
+        <div class="gen-actions" style="margin-top:0"><label class="qr-show" data-help="pic_qr"><input type="checkbox" id="qr-show"> Show QR</label></div>
         <div id="qr-msg" class="ctl-note"></div>
       </section>
       <section class="set-panel" id="tab-render" role="tabpanel" aria-labelledby="tabb-render" hidden>
         <h3 class="gen-sub">Test file</h3>
         <div class="gen-actions" style="margin-top:0">
-          <button class="ctl" type="button" id="gen-renderbtn" title="Write a test-signal file with the saved text and the applied offsets">Render file</button>
+          <button class="ctl" type="button" id="gen-renderbtn" data-help="render">Render file</button>
         </div>
         <div id="gen-render"></div>
       </section>
@@ -869,10 +873,21 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const STATUS_TEXT = { LOCKED: "LOCKED", ACQUIRING: "ACQUIRING", NO_TONE: "NO TONE",
-                      NO_VIDEO_EVENT: "NO VIDEO EVENT", RANGE_WARNING: "RANGE WARNING",
-                      FAMILY_MISMATCH: "NOT VALID", MONO_SUM_SUSPECT: "MONO SUMMED?",
-                      LOW_SNR: "TOO NOISY", NOT_DELIVERED: "NOT DELIVERED (the input carries no audio on this channel)" };
+// What each channel status means and what to check, for the Ch tooltip.
+const STATUS_TEXT = {
+  LOCKED: "LOCKED. Steady reading, safe to use.",
+  ACQUIRING: "ACQUIRING. Tone heard; still collecting cycles. A cold start takes about 20 s (BLITS longer).",
+  NO_TONE: "NO TONE. Silent, or no line-up tone found. Check the source, routing and level.",
+  NO_VIDEO_EVENT: "NO VIDEO EVENT. The tone is there, but not the clock in the picture. Check that the test picture is routed and is not black, frozen or cropped.",
+  RANGE_WARNING: "RANGE WARNING. The offset is near the end of the range (±2 s for VALID, ±6 s for BLITS), where the reading wraps round and can be wrong.",
+  FAMILY_MISMATCH: "NOT VALID. There is audio, but it is not a VALID, GLITS or BLITS tone. Check that test tone, not program, is routed here.",
+  MONO_SUM_SUSPECT: "MONO SUMMED? The tone dips where it should break, as when left and right are mixed together. Check for a downmix.",
+  LOW_SNR: "TOO NOISY. The noise is too close to the tone to find its gaps. Check gain and what is mixed into this channel.",
+  NOT_DELIVERED: "NOT DELIVERED. The input carries no audio on this channel. Normal when the source sends fewer than 16.",
+};
+// Puts a field's tooltip on an element: `key` names its text in TIPS,
+// `now` is what the element shows right now, more precisely.
+function tipOn(el, key, now) { el.dataset.help = key; el.title = now || ""; return el; }
 let last = null, lastUpdate = 0, connected = false, stopped = null;
 const events = [];
 
@@ -990,7 +1005,7 @@ function avBar(td, value, status, th, key) {
     const a = avAnim.get(key); a.mk = a.lit = null;
   }
   const mid = document.createElement("div"); mid.className = "mid"; bar.append(mid);
-  td.title = value == null ? "" : `${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (beyond ±${R} ms: end of the red block)` : "");
+  tipOn(td, "av", value == null ? "" : `${value > 0 ? "+" : ""}${value.toFixed(2)} ms` + (Math.abs(value) > R ? ` (off the end of the bar)` : ""));
   td.append(bar);
 }
 
@@ -1053,7 +1068,10 @@ function render(s) {
   // median-relative reading hid any offset common to every channel. Raw
   // includes the capture path's own constant until it is calibrated (the
   // built-in generator calibrates itself).
-  for (const h of document.querySelectorAll(".readout th .off-hlabel")) h.textContent = s.calibrated ? "Offset" : "Raw";
+  for (const h of document.querySelectorAll(".readout th .off-hlabel")) {
+    h.textContent = s.calibrated ? "Offset" : "Raw";
+    h.parentElement.dataset.help = s.calibrated ? "offset" : "raw";
+  }
 
   const th = s.thresholds || { green_ms: 5, amber_ms: 15 };
   const chans = s.channels || [];
@@ -1072,11 +1090,11 @@ function render(s) {
     tr.id = "ch" + c.channel;
     // Status (no dot any more): the channel number's tooltip says it.
     const isBlits = c.status === "FAMILY_MISMATCH" && c.blits_family;
-    const stText = (isBlits ? "BLITS · NO A/V yet (BLITS idents heard; timed once the 12 s sequence pairs with the clock ring)"
+    const stText = (isBlits ? "BLITS, NO A/V YET. BLITS tones heard; timed once their 12 s sequence is matched to the clock ring in the picture."
                             : STATUS_TEXT[c.status] || c.status || "–")
-                   + (c.family === "BLITS" && c.raw_ms != null ? " · timed on the 12 s BLITS sequence (±6 s)" : "");
-    cell(tr, String(c.channel).padStart(2, "0"), "ch").title = "Status: " + stText;
-    cell(tr, c.label || "", "label");
+                   + (c.family === "BLITS" && c.raw_ms != null ? " Timed on the 12 s BLITS sequence." : "");
+    tipOn(cell(tr, String(c.channel).padStart(2, "0"), "ch"), "ch", stText);
+    tipOn(cell(tr, c.label || "", "label"), "label", c.label || "");
     // Idents: 5.1 role slots, lit from the reader's "role" (VALID8 pairs:
     // measured tone + leg; never the generator's settings), then the leg
     // box and the group letter.
@@ -1105,21 +1123,22 @@ function render(s) {
       if (lg.includes(side)) { const q = document.createElement("i"); q.className = "sq g" + side; slot.append(q); }
       leg.append(slot);
     }
-    leg.title = blits ? "BLITS channel (no GLITS leg)" : mono ? "GLITS left and right summed (mono downmix)"
-      : lg ? `GLITS ${lg === "L" ? "left" : "right"} leg (${lg === "L" ? "one gap" : "two gaps"} per cycle)` : "Leg not identified yet";
+    tipOn(leg, "glits", blits ? "BLITS channel: no GLITS side" : mono ? "Left and right mixed together"
+      : lg ? `${lg === "L" ? "Left: one gap" : "Right: two gaps"} per cycle` : "Not identified");
     const grp = document.createElement("span");
     // Group, measured: GLITS A-H from the tone frequency; BLITS 1 or 2 (in
     // blue) from the last tone of the sequence, 2 kHz or 1.5 kHz.
     if (c.group_source === "blits") {
       grp.className = "grp blits"; grp.textContent = c.group;
-      grp.title = `BLITS${c.group} (${c.group === "2" ? "1.5" : "2"} kHz final tone)` + (c.blits_set ? `, sequence set ${c.blits_set}` : "");
+      tipOn(grp, "grp", `BLITS ${c.group}: last tone ${c.group === "2" ? "1.5" : "2"} kHz`);
     } else {
       grp.className = "grp" + (c.group ? "" : " none"); grp.textContent = c.group || "–";
-      grp.title = c.group ? `GLITS group ${c.group} (from the measured tone, ${c.f0_hz != null ? c.f0_hz.toFixed(1) + " Hz" : ""})` : "No group";
+      tipOn(grp, "grp", c.group ? `Group ${c.group}` + (c.f0_hz != null ? `: ${c.f0_hz.toFixed(1)} Hz` : "") : "No group identified");
     }
-    r51.title = lit.length > 1 ? `Downmix: ${lit.join(" + ")} heard on this channel` : !role51 ? (c.blits_family ? `BLITS ${c.blits_family} ident heard; side not resolved yet` : "No 5.1 role identified")
-      : c.role_source === "blits" ? `BLITS role ${role51} (from the ident tones heard on this channel)`
-      : `VALID8 role ${role51} (from the measured tone and the leg)`;
+    const identNow = lit.length > 1 ? `Downmix of ${lit.join(" + ")}`
+      : role51 ? `${role51}, from the ${c.role_source === "blits" ? "BLITS idents" : "VALID tone frequency and side"}`
+      : c.blits_family ? `BLITS ${c.blits_family} heard; side not known yet` : "No 5.1 role in this tone";
+    tipOn(r51, "roles", identNow);
     const roles = document.createElement("div"); roles.className = "idt-roles";
     // Polarity (Jack, Dec 16; as on the MatchBox): a pulsing down arrow
     // inside the channel's lit ident square(s) when its tone is inverted,
@@ -1135,14 +1154,13 @@ function render(s) {
         // says, so it runs on one steady 1 s beat through rebuilds.
         m.style.animationDelay = `-${Date.now() % 1000}ms`;
         q.append(m);
-        q.title = unsure ? `Polarity uncertain: carrier phase ${c.carrier_residual_deg.toFixed(1)}° from the gate edge (phase shifted in the plant)`
-                         : "Polarity inverted: this channel's tone is upside down";
+        tipOn(q, "polarity", unsure ? `Cannot tell: phase shifted ${c.carrier_residual_deg.toFixed(0)}°` : "Inverted");
       }
     }
     roles.append(r51, leg);
     if (glass) {
       const band = document.createElement("span"); band.className = "glass-band"; band.textContent = "GLASS";
-      band.title = "A Glass phone is the source";
+      tipOn(band, "glass");
       roles.append(band);
     }
     box.append(roles, grp); it.append(box);
@@ -1157,8 +1175,9 @@ function render(s) {
     const unit = document.createElement("span"); unit.className = "unit"; unit.textContent = "ms";
     nv.appendChild(unit); o.appendChild(nv);
     avf.append(avb, o); avc.append(avf);
-    o.title = c.raw_ms != null ? `raw ${c.raw_ms.toFixed(4)} ms` + (c.offset_ms != null ? `, calibrated ${c.offset_ms.toFixed(4)} ms` : "")
-              + (c.min_raw_ms != null ? `\nwindow ${c.min_raw_ms.toFixed(3)} … ${c.max_raw_ms.toFixed(3)} ms` : "") : "";
+    tipOn(o, s.calibrated ? "offset" : "raw", c.raw_ms == null ? "No reading"
+      : (c.offset_ms != null ? `Calibrated ${c.offset_ms.toFixed(4)} ms, raw ${c.raw_ms.toFixed(4)} ms` : `Raw ${c.raw_ms.toFixed(4)} ms`)
+        + (c.min_raw_ms != null ? `\nLast cycles (raw): ${c.min_raw_ms.toFixed(3)} to ${c.max_raw_ms.toFixed(3)} ms` : ""));
     // Coherence (samples against the reference channel, dashes when
     // unavailable), with the reference radio: ● the reference, ○ the others.
     const coh = c.coherence_samples, cohShown = coh == null ? 0 : Math.round(Math.abs(coh) * 100);
@@ -1169,18 +1188,15 @@ function render(s) {
     // No ref radio here any more (Jack, Dec 17): the reference is picked in
     // Settings › Analyzer. An automatic fallback reference reads amber.
     if (isRef && (cref.fallback || cref.flagged)) cc.className = "coh c-amber";
-    cc.title = coh == null ? "No tone timing reading yet"
-      : isRef ? "The coherence reference: every other channel is timed against this one (pick it in Settings › Analyzer)"
-        + (cref.warning ? "\n" + cref.warning : "")
-      : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms at 48 kHz) after channel ${cref.channel}'s tone`
-        + (c.carrier_minus_edge_samples != null ? `\ncarrier − gate edge ${c.carrier_minus_edge_samples.toFixed(3)} samples` : "");
-    const lv = cell(tr, c.level_dbfs != null ? c.level_dbfs.toFixed(2) : "–", "num");
-    lv.title = c.level_dbfs == null ? "No tone level yet"
-      : `True peak of the ${c.family === "BLITS" ? "BLITS stem ident" : "GLITS"} tone, ${c.level_dbfs.toFixed(3)} dBFS (gaps and idents left out; the meters show everything)`;
-    cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num").title =
-      c.std_ms != null ? `Readings scatter by ±${c.std_ms.toFixed(3)} ms (1 σ) over the window` : "";
-    cell(tr, c.n != null ? String(c.n) : "–", "num");
-    cell(tr, c.f0_hz != null ? c.f0_hz.toFixed(1) : "–", "num");
+    tipOn(cc, "coh", coh == null ? "No reading"
+      : isRef ? "This is the reference channel" + (cref.warning ? "\n" + cref.warning : "")
+      : `${coh.toFixed(4)} samples (${(coh / 48).toFixed(5)} ms) against channel ${cref.channel}`);
+    tipOn(cell(tr, c.level_dbfs != null ? c.level_dbfs.toFixed(2) : "–", "num"), "level",
+          c.level_dbfs != null ? `${c.level_dbfs.toFixed(3)} dBFS` : "No reading");
+    tipOn(cell(tr, c.std_ms != null ? c.std_ms.toFixed(3) : "–", "num"), "std",
+          c.std_ms != null ? `±${c.std_ms.toFixed(3)} ms` : "No reading");
+    tipOn(cell(tr, c.n != null ? String(c.n) : "–", "num"), "cycles");
+    tipOn(cell(tr, c.f0_hz != null ? c.f0_hz.toFixed(1) : "–", "num"), "tone", c.f0_hz != null ? `${c.f0_hz.toFixed(3)} Hz` : "No reading");
     colTag(tr);
     body.appendChild(tr);
   }
@@ -1209,8 +1225,7 @@ function transportTiming(tr) {
     const sg = (v) => (v > 0 ? "+" : "") + v;
     dd.textContent = `${sg(tr.lines)} lines ${sg(tr.pixels)} px (${tr.offset_us > 0 ? "+" : ""}${tr.offset_us.toFixed(1)} µs)`;
     lines.unshift(`Frames start ${Math.abs(tr.offset_us).toFixed(1)} µs ${tr.offset_us < 0 ? "early" : "late"} against the PTP frame grid`,
-                  `Spread over ${tr.frames} frames: ${tr.min_us.toFixed(1)} to ${tr.max_us.toFixed(1)} µs (resolution ${tr.resolution_us.toFixed(1)} µs)`,
-                  "Network delay is not included: this is where the source puts its frames.");
+                  `Last ${tr.frames} frames: ${tr.min_us.toFixed(1)} to ${tr.max_us.toFixed(1)} µs (in steps of ${tr.resolution_us.toFixed(1)} µs)`);
   } else if (tr.state === "WAITING") {
     dd.textContent = "PTP: reading…";
     lines.unshift(tr.why || "");
@@ -1220,7 +1235,7 @@ function transportTiming(tr) {
   } else {
     dd.textContent = "No PTP";
     dd.classList.add("dim");
-    lines.unshift(tr.why || "This input has no PTP clock", "Transport timing needs a PTP-locked ST 2110 input.");
+    lines.unshift(tr.why || "This input has no PTP clock");
   }
   dd.title = lines.filter(Boolean).join("\n");
 }
@@ -1237,19 +1252,26 @@ function videoTiming(s) {
   for (let i = 0; i < 2; i++) {
     const v = inputs.find(x => x.input === i + 1);
     const tr = document.createElement("tr");
+    tr.id = "vt" + (i + 1);
     const rb = document.createElement("input");
     rb.type = "radio"; rb.name = "vt-ref"; rb.checked = !!(v && vt.ref === v.input); rb.disabled = !v;
-    rb.title = v ? (rb.checked ? "Reference input: the readout tables show this input" : "Make this the reference input and show its readings") : "No input";
     if (v && inputs.length > 1) rb.onchange = () => {
       const c = controls.find(x => x.id === "ref_input");
       if (c && rb.checked) send(c, String(v.input));
     };
-    cell(tr, "", "vt-ref").append(rb);
-    cell(tr, (i + 1) + ".", "vt-n");
-    cell(tr, v ? v.format || "" : "", "vt-fmt");
+    // Each cell's tooltip: what is behind the value it shows.
+    const q = v && ((s.qr || {}).sources || []).find(x => x.id === v.source_id);
+    const refNow = !v ? "No input" : rb.checked ? `Input ${v.input} is the reference` : `Click to make input ${v.input} the reference`;
+    tipOn(cell(tr, "", "vt-ref"), "vt_ref", refNow).append(rb);
+    tipOn(cell(tr, (i + 1) + ".", "vt-n"), "vt_ref", refNow);
+    tipOn(cell(tr, v ? v.format || "" : "", "vt-fmt"), "vt_format", !v ? "No input"
+      : `Input ${v.input}: ${v.format || "–"}` + (v.state && v.state !== "RUNNING" ? `, ${v.state.replace(/_/g, " ").toLowerCase()}` : ""));
     // QR lock (Jack, Dec 17): a tick while the code is being read, so
     // nobody has to guess whether Content and Latency have a source.
-    const qtd = cell(tr, "", "vt-qr");
+    const qtd = tipOn(cell(tr, "", "vt-qr"), "vt_qr", !v ? "No input" : [
+      !v.qr ? "No QR code being read" : v.qr_time ? "Read, with a usable time" : "Read, but it carries no usable time",
+      v.source ? `Source: ${v.source}` : "", q && q.network ? `Network: ${q.network}` : "",
+      q && q.tilted ? "The phone is tilted too far" : ""].filter(Boolean).join("\n"));
     if (v) {
       if (v.qr) { qtd.textContent = "✓"; qtd.classList.add(v.qr_time ? "ok" : "warn"); }
       else { qtd.textContent = "–"; qtd.classList.add("dim"); }
@@ -1265,29 +1287,20 @@ function videoTiming(s) {
     const withUnit = (td, num, rest) => { if (!num) return; td.textContent = num;
       if (num !== "–") { const u = document.createElement("span"); u.className = "unit"; u.textContent = "ms"; td.append(u); }
       if (rest) td.append(" " + rest); };
-    withUnit(cell(tr, "", "vt-time" + (cdim ? " dim" : "")), ct, "");
+    const ctd = tipOn(cell(tr, "", "vt-time" + (cdim ? " dim" : "")), "vt_content", !v ? "No input" : v.ref ? "This is the reference input"
+      : v.content_ms == null ? "No reading: the two inputs do not show the same source"
+      : `${v.content_ms.toFixed(1)} ms against input ${vt.ref}`);
+    withUnit(ctd, ct, "");
     const lm = /^(\S+)(?: (.*))?$/.exec(lt || "");
-    withUnit(cell(tr, "", "vt-time" + (ldim ? " dim" : "")), lm ? lm[1] : "", lm ? lm[2] : "");
+    const lines = [];
     if (v) {
-      const lines = [`Input ${v.input}${v.ref ? " (reference)" : ""}, ${v.format}` + (v.state && v.state !== "LOCKED" ? `, ${v.state}` : "")];
-      lines.push(v.source ? `Source: ${v.source}` : "No QR source in the picture");
-      const q = ((s.qr || {}).sources || []).find(x => x.id === v.source_id);
-      if (q) {
-        lines.push(q.time_usable ? `Source clock: ${q.clock} (status ${q.clock_status}), ${v.source_score}/5`
-                   : q.clock_status ? `Source clock NOT synced (status ${q.clock_status}): no latency` : "No time code read yet");
-        if (q.network) lines.push(`Network: ${q.network}`);
-        if (q.tilted) lines.push("Tilted too far");
-      }
-      lines.push(ntp.synced ? `Our clock: NTP ${ntp.ntp_server}, ${v.our_score}/5` : `Our clock: not synced (${v.our_score}/5)`);
-      if (v.latency_ms != null) {
-        const tm = q && q.timing;
-        lines.push(`Picture delay ${v.latency_ms.toFixed(2)} ms over ${v.n} events` + (tm && tm.audio_ms != null ? `; sound ${tm.audio_ms.toFixed(2)} ms` : ""));
-      }
-      if (v.content_ms != null) lines.push(`Content ${v.content_ms.toFixed(1)} ms against input ${vt.ref}`);
-      if (!v.ref && v.transport_us != null) lines.push(`Transport ${v.transport_us.toFixed(1)} µs against input ${vt.ref}`);
-      lines.push(v.qr ? (v.qr_time ? "QR code read: locked" : "QR code read, but it carries no usable time") : "No QR code being read");
-      tr.title = lines.join("\n");
-    } else tr.title = "No input";
+      lines.push(v.latency_ms != null ? `${v.latency_ms.toFixed(2)} ms over the last ${v.n} cycles` : "No reading: needs a QR code with a usable time");
+      if (q) lines.push(q.time_usable ? `Source clock: ${q.clock === "none" ? "not synced" : q.clock}, ${v.source_score}/5`
+                       : q.clock_status ? "Source clock: not synced" : "Source clock: no time read yet");
+      lines.push(`Our clock: ${ntp.synced ? "NTP " + ntp.ntp_server : "NTP not synced"}, ${v.our_score}/5`);
+    }
+    withUnit(tipOn(cell(tr, "", "vt-time" + (ldim ? " dim" : "")), "vt_latency", v ? lines.join("\n") : "No input"),
+             lm ? lm[1] : "", lm ? lm[2] : "");
     body.append(tr);
   }
 }
@@ -1450,7 +1463,7 @@ function setFullscreen(on) {
 function fsChanged() {
   const on = isFullscreen();
   pvBox.classList.toggle("is-fs", on);
-  $("pv-fs").title = on ? "Exit full screen (F or Esc)" : "Full screen (F)";
+
   $("pv-fs").setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
   $("pv-fs-icon").innerHTML = on ? '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>'
                                  : '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>';
@@ -1544,6 +1557,8 @@ function renderControls(list) {
   const box = $("controls"), preview = $("ctl-preview");
   box.textContent = preview.textContent = "";
   const groups = new Map([["Preview", { rows: preview }]]);
+  // The page's own text where it has one (TIPS), else the control's help.
+  const help = (el, c) => TIPS["ctl_" + c.id] ? tipOn(el, "ctl_" + c.id) : (el.title = c.help || "", el);
   for (const c of list) {
     if (c.id === "ref_input") continue;  // Video Timing's Ref radio operates it
     if (c.id === "preview_fps" && c.value !== previewFps) {
@@ -1563,10 +1578,10 @@ function renderControls(list) {
     // Choices stack one per line, label left; a group's buttons share a line.
     const grp = groups.get(name), on = ctlAllowed && c.enabled;
     if (c.kind === "choice") {
-      const seg = document.createElement("div"); seg.className = "seg"; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", c.label);
+      const seg = document.createElement("div"); seg.className = "seg"; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", c.label); help(seg, c);
       for (const ch of c.choices) seg.append(ctlButton(ch.label, () => { if (ch.value !== c.value) send(c, ch.value); }, on, ch.value === c.value));
-      if (c.label === name) { seg.classList.add("wide"); seg.title = c.help || ""; grp.rows.append(seg); continue; }
-      const lab = document.createElement("span"); lab.className = "ctl-label"; lab.title = c.help || "";
+      if (c.label === name) { seg.classList.add("wide"); grp.rows.append(seg); continue; }
+      const lab = document.createElement("span"); lab.className = "ctl-label"; help(lab, c);
       const short = c.label.startsWith(name + " ") ? c.label.slice(name.length + 1) : c.label;  // "Preview rate" under Preview: "Rate"
       lab.textContent = short[0].toUpperCase() + short.slice(1);
       grp.rows.append(lab, seg);
@@ -1574,7 +1589,7 @@ function renderControls(list) {
       if (!grp.buttons) { grp.buttons = document.createElement("div"); grp.buttons.className = "ctl-row wide"; grp.rows.append(grp.buttons); }
       const b = c.kind === "toggle" ? ctlButton(c.label, () => send(c, !c.value), on, c.value)
                                     : ctlButton(c.label, () => { if (!c.confirm || confirm(c.confirm)) send(c, null); }, on);
-      b.title = c.help || ""; grp.buttons.append(b);
+      help(b, c); grp.buttons.append(b);
     }
   }
 }
@@ -1762,7 +1777,7 @@ function genStepper(inp, disabled) {
   const btn = (dir, label) => {
     const b = document.createElement("button");
     b.type = "button"; b.className = "step " + (dir > 0 ? "up" : "down"); b.textContent = label;
-    b.title = (dir > 0 ? "Up" : "Down") + " one step (Shift: ×10, hold to repeat)";
+    tipOn(b, "g_step");
     b.tabIndex = -1; b.disabled = disabled;
     let t0 = null, t1 = null;
     const stop = () => { clearTimeout(t0); clearInterval(t1); t0 = t1 = null; };
@@ -1814,15 +1829,15 @@ function genRows() {
       if (!v || new TextEncoder().encode(v).length > lim.max_text_bytes) return false;
       l.text = v; return true;
     });
-    txt.title = "What the line says";
-    mk("color", l.color.toLowerCase(), { title: "Color" }, (v) => { l.color = v.toUpperCase(); return true; });
+    tipOn(txt, "g_text");
+    mk("color", l.color.toLowerCase(), { "data-help": "g_color" }, (v) => { l.color = v.toUpperCase(); return true; });
     const set = (key, lo, hi) => (v) => { const n = num(lo, hi)(v); if (n === null) return false; l[key] = n; return true; };
-    mk("number", genPct(l.size), { min: lim.min_size * 100, max: lim.max_size * 100, step: 0.1, title: "Line height, % of picture height" },
+    mk("number", genPct(l.size), { min: lim.min_size * 100, max: lim.max_size * 100, step: 0.1, "data-help": "g_size" },
        set("size", lim.min_size, lim.max_size));
-    mk("number", genPct(l.x), { min: 0, max: lim.max_pos * 100, step: 0.1, title: "Left edge, % of picture width" }, set("x", 0, lim.max_pos));
-    mk("number", genPct(l.y), { min: 0, max: lim.max_pos * 100, step: 0.1, title: "Top edge, % of picture height" }, set("y", 0, lim.max_pos));
+    mk("number", genPct(l.x), { min: 0, max: lim.max_pos * 100, step: 0.1, "data-help": "g_x" }, set("x", 0, lim.max_pos));
+    mk("number", genPct(l.y), { min: 0, max: lim.max_pos * 100, step: 0.1, "data-help": "g_y" }, set("y", 0, lim.max_pos));
     const rm = ctlButton("✕", () => { gen.draft.lines.splice(i, 1); gen.sel = Math.min(gen.sel, gen.draft.lines.length - 1); genChanged(true); }, !dis);
-    rm.classList.add("rm"); rm.title = "Remove this line";
+    rm.classList.add("rm"); tipOn(rm, "g_remove");
     row.append(rm);
     box.append(row);
   });
@@ -1862,7 +1877,7 @@ function genStatus() {
   const canRender = !!(gen.server && gen.server.can_render);
   rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
   rb.title = !canRender ? "Rendering is not available in this build yet"
-           : gen.dirty ? "Save first: a render uses the saved text" : "Write a test-signal file with the saved text and the applied offsets";
+           : gen.dirty ? "Save the text first" : "";
   rs.className = r ? r.state : "";
   rs.textContent = !r || r.state === "idle" ? "" : r.state === "running" ? `Rendering ${r.output}…`
                  : r.state === "done" ? `Rendered ${r.output}` : `Render failed: ${r.message}`;
@@ -2086,15 +2101,16 @@ function offBuild() {
   for (let i = 0; i < 16; i++) {
     const lab = document.createElement("label");
     lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
+    tipOn(lab, "off_ch");
     const inp = document.createElement("input");
     inp.type = "number"; inp.step = "any"; inp.dataset.ch = i;
-    const inv = document.createElement("label"); inv.className = "inv";
+    const inv = document.createElement("label"); inv.className = "inv"; tipOn(inv, "off_inv");
     const cb = document.createElement("input"); cb.type = "checkbox"; cb.dataset.ch = i;
     inv.append(cb, "Inv");
     cb.addEventListener("change", () => { off.draft.invert[i] = cb.checked; off.dirty = true; offShow(false); });
     const ph = document.createElement("input");
     ph.type = "number"; ph.step = "any"; ph.className = "ph"; ph.placeholder = "phase";
-    ph.title = "Phase shift of this channel's tone, in samples (±20), with its timing left alone. VALID tones only.";
+    tipOn(ph, "off_phase");
     ph.addEventListener("input", () => {
       const v = parseFloat(ph.value === "" ? "0" : ph.value), ok = isFinite(v) && Math.abs(v) <= 20;
       ph.classList.toggle("bad", !ok);
@@ -2183,8 +2199,7 @@ function toneShow(fill) {
       lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
       const sel = document.createElement("select");
       sel.dataset.ch = i;
-      sel.title = "Tone on channel " + (i + 1) + ": VALID, a BLITS 5.1 role (B·L = BLITS1 left, B2·L = BLITS2 left, …), a BLITS downmix "
-        + "(B·Lo = L + C + Ls, B·Ro = R + C + Rs, B·Mono = both), or VALID mono (this channel's GLITS pair summed: gaps become dips)";
+      tipOn(lab, "tone_ch");
       for (const n of names) { const o = document.createElement("option"); o.value = n; o.textContent = TONE_LABEL[n] || n; sel.append(o); }
       sel.addEventListener("change", () => { tone.draft[i] = sel.value; tone.dirty = true; toneShow(false); });
       lab.append(sel); grid.append(lab);
@@ -2254,6 +2269,7 @@ function voiceBuild() {
   for (let g = 0; g < 4; g++) {
     const lab = document.createElement("label");
     lab.className = "g" + (g + 1);
+    tipOn(lab, "voice_intro_text");
     lab.textContent = "Intro #" + (g + 1);
     const inp = document.createElement("input");
     inp.maxLength = 64; inp.spellcheck = false;
@@ -2264,10 +2280,10 @@ function voiceBuild() {
     const lab = document.createElement("label");
     lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
     const inp = document.createElement("input");
-    inp.maxLength = 64; inp.spellcheck = false; inp.title = "What channel " + (i + 1) + " says";
+    inp.maxLength = 64; inp.spellcheck = false; tipOn(inp, "voice_ident");
     inp.addEventListener("input", () => { voice.draft.ident[i] = inp.value; voiceDirty(); });
     const sel = document.createElement("select");
-    sel.title = "Intro group of channel " + (i + 1);
+    tipOn(sel, "voice_group");
     for (let g = 0; g <= 4; g++) { const o = document.createElement("option"); o.value = g; o.textContent = g ? "Group " + g : "No group"; sel.append(o); }
     sel.addEventListener("change", () => { voice.draft.group[i] = +sel.value; voiceDirty(); voiceShow(false); });
     lab.append(inp, sel); $("voice-grid").append(lab);
@@ -2434,7 +2450,7 @@ function mtBuild(n) {
     scale.append(sp);
   }
   for (let c = 0; c < n; c++) {
-    const col = document.createElement("div"); col.className = "mt-ch"; col.title = `Channel ${c + 1}: click to reset peak hold and clip`;
+    const col = document.createElement("div"); col.className = "mt-ch"; 
     const clip = document.createElement("div"); clip.className = "mt-clip";
     const bar = document.createElement("div"); bar.className = "mt-bar";
     const fill = document.createElement("div"); fill.className = "mt-fill";
@@ -2445,7 +2461,7 @@ function mtBuild(n) {
     }
     const hold = document.createElement("div"); hold.className = "mt-hold";
     bar.append(fill, hold);
-    const val = document.createElement("div"); val.className = "mt-val"; val.textContent = "–"; val.title = "Peak hold: this channel's highest sample peak over the last 2 s, in dBFS";
+    const val = document.createElement("div"); val.className = "mt-val"; val.textContent = "–"; tipOn(val, "peak_hold");
     const num = document.createElement("div"); num.className = "mt-num"; num.textContent = String(c + 1).padStart(2, "0");
     col.append(clip, bar, val, num);
     const st = { fill, hold, val, clipEl: clip, bar, peak: null, holdDb: null, holdT: 0, clip: false };
@@ -2460,7 +2476,7 @@ function mtPaint(st) {
   st.hold.style.display = st.holdDb == null || st.holdDb < MT.lo ? "none" : "block";
   if (st.holdDb != null) st.hold.style.bottom = `calc(${mtFrac(st.holdDb) * 100}% - 1px)`;
   st.val.textContent = st.holdDb == null || st.holdDb < MT.lo - 0.05 ? "–" : st.holdDb.toFixed(0);
-  st.val.title = st.holdDb == null ? "" : `peak hold ${st.holdDb.toFixed(1)} dBFS`;
+  st.val.title = st.holdDb == null ? "" : `${st.holdDb.toFixed(1)} dBFS`;
   st.val.classList.toggle("hot", st.holdDb != null && st.holdDb > MT.amber);
 }
 function mtUpdate(d) {
@@ -2519,7 +2535,7 @@ function ntpShow(d, fill) {
   $("ntp-primary").placeholder = d.default_ntp_server || "";
   $("ntp-fallback").placeholder = d.default_fallback_server || "";
   $("ntp-live").textContent = !d.ntp_server ? "off" : d.synced ? `in use: ${d.in_use}${d.on_fallback ? " (fallback)" : ""}` : `not synced${d.error ? ": " + d.error : ""}`;
-  $("ntp-reset").title = `Back to the config's servers: ${d.config_ntp_server || "none"}, then ${d.config_fallback_server || "none"}`;
+  $("ntp-reset").title = `Primary ${d.config_ntp_server || "none"}, fallback ${d.config_fallback_server || "none"}`;
   if (!d.can_save) $("ntp-msg").textContent = "No settings file is configured: changes last until the analyzer restarts.";
 }
 async function ntpSend(method, body) {
@@ -2658,7 +2674,7 @@ function colApply() {
   $("col-clear").disabled = !col.allowed || src !== "saved";
   $("col-save").title = !col.server || !col.server.can_save ? "Saving defaults is turned off (web.ui_file)"
     : !col.allowed ? "Changes from the page are turned off (web.controls)"
-    : "Save these columns as the default for every browser; kept on the analyzer across restarts";
+    : "";
   requestAnimationFrame(divider);
 }
 
@@ -2685,6 +2701,7 @@ function colBuild() {
       colMessage("");
     });
     l.append(b, c.label);
+    tipOn(l, c.tip || c.key);
     list.append(l);
   }
   colApply();
@@ -2771,11 +2788,212 @@ connect();
 setInterval(tick, 1000);
 
 // ---- tooltips ----------------------------------------------------------
+// One entry per field (Jack, Dec 22): t = name, d = what it is, e = what to
+// expect, a = what changes it; a setting has x = what it affects. An
+// element points at its entry with data-help="key"; tipOn() also gives it
+// a line saying what it shows right now, which goes on top.
+const TIPS = {
+  // Readout tables
+  ch: { t: "Channel", d: "The input audio channel this row measures.",
+    e: "LOCKED on every channel that carries test tone.",
+    a: "Audio routing and channel mapping. If a tone turns up on the wrong row, channels have been swapped or shuffled on the way here." },
+  label: { t: "Label", d: "Your own name for this channel. It is a note, not a measurement.",
+    e: "The channel name used in your plant.", a: "Only the analyzer's channel label setting. It does not follow the signal." },
+  roles: { t: "5.1 role", d: "Which 5.1 channel this audio is meant to be, worked out from the tone itself.",
+    e: "One lit square under the position you wired. GLITS groups D to H are stereo pairs and light none.",
+    a: "Swapped channels light the wrong square. A BLITS downmix lights every channel mixed into it. ↓ in the square means inverted polarity." },
+  glits: { t: "GLITS L/R", d: "Which side of a stereo pair this is. A left tone has one short gap per cycle, a right tone has two.",
+    e: "L (red) on left channels, R (green) on right channels, nothing on BLITS channels.",
+    a: "A swapped pair shows R then L. Both lit means left and right have been mixed to mono." },
+  grp: { t: "Group", d: "Which stereo pair or 5.1 set the tone belongs to: GLITS A to H by tone frequency, BLITS 1 or 2 (blue) by its last tone.",
+    e: "The same letter on both channels of a pair. VALID on 16 channels reads A on 1–2 through H on 15–16.",
+    a: "Different letters inside a pair mean channels from two sources were combined. A sample-rate error large enough to shift the tone by over 1.5 Hz shows no letter." },
+  polarity: { t: "Polarity", d: "Whether this channel's waveform is upside down. A pulsing ↓ means inverted; an amber ? means the phase is shifted too far to tell.",
+    e: "No mark.", a: "A phase-invert switch, a reversed balanced cable (pins 2 and 3), or, for the ?, an EQ or filter in the path." },
+  glass: { t: "Glass", d: "The test signal comes from a MatchBox Glass phone in front of the camera, so timing includes the camera and microphone.",
+    e: "Shown only while a Glass phone is in the picture.", a: "Phone distance from the microphone: sound takes about 3 ms per meter." },
+  av: { t: "AV timing", d: "Lip sync at a glance. The bar runs right when audio is late and left when it is early, one box per ms.",
+    e: "Close to the center. Green to 10 ms, amber to 15 ms, red beyond. A blue marker is still settling.",
+    a: "The same delays as the number beside it." },
+  offset: { t: "Offset", d: "How far this channel's audio is from the picture. + is audio late, − is audio early. The analyzer's own fixed error is already removed.",
+    e: (s) => `0.0 ms when in sync. Green within ±${s.green_ms} ms, amber within ±${s.amber_ms} ms, red beyond.`,
+    a: "Any delay that is not matched on the other side. Video processing (frame syncs, scalers, switchers) makes audio early; audio processing makes it late. One frame at 59.94 is 16.7 ms. Correct it by delaying whichever is early." },
+  raw: { t: "Raw offset", d: "How far this channel's audio is from the picture, before calibration. + is audio late, − is audio early. It includes the input's own fixed A/V error.",
+    e: "The true offset plus a small constant that is the same on every channel. Compare channels with each other until UNCAL clears.",
+    a: "Any delay that is not matched on the other side. Video processing makes audio early; audio processing makes it late. One frame at 59.94 is 16.7 ms." },
+  coh: { t: "Coherence", d: "How closely this channel's tone lines up with the reference channel, in audio samples (48 samples = 1 ms). + is later. VALID and GLITS tones only.",
+    e: "0.00 on channels that traveled together. White to ±0.01, yellow to ±0.05, red beyond. An amber reference means the normal reference channel could not be used.",
+    a: "Channels taking different paths, separate sample-rate converters, per-channel delay, EQ or filters. Pick the reference in Settings › Analyzer." },
+  level: { t: "Level", d: "Peak level of the line-up tone alone, leaving out its gaps and any voice idents.",
+    e: "Your line-up level: −20 dBFS (SMPTE, and our generator) or −18 dBFS (EBU), equal on every channel. BLITS downmix channels read a few dB lower.",
+    a: "Gain, faders, trims and downmix levels anywhere in the path." },
+  std: { t: "Jitter", d: "How much the offset moved over the last few cycles (standard deviation).",
+    e: "Near 0.00 on a clean digital path, normally under 0.1 ms.",
+    a: "Video compression, picture or audio noise, and any delay that is drifting. It also rises briefly after a real change in offset." },
+  cycles: { t: "Cycles", d: "How many test-signal cycles this channel has been timed on since it was found.",
+    e: "Up by one about every 4 s (12 s for BLITS). A channel locks at 3 (2 for BLITS).",
+    a: "It stops when the tone or the clock picture is missing, and starts again from 0 after the tone is lost or changed, a break in the input, or a restart." },
+  tone: { t: "Tone frequency", d: "The measured frequency of this channel's line-up tone. It decides the group letter.",
+    e: "A 979.5, B 432.6, C 989.5, D 436.6, E 1005.2, F 444.3, G 1014.0, H 448.6 Hz. Usually blank on BLITS, whose tone keeps changing.",
+    a: "The source tone, and sample-rate errors: a 0.1% pull-up or pull-down moves it by up to 1 Hz." },
+  // Meters
+  meters: { t: "Audio meters", d: "Peak level of everything on each input channel, tone or program. Click a channel to clear its peak and clip light.",
+    e: "Line-up tone sits at the −20 mark, where green turns amber. Tone drops out briefly at each gap. Red starts at −9.",
+    a: "Source level and gain in the path. The clip light means a sample reached full scale; it clears after 5 s." },
+  peak_hold: { t: "Peak hold", d: "The highest level on this channel in dBFS, held for 2 s and then falling.",
+    e: "−20 with line-up tone from our generator, −18 with EBU tone.", a: "Source level and gain in the path. Click the channel to clear it." },
+  // Video Timing
+  vt_ref: { t: "Reference input", d: "The input the other one is compared with. The tables, meters, picture and Listen all follow it.",
+    e: "The input you trust as correct. With one input it is always input 1.", a: "Click the other input's button to switch. Both keep being measured, so there is no wait." },
+  vt_format: { t: "Format", d: "The video format this input is receiving.", e: "The format you meant to send, for example 1080p59.94.",
+    a: "The source's output format and any converter in the path." },
+  vt_qr: { t: "QR code", d: "Whether the code in the test picture is being read. It tells the analyzer which source this is and when the picture was made.",
+    e: "Green ✓. Amber ✓ means it was read but has no usable time, so Latency is blank. – means no code.",
+    a: "Show QR in the generator, and a picture that is soft, cropped, covered or (from a phone) tilted. Amber: the source's clock is not synced." },
+  vt_content: { t: "Content", d: "How much later this input's picture is than the reference input's, when both show the same source. + is later.",
+    e: "0.0 ms when both paths have the same delay. The reference always reads 0.0. Range ±2 s.",
+    a: "Different processing in the two paths. Each frame sync, scaler or switcher usually adds a frame or more (16.7 ms at 59.94)." },
+  vt_latency: { t: "Latency", d: "How long the picture took from the generator to here, using the time in its QR code. (n/5) is how far to trust it: the worse of the two clocks.",
+    e: "Near 0 looped straight back, plus the delay of each device in between. 5/5 is PTP, 4/5 a good local NTP server, 2/5 typical internet NTP. Below 0 means the clocks disagree.",
+    a: "Video processing (one frame at 59.94 is 16.7 ms), and how well both ends are synced to time." },
+  // Status & Controls
+  input: { t: "Input", d: "The format being received and where it comes from: the capture card, a file, or the built-in generator.",
+    e: "The format and source you meant to measure.", a: "The source's output format, and the input chosen in the analyzer's config file." },
+  transport: { t: "Transport timing", d: "Where this input's frames start compared with house timing (the PTP frame grid). + is late. It is not a network delay.",
+    e: "0 lines 0 px from a source locked to house timing. “No PTP” is normal for SDI, files and the built-in generator.",
+    a: "The source's PTP lock and its output timing (phase) adjustment." },
+  st2110: { t: "2110 status", d: "The capture card's PTP lock, and how the incoming audio is split into 2110 flows.",
+    e: "Green: PTP locked, and the flows and channels you sent. Amber is a warning, red is no PTP lock. No 2110 input is normal for other sources.",
+    a: "The PTP network, and the flows connected to the card. Two PTP grandmasters, or a channel count that differs from the config, raise a warning." },
+  listen: { t: "Listen", d: "Plays input audio in this browser: one channel, a pair, or all 16 (odd left, even right).",
+    e: "Steady tone with short gaps on a VALID or GLITS channel.", x: "Only what you hear. The measurement is not touched, and the sound runs a little behind the input." },
+  listen_vol: { t: "Listen volume", d: "How loud Listen plays in this browser.", e: "The middle plays at the original level, fully right adds 12 dB.", x: "Only what you hear." },
+  uncal: { t: "Uncalibrated", d: "There is no stored calibration for this format and source, so the tables show raw readings that include the input's own fixed A/V error.",
+    e: "Not shown once calibrated. The built-in generator loop calibrates itself at start.",
+    a: "Changing format or source to one with no entry in the calibration file." },
+  offsets_active: { t: "Offsets active", d: "The built-in generator is sending audio with deliberate test errors.",
+    e: "Not shown in normal use.", a: "Delays, inversion or phase set in Settings › Generator › Offsets. Clear them with Zero all, then Apply offsets." },
+  settings: { t: "Settings (S)", d: "Columns, analyzer controls, status, time servers, events and the generator." },
+  fullscreen: { t: "Full screen (F)", d: "Fills the screen with this page. F or Esc leaves it. Double-clicking the picture does the same." },
+  set_close: { t: "Close (Esc)", d: "Closes Settings. Generator changes you have not applied stay here as a draft." },
+  // Settings › Columns
+  col_all: { t: "Show all", d: "Turns every column on.", x: "This browser only." },
+  col_default: { t: "Use default", d: "Drops this browser's own choice and follows the saved default again.", x: "This browser only." },
+  col_clear: { t: "Clear saved default", d: "Forgets the saved default, going back to the one in the config file.", x: "Every browser without its own choice." },
+  col_save: { t: "Set as default", d: "Saves the columns shown now as the default. It is kept when the analyzer restarts.", x: "Every browser without its own choice." },
+  // Settings › Analyzer
+  ctl_preview_fps: { t: "Preview rate", d: "How many pictures per second are sent to browsers.", e: "30 fps suits most uses. Lower it on a slow network or a busy computer.",
+    x: "Only how smooth the picture looks. Every frame is measured whatever you choose." },
+  ctl_preview_color: { t: "Preview color", d: "Color shows the picture as received. Luma shows the gray picture the analyzer measures.", e: "Color. Use Luma to see what the analyzer sees.",
+    x: "Only the picture in the browser. Color takes a little more processing." },
+  ctl_preview_width: { t: "Preview resolution", d: "The size of the picture sent to browsers. It is never larger than the input.", e: "1280 × 720. Use 1920 × 1080 for a sharper full screen.",
+    x: "Only the picture in the browser. Larger takes more processing and network." },
+  overlay: { t: "Measurement overlay", d: "Draws what the analyzer has found over the picture: the clock ring, the band where it follows the hand, and the angle where the event happens.",
+    e: "The lines sit on the clock. If they do not, the clock was not found properly; try Restart measurement.", x: "Only the picture in this browser." },
+  ctl_restart: { t: "Restart measurement", d: "Throws away the current readings and finds the clock and tones again.", e: "Readings return in about 20 s. You rarely need it: changes are normally picked up by themselves.",
+    x: "All channels on all inputs." },
+  ctl_marker: { t: "Insert log marker", d: "Puts a time-stamped marker in the event list and the log file, so you can find this moment later.", x: "Only the log. Readings are not touched." },
+  ctl_coherence_ref: { t: "Coherence reference", d: "The channel the others are compared with in the Coherence column.",
+    e: "Auto: channel 1, or another of 1 to 6 if channel 1 is missing or out of line with the rest. A channel you pick stays, even if it is off.",
+    x: "Every value in the Coherence column. Offsets do not change." },
+  // Settings › Status
+  st_cycle: { t: "Cycle", d: "How long the test signal takes to repeat: one turn of the clock. BLITS runs over three turns.",
+    e: "4.004 s at 59.94 or 29.97, 4.000 s at 50 or 60. BLITS is three times that.",
+    a: "The source's frame rate. Any other value means the signal is being played or converted at the wrong speed." },
+  st_event: { t: "Video event", d: "How the analyzer finds the moment in the picture that audio is timed against. The fit is how closely the clock hand follows a steady turn.",
+    e: "“hand”, with a fit of a few hundredths of a degree. “flash” works but is less precise. “none” means no clock was found. A Glass phone reads “glass fade”.",
+    a: "A soft, noisy, cropped or partly covered clock, dropped or repeated frames, or no test picture." },
+  st_updated: { t: "Updated", d: "When this page last heard from the analyzer.", e: "“just now”. After 5 s a red banner says the readings are old.",
+    a: "The network between this browser and the analyzer, or the analyzer being stopped." },
+  st_stream: { t: "Stream", d: "How long the input has been running, and how many breaks it has had. Each break clears the readings and starts again.",
+    e: "The time keeps counting and the number of breaks (discontinuities) stays the same.",
+    a: "Input signal loss, format changes, a computer too busy to keep up, and Restart measurement." },
+  st_profile: { t: "Analyzer profile", d: "The description of the test signal the analyzer expects at this format.",
+    e: "A profile that matches the input format. UNVERIFIED means it was worked out from another format and not yet checked on a real recording.",
+    a: "The input format. A Glass phone uses none." },
+  // Settings › Clock
+  ntp_live: { t: "Time server in use", d: "The server the analyzer is taking its time from now.", e: "“in use” and your primary server.",
+    a: "The server or the network to it. On “fallback”, the primary is not answering. “not synced” leaves Latency without a trusted time." },
+  ntp_primary: { t: "Primary time server", d: "The NTP server the analyzer sets its own time from.", e: "The name or IP address of a server on your own network, ideally the same one the source uses.",
+    x: "Latency and its (n/5) score only. Lip sync readings do not use it. A nearby server scores higher than one on the internet. Blank turns NTP off." },
+  ntp_fallback: { t: "Fallback time server", d: "The NTP server used when the primary stops answering.", e: "A second server on your network. Blank for none.", x: "Latency and its (n/5) score only." },
+  ntp_save: { t: "Save", d: "Uses these servers from now on.", e: "A few seconds of “not synced” while it asks the new server.", x: "Latency only." },
+  ntp_reset: { t: "Reset", d: "Goes back to the servers in the config file.", x: "Latency only." },
+  // Settings › Events
+  events: { t: "Events", d: "What the analyzer has noticed, newest first: locks, losses, changes in offset, and settings changed by operators.",
+    e: "Quiet once every channel is locked.", a: "Any change in the signal. Repeated losses point to an unstable source. Times are UTC." },
+  // Generator password
+  pw_asked: { t: "Security question", d: "The question chosen when the password was set. Answer it to set a new password." },
+  pw_current: { t: "Current password", d: "The generator password in use now." },
+  pw_new: { t: "Password", d: "Unlocks the generator settings in this browser tab.", x: "Only the Generator tab. The rest of the page stays open to everyone." },
+  pw_again: { t: "Repeat password", d: "The same password again, to catch typing mistakes." },
+  pw_question: { t: "Security question", d: "What Forgot password will ask. Anyone who opens this page can read it, so do not put the answer in it." },
+  pw_answer: { t: "Answer", d: "The answer to the security question. Upper and lower case do not matter." },
+  pw_forgot: { t: "Forgot password", d: "Sets a new password after you answer the security question." },
+  pw_setq: { t: "Security question", d: "Changes the question and answer used by Forgot password." },
+  pw_change: { t: "Change password", d: "Replaces the generator password. You need the current one." },
+  pw_lock: { t: "Lock", d: "Locks the generator settings in this browser tab. The generator keeps running as it is." },
+  // Generator › Text
+  g_canvas: { t: "Text layout", d: "Where the text sits on the generated picture. Drag a line to move it.", e: "Text clear of the clock and the QR code.",
+    x: "The generator's picture, once saved. Text over the clock can disturb the timing." },
+  g_font: { t: "Font", d: "The typeface for all text lines.", e: "Any font from the generator's fonts folder. With none chosen, no text is drawn.", x: "The generator's picture, once saved." },
+  g_text: { t: "Text", d: "What this line says, for example a source or studio name.", e: "Up to 120 characters, 8 lines in all.", x: "The generator's picture, once saved." },
+  g_color: { t: "Color", d: "The color of this line.", e: "White is easiest to read.", x: "The generator's picture, once saved." },
+  g_size: { t: "Size", d: "Line height as a percentage of picture height.", e: "1 to 25%. 4.5% is about 49 lines at 1080.", x: "The generator's picture, once saved." },
+  g_x: { t: "X position", d: "Left edge of the line as a percentage of picture width.", e: "0 to 98%. 0 is the left edge of the picture.", x: "The generator's picture, once saved." },
+  g_y: { t: "Y position", d: "Top edge of the line as a percentage of picture height.", e: "0 to 98%. 0 is the top of the picture.", x: "The generator's picture, once saved." },
+  g_step: { t: "Nudge", d: "Moves the value by 0.1. Hold Shift for 1, or hold the button to repeat." },
+  g_remove: { t: "Remove line", d: "Takes this line out. Nothing changes on the output until you save." },
+  g_add: { t: "Add line", d: "Adds a text line below the last one, up to 8." },
+  g_save: { t: "Save", d: "Saves the text and puts it on the generator's picture. It is kept when the analyzer restarts." },
+  g_revert: { t: "Revert", d: "Throws away the changes on this tab that you have not saved or applied." },
+  // Generator › Offsets
+  off_all: { t: "All channels", d: "Delays the audio on every generator channel, to test the analyzer or your correction. + is audio late.",
+    e: "0 for normal use. Up to ±6000 ms, but VALID tones can only be read within ±2000.", x: "Every channel's Offset moves by this amount. Coherence does not." },
+  off_units: { t: "Units", d: "Enter offsets in milliseconds or in audio samples.", e: "ms for lip sync, samples for fine coherence tests. 48 samples = 1 ms.", x: "Only how the numbers are shown here." },
+  off_ch: { t: "Channel offset", d: "Extra delay on this generator channel, added to All channels. + is audio late.",
+    e: "0 for normal use. Up to ±6000 ms, but VALID tones can only be read within ±2000.", x: "This channel's Offset and Coherence. It shows within a cycle or two." },
+  off_phase: { t: "Phase", d: "Shifts this channel's tone without moving its gaps, the way an EQ or filter does. VALID tones only.", e: "0 (blank) for normal use. ±20 samples.",
+    x: "This channel's Coherence, while its Offset stays put. Large values make polarity read ?." },
+  off_inv: { t: "Invert", d: "Turns this channel's waveform upside down, like a reversed cable.", e: "Off for normal use.", x: "A pulsing ↓ appears in this channel's ident square. Offset does not change." },
+  off_zero: { t: "Zero all", d: "Sets every delay, phase and invert here back to nothing. Press Apply offsets to send it." },
+  off_apply: { t: "Apply offsets", d: "Sends these test errors to the generator.", e: "OFFSETS ACTIVE shows on this page and on the picture until all are zero. A restart clears them.",
+    x: "The generated audio. Readings follow within a cycle or two." },
+  // Generator › Tones
+  tone_ch: { t: "Channel tone", d: "The test tone on this generator channel. B· is BLITS 1 and B2· is BLITS 2, each with its 5.1 position. Lo, Ro and Mono are BLITS downmixes. VALID mono is a left and right pair mixed.",
+    e: "VALID for lip sync. BLITS to check 5.1 order.", x: "The 5.1, GLITS and Group columns. BLITS updates every 12 s instead of 4 s." },
+  tone_valid: { t: "All VALID", d: "VALID tone on all 16 channels: eight stereo pairs, groups A to H.", e: "The normal choice, and the fastest to lock." },
+  tone_blits: { t: "BLITS on 1–6", d: "BLITS 5.1 on channels 1 to 6 (L R C LFE Ls Rs), VALID on the rest.", e: "For checking the order of one 5.1 set." },
+  tone_blits2: { t: "BLITS1 + BLITS2", d: "BLITS 1 on channels 1 to 6, BLITS 2 on 7 to 12, VALID on 13 to 16.", e: "For checking two 5.1 sets that must not be mixed up." },
+  tone_downmix: { t: "Downmix test", d: "BLITS 5.1 on 1 to 6, its stereo downmix on 7 and 8, its mono mix on 9, a mono VALID pair on 10, VALID on the rest.",
+    e: "Channels 7 to 9 light several 5.1 squares. Channel 10 reads as mono." },
+  tone_apply: { t: "Apply tones", d: "Sends these tones to the generator.", e: "Changed channels drop out and lock again on the new tone. A restart goes back to the config file's tones.", x: "The generated audio." },
+  // Generator › Voice
+  voice_on: { t: "Idents", d: "A voice names each channel in between stretches of tone, so people can check channels by ear.", e: "Off for the steadiest measurement.",
+    x: "Tone stops while the voice speaks, so readings pause and then lock again a cycle or two later." },
+  voice_len: { t: "Tone length", d: "How long tone plays between voice idents.", e: "48 s. Longer gives the analyzer more time locked, shorter gives idents more often.", x: "How often readings pause for the voice." },
+  voice_intro: { t: "Common intro", d: "Says each group's name on all its channels together, before the single channel names.", e: "On, so listeners know which mix they are hearing.", x: "The length of the voice block." },
+  voice_stagger: { t: "Ident stagger", d: "Channels in a group speak one after another. When off, they all speak at once.", e: "On, so each name is clear even in a downmix.", x: "The length of the voice block." },
+  voice_sub: { t: "LFE sub ident", d: "Adds a low 55 Hz tone that follows the words on a channel whose ident is L F E, so the subwoofer can be heard.",
+    e: "On. A subwoofer cannot reproduce the voice alone.", x: "Only channels whose ident says L F E." },
+  voice_intro_text: { t: "Group intro", d: "What the voice says for this group before its channel names.", e: "Something like “stereo main” or “5.1 main”. Unknown words are spelled out.", x: "Every channel in this group, when Common intro is on." },
+  voice_ident: { t: "Channel ident", d: "What the voice says on this channel.", e: "Its position, such as “left” or “center”. Unknown words are spelled out.", x: "This channel only. “L F E” also turns on the sub tone." },
+  voice_group: { t: "Ident group", d: "The group this channel belongs to. It decides which intro plays and which channels take turns.", e: "The same group for every channel of one mix.", x: "The order and intro of the voice idents." },
+  voice_apply: { t: "Apply idents", d: "Sends these voice settings to the generator.", x: "The generated audio. Readings pause while the voice speaks." },
+  // Generator › Picture, Test file
+  pic_circle: { t: "Circle", d: "What the clock in the middle of the picture shows. The colors on its ring map the BLITS sequence or the GLITS gaps.",
+    e: "BLITS, which works with every tone.", x: "How timing is read. BLITS tones need the BLITS ring for their full ±6 s range. Bounce and Off have no clock hand to measure." },
+  pic_edges: { t: "Edge markers", d: "A thin dashed white line around the very edge of the picture.", e: "On. If a side is missing downstream, the picture was cropped or scaled.", x: "Only the picture. Timing does not use it." },
+  pic_qr: { t: "Show QR", d: "Puts a QR code with the source's identity and exact time in the picture.", e: "On.", x: "Without it, Latency is blank and Content cannot confirm both inputs show the same source. Lip sync still works." },
+  render: { t: "Render file", d: "Writes a short test file (three cycles, about 12 s) using the saved text and the applied offsets and tones.", e: "A lossless FFV1 file in the generator's output folder, on the analyzer computer.", x: "Nothing live." },
+};
+
 // Our own tooltips instead of the browser's (Jack, Dec 17). Every title
 // attribute, including ones the page sets later, moves to data-tip so the
-// browser's own tooltip never shows; hovering an element with data-tip
-// shows #tip after a short pause, with a small fade-and-rise.
+// browser's own tooltip never shows. Hovering an element with data-help
+// or data-tip shows #tip after a short pause, with a small fade-and-rise.
 (() => {
+  const SEL = "[data-help], [data-tip]:not([data-tip=''])";
   const tip = document.createElement("div");
   tip.id = "tip"; tip.hidden = true; tip.setAttribute("role", "tooltip");
   document.body.append(tip);
@@ -2783,13 +3001,8 @@ setInterval(tick, 1000);
     el.dataset.tip = el.getAttribute("title"); el.removeAttribute("title"); } };
   const sweep = (root) => { take(root); if (root.querySelectorAll) root.querySelectorAll("[title]").forEach(take); };
   sweep(document.body);
-  new MutationObserver((ms) => {
-    for (const m of ms) {
-      if (m.type === "attributes") take(m.target);
-      else m.addedNodes.forEach(n => { if (n.nodeType === 1) sweep(n); });
-    }
-  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
-  let cur = null, timer = 0, mx = 0, my = 0;
+  let cur = null, timer = 0, mx = 0, my = 0, shown = "";
+  const has = (el) => !!(el && (TIPS[el.dataset.help] || el.dataset.tip));
   const place = () => {
     const r = tip.getBoundingClientRect(), pad = 8;
     let x = mx + 12, y = my + 18;
@@ -2797,25 +3010,66 @@ setInterval(tick, 1000);
     if (y + r.height > innerHeight - pad) y = Math.max(pad, my - r.height - 10);
     tip.style.left = x + "px"; tip.style.top = y + "px";
   };
-  const hide = () => { clearTimeout(timer); cur = null; tip.classList.remove("show"); tip.hidden = true; };
+  // Name, what it shows now, what it is, what to expect, what changes it.
+  const fill = () => {
+    const h = TIPS[cur.dataset.help], now = cur.dataset.tip || "", sig = (cur.dataset.help || "") + "\n" + now;
+    if (sig === shown) return false;
+    shown = sig;
+    tip.textContent = "";
+    const add = (cls, head, text) => {
+      if (!head && !text) return;
+      const d = document.createElement("div"); d.className = cls;
+      if (head) { const b = document.createElement("b"); b.textContent = head; d.append(b); }
+      if (text) d.append((head ? " " : "") + text);
+      tip.append(d);
+    };
+    if (!h) { add("", "", now); return true; }
+    add("", h.t, "");
+    if (now) add("tip-now", "", now);
+    add("", "", h.d);
+    if (h.e) add("", "Expect:", typeof h.e === "function" ? h.e((last && last.thresholds) || { green_ms: 5, amber_ms: 15 }) : h.e);
+    if (h.a) add("", "Changed by:", h.a);
+    if (h.x) add("", "Affects:", h.x);
+    return true;
+  };
+  const hide = () => { clearTimeout(timer); cur = null; shown = ""; tip.classList.remove("show"); tip.hidden = true; };
   const show = () => {
-    if (!cur || !cur.isConnected || !cur.dataset.tip) return hide();
+    if (!cur || !cur.isConnected || !has(cur)) return hide();
     // Inside the full-screen element the tip must live there too, or it won't show.
     // A modal dialog sits in the top layer, so its tips go inside it.
     const host = cur.closest("dialog[open]") || document.fullscreenElement || document.webkitFullscreenElement || document.body;
     if (tip.parentNode !== host) host.append(tip);
-    tip.textContent = cur.dataset.tip; tip.hidden = false; place();
+    fill(); tip.hidden = false; place();
     requestAnimationFrame(() => tip.classList.add("show"));
   };
-  document.addEventListener("mouseover", (e) => {
-    const el = e.target.closest && e.target.closest("[data-tip]");
+  // The tables are rebuilt on every status update. A tip being read stays
+  // up through that: the new cell for the same field in the same row takes
+  // over, and the "now" line follows its value.
+  const field = (el) => { const tr = el.closest("tr"); return (el.dataset.help || "") + "|" + (tr ? tr.id : ""); };
+  const point = (el) => {
     if (el === cur) return;
+    if (cur && !cur.isConnected && has(el) && el.dataset.help && field(el) === field(cur)) { cur = el; return; }
     hide();
-    if (!el || !el.dataset.tip) return;
+    if (!has(el)) return;
     cur = el; timer = setTimeout(show, 450);
-  });
-  document.addEventListener("mousemove", (e) => { mx = e.clientX; my = e.clientY;
-    if (cur && !tip.hidden && cur.dataset.tip !== tip.textContent) tip.textContent = cur.dataset.tip; });
+  };
+  const refresh = () => {
+    if (!cur) return;
+    if (!cur.isConnected) {
+      const el = document.elementFromPoint(mx, my);
+      point(el && el.closest(SEL));
+    }
+    if (cur && !tip.hidden && fill()) place();
+  };
+  new MutationObserver((ms) => {
+    for (const m of ms) {
+      if (m.type === "attributes") take(m.target);
+      else m.addedNodes.forEach(n => { if (n.nodeType === 1) sweep(n); });
+    }
+    refresh();
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
+  document.addEventListener("mouseover", (e) => { mx = e.clientX; my = e.clientY; point(e.target.closest && e.target.closest(SEL)); });
+  document.addEventListener("mousemove", (e) => { mx = e.clientX; my = e.clientY; });
   document.addEventListener("mousedown", hide, true);
   document.addEventListener("scroll", hide, true);
   addEventListener("blur", hide);
