@@ -399,7 +399,7 @@ Config load_config(const std::string& path) {
         if (const auto* ct = w->find("controls")) {
             if (!ct->is_object()) throw std::runtime_error(path + ": web.controls must be an object");
             c.web.controls = get_bool(*ct, "enabled", true, path);
-            c.web.control_token = ct->string("token").value_or("");
+            // "token" was a password for the controls; older configs may still have it.
         }
         // Readout table columns: a default set of hidden columns, and the
         // file the page saves its own default to (next to the config).

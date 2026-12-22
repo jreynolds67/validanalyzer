@@ -64,8 +64,7 @@
       "color": true
     },
     "controls": {
-      "enabled": true,
-      "token": ""
+      "enabled": true
     }
   },
   "display": {

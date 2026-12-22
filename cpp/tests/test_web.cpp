@@ -15,12 +15,13 @@
 //   - controls: declared controls are listed and streamed; a POST is
 //     validated (kind, choice, enabled) and queued for the application;
 //     access is refused without JSON, cross-origin, with a non-loopback Host
-//     (DNS rebinding), or without the token when one is configured
+//     or without the generator password where that is needed
 
 #include "valid/json.hpp"
 #include "valid/password.hpp"
 #include "valid/web.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <atomic>
 #include <chrono>
@@ -516,12 +517,12 @@ int main() {
     try {
         const auto v = json::parse(body_of(list));
         const auto& arr = v.find("controls")->as_array();
-        list_ok = v.string("access") == "local" && v.find("allowed")->as_bool() && arr.size() == 7 &&
+        list_ok = v.string("access") == "open" && v.find("allowed")->as_bool() && arr.size() == 7 &&
                   arr[0].string("id") == "preview_fps" && arr[1].string("id") == "preview_color" &&
                   arr[2].string("id") == "preview_width" && arr[3].string("confirm") == "Sure?" &&
                   arr[5].string("kind") == "choice";
     } catch (...) {}
-    expect(list_ok, "GET /api/controls: server's preview controls first, then the application's, access local");
+    expect(list_ok, "GET /api/controls: server's preview controls first, then the application's, open to all");
 
     const std::string local = "Host: 127.0.0.1:" + std::to_string(pp) + "\r\n";
     const std::string jsonh = local + "Content-Type: application/json\r\n";
@@ -532,9 +533,6 @@ int main() {
     expect(status_code(post(pp, "/api/controls/restart", "{}", local)) == 415, "no JSON content type -> 415");
     expect(status_code(post(pp, "/api/controls/restart", "{}", jsonh + "Origin: http://evil.example\r\n")) == 403,
            "cross-origin -> 403");
-    expect(status_code(post(pp, "/api/controls/restart", "{}",
-                            "Host: evil.example:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n")) == 403,
-           "non-loopback Host (DNS rebinding) without a token -> 403");
     expect(status_code(post(pp, "/api/controls/nope", "{}", jsonh)) == 404, "unknown control -> 404");
     expect(status_code(post(pp, "/api/controls/later", "{}", jsonh)) == 409, "disabled control -> 409");
     expect(status_code(post(pp, "/api/controls/mode", R"({"value":"z"})", jsonh)) == 400, "value not a choice -> 400");
@@ -555,22 +553,20 @@ int main() {
 
     web::Options to;
     to.port = 0;
-    to.control_token = "s3cret";
     web::Server ts(to);
     ts.start();
     const int tp = ts.port();
-    const std::string th = "Host: valid.plant:" + std::to_string(tp) + "\r\nContent-Type: application/json\r\n";
-    const auto ra = post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th);
-    expect(status_code(ra) == 401 && ra.find("WWW-Authenticate: Bearer") != std::string::npos, "token mode: no token -> 401");
-    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Authorization: Bearer nope\r\n")) == 401,
-           "token mode: wrong token -> 401");
-    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Authorization: Bearer s3cret\r\n")) == 202,
-           "token mode: right token from any Host -> 202");
-    expect(get(tp, "/api/controls").find("\"access\":\"token\"") != std::string::npos, "access reported as token");
+    const std::string host = "valid.plant:" + std::to_string(tp);
+    const std::string th = "Host: " + host + "\r\nContent-Type: application/json\r\n";
+    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th)) == 202, "controls work from the network");
+    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Origin: https://" + host + "\r\n")) == 202,
+           "and through an https proxy that keeps the host name");
+    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Origin: https://evil.example\r\n")) == 403,
+           "but not from another web site");
     ts.stop();
 
     // Generator password: needed for every generator change, also on the
-    // appliance; the control token neither opens it nor is asked for.
+    // appliance.
     {
         expect(password::pbkdf2_hex("password", "salt", 4096) ==
                    "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
@@ -580,7 +576,6 @@ int main() {
         web::Options go;
         go.port = 0;
         go.generator = true;
-        go.control_token = "s3cret";
         go.generator_password_file = (dir / "pw.json").string();
         const std::string render = "/api/generator/render", unlock = "/api/generator/unlock", setpw = "/api/generator/password";
         auto token_of = [](const std::string& resp) { return json::parse(body_of(resp)).string("token").value_or(""); };
@@ -593,9 +588,6 @@ int main() {
             const std::string remote = "Host: valid.plant\r\nContent-Type: application/json\r\n";
             expect(get(gp, "/api/generator").find(R"("mode":"password","password_set":false,"allowed":false)") != std::string::npos,
                    "generator: locked before a password is chosen");
-            expect(status_code(post(gp, render, "{}", h)) == 401 &&
-                       status_code(post(gp, render, "{}", h + "Authorization: Bearer s3cret\r\n")) == 401,
-                   "generator: refused on the appliance, and with the control token");
             for (const char* p : {"/api/generator", "/api/generator/offsets", "/api/generator/tones", "/api/generator/voice",
                                   "/api/generator/qr", "/api/generator/picture"})
                 expect(status_code(post(gp, p, "{}", h)) == 401, std::string("generator: locked: ") + p);
@@ -628,11 +620,51 @@ int main() {
             expect(status_code(post(gp, render, "{}", h + b2)) == 202, "and keeps the one that made it");
             post(gp, "/api/generator/lock", "{}", h + b2);
             expect(status_code(post(gp, render, "{}", h + b2)) == 401, "lock forgets this browser");
-            bool all401 = true;
-            for (int i = 0; i < 5; ++i) all401 &= status_code(post(gp, unlock, R"({"password":"hunter2"})", h)) == 401;
-            expect(all401 && status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 429, "five wrong passwords -> wait");
+            for (int i = 0; i < 10; ++i) post(gp, unlock, R"({"password":"hunter2"})", h);
+            expect(status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 200, "guesses are not limited");
             gs.stop();
         }
+        {  // Security question: added to an existing password, then used to reset it.
+            const std::string setq = "/api/generator/question", reset = "/api/generator/reset";
+            std::string b;
+            {
+                web::Server gs(go);
+                gs.start();
+                const int gp = gs.port();
+                const std::string h = "Host: valid.plant\r\nContent-Type: application/json\r\n";
+                expect(status_code(post(gp, reset, R"({"answer":"rex","password":"again"})", h)) == 409, "no question set -> no reset");
+                expect(status_code(post(gp, setq, R"({"question":"First dog?","answer":"Old Rex","current":"nope"})", h)) == 401,
+                       "setting the question needs the password");
+                expect(status_code(post(gp, setq, R"({"question":"First dog?","answer":"  ","current":"newpass"})", h)) == 400,
+                       "empty answer -> 400");
+                expect(status_code(post(gp, setq, R"({"question":"First dog?","answer":"Old Rex","current":"newpass"})", h)) == 200,
+                       "question added to an existing password");
+                b = "Authorization: Bearer " + token_of(post(gp, unlock, R"({"password":"newpass"})", h)) + "\r\n";
+                gs.stop();
+            }
+            std::ifstream f(go.generator_password_file);
+            std::string saved((std::istreambuf_iterator<char>(f)), {});
+            for (auto& ch : saved) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            expect(saved.find("old rex") == std::string::npos, "the file does not hold the answer");
+            web::Server gs(go);
+            gs.start();
+            const int gp = gs.port();
+            const std::string h = "Host: valid.plant\r\nContent-Type: application/json\r\n";
+            expect(get(gp, "/api/generator").find(R"("question":"First dog?")") != std::string::npos, "question survives a restart");
+            b = "Authorization: Bearer " + token_of(post(gp, unlock, R"({"password":"newpass"})", h)) + "\r\n";
+            expect(status_code(post(gp, reset, R"({"answer":"old rex","password":"x"})", h)) == 400, "reset: password too short");
+            auto r1 = post(gp, reset, R"({"answer":"  OLD  rex ","password":"third"})", h);
+            expect(status_code(r1) == 200 && token_of(r1).size() == 48, "reset: answer in any case and spacing");
+            expect(status_code(post(gp, render, "{}", h + b)) == 401, "reset locks other browsers");
+            expect(status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 401 &&
+                       status_code(post(gp, unlock, R"({"password":"third"})", h)) == 200, "reset: only the new password works");
+            for (int i = 0; i < 10; ++i) post(gp, reset, R"({"answer":"fido","password":"mine"})", h);
+            expect(status_code(post(gp, reset, R"({"answer":"fido","password":"mine"})", h)) == 401 &&
+                       status_code(post(gp, reset, R"({"answer":"old rex","password":"mine"})", h)) == 200,
+                   "wrong answers are refused but not limited");
+            gs.stop();
+        }
+        expect(password::normalize_answer("  \xC3\x89" "COLE\t Un ") == "\xC3\xA9" "cole un", "answer: accents and spaces");
         {
             std::ofstream(go.generator_password_file, std::ios::trunc) << "";
             web::Server gs(go);
@@ -680,8 +712,8 @@ int main() {
             expect(status_code(req(up, "PUT", R"({"hidden":[]})", uj)) == 400, "ui: missing columns -> 400");
             expect(status_code(req(up, "PUT", R"({"columns":{"hidden":[]}})", uh + "Content-Type: text/plain\r\n")) == 415,
                    "ui: PUT needs JSON content type");
-            expect(status_code(req(up, "PUT", R"({"columns":{"hidden":[]}})", "Host: valid.plant\r\nContent-Type: application/json\r\n")) == 403,
-                   "ui: PUT from off the appliance refused (no token)");
+            expect(status_code(req(up, "PUT", R"({"columns":{"hidden":["label","coh"]}})", "Host: valid.plant\r\nContent-Type: application/json\r\n")) == 200,
+                   "ui: PUT from the network");
             us.stop();
         }
         {

@@ -125,17 +125,37 @@ std::string make_record(const std::string& password) {
         .str();
 }
 
+std::string record_from(const json::Value& v) {
+    if (!v.is_object() || v.string("scheme").value_or("") != kScheme) return {};
+    const double n = v.number("iterations").value_or(0);
+    const std::string salt = v.string("salt").value_or(""), hash = v.string("hash").value_or("");
+    if (!(n >= 1 && n <= kMaxIterations) || salt.empty() || hash.size() != 64) return {};
+    return json::Object().add("scheme", kScheme).add("iterations", static_cast<int>(n)).add("salt", salt).add("hash", hash).str();
+}
+
 bool verify(const std::string& record, const std::string& password) {
     try {
         const auto v = json::parse(record);
-        if (!v.is_object() || v.string("scheme").value_or("") != kScheme) return false;
-        const double n = v.number("iterations").value_or(0);
-        const std::string salt = v.string("salt").value_or(""), hash = v.string("hash").value_or("");
-        if (!(n >= 1 && n <= kMaxIterations) || salt.empty() || hash.size() != 64) return false;
-        return same(pbkdf2_hex(password, salt, static_cast<int>(n)), hash);
+        if (record_from(v).empty()) return false;
+        return same(pbkdf2_hex(password, *v.string("salt"), static_cast<int>(*v.number("iterations"))), *v.string("hash"));
     } catch (const std::exception&) {
         return false;
     }
+}
+
+std::string normalize_answer(const std::string& answer) {
+    std::string out;
+    bool gap = false;
+    for (std::size_t i = 0; i < answer.size(); ++i) {
+        const auto c = static_cast<unsigned char>(answer[i]);
+        if (c == ' ' || (c >= '\t' && c <= '\r')) { gap = !out.empty(); continue; }
+        if (gap) { out += ' '; gap = false; }
+        // UTF-8 letters U+00C0..U+00DE (accented capitals) have their small
+        // form 0x20 further on, all but the multiplication sign.
+        const bool accented = i > 0 && static_cast<unsigned char>(answer[i - 1]) == 0xC3 && c >= 0x80 && c <= 0x9E && c != 0x97;
+        out += static_cast<char>((c >= 'A' && c <= 'Z') || accented ? c + 0x20 : c);
+    }
+    return out;
 }
 
 }  // namespace valid::password

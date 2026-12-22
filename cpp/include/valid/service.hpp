@@ -36,7 +36,7 @@
 //     "web": { "enabled": true, "host": "127.0.0.1", "port": 8080,
 //              "static_dir": "",
 //              "preview": { "enabled": true, "fps": 30, "width": 640, "quality": 70 },
-//              "controls": { "enabled": true, "token": "" } },
+//              "controls": { "enabled": true } },
 //     "display": { "green_ms": 5, "amber_ms": 15 },
 //     "generator": { "enabled": true, "text_file": "generator_text.json",
 //                    "fonts_dir": "fonts", "output_dir": "renders" }

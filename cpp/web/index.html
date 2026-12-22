@@ -752,12 +752,16 @@
       <form id="gen-lock" class="pw-form" hidden>
         <h3 class="gen-sub" id="pw-title">Generator password</h3>
         <div class="pw-grid" id="pw-fields">
+          <span id="pw-asked-l">Security question</span><span id="pw-asked"></span>
           <label for="pw-current">Current password</label><input type="password" id="pw-current" autocomplete="current-password">
           <label for="pw-new">Password</label><input type="password" id="pw-new" maxlength="128">
           <label for="pw-again">Repeat password</label><input type="password" id="pw-again" maxlength="128" autocomplete="new-password">
+          <label for="pw-question">Security question</label><input type="text" id="pw-question" maxlength="200" autocomplete="off" title="Asked by Forgot password. Anyone who opens this page can read it.">
+          <label for="pw-answer">Answer</label><input type="text" id="pw-answer" maxlength="128" autocomplete="off" spellcheck="false" title="Upper and lower case do not matter.">
         </div>
         <div class="gen-actions" id="pw-actions"><button class="ctl" type="submit" id="pw-ok">Unlock</button>
-          <button class="ctl" type="button" id="pw-cancel">Cancel</button></div>
+          <button class="ctl" type="button" id="pw-cancel">Cancel</button>
+          <button class="ctl" type="button" id="pw-forgot">Forgot password</button></div>
         <div id="pw-msg" class="ctl-note"></div>
       </form>
       <div id="gen-body" hidden>
@@ -769,6 +773,7 @@
           <button type="button" role="tab" class="tab" id="tabb-picture" data-tab="picture" aria-controls="tab-picture">Picture</button>
           <button type="button" role="tab" class="tab" id="tabb-render" data-tab="render" aria-controls="tab-render">Test file</button>
         </div><span class="spacer"></span>
+          <button class="ctl" type="button" id="pw-setq">Security question</button>
           <button class="ctl" type="button" id="pw-change">Change password</button>
           <button class="ctl" type="button" id="pw-lock">Lock</button></div>
       <section class="set-panel" id="tab-text" role="tabpanel" aria-labelledby="tabb-text" hidden>
@@ -1575,22 +1580,13 @@ function renderControls(list) {
 
 function ctlMessage(text, ok) { const m = $("ctl-msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
 
-async function send(c, value, retried) {
+async function send(c, value) {
   const headers = { "Content-Type": "application/json" };
-  const token = sessionStorage.getItem("valid.token");
-  if (token) headers.Authorization = "Bearer " + token;
   let r;
   try {
     r = await fetch("api/controls/" + encodeURIComponent(c.id),
                     { method: "POST", headers, body: JSON.stringify(value === null ? {} : { value }) });
   } catch (e) { ctlMessage("Not sent: no connection to the analyzer.", false); return; }
-  if (r.status === 401 && !retried) {
-    const t = prompt("Control token for this analyzer:");
-    if (!t) { ctlMessage("Not sent: a control token is required.", false); return; }
-    sessionStorage.setItem("valid.token", t);
-    return send(c, value, true);
-  }
-  if (r.status === 401) sessionStorage.removeItem("valid.token");
   const d = await r.json().catch(() => ({}));
   ctlMessage(r.ok ? `Sent: ${c.label}${value !== null ? " → " + (c.choices.find(x => x.value === value)?.label ?? value) : ""}`
                   : `Refused: ${d.error || r.status}`, r.ok);
@@ -1894,15 +1890,15 @@ async function loadGenerator() {
 
 // The generator has its own password (POST api/generator/unlock gives this
 // browser tab a token). With the password turned off in the config it
-// follows the controls' rules, control token included.
+// is as open as the controls.
 const GEN_TOKEN = "valid.generator.token";
 function genPassworded() { return !!(gen.server && gen.server.access && gen.server.access.mode === "password"); }
 function genHeaders() {
-  const token = sessionStorage.getItem(genPassworded() ? GEN_TOKEN : "valid.token");
+  const token = sessionStorage.getItem(GEN_TOKEN);
   return token ? { "Content-Type": "application/json", Authorization: "Bearer " + token } : { "Content-Type": "application/json" };
 }
 
-async function genSend(method, url, body, retried) {
+async function genSend(method, url, body) {
   let r;
   try { r = await fetch(url, { method, headers: genHeaders(), body: JSON.stringify(body) }); }
   catch (e) { genMessage("Not sent: no connection to the analyzer.", "err"); return null; }
@@ -1913,65 +1909,72 @@ async function genSend(method, url, body, retried) {
     pwMessage("Locked. Unlock to continue; your changes are kept.", "err");
     return null;
   }
-  if (r.status === 401 && !retried) {
-    const t = prompt("Control token for this analyzer:");
-    if (!t) { genMessage("Not sent: a control token is required.", "err"); return null; }
-    sessionStorage.setItem("valid.token", t);
-    return genSend(method, url, body, true);
-  }
-  if (r.status === 401) sessionStorage.removeItem("valid.token");
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { genMessage(`Refused: ${d.error || r.status}`, "err"); return null; }
   return d;
 }
 
 // The Generator tab shows the password form until this browser is unlocked.
-let pwMode = "unlock";  // unlock, set (none chosen yet), change
-let pwChanging = false;
+const PW_FIELDS = ["pw-asked", "pw-current", "pw-new", "pw-again", "pw-question", "pw-answer"];
+const PW_MODES = {
+  unlock:   { title: "Generator locked", ok: "Unlock", url: "unlock", fields: ["pw-new"] },
+  set:      { title: "Choose a generator password", ok: "Set password", url: "password", fields: ["pw-new", "pw-again", "pw-question", "pw-answer"] },
+  change:   { title: "Change generator password", ok: "Change password", url: "password", fields: ["pw-current", "pw-new", "pw-again"] },
+  question: { title: "Security question", ok: "Save question", url: "question", fields: ["pw-current", "pw-question", "pw-answer"] },
+  reset:    { title: "Forgot password", ok: "Set new password", url: "reset", fields: ["pw-asked", "pw-answer", "pw-new", "pw-again"] },
+};
+let pwMode = null;
+let pwWant = null;  // change or question (unlocked), reset (locked): asked for with its button
 function pwMessage(text, cls) { const m = $("pw-msg"); m.textContent = text; m.className = "ctl-note " + (cls || ""); }
+function pwClear() { for (const id of PW_FIELDS) if ("value" in $(id)) $(id).value = ""; pwMessage(""); }
 function genGate() {
   const a = (gen.server && gen.server.access) || {}, pw = a.mode === "password";
-  if (!a.allowed) pwChanging = false;
-  const locked = pw && (!a.allowed || pwChanging);
+  if (pwWant && (pwWant === "reset" ? a.allowed || !a.question : !a.allowed)) pwWant = null;
+  const locked = pw && (!a.allowed || !!pwWant);
   $("gen-lock").hidden = !locked; $("gen-body").hidden = locked;
-  $("pw-change").hidden = $("pw-lock").hidden = !pw;
-  if (!locked) return;
-  const mode = pwChanging ? "change" : a.password_set ? "unlock" : "set";
+  $("pw-setq").hidden = $("pw-change").hidden = $("pw-lock").hidden = !pw;
+  if (!locked) { pwMode = null; return; }
+  const mode = pwWant || (a.password_set ? "unlock" : "set"), m = PW_MODES[mode];
   const usable = mode !== "set" || a.can_set;
-  if (mode !== pwMode) { for (const id of ["pw-current", "pw-new", "pw-again"]) $(id).value = ""; pwMessage(""); }
+  if (mode !== pwMode) { pwClear(); if (mode === "question") $("pw-question").value = a.question || ""; }
   pwMode = mode;
-  $("pw-title").textContent = { unlock: "Generator locked", set: "Choose a generator password", change: "Change generator password" }[mode];
-  $("pw-ok").textContent = { unlock: "Unlock", set: "Set password", change: "Change password" }[mode];
-  document.querySelector('label[for="pw-new"]').textContent = mode === "change" ? "New password" : "Password";
+  $("pw-title").textContent = m.title; $("pw-ok").textContent = m.ok;
+  $("pw-asked").textContent = a.question || "";
+  document.querySelector('label[for="pw-new"]').textContent = mode === "change" || mode === "reset" ? "New password" : "Password";
   $("pw-new").autocomplete = mode === "unlock" ? "current-password" : "new-password";
-  $("pw-cancel").hidden = mode !== "change";
-  for (const id of ["pw-current", "pw-again"]) {
-    const show = id === "pw-current" ? mode === "change" : mode !== "unlock";
-    $(id).hidden = document.querySelector(`label[for="${id}"]`).hidden = !show;
-  }
+  $("pw-cancel").hidden = !pwWant; $("pw-forgot").hidden = mode !== "unlock";
+  for (const id of PW_FIELDS)
+    $(id).hidden = (document.querySelector(`label[for="${id}"]`) || $(id + "-l")).hidden = !m.fields.includes(id);
+  // The order on screen follows the mode's list (Forgot password asks for the answer first).
+  m.fields.forEach((id) => $("pw-fields").append(document.querySelector(`label[for="${id}"]`) || $(id + "-l"), $(id)));
   $("pw-fields").hidden = $("pw-actions").hidden = !usable;
   if (!usable) pwMessage("No password has been chosen yet. Choose it in a browser on the analyzer itself.");
 }
-function pwFocus() { if (!$("gen-lock").hidden) $(pwMode === "change" ? "pw-current" : "pw-new").focus(); }
+function pwFocus() { if (!$("gen-lock").hidden && pwMode) $(PW_MODES[pwMode].fields.find((id) => id !== "pw-asked")).focus(); }
 $("gen-lock").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const pw = $("pw-new").value;
-  if (pwMode !== "unlock" && pw !== $("pw-again").value) { pwMessage("The two passwords are not the same.", "err"); return; }
-  const body = pwMode === "change" ? { password: pw, current: $("pw-current").value } : { password: pw };
+  const m = PW_MODES[pwMode], val = (id) => m.fields.includes(id) ? $(id).value : undefined;  // undefined: left out of the JSON
+  if (m.fields.includes("pw-again") && val("pw-new") !== val("pw-again")) { pwMessage("The two passwords are not the same.", "err"); return; }
+  const answer = val("pw-answer"), body = { password: val("pw-new"), current: val("pw-current"), question: val("pw-question"),
+                                            answer: answer && answer.normalize("NFC").toLowerCase() };
   let r;
-  try {
-    r = await fetch("api/generator/" + (pwMode === "unlock" ? "unlock" : "password"),
-                    { method: "POST", headers: genHeaders(), body: JSON.stringify(body) });
-  } catch (err) { pwMessage("No connection to the analyzer.", "err"); return; }
+  try { r = await fetch("api/generator/" + m.url, { method: "POST", headers: genHeaders(), body: JSON.stringify(body) }); }
+  catch (err) { pwMessage("No connection to the analyzer.", "err"); return; }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { const t = d.error || String(r.status); pwMessage(t[0].toUpperCase() + t.slice(1) + ".", "err"); return; }
-  sessionStorage.setItem(GEN_TOKEN, d.token);
-  for (const id of ["pw-current", "pw-new", "pw-again"]) $(id).value = "";
-  pwMessage(""); genMessage(""); pwChanging = false;
+  if (d.token) sessionStorage.setItem(GEN_TOKEN, d.token);
+  pwClear(); genMessage(""); pwWant = null;
   await loadGenerator();
 });
-$("pw-change").addEventListener("click", () => { pwChanging = true; genGate(); pwFocus(); });
-$("pw-cancel").addEventListener("click", () => { pwChanging = false; genGate(); });
+function pwAsk(mode) { pwWant = mode; genGate(); pwFocus(); }
+$("pw-change").addEventListener("click", () => pwAsk("change"));
+$("pw-setq").addEventListener("click", () => pwAsk("question"));
+$("pw-forgot").addEventListener("click", async () => {
+  await loadGenerator();  // the question may have been set since this page loaded
+  if (gen.server.access.question) pwAsk("reset");
+  else pwMessage("No security question has been set. To start over, delete the generator password file on the analyzer and restart it.", "err");
+});
+$("pw-cancel").addEventListener("click", () => { pwWant = null; genGate(); pwFocus(); });
 $("pw-lock").addEventListener("click", async () => {
   try { await fetch("api/generator/lock", { method: "POST", headers: genHeaders(), body: "{}" }); } catch (e) { /* forgotten here anyway */ }
   sessionStorage.removeItem(GEN_TOKEN);
@@ -2502,19 +2505,11 @@ function ntpShow(d, fill) {
   $("ntp-reset").title = `Back to the config's servers: ${d.config_ntp_server || "none"}, then ${d.config_fallback_server || "none"}`;
   if (!d.can_save) $("ntp-msg").textContent = "No settings file is configured: changes last until the analyzer restarts.";
 }
-async function ntpSend(method, body, retried) {
+async function ntpSend(method, body) {
   const headers = { "Content-Type": "application/json" };
-  const token = sessionStorage.getItem("valid.token");
-  if (token) headers.Authorization = "Bearer " + token;
   let r;
   try { r = await fetch("api/clock", { method, headers, body: body ? JSON.stringify(body) : undefined }); }
   catch (e) { $("ntp-msg").textContent = "Not sent: no connection to the analyzer."; return; }
-  if (r.status === 401 && !retried) {
-    const t = prompt("Control token for this analyzer:");
-    if (!t) return;
-    sessionStorage.setItem("valid.token", t);
-    return ntpSend(method, body, true);
-  }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { $("ntp-msg").textContent = `Refused: ${d.error || r.status}`; return; }
   ntpShow(d, true);
@@ -2645,7 +2640,7 @@ function colApply() {
   $("col-save").disabled = !col.allowed || !col.server || !col.server.can_save || def;
   $("col-clear").disabled = !col.allowed || src !== "saved";
   $("col-save").title = !col.server || !col.server.can_save ? "Saving defaults is turned off (web.ui_file)"
-    : !col.allowed ? "Only a browser allowed to operate controls can set the default"
+    : !col.allowed ? "Changes from the page are turned off (web.controls)"
     : "Save these columns as the default for every browser; kept on the analyzer across restarts";
   requestAnimationFrame(divider);
 }
@@ -2693,20 +2688,11 @@ async function loadColumns() {
   } catch (e) { /* the event stream retries */ }
 }
 
-async function colSend(method, body, retried) {
+async function colSend(method, body) {
   const headers = { "Content-Type": "application/json" };
-  const token = sessionStorage.getItem("valid.token");
-  if (token) headers.Authorization = "Bearer " + token;
   let r;
   try { r = await fetch("api/ui", { method, headers, body: body ? JSON.stringify(body) : undefined }); }
   catch (e) { colMessage("Not sent: no connection to the analyzer.", "err"); return null; }
-  if (r.status === 401 && !retried) {
-    const t = prompt("Control token for this analyzer:");
-    if (!t) { colMessage("Not sent: a control token is required.", "err"); return null; }
-    sessionStorage.setItem("valid.token", t);
-    return colSend(method, body, true);
-  }
-  if (r.status === 401) sessionStorage.removeItem("valid.token");
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { colMessage(`Refused: ${d.error || r.status}`, "err"); return null; }
   return d;

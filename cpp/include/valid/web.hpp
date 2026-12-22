@@ -29,6 +29,9 @@
 //                                with every generator request that changes something
 //   POST /api/generator/lock     forget this browser's token
 //   POST /api/generator/password {"password", "current"}: set (only on the appliance) or change it
+//                                (the first one may bring "question" and "answer")
+//   POST /api/generator/question {"question", "answer", "current"}: set the security question
+//   POST /api/generator/reset    {"answer", "password"}: a new password for the right answer
 //   POST /api/generator/render   render a file with the current settings
 //   POST /api/generator/layout   the generator's own rendering of draft text, per
 //                                line: box size and glyph coverage (PNG), so the
@@ -59,17 +62,15 @@
 // no handler ever runs on the server thread. The generator text works the
 // same way: a PUT is validated here (idents::parse) and queued for the
 // generator panel (genpanel.hpp), which saves it and publishes the new
-// state. Access (spec 9.1): with no
-// control_token, only browsers on the appliance itself may operate controls
-// (loopback peer and loopback Host header, which defeats DNS rebinding);
-// with a token, any peer presenting "Authorization: Bearer <token>". Every
-// POST must be Content-Type application/json and, when the browser sends
-// an Origin, same-origin -- so another web site cannot drive the controls
-// through an operator's browser. The generator endpoints that change
-// anything need the generator password instead (generator_password_file),
-// from every browser including one on the appliance; the control token is
-// not needed for them and does not open them. With no
-// generator_password_file they follow the controls' rules.
+// state. Access (spec 9.1): any browser that can reach the page may operate
+// the controls and the other settings. Every POST must be Content-Type
+// application/json and, when the browser sends an Origin, same-origin -- so
+// another web site cannot drive the controls through an operator's browser.
+// The generator endpoints that change anything also need the generator
+// password (generator_password_file),
+// from every browser including one on the appliance. It keeps operators out
+// of the generator settings; it is not meant to stop an attacker, so
+// guesses are not limited.
 #pragma once
 
 #include "valid/idents.hpp"
@@ -113,8 +114,7 @@ struct Options {
     bool preview_color = true;  // colour where the source has it (control "preview_color")
     int max_preview_clients = 8;
 
-    bool controls = true;
-    std::string control_token;  // empty: controls only from the appliance itself
+    bool controls = true;  // false: nothing can be changed from a browser
 
     // Generator ident text editor (spec 15.6). Off unless a generator panel
     // is attached; fonts are listed from, and served out of, fonts_dir.
@@ -245,32 +245,29 @@ private:
     void loop();
     void handle_request(Client& c);
     void handle_control(Client& c, const std::string& id, const std::string& body,
-                        const std::string& content_type, const std::string& origin, const std::string& host,
-                        const std::string& auth);
+                        const std::string& content_type, const std::string& origin, const std::string& host);
     void handle_generator(Client& c, const std::string& method, const std::string& path, const std::string& body,
                           const std::string& content_type, const std::string& origin, const std::string& host,
                           const std::string& auth);
     // Access check shared by every request that changes something; on
     // refusal fills c.out and returns false.
     void handle_clock(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
-                      const std::string& origin, const std::string& host, const std::string& auth);
+                      const std::string& origin, const std::string& host);
     void handle_ui(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
-                   const std::string& origin, const std::string& host, const std::string& auth);
+                   const std::string& origin, const std::string& host);
     std::string ui_json(const Client* c);
     void load_ui();
-    bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
-                   const std::string& auth);
-    // The part of the access check that does not depend on who is asking.
-    bool authorize_request(Client& c, const std::string& content_type, const std::string& origin, const std::string& host);
-    std::string access_json(const Client* c) const;
+    bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host);
+    std::string access_json() const;
     bool authorize_generator(Client& c, const std::string& content_type, const std::string& origin,
                              const std::string& host, const std::string& auth);
-    std::string generator_access_json(const Client& c, const std::string& auth, bool on_appliance) const;
+    std::string generator_access_json(const std::string& auth, bool on_appliance) const;
     bool generator_unlocked(const std::string& auth) const;
     void handle_generator_password(Client& c, const std::string& what, const std::string& body,
                                    const std::string& content_type, const std::string& origin, const std::string& host,
                                    const std::string& auth);
     void load_generator_password();
+    bool save_generator_password(const std::string& record, const std::string& question, const std::string& answer);
     std::string controls_json(const Client* c);
     void encode_preview(std::vector<Client>& clients, double now);
     void close_client(Client& c);
@@ -292,11 +289,10 @@ private:
     std::map<std::string, double> layout_last_;
     // Generator password, server thread only once running: the stored hash
     // record (empty: none set yet), the unlocked browsers' tokens (lost on
-    // a restart), and wrong attempts per peer.
-    struct WrongPassword { int count = 0; double last = 0; };
-    std::string gen_password_;
+    // a restart), and the security question with its answer's hash record
+    // (empty until one is set).
+    std::string gen_password_, gen_question_, gen_answer_;
     std::vector<std::string> gen_sessions_;
-    std::map<std::string, WrongPassword> gen_wrong_;
     std::vector<Control> controls_;    // server's own first, then the application's
     std::vector<Action> actions_;
     std::string gen_state_ = "{}";

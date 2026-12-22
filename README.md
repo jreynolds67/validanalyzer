@@ -341,21 +341,21 @@ and *Preview resolution*. Each operation
 is applied on the measurement thread between frames and written to the log
 as a `control` line with the requesting address.
 
-Who may operate them: with no `web.controls.token`, only a browser on the
-appliance itself (loopback address); others see the controls disabled with
-the reason. With a token, any browser that enters it (asked once per tab
-session). Every request must be JSON and same-origin, so another web site
-open in an operator's browser cannot press the buttons. `"enabled": false`
-turns controls off entirely.
+Any browser that can reach the page may operate them, and the settings
+outside the Generator tab. Every request must be JSON and same-origin, so
+another web site open in an operator's browser cannot press the buttons.
+`"enabled": false` turns all changes from the page off. (`web.controls.token`
+in older configs is ignored.)
 
 **Generator password.** Everything that changes the generator is in
 Settings › Generator, behind its own password, also on the appliance itself.
 Choose it the first time that tab is opened, in a browser on the appliance.
-It alone unlocks the generator: the control token is not asked for there and
-does not open it. A browser tab stays unlocked until *Lock*, until it is
+A browser tab stays unlocked until *Lock*, until it is
 closed, or until the analyzer restarts. Only a hash is stored, in
 `generator.password_file` (default `generator_password.json` next to the
-config); if the password is lost, delete that file and restart the analyzer.
+config). A security question can be set with the first password or later
+(*Security question* on the tab); *Forgot password* then takes a new password
+for the right answer, upper or lower case. Without a question, delete that file and restart the analyzer.
 `"password_file": ""` turns the password off, and the generator then follows
 the rules for the controls above.
 
@@ -416,8 +416,8 @@ Note: the loopback calibrates itself at start, so an offset keyed on *all*
 channels shows in every row.
 
 The server binds to `127.0.0.1` by default. To let operators on the plant
-network open it, set `"host": "0.0.0.0"` (and a control token if they
-should operate the controls); there is no TLS, so do that only on a
+network open it, set `"host": "0.0.0.0"` (anyone there can then change
+the settings outside the Generator tab); there is no TLS, so do that only on a
 trusted management network. `"static_dir": "cpp/web"` serves the page from
 disk instead of the compiled-in copy, so it can be edited with a browser
 reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
