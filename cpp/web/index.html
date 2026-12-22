@@ -744,10 +744,10 @@
         <h3 class="gen-sub">Channel names</h3>
         <div class="off-grid" id="names-grid"></div>
         <div class="gen-actions" id="names-actions">
-          <button class="ctl" type="button" id="names-edit">Edit names</button>
+          <button class="ctl" type="button" id="names-edit" data-help="names_edit">Edit names</button>
           <span class="spacer"></span>
-          <button class="ctl" type="button" id="names-revert" disabled>Revert</button>
-          <button class="ctl" type="button" id="names-save" disabled>Save names</button>
+          <button class="ctl" type="button" id="names-revert" data-help="g_revert" disabled>Revert</button>
+          <button class="ctl" type="button" id="names-save" data-help="names_save" disabled>Save names</button>
         </div>
         <div id="names-msg" class="ctl-note"></div>
         <div id="names-lock"></div>
@@ -809,8 +809,8 @@
           <button class="ctl" type="button" id="pw-change" data-help="pw_change">Change password</button>
           <button class="ctl" type="button" id="pw-lock" data-help="pw_lock">Lock</button></div>
       <section class="set-panel" id="tab-text" role="tabpanel" aria-labelledby="tabb-text" hidden>
-        <h3 class="gen-sub">Ident text <span class="meta gen-status" id="gen-meta"></span></h3>
-        <div class="gen-canvas" id="gen-canvas" data-help="g_canvas">
+        <h3 class="gen-sub"><span data-help="g_canvas">Ident text</span> <span class="meta gen-status" id="gen-meta"></span></h3>
+        <div class="gen-canvas" id="gen-canvas">
           <svg id="gen-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
         </div>
         <div class="gen-font" data-help="g_font"><span>Font</span><select id="gen-font"></select></div>
@@ -2460,7 +2460,7 @@ function namesShow() {
     const lab = document.createElement("label"), inp = document.createElement("input");
     lab.textContent = "Ch " + String(i + 1).padStart(2, "0");
     inp.type = "text"; inp.maxLength = 24; inp.spellcheck = false; inp.autocomplete = "off";
-    inp.title = "Name of channel " + (i + 1) + " in the Label column";
+    tipOn(lab, "names_ch");
     inp.addEventListener("input", () => { names.draft[i] = inp.value; names.dirty = true; namesMessage(""); namesShow(); });
     lab.append(inp); grid.append(lab);
   }
@@ -2958,7 +2958,7 @@ const TIPS = {
     e: "LOCKED on every channel that carries test tone.",
     a: "Audio routing and channel mapping. If a tone turns up on the wrong row, channels have been swapped or shuffled on the way here." },
   label: { t: "Label", d: "Your own name for this channel. It is a note, not a measurement.",
-    e: "The channel name used in your plant.", a: "Only the analyzer's channel label setting. It does not follow the signal." },
+    e: "The channel name used in your plant.", a: "Settings › Analyzer › Channel names. It stays with the channel number even if the signal moves." },
   roles: { t: "5.1 role", d: "Which 5.1 channel this audio is meant to be, worked out from the tone itself.",
     e: "One lit square under the position you wired. GLITS groups D to H are stereo pairs and light none.",
     a: "Swapped channels light the wrong square. A BLITS downmix lights every channel mixed into it. ↓ in the square means inverted polarity." },
@@ -2975,10 +2975,10 @@ const TIPS = {
   av: { t: "AV timing", d: "Lip sync at a glance. The bar runs right when audio is late and left when it is early, one box per ms.",
     e: "Close to the center. Green to 10 ms, amber to 15 ms, red beyond. A blue marker is still settling.",
     a: "The same delays as the number beside it." },
-  offset: { t: "Offset", d: "How far this channel's audio is from the picture. + is audio late, − is audio early. The analyzer's own fixed error is already removed.",
+  offset: { t: "Offset", d: "How far this channel's audio is from the picture. + is audio late, − is audio early. The analyzer's own fixed error is already removed.",
     e: (s) => `0.0 ms when in sync. Green within ±${s.green_ms} ms, amber within ±${s.amber_ms} ms, red beyond.`,
     a: "Any delay that is not matched on the other side. Video processing (frame syncs, scalers, switchers) makes audio early; audio processing makes it late. One frame at 59.94 is 16.7 ms. Correct it by delaying whichever is early." },
-  raw: { t: "Raw offset", d: "How far this channel's audio is from the picture, before calibration. + is audio late, − is audio early. It includes the input's own fixed A/V error.",
+  raw: { t: "Raw offset", d: "How far this channel's audio is from the picture, before calibration. + is audio late, − is audio early. It includes the input's own fixed A/V error.",
     e: "The true offset plus a small constant that is the same on every channel. Compare channels with each other until UNCAL clears.",
     a: "Any delay that is not matched on the other side. Video processing makes audio early; audio processing makes it late. One frame at 59.94 is 16.7 ms." },
   coh: { t: "Coherence", d: "How closely this channel's tone lines up with the reference channel, in audio samples (48 samples = 1 ms). + is later. VALID and GLITS tones only.",
@@ -3056,6 +3056,9 @@ const TIPS = {
   ctl_coherence_ref: { t: "Coherence reference", d: "The channel the others are compared with in the Coherence column.",
     e: "Auto: channel 1, or another of 1 to 6 if channel 1 is missing or out of line with the rest. A channel you pick stays, even if it is off.",
     x: "Every value in the Coherence column. Offsets do not change." },
+  names_ch: { t: "Channel name", d: "The name shown for this channel in the Label column.", e: "What the input carries here, for example “Main L”. Up to 24 characters.", x: "Only the label. It does not change what is measured or generated." },
+  names_edit: { t: "Edit names", d: "Asks for the generator password, then lets you change the channel names." },
+  names_save: { t: "Save names", d: "Stores the names on the analyzer, where they are kept after a restart.", x: "The Label column in every browser." },
   // Settings › Status
   st_cycle: { t: "Cycle", d: "How long the test signal takes to repeat: one turn of the clock. BLITS runs over three turns.",
     e: "4.004 s at 59.94 or 29.97, 4.000 s at 50 or 60. BLITS is three times that.",
@@ -3085,16 +3088,16 @@ const TIPS = {
   // Generator password
   pw_asked: { t: "Security question", d: "The question chosen when the password was set. Answer it to set a new password." },
   pw_current: { t: "Current password", d: "The generator password in use now." },
-  pw_new: { t: "Password", d: "Unlocks the generator settings in this browser tab.", x: "Only the Generator tab. The rest of the page stays open to everyone." },
+  pw_new: { t: "Password", d: "Unlocks the generator settings and channel names in this browser tab.", x: "Only those. Everything else on the page is open to everyone." },
   pw_again: { t: "Repeat password", d: "The same password again, to catch typing mistakes." },
   pw_question: { t: "Security question", d: "What Forgot password will ask. Anyone who opens this page can read it, so do not put the answer in it." },
   pw_answer: { t: "Answer", d: "The answer to the security question. Upper and lower case do not matter." },
   pw_forgot: { t: "Forgot password", d: "Sets a new password after you answer the security question." },
   pw_setq: { t: "Security question", d: "Changes the question and answer used by Forgot password." },
   pw_change: { t: "Change password", d: "Replaces the generator password. You need the current one." },
-  pw_lock: { t: "Lock", d: "Locks the generator settings in this browser tab. The generator keeps running as it is." },
+  pw_lock: { t: "Lock", d: "Locks the generator settings and channel names in this browser tab. The generator keeps running as it is." },
   // Generator › Text
-  g_canvas: { t: "Text layout", d: "Where the text sits on the generated picture. Drag a line to move it.", e: "Text clear of the clock and the QR code.",
+  g_canvas: { t: "Text layout", d: "The text on the generated picture. Drag a line to move it, or a corner to resize it. It snaps to centers; hold Shift to place it freely.", e: "Text clear of the clock and the QR code.",
     x: "The generator's picture, once saved. Text over the clock can disturb the timing." },
   g_font: { t: "Font", d: "The typeface for all text lines.", e: "Any font from the generator's fonts folder. With none chosen, no text is drawn.", x: "The generator's picture, once saved." },
   g_text: { t: "Text", d: "What this line says, for example a source or studio name.", e: "Up to 120 characters, 8 lines in all.", x: "The generator's picture, once saved." },
@@ -3117,7 +3120,7 @@ const TIPS = {
     x: "This channel's Coherence, while its Offset stays put. Large values make polarity read ?." },
   off_inv: { t: "Invert", d: "Turns this channel's waveform upside down, like a reversed cable.", e: "Off for normal use.", x: "A pulsing ↓ appears in this channel's ident square. Offset does not change." },
   off_zero: { t: "Zero all", d: "Sets every delay, phase and invert here back to nothing. Press Apply offsets to send it." },
-  off_apply: { t: "Apply offsets", d: "Sends these test errors to the generator.", e: "OFFSETS ACTIVE shows on this page and on the picture until all are zero. A restart clears them.",
+  off_apply: { t: "Apply offsets", d: "Sends these test errors to the generator.", e: "OFFSETS ACTIVE shows on this page and on the picture until all are zero. A restart goes back to the config file's offsets, normally none.",
     x: "The generated audio. Readings follow within a cycle or two." },
   // Generator › Tones
   tone_ch: { t: "Channel tone", d: "The test tone on this generator channel. B· is BLITS 1 and B2· is BLITS 2, each with its 5.1 position. Lo, Ro and Mono are BLITS downmixes. VALID mono is a left and right pair mixed.",
@@ -3161,7 +3164,7 @@ const TIPS = {
     el.dataset.tip = el.getAttribute("title"); el.removeAttribute("title"); } };
   const sweep = (root) => { take(root); if (root.querySelectorAll) root.querySelectorAll("[title]").forEach(take); };
   sweep(document.body);
-  let cur = null, timer = 0, mx = 0, my = 0, shown = "";
+  let cur = null, timer = 0, mx = 0, my = 0, shown = "", quiet = null;
   const has = (el) => !!(el && (TIPS[el.dataset.help] || el.dataset.tip));
   const place = () => {
     const r = tip.getBoundingClientRect(), pad = 8;
@@ -3207,6 +3210,10 @@ const TIPS = {
   // over, and the "now" line follows its value.
   const field = (el) => { const tr = el.closest("tr"); return (el.dataset.help || "") + "|" + (tr ? tr.id : ""); };
   const point = (el) => {
+    if (quiet !== null) {  // clicked: no tip here again until the mouse has left
+      if (el && field(el) === quiet) return;
+      quiet = null;
+    }
     if (el === cur) return;
     if (cur && !cur.isConnected && has(el) && el.dataset.help && field(el) === field(cur)) { cur = el; return; }
     hide();
@@ -3228,9 +3235,12 @@ const TIPS = {
     }
     refresh();
   }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["title"] });
-  document.addEventListener("mouseover", (e) => { mx = e.clientX; my = e.clientY; point(e.target.closest && e.target.closest(SEL)); });
+  document.addEventListener("mouseover", (e) => { mx = e.clientX; my = e.clientY; if (!e.buttons) point(e.target.closest && e.target.closest(SEL)); });
   document.addEventListener("mousemove", (e) => { mx = e.clientX; my = e.clientY; });
-  document.addEventListener("mousedown", hide, true);
+  document.addEventListener("mousedown", (e) => {
+    const el = e.target.closest && e.target.closest(SEL);
+    hide(); quiet = el ? field(el) : null;
+  }, true);
   document.addEventListener("scroll", hide, true);
   addEventListener("blur", hide);
 })();
