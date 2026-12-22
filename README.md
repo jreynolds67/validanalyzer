@@ -263,7 +263,7 @@ the next epoch without telling the reader, as on a real wire: the reader
 finds the step in the signal (its step reset). The
 source class is `generator`, so no file or live K_cal is applied.
 
-**Voice idents.** `--voice` (config `voice`, Settings › Voice
+**Voice idents.** `--voice` (config `voice`, Settings › Generator › Voice
 idents) adds spoken idents after each run of tone (`--voice-tone-s`, 24 to
 120 s in 12 s steps, default 48). Every channel's tone then stops for an
 ident block of whole 12 s BLITS lengths, so the clock ring's BLITS map stays
@@ -323,7 +323,7 @@ analysis never sees it), and the 709 picture is converted to the 601
 matrix browsers decode JPEG with. **Controls › Preview colour** switches to
 **Luma**, the grey picture the analyzer measures. Colour costs ≈ 0.3 ms more
 encoding per frame at 640 px, plus ≈ 0.9 ms to unpack chroma from a 1080p
-v210 capture, and ≈ 7 kB more per frame. **Preview size** (640, 960, 1280,
+v210 capture, and ≈ 7 kB more per frame. **Preview resolution** (640, 960, 1280,
 1920) trades sharpness, mainly full screen, against cost: 1280 is about
 four times the encoding of 640 (≈ 7 ms colour). The full-screen button on
 the picture (or **F**, or a double-click) shows the picture and overlay
@@ -336,17 +336,35 @@ bursts never hold up the input or the preview.
 **Controls.** The page draws whatever controls the analyzer declares
 (buttons, toggles, choices, in groups), so adding one is a server-side
 change only. Today: *Restart measurement* (re-acquires clock, band and
-tones; asks first), *Insert log marker*, *Preview rate*, *Preview colour*
-and *Preview size*. Each operation
+tones; asks first), *Insert log marker*, *Preview rate*, *Preview color/luma*
+and *Preview resolution*. Each operation
 is applied on the measurement thread between frames and written to the log
 as a `control` line with the requesting address.
 
-Who may operate them: with no `web.controls.token`, only a browser on the
-appliance itself (loopback address); others see the controls disabled with
-the reason. With a token, any browser that enters it (asked once per tab
-session). Every request must be JSON and same-origin, so another web site
-open in an operator's browser cannot press the buttons. `"enabled": false`
-turns controls off entirely.
+Any browser that can reach the page may operate them, and the settings
+outside the Generator tab. Every request must be JSON and same-origin, so
+another web site open in an operator's browser cannot press the buttons.
+`"enabled": false` turns all changes from the page off. (`web.controls.token`
+in older configs is ignored.)
+
+**Channel names.** The Label column starts from `channel_labels` in the
+config. Names saved in Settings › Analyzer replace them all
+and are kept in `web.labels_file` (default `channel_labels.json` next to the
+config; `""` turns saving off). Changing them asks for the password below, whatever
+generator the input comes from.
+
+**Generator password.** Everything that changes the generator is in
+Settings › Generator, behind its own password (which the channel names
+share), also on the appliance itself.
+Choose it the first time that tab is opened, in a browser on the appliance.
+A browser tab stays unlocked until *Lock*, until it is
+closed, or until the analyzer restarts. Only a hash is stored, in
+`generator.password_file` (default `generator_password.json` next to the
+config). A security question can be set with the first password or later
+(*Security question* on the tab); *Forgot password* then takes a new password
+for the right answer, upper or lower case. Without a question, delete that file and restart the analyzer.
+`"password_file": ""` turns the password off, and the generator then follows
+the rules for the controls above.
 
 **Channel table.** Each row has the 5.1 role slots (L C Ls over R LFE Rs),
 the leg (L red, R green) and group letter, an AV timing bar (green in the
@@ -378,7 +396,9 @@ them. Sample peak, not true-peak or PPM ballistics.
 **Generator text** (spec §15.6). With a `"generator"` block in the config,
 the page has a *Generator text* card for the generator's ident lines: what
 each line says, its colour, size and position, and the font. Lines can be
-dragged on a placement preview that marks the clock ring (text crossing it
+dragged and resized (corner handles) on a placement preview that snaps box
+centers to the picture's and each other's centers (Shift: no snapping) and
+marks the clock ring (text crossing it
 is drawn over by the ring) and warns about text running off the picture.
 Positions use the generator's own coordinates (x = left edge, y = top of
 the line box, size = line height, all fractions of the picture), so the
@@ -405,8 +425,8 @@ Note: the loopback calibrates itself at start, so an offset keyed on *all*
 channels shows in every row.
 
 The server binds to `127.0.0.1` by default. To let operators on the plant
-network open it, set `"host": "0.0.0.0"` (and a control token if they
-should operate the controls); there is no TLS, so do that only on a
+network open it, set `"host": "0.0.0.0"` (anyone there can then change
+the settings outside the Generator tab); there is no TLS, so do that only on a
 trusted management network. `"static_dir": "cpp/web"` serves the page from
 disk instead of the compiled-in copy, so it can be edited with a browser
 reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),

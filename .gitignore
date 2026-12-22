@@ -25,5 +25,7 @@ compile_commands.json
 # Generator text editor (web UI): saved text, operator fonts, rendered files
 config/generator_text.json
 config/web_ui.json
+config/generator_password.json
+config/channel_labels.json
 fonts/
 renders/

@@ -25,11 +25,20 @@
 //                                {"circle": "off"|"blits"|"glits"|"blank"|"bounce",
 //                                 "edge_markers": true|false}
 //   PUT  /api/generator/voice    voice idents: idents::parse_voice() document
+//   POST /api/generator/unlock   {"password"} -> {"token"}, sent as "Authorization: Bearer"
+//                                with every generator request that changes something
+//   POST /api/generator/lock     forget this browser's token
+//   POST /api/generator/password {"password", "current"}: set (only on the appliance) or change it
+//                                (the first one may bring "question" and "answer")
+//   POST /api/generator/question {"question", "answer", "current"}: set the security question
+//   POST /api/generator/reset    {"answer", "password"}: a new password for the right answer
 //   POST /api/generator/render   render a file with the current settings
 //   POST /api/generator/layout   the generator's own rendering of draft text, per
 //                                line: box size and glyph coverage (PNG), so the
 //                                placement preview matches the output exactly
 //   GET  /api/generator/fonts/<name>  a font file (fallback preview)
+//   GET, PUT /api/labels      channel names in the readout: {"labels": [x16]}; PUT needs the
+//                            generator password, with the generator off too
 //   GET  /api/ui             page layout defaults: {"columns": {"hidden": [...], "source"}}
 //   PUT  /api/ui             save the default hidden columns: {"columns": {"hidden": [...]}}
 //   DELETE /api/ui           forget the saved default (back to web.columns, else all shown)
@@ -55,14 +64,15 @@
 // no handler ever runs on the server thread. The generator text works the
 // same way: a PUT is validated here (idents::parse) and queued for the
 // generator panel (genpanel.hpp), which saves it and publishes the new
-// state. Access (spec 9.1): with no
-// control_token, only browsers on the appliance itself may operate controls
-// (loopback peer and loopback Host header, which defeats DNS rebinding);
-// with a token, any peer presenting "Authorization: Bearer <token>". Every
-// POST must be Content-Type application/json and, when the browser sends
-// an Origin, same-origin -- so another web site cannot drive the controls
-// through an operator's browser. The generator endpoints that change
-// anything follow exactly the same access rules as the controls.
+// state. Access (spec 9.1): any browser that can reach the page may operate
+// the controls and the other settings. Every POST must be Content-Type
+// application/json and, when the browser sends an Origin, same-origin -- so
+// another web site cannot drive the controls through an operator's browser.
+// The channel names and the generator endpoints that change anything also need the generator
+// password (generator_password_file),
+// from every browser including one on the appliance. It keeps operators out
+// of the generator settings; it is not meant to stop an attacker, so
+// guesses are not limited.
 #pragma once
 
 #include "valid/idents.hpp"
@@ -106,13 +116,21 @@ struct Options {
     bool preview_color = true;  // colour where the source has it (control "preview_color")
     int max_preview_clients = 8;
 
-    bool controls = true;
-    std::string control_token;  // empty: controls only from the appliance itself
+    bool controls = true;  // false: nothing can be changed from a browser
 
     // Generator ident text editor (spec 15.6). Off unless a generator panel
     // is attached; fonts are listed from, and served out of, fonts_dir.
     bool generator = false;
     std::string fonts_dir;
+    // Holds the hash of the password that unlocks the generator settings
+    // (written by the page). Empty: no password; the generator then follows
+    // the controls' access rules.
+    std::string generator_password_file;
+
+    // Channel names (the readout's Label column): the config's, replaced by
+    // the ones saved from the page in labels_file (empty: saving is refused).
+    std::map<int, std::string> channel_labels;
+    std::string labels_file;
 
     // Readout table columns (page layout). default_hidden_columns comes from
     // the config (web.columns.hidden); an operator can save another default
@@ -205,6 +223,9 @@ public:
     // Accepted operations since the last call, oldest first.
     std::vector<Action> take_actions();
 
+    // The name of a 1-based channel; empty without one.
+    std::string channel_label(int channel) const;
+
     // Generator: the full state served at GET /api/generator and sent as a
     // "generator" event (idents JSON plus "fonts" and "render"). `busy`
     // refuses render requests while one is running.
@@ -234,22 +255,32 @@ private:
     void loop();
     void handle_request(Client& c);
     void handle_control(Client& c, const std::string& id, const std::string& body,
-                        const std::string& content_type, const std::string& origin, const std::string& host,
-                        const std::string& auth);
+                        const std::string& content_type, const std::string& origin, const std::string& host);
     void handle_generator(Client& c, const std::string& method, const std::string& path, const std::string& body,
                           const std::string& content_type, const std::string& origin, const std::string& host,
                           const std::string& auth);
     // Access check shared by every request that changes something; on
     // refusal fills c.out and returns false.
     void handle_clock(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
-                      const std::string& origin, const std::string& host, const std::string& auth);
+                      const std::string& origin, const std::string& host);
     void handle_ui(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
-                   const std::string& origin, const std::string& host, const std::string& auth);
+                   const std::string& origin, const std::string& host);
     std::string ui_json(const Client* c);
     void load_ui();
-    bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host,
-                   const std::string& auth);
-    std::string access_json(const Client* c) const;
+    bool authorize(Client& c, const std::string& content_type, const std::string& origin, const std::string& host);
+    std::string access_json() const;
+    bool authorize_generator(Client& c, const std::string& content_type, const std::string& origin,
+                             const std::string& host, const std::string& auth);
+    std::string generator_access_json(const std::string& auth, bool on_appliance) const;
+    bool generator_unlocked(const std::string& auth) const;
+    void handle_generator_password(Client& c, const std::string& what, const std::string& body,
+                                   const std::string& content_type, const std::string& origin, const std::string& host,
+                                   const std::string& auth);
+    void load_labels();
+    void handle_labels(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                       const std::string& origin, const std::string& host, const std::string& auth);
+    void load_generator_password();
+    bool save_generator_password(const std::string& record, const std::string& question, const std::string& answer);
     std::string controls_json(const Client* c);
     void encode_preview(std::vector<Client>& clients, double now);
     void close_client(Client& c);
@@ -263,12 +294,18 @@ private:
     std::atomic<int> n_preview_{0};
     std::atomic<int> preview_demand_{0};  // preview streams + waiting snapshot requests
 
-    std::mutex mu_;
+    mutable std::mutex mu_;
     std::string status_ = "{}";
     std::deque<std::string> pending_;  // framed SSE messages not yet distributed
     // Server thread only: last /api/generator/layout per peer address, so
     // one viewer cannot keep the server thread rasterizing.
     std::map<std::string, double> layout_last_;
+    // Generator password, server thread only once running: the stored hash
+    // record (empty: none set yet), the unlocked browsers' tokens (lost on
+    // a restart), and the security question with its answer's hash record
+    // (empty until one is set).
+    std::string gen_password_, gen_question_, gen_answer_;
+    std::vector<std::string> gen_sessions_;
     std::vector<Control> controls_;    // server's own first, then the application's
     std::vector<Action> actions_;
     std::string gen_state_ = "{}";

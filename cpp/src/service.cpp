@@ -399,7 +399,7 @@ Config load_config(const std::string& path) {
         if (const auto* ct = w->find("controls")) {
             if (!ct->is_object()) throw std::runtime_error(path + ": web.controls must be an object");
             c.web.controls = get_bool(*ct, "enabled", true, path);
-            c.web.control_token = ct->string("token").value_or("");
+            // "token" was a password for the controls; older configs may still have it.
         }
         // Readout table columns: a default set of hidden columns, and the
         // file the page saves its own default to (next to the config).
@@ -413,6 +413,21 @@ Config load_config(const std::string& path) {
                 c.web.default_hidden_columns.push_back(v.as_string());
             }
         }
+    }
+    // Names given on the page replace the config's; "web.labels_file": ""
+    // turns saving them off.
+    c.web.channel_labels = c.channel_labels;
+    {
+        const auto* w = doc.find("web");
+        const auto lf = (w && w->is_object() ? w->string("labels_file") : std::nullopt).value_or("channel_labels.json");
+        if (!lf.empty()) c.web.labels_file = resolve(base, lf);
+    }
+    {
+        // Guards the generator settings and the channel names;
+        // "generator.password_file": "" turns it off.
+        const auto* g = doc.find("generator");
+        const auto pf = (g && g->is_object() ? g->string("password_file") : std::nullopt).value_or("generator_password.json");
+        if (!pf.empty()) c.web.generator_password_file = resolve(base, pf);
     }
     if (const auto* g = doc.find("generator")) {
         if (!g->is_object()) throw std::runtime_error(path + ": \"generator\" must be an object");
@@ -783,6 +798,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     } self_cal_guard{&lanes, web};
 
     auto label = [&](int ch) {
+        if (web) return web->channel_label(ch);  // can be changed on the page
         const auto it = cfg.channel_labels.find(ch);
         return it == cfg.channel_labels.end() ? std::string() : it->second;
     };
@@ -1144,12 +1160,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         cs[0].confirm = "Restart measurement on all channels? Readings are unavailable until re-acquired.";
         cs[1].id = "marker";
         cs[1].label = "Insert log marker";
-        cs[1].group = "Log";
+        cs[1].group = "Measurement";
         cs[1].help = "Write an operator marker into the event list and the JSON log, to find this moment later.";
         cs[2].id = "coherence_ref";
         cs[2].label = "Coherence reference";
         cs[2].kind = web::Control::Kind::Choice;
-        cs[2].group = "Measurement";
+        cs[2].group = "Coherence reference";
         cs[2].help = "The channel coherence is measured against (it reads 0.00). Automatic uses channel 1, checks it "
                      "against the median of channels 1-6 and moves to the next good one in 1-6 if it is off; a channel "
                      "picked here is never moved, only flagged.";

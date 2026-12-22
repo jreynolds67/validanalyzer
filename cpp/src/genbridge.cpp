@@ -1,6 +1,7 @@
 #include "valid/genbridge.hpp"
 
 #include "valid/gen/file_output.hpp"
+#include "valid/gen/qr_beacon.hpp"
 #include "valid/gen/text.hpp"
 #include "valid/json.hpp"
 #include "valid/png.hpp"
@@ -142,7 +143,14 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
     // One renderer per font file, kept (a font is a few MB at most).
     auto cache = std::make_shared<std::pair<std::mutex, std::map<std::string, std::shared_ptr<gen::TextRenderer>>>>();
     h.layout = [base, live, cache](const idents::Text& text, const std::string& font_path) -> std::string {
-        const gen::VideoFormat fmt = (live ? live->settings() : base).format;
+        const gen::GeneratorConfig cfg = live ? live->settings() : base;
+        const gen::VideoFormat fmt = cfg.format;
+        const auto coverage = [](const std::vector<float>& alpha, int w, int h) {
+            std::vector<std::uint8_t> a(alpha.size());
+            for (std::size_t i = 0; i < a.size(); ++i)
+                a[i] = static_cast<std::uint8_t>(std::lround(std::fmin(1.0f, std::fmax(0.0f, alpha[i])) * 255.0f));
+            return png::base64(png::encode_gray(a.data(), w, h, w));
+        };
         std::string lines = "[";
         std::shared_ptr<gen::TextRenderer> tr;
         if (!font_path.empty()) {
@@ -155,16 +163,38 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
             if (lines.size() > 1) lines += ',';
             if (!tr) { lines += "null"; continue; }
             const gen::Overlay ov = tr->render(g, fmt.width, fmt.height);
-            std::vector<std::uint8_t> a(ov.alpha.size());
-            for (std::size_t i = 0; i < a.size(); ++i)
-                a[i] = static_cast<std::uint8_t>(std::lround(std::fmin(1.0f, std::fmax(0.0f, ov.alpha[i])) * 255.0f));
             json::Object o;
             o.add("x0", ov.x0).add("y0", ov.y0).add("w", ov.width).add("h", ov.height);
-            if (ov.width > 0 && ov.height > 0) o.add("png", png::base64(png::encode_gray(a.data(), ov.width, ov.height, ov.width)));
+            if (ov.width > 0 && ov.height > 0) o.add("png", coverage(ov.alpha, ov.width, ov.height));
             lines += o.str();
         }
         lines += "]";
-        return json::Object().add("width", fmt.width).add("height", fmt.height).add_raw("lines", lines).str();
+        // The generator's own format and level labels, which it draws
+        // whatever the text is: shown so the operator can keep clear of them.
+        std::string fixed = "[";
+        if (tr)
+            for (const auto& label : gen::centre_labels(*tr, cfg)) {
+                const auto b = gen::centre_label_box(label);
+                if (b.width <= 0) continue;
+                if (fixed.size() > 1) fixed += ',';
+                fixed += json::Object().add("what", label.what).add("text", label.text).add("x0", b.x0).add("y0", b.y0)
+                             .add("w", b.width).add("h", b.height).add("png", coverage(b.alpha, b.width, b.height)).str();
+            }
+        fixed += "]";
+        // The QR code where the output engine draws it, with a sample code
+        // in it (the real one changes with the clock). Sent also while it is
+        // hidden; the page shows it when the QR code is on.
+        gen::QrBeacon beacon(fmt, cfg.lead_in_frames);
+        const gen::QrBox qb = beacon.box();
+        std::vector<std::uint8_t> luma(static_cast<std::size_t>(fmt.width) * static_cast<std::size_t>(fmt.height));
+        beacon.draw_luma8(luma.data(), fmt.width, beacon.symbol(0, 0, {0x00, 0x80}));
+        const std::string qr =
+            json::Object().add("x0", qb.x0).add("y0", qb.y0).add("w", qb.size).add("h", qb.size)
+                .add("png", png::base64(png::encode_gray(
+                                luma.data() + static_cast<std::size_t>(qb.y0) * static_cast<std::size_t>(fmt.width) + qb.x0,
+                                qb.size, qb.size, fmt.width))).str();
+        return json::Object().add("width", fmt.width).add("height", fmt.height).add_raw("lines", lines)
+            .add_raw("fixed", fixed).add_raw("qr", qr).str();
     };
     if (live) {
         h.live_text = [live](const idents::Text& text, const std::string& font_path) {

@@ -6,9 +6,7 @@
     "background": "pathological",
     "level_dbfs": -20,
     "offset_ms": 0,
-    "channel_offsets_ms": {
-      "5": 12.5
-    },
+    "channel_offsets_ms": {},
     "font": "",
     "text": [],
     "default_idents": true
@@ -61,8 +59,7 @@
       "color": true
     },
     "controls": {
-      "enabled": true,
-      "token": ""
+      "enabled": true
     }
   },
   "display": {
