@@ -87,6 +87,14 @@ constexpr double kGapToneShare = 0.5;
 // that epochs_from_starts accepts) apart.
 constexpr double kGridTolS = 0.05;
 constexpr double kRightIntraS = 0.75, kRightIntraTolS = 0.06;
+// Early left-leg guess (see early_left_leg): a single gap, with clean tone
+// from before it to after the time a right leg's second gap would have
+// ended. R1 -> R2 is at most 0.80 s (epochs_from_starts), so its gap ends
+// by 0.80 + 0.375 s (kEarlyAfterS adds margin); the R1 of a right leg
+// joined at R2 lies up to 0.80 s before, so the audio must reach
+// kEarlyBeforeS back from the gap.
+constexpr double kEarlyAfterS = 1.3, kEarlyBeforeS = 0.95;
+constexpr double kEarlyToneShare = 0.65;  // of the power, at f0, over the tone checked
 constexpr int kFlashEdgeFrames = 6;       // ignore pulses cut by the window edge
 constexpr double kCarrierHalfWindowS = 1.5; // carrier fit: +/- this about the epoch
 // The first f0 estimate is kept for good, but one taken across a jump in
@@ -854,9 +862,42 @@ void Analyzer::analyze_video(bool final) {
 }
 
 std::optional<Analyzer::Channel::Paused> Analyzer::pause_of(const Channel& c) const {
-    if (c.f0 && c.leg && !c.window.empty())
+    if (c.f0 && c.leg && !c.leg_provisional && !c.window.empty())
         return Channel::Paused{*c.f0, *c.leg, c.window, c.stepped, now_};
     return c.paused;
+}
+
+// A left leg has one gap per 4 s cycle, a right leg two (0.70-0.80 s apart,
+// then 3.2-3.3 s). Three gaps tell them apart for sure; this decides sooner
+// when the audio itself rules a right leg out:
+//  - two gaps one cycle (3.9-4.1 s) apart: a right leg's neighbours are
+//    never that far apart (unless a gap was missed);
+//  - one gap, with clean tone from kEarlyBeforeS before it (no R1 ahead of a
+//    gap that would be an R2) to kEarlyAfterS after it (no R2 behind a gap
+//    that would be an R1), both already searched.
+// The guess is provisional: analyze_channel withdraws it if the next gaps
+// do not fit a left leg.
+bool Analyzer::early_left_leg(const Channel& c) const {
+    if (!c.f0 || c.starts.empty() || c.starts.size() > 2) return false;
+    if (c.starts.size() == 2) {
+        const double d = c.starts[1] - c.starts[0];
+        return d >= 3.9 && d <= 4.1;
+    }
+    const double g = c.starts.front();
+    const std::int64_t first = std::max(c.ring_base, c.signal_from < 0 ? c.ring_base : c.signal_from);
+    if (audio_time(first) > g - kEarlyBeforeS) return false;            // joined too close to this gap
+    if (audio_time(c.searched_until) < g + kEarlyAfterS) return false;  // an R2 would not be found yet
+    auto sample = [&](double t) {
+        return static_cast<std::int64_t>(std::llround((t - audio_time(0)) * fs_));
+    };
+    auto clean = [&](double t0, double t1) {
+        const std::int64_t i0 = sample(t0), i1 = sample(t1);
+        if (i0 < c.ring_base || i1 > audio_next_ || i1 <= i0) return false;
+        const auto e = audio::tone_energy(std::span<const double>(c.ring.data() + (i0 - c.ring_base),
+                                                                  static_cast<std::size_t>(i1 - i0)), fs_, *c.f0);
+        return e.at_f0 >= kEarlyToneShare * e.total;
+    };
+    return clean(g - kEarlyBeforeS, g - 0.1) && clean(g + 0.45, g + kEarlyAfterS - 0.05);
 }
 
 void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput& out) {
@@ -1115,7 +1156,35 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
     // the others waits for the next one (a glitch, or the first gap after
     // a jump).
     bool hold_newest = false;
-    if (c.leg && c.starts.size() >= 2) {
+    // A provisional left leg (see early_left_leg) is confirmed or withdrawn
+    // by the gaps that follow, before anything else is trusted: until
+    // three starts agree it has no grid to fit them to.
+    if (c.leg_provisional) {
+        const auto in_cycle = [](double d) { return d >= 3.9 && d <= 4.1; };
+        bool withdraw = false;
+        if (c.starts.size() == 2) {
+            withdraw = !in_cycle(c.starts[1] - c.starts[0]);
+        } else if (c.starts.size() >= 3) {
+            const std::vector<double> all(c.starts.begin(), c.starts.end());
+            const auto ep3 = audio::epochs_from_starts(all, fs_, cfg_.profile.left_gate_lead_samples);
+            if (!ep3.family_mismatch && ep3.leg == audio::Leg::Left) c.leg_provisional = false;  // confirmed
+            else withdraw = true;
+        }
+        if (withdraw) {
+            out.events.push_back(Event{now_, fmt("ch%.0f: early left-leg guess was wrong; reading withdrawn, acquiring", ci + 1)});
+            c.leg.reset();
+            c.leg_provisional = false;
+            c.window.clear();
+            c.stepped = false;
+            c.instant.reset();
+            c.n_total = 0;
+            c.last_reported = -1e300;
+            c.last_carrier = -1e300;
+            c.carriers.clear();
+            c.video_missing = false;
+        }
+    }
+    if (c.leg && !c.leg_provisional && c.starts.size() >= 2) {
         const double per = period();
         const bool right = *c.leg == audio::Leg::Right;
         auto fits = [&](double a, double b) {
@@ -1140,6 +1209,13 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
                 hold_newest = true;
             }
         }
+    }
+    if (!c.leg && !c.family_mismatch && !c.mono_sum && early_left_leg(c)) {
+        out.events.push_back(Event{now_, c.starts.size() == 1
+                                             ? fmt("ch%.0f: left leg identified early from one gap (provisional)", ci + 1)
+                                             : fmt("ch%.0f: left leg identified early from two gaps (provisional)", ci + 1)});
+        c.leg = audio::Leg::Left;
+        c.leg_provisional = true;
     }
     const std::size_t need = !c.leg ? 3 : (*c.leg == audio::Leg::Left ? 1 : 2);
     if (c.starts.size() - (hold_newest ? 1 : 0) < need) return;

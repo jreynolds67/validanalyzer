@@ -261,6 +261,9 @@ private:
         std::int64_t searched_until = 0;  // absolute index gaps were searched to
         std::deque<double> starts;      // fitted gap starts, absolute seconds
         std::optional<audio::Leg> leg;
+        // The leg is a guess from one or two gaps (see early_left_leg in
+        // live.cpp), not yet confirmed by three. A wrong guess is withdrawn.
+        bool leg_provisional = false;
         double last_reported = -1e300;  // last paired audio epoch time
         std::deque<double> window;      // filter window, ms
         std::optional<double> instant;
@@ -310,6 +313,8 @@ private:
     // What to keep of a channel whose tone has stopped: its own state if it
     // was classified, else whatever pause it was already holding.
     std::optional<Channel::Paused> pause_of(const Channel& c) const;
+    // An unclassified channel's gaps are already a left leg's (live.cpp).
+    bool early_left_leg(const Channel& c) const;
 
     void reset_measurement(const std::string& why, double t_s);
     // One frame of clock acquisition (motion map, QR boxes kept out); every
