@@ -102,6 +102,121 @@ std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offse
     return lines;
 }
 
+// Format and tone level on the picture's centre line, as the VALID
+// generator shows them (Jack, Dec 13), sized and placed from the
+// 1080p reference recording: digits 56 of 1080 lines high, white
+// with a ~3 px black outline, vertically centred on the clock. The
+// format is right-justified ending left of the clock and the level
+// left-justified starting right of it, both inner edges 338 lines
+// from the centre (the reference's two labels average 338). Both
+// come from the generator's own settings, so they always say what
+// it is producing, and are drawn whatever ident text is set.
+std::vector<CentreLabel> centre_labels(const TextRenderer& tr, const GeneratorConfig& cfg) {
+    const auto& f = cfg.format;
+    std::vector<CentreLabel> out;
+    std::string fmt_name;  // "1080p59.94" -> "1080p59", as the reference writes it
+    for (char ch : f.name) {
+        if (ch == '.') break;
+        fmt_name += ch;
+    }
+    char lvl[32];
+    std::snprintf(lvl, sizeof lvl, "%.0f dBFS", cfg.audio.tone_dbfs);
+    const double H = f.height;
+    const double gap = 338.0 / 1080.0 * H;
+    const int outline = std::max(1, int(std::lround(3.0 / 1080.0 * H)));
+    // Vertical centre from the digits' ink, not the whole label: a
+    // descender (the "p" of 1080p59) would otherwise lift one side.
+    // Both labels share the line box, so one measurement serves both.
+    int dtop = -1, dbot = -1;
+    {
+        const Overlay d = tr.render(TextLine{"0123456789", 0.0, 0.0, 0.09, 1, 1, 1}, f.width, f.height);
+        for (int r = 0; r < d.height; ++r)
+            for (int c = 0; c < d.width; ++c)
+                if (d.alpha[d.at(c, r)] >= 0.5f) {
+                    if (dtop < 0) dtop = r;
+                    dbot = r;
+                    break;
+                }
+    }
+    for (int side = 0; side < 2; ++side) {
+        TextLine tl{side == 0 ? fmt_name : std::string(lvl), 0.0, 0.0, 0.09, 1, 1, 1};
+        Overlay ov = tr.render(tl, f.width, f.height);
+        // The ink's extent, so alignment and centring follow the
+        // letters, not the line box.
+        int top = ov.height, bot = -1, left = ov.width, right = -1;
+        for (int r = 0; r < ov.height; ++r)
+            for (int c = 0; c < ov.width; ++c)
+                if (ov.alpha[ov.at(c, r)] >= 0.5f) {
+                    top = std::min(top, r); bot = std::max(bot, r);
+                    left = std::min(left, c); right = std::max(right, c);
+                }
+        if (bot < 0) continue;
+        // Centred on the background's colour split (the picture's
+        // middle line), which the clock centre sits on.
+        const double cx = 0.5 * f.width, cy = 0.5 * H;
+        const int x_ink = side == 0 ? int(std::lround(cx - gap)) - (right + 1)  // right edge at cx - gap
+                                    : int(std::lround(cx + gap)) - left;       // left edge at cx + gap
+        const int x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
+        const int y0 = dtop >= 0 ? int(std::lround(cy - 0.5 * (dtop + dbot + 1)))
+                                 : int(std::lround(cy - 0.5 * (top + bot + 1)));
+        ov.x0 = x0;
+        ov.y0 = y0;
+        // A leading minus sits low in most fonts (a hyphen, not a
+        // maths minus), so the split ran above its middle (Jack,
+        // Dec 13). Lift it out and centre its own ink on the split.
+        std::vector<Overlay> parts;
+        if (!tl.text.empty() && tl.text[0] == '-') {
+            auto col_ink = [&](int c) {
+                for (int r = 0; r < ov.height; ++r)
+                    if (ov.alpha[ov.at(c, r)] > 0.f) return true;
+                return false;
+            };
+            int c_end = left;
+            while (c_end < ov.width && col_ink(c_end)) ++c_end;  // the minus: the first run of inked columns
+            Overlay m(ov.x0, ov.y0, ov.width, ov.height);
+            int mt = ov.height, mb = -1;
+            for (int r = 0; r < ov.height; ++r)
+                for (int c = 0; c < c_end; ++c) {
+                    const size_t i = ov.at(c, r);
+                    if (ov.alpha[i] <= 0.f) continue;
+                    m.alpha[i] = ov.alpha[i]; m.y[i] = ov.y[i]; m.cb[i] = ov.cb[i]; m.cr[i] = ov.cr[i];
+                    ov.alpha[i] = 0.f;
+                    if (m.alpha[i] >= 0.5f) { mt = std::min(mt, r); mb = std::max(mb, r); }
+                }
+            if (mb >= 0) m.y0 = int(std::lround(cy - 0.5 * (mt + mb + 1)));
+            parts.push_back(std::move(m));
+        }
+        parts.push_back(std::move(ov));
+        out.push_back({side == 0 ? "format" : "level", tl.text, std::move(parts), outline});
+    }
+    return out;
+}
+
+CentreLabelBox centre_label_box(const CentreLabel& label) {
+    CentreLabelBox b;
+    std::vector<Overlay> ols;
+    for (const auto& p : label.parts) ols.push_back(outline_of(p, label.outline));
+    int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+    for (const auto& o : ols)
+        for (int r = 0; r < o.height; ++r)
+            for (int c = 0; c < o.width; ++c)
+                if (o.alpha[o.at(c, r)] > 0.f) {
+                    x0 = std::min(x0, o.x0 + c); x1 = std::max(x1, o.x0 + c);
+                    y0 = std::min(y0, o.y0 + r); y1 = std::max(y1, o.y0 + r);
+                }
+    if (x1 < 0) return b;
+    b.x0 = x0; b.y0 = y0; b.width = x1 - x0 + 1; b.height = y1 - y0 + 1;
+    b.alpha.assign(std::size_t(b.width) * std::size_t(b.height), 0.f);
+    for (const auto& p : label.parts)
+        for (int r = 0; r < p.height; ++r)
+            for (int c = 0; c < p.width; ++c)
+                if (const float a = p.alpha[p.at(c, r)]; a > 0.f) {
+                    auto& d = b.alpha[std::size_t(p.y0 + r - y0) * std::size_t(b.width) + std::size_t(p.x0 + c - x0)];
+                    d = std::max(d, a);
+                }
+    return b;
+}
+
 Generator::Generator(const GeneratorConfig& cfg)
     : cfg_(cfg), clock_(cfg.format, cfg.clock), audio_(cfg.format, cfg.audio) {
     const auto& f = cfg_.format;
@@ -178,92 +293,9 @@ Generator::Generator(const GeneratorConfig& cfg)
             composite(base_, ov);
         }
 
-        // Format and tone level on the picture's centre line, as the VALID
-        // generator shows them (Jack, Dec 13), sized and placed from the
-        // 1080p reference recording: digits 56 of 1080 lines high, white
-        // with a ~3 px black outline, vertically centred on the clock. The
-        // format is right-justified ending left of the clock and the level
-        // left-justified starting right of it, both inner edges 338 lines
-        // from the centre (the reference's two labels average 338). Both
-        // come from the generator's own settings, so they always say what
-        // it is producing, and are drawn whatever ident text is set.
-        {
-            std::string fmt_name;  // "1080p59.94" -> "1080p59", as the reference writes it
-            for (char ch : f.name) {
-                if (ch == '.') break;
-                fmt_name += ch;
-            }
-            char lvl[32];
-            std::snprintf(lvl, sizeof lvl, "%.0f dBFS", cfg_.audio.tone_dbfs);
-            const double H = f.height;
-            const double gap = 338.0 / 1080.0 * H;
-            const int outline = std::max(1, int(std::lround(3.0 / 1080.0 * H)));
-            // Vertical centre from the digits' ink, not the whole label: a
-            // descender (the "p" of 1080p59) would otherwise lift one side.
-            // Both labels share the line box, so one measurement serves both.
-            int dtop = -1, dbot = -1;
-            {
-                const Overlay d = tr.render(TextLine{"0123456789", 0.0, 0.0, 0.09, 1, 1, 1}, f.width, f.height);
-                for (int r = 0; r < d.height; ++r)
-                    for (int c = 0; c < d.width; ++c)
-                        if (d.alpha[d.at(c, r)] >= 0.5f) {
-                            if (dtop < 0) dtop = r;
-                            dbot = r;
-                            break;
-                        }
-            }
-            for (int side = 0; side < 2; ++side) {
-                TextLine tl{side == 0 ? fmt_name : std::string(lvl), 0.0, 0.0, 0.09, 1, 1, 1};
-                Overlay ov = tr.render(tl, f.width, f.height);
-                // The ink's extent, so alignment and centring follow the
-                // letters, not the line box.
-                int top = ov.height, bot = -1, left = ov.width, right = -1;
-                for (int r = 0; r < ov.height; ++r)
-                    for (int c = 0; c < ov.width; ++c)
-                        if (ov.alpha[ov.at(c, r)] >= 0.5f) {
-                            top = std::min(top, r); bot = std::max(bot, r);
-                            left = std::min(left, c); right = std::max(right, c);
-                        }
-                if (bot < 0) continue;
-                // Centred on the background's colour split (the picture's
-                // middle line), which the clock centre sits on.
-                const double cx = clock_.center_x(), cy = 0.5 * H;
-                const int x_ink = side == 0 ? int(std::lround(cx - gap)) - (right + 1)  // right edge at cx - gap
-                                            : int(std::lround(cx + gap)) - left;       // left edge at cx + gap
-                const int x0 = x_ink & ~1;  // 4:2:2: overlays start on a chroma pair
-                const int y0 = dtop >= 0 ? int(std::lround(cy - 0.5 * (dtop + dbot + 1)))
-                                         : int(std::lround(cy - 0.5 * (top + bot + 1)));
-                ov.x0 = x0;
-                ov.y0 = y0;
-                // A leading minus sits low in most fonts (a hyphen, not a
-                // maths minus), so the split ran above its middle (Jack,
-                // Dec 13). Lift it out and centre its own ink on the split.
-                std::vector<Overlay> parts;
-                if (!tl.text.empty() && tl.text[0] == '-') {
-                    auto col_ink = [&](int c) {
-                        for (int r = 0; r < ov.height; ++r)
-                            if (ov.alpha[ov.at(c, r)] > 0.f) return true;
-                        return false;
-                    };
-                    int c_end = left;
-                    while (c_end < ov.width && col_ink(c_end)) ++c_end;  // the minus: the first run of inked columns
-                    Overlay m(ov.x0, ov.y0, ov.width, ov.height);
-                    int mt = ov.height, mb = -1;
-                    for (int r = 0; r < ov.height; ++r)
-                        for (int c = 0; c < c_end; ++c) {
-                            const size_t i = ov.at(c, r);
-                            if (ov.alpha[i] <= 0.f) continue;
-                            m.alpha[i] = ov.alpha[i]; m.y[i] = ov.y[i]; m.cb[i] = ov.cb[i]; m.cr[i] = ov.cr[i];
-                            ov.alpha[i] = 0.f;
-                            if (m.alpha[i] >= 0.5f) { mt = std::min(mt, r); mb = std::max(mb, r); }
-                        }
-                    if (mb >= 0) m.y0 = int(std::lround(cy - 0.5 * (mt + mb + 1)));
-                    parts.push_back(std::move(m));
-                }
-                parts.push_back(std::move(ov));
-                for (const auto& part : parts) composite(base_, outline_of(part, outline));
-                for (const auto& part : parts) composite(base_, part);
-            }
+        for (const auto& label : centre_labels(tr, cfg_)) {
+            for (const auto& part : label.parts) composite(base_, outline_of(part, label.outline));
+            for (const auto& part : label.parts) composite(base_, part);
         }
     } else if (!lines.empty()) {
         throw std::invalid_argument("text lines given but no font (--font)");

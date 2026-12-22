@@ -108,6 +108,22 @@ private:
     std::string font_family_;
 };
 
+// The format and tone level the generator always draws on the picture's
+// centre line, either side of the clock, when it has a font.
+struct CentreLabel {
+    const char* what;            // "format" or "level"
+    std::string text;
+    std::vector<Overlay> parts;  // placed on the frame, drawn in order
+    int outline;                 // black outline round each part, pixels
+};
+std::vector<CentreLabel> centre_labels(const TextRenderer& tr, const GeneratorConfig& cfg);
+// The area a label covers, outline included, and the letters' coverage in it.
+struct CentreLabelBox {
+    int x0 = 0, y0 = 0, width = 0, height = 0;
+    std::vector<float> alpha;
+};
+CentreLabelBox centre_label_box(const CentreLabel& label);
+
 // Default ident lines (spec 15.4/15.6): title, format/level, calibration
 // state, and an OFFSETS ACTIVE banner when any offset is non-zero.
 std::vector<TextLine> default_ident_lines(const GeneratorConfig& cfg, bool offsets_active);

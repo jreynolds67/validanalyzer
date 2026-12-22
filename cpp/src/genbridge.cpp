@@ -142,7 +142,14 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
     // One renderer per font file, kept (a font is a few MB at most).
     auto cache = std::make_shared<std::pair<std::mutex, std::map<std::string, std::shared_ptr<gen::TextRenderer>>>>();
     h.layout = [base, live, cache](const idents::Text& text, const std::string& font_path) -> std::string {
-        const gen::VideoFormat fmt = (live ? live->settings() : base).format;
+        const gen::GeneratorConfig cfg = live ? live->settings() : base;
+        const gen::VideoFormat fmt = cfg.format;
+        const auto coverage = [](const std::vector<float>& alpha, int w, int h) {
+            std::vector<std::uint8_t> a(alpha.size());
+            for (std::size_t i = 0; i < a.size(); ++i)
+                a[i] = static_cast<std::uint8_t>(std::lround(std::fmin(1.0f, std::fmax(0.0f, alpha[i])) * 255.0f));
+            return png::base64(png::encode_gray(a.data(), w, h, w));
+        };
         std::string lines = "[";
         std::shared_ptr<gen::TextRenderer> tr;
         if (!font_path.empty()) {
@@ -155,16 +162,26 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
             if (lines.size() > 1) lines += ',';
             if (!tr) { lines += "null"; continue; }
             const gen::Overlay ov = tr->render(g, fmt.width, fmt.height);
-            std::vector<std::uint8_t> a(ov.alpha.size());
-            for (std::size_t i = 0; i < a.size(); ++i)
-                a[i] = static_cast<std::uint8_t>(std::lround(std::fmin(1.0f, std::fmax(0.0f, ov.alpha[i])) * 255.0f));
             json::Object o;
             o.add("x0", ov.x0).add("y0", ov.y0).add("w", ov.width).add("h", ov.height);
-            if (ov.width > 0 && ov.height > 0) o.add("png", png::base64(png::encode_gray(a.data(), ov.width, ov.height, ov.width)));
+            if (ov.width > 0 && ov.height > 0) o.add("png", coverage(ov.alpha, ov.width, ov.height));
             lines += o.str();
         }
         lines += "]";
-        return json::Object().add("width", fmt.width).add("height", fmt.height).add_raw("lines", lines).str();
+        // The generator's own format and level labels, which it draws
+        // whatever the text is: shown so the operator can keep clear of them.
+        std::string fixed = "[";
+        if (tr)
+            for (const auto& label : gen::centre_labels(*tr, cfg)) {
+                const auto b = gen::centre_label_box(label);
+                if (b.width <= 0) continue;
+                if (fixed.size() > 1) fixed += ',';
+                fixed += json::Object().add("what", label.what).add("text", label.text).add("x0", b.x0).add("y0", b.y0)
+                             .add("w", b.width).add("h", b.height).add("png", coverage(b.alpha, b.width, b.height)).str();
+            }
+        fixed += "]";
+        return json::Object().add("width", fmt.width).add("height", fmt.height).add_raw("lines", lines)
+            .add_raw("fixed", fixed).str();
     };
     if (live) {
         h.live_text = [live](const idents::Text& text, const std::string& font_path) {

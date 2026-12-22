@@ -385,6 +385,35 @@ static void test_text() {
     CHECK(bright > 200);
     // And the far right of the top band is still pure checkfield.
     CHECK(f.Y(1270, 20) == 0x198);
+
+    // The format and level labels as the page's text preview shows them
+    // cover exactly what the generator burns in.
+    for (const char* name : {"1080p59.94", "720p59.94"}) {
+        GeneratorConfig with, without;
+        with.format = without.format = find_format(name);
+        with.font_path = font;
+        with.default_idents = without.default_idents = false;
+        const Generator a(with), b(without);
+        const auto labels = centre_labels(tr, with);
+        CHECK(labels.size() == 2 && labels[0].text == std::string(name).substr(0, std::string(name).find('.')) &&
+              labels[1].text == "-20 dBFS");
+        std::vector<CentreLabelBox> boxes;
+        for (const auto& l : labels) boxes.push_back(centre_label_box(l));
+        int outside = 0, not_white = 0, changed = 0;
+        for (int y = 0; y < with.format.height; ++y)
+            for (int x = 0; x < with.format.width; ++x) {
+                bool in = false;
+                for (const auto& q : boxes) {
+                    if (x < q.x0 || y < q.y0 || x >= q.x0 + q.width || y >= q.y0 + q.height) continue;
+                    in = true;
+                    if (q.alpha[size_t(y - q.y0) * size_t(q.width) + size_t(x - q.x0)] > 0.999f) not_white += a.base().Y(x, y) < 935;
+                }
+                const bool diff = a.base().Y(x, y) != b.base().Y(x, y);
+                changed += diff;
+                outside += diff && !in;
+            }
+        CHECK(changed > 1000 && outside == 0 && not_white == 0);
+    }
 }
 
 static void test_edge_dashes() {

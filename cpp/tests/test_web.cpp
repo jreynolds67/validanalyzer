@@ -14,7 +14,7 @@
 //     viewer that stops reading is dropped
 //   - controls: declared controls are listed and streamed; a POST is
 //     validated (kind, choice, enabled) and queued for the application;
-//     access is refused without JSON, cross-origin, with a non-loopback Host
+//     access is refused without JSON, cross-origin,
 //     or without the generator password where that is needed
 
 #include "valid/json.hpp"
