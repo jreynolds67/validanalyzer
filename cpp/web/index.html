@@ -1636,8 +1636,13 @@ const GEN = { W: 1920, H: 1080, R: 0.1896 * 1080, IN: 0.845, OUT: 1.05 };
 // so dragging needs no new request. Lines not yet laid out (or with no
 // generator in this build) fall back to the browser's own text rendering.
 // fixed: the format and level labels the generator draws itself, per font.
-const genLayout = { map: new Map(), fixed: new Map(), timer: null, seq: 0, ok: true };
-function genFixed() { return (gen.draft && genLayout.fixed.get(gen.draft.font)) || []; }
+// qr: where it draws its QR code.
+const genLayout = { map: new Map(), fixed: new Map(), qr: null, timer: null, seq: 0, ok: true };
+function genFixed() {
+  const labels = (gen.draft && genLayout.fixed.get(gen.draft.font)) || [];
+  return genLayout.qr && gen.server && gen.server.show_qr ? [...labels, { what: "qr", ...genLayout.qr }] : labels;
+}
+const GEN_FIXED = { format: "video format marker", level: "audio level marker", qr: "QR code" };
 function genKey(font, l) { return JSON.stringify([font, l.text, l.size]); }
 const gen = { server: null, draft: null, dirty: false, sel: 0, allowed: false, fontsLoaded: new Map(), enabled: false };
 const genCtx = document.createElement("canvas").getContext("2d");
@@ -1691,7 +1696,7 @@ function genWarnings(l) {
   if (b.x + b.w > GEN.W || b.y + b.h > GEN.H) w.push("runs off the picture");
   for (const f of genFixed())
     if (b.x < f.x0 + f.w && f.x0 < b.x + b.w && b.y < f.y0 + f.h && f.y0 < b.y + b.h)
-      w.push(`overlaps the ${f.what === "format" ? "video format" : "audio level"} marker`);
+      w.push(`overlaps the ${GEN_FIXED[f.what]}`);
   return w;
 }
 
@@ -1733,9 +1738,14 @@ function genDraw() {
   // of the pointer's reach, so they cannot be picked up.
   genFixed().forEach((f, i) => {
     const box = { x: f.x0, y: f.y0, width: f.w, height: f.h }, id = "gf" + i;
-    const g = svg("g", { class: "fixed" }), m = svg("mask", { id, maskUnits: "userSpaceOnUse", ...box });
-    m.append(svg("image", { href: "data:image/png;base64," + f.png, ...box, preserveAspectRatio: "none" }));
-    g.append(m, svg("rect", { ...box, fill: "#fff", mask: `url(#${id})` }));
+    const g = svg("g", { class: "fixed" });
+    const img = svg("image", { href: "data:image/png;base64," + f.png, ...box, preserveAspectRatio: "none" });
+    if (f.what === "qr") g.append(img);  // a picture; the labels are glyph coverage
+    else {
+      const m = svg("mask", { id, maskUnits: "userSpaceOnUse", ...box });
+      m.append(img);
+      g.append(m, svg("rect", { ...box, fill: "#fff", mask: `url(#${id})` }));
+    }
     svgEl.append(g);
   });
   svgEl.append(svg("g", { id: "gen-over" }));
@@ -1785,11 +1795,12 @@ function genOverlay(snap) {
 // Ask the server for any line it has not laid out yet (debounced).
 function genRequestLayout() {
   if (!gen.draft || !genLayout.ok || !gen.server || !gen.server.can_render) return;
-  const font = gen.draft.font;
-  if (!font || (genLayout.fixed.has(font) && gen.draft.lines.every((l) => genLayout.map.has(genKey(font, l))))) return;
+  const font = gen.draft.font;  // with none, only the QR code can be placed
+  const missing = () => font ? gen.draft.lines.filter((l) => l.text && !genLayout.map.has(genKey(font, l))) : [];
+  if (genLayout.fixed.has(font) && !missing().length) return;
   clearTimeout(genLayout.timer);
   genLayout.timer = setTimeout(async () => {
-    const lines = gen.draft.lines.filter((l) => l.text && !genLayout.map.has(genKey(font, l)));
+    const lines = missing();
     if (!lines.length && genLayout.fixed.has(font)) return;
     const seq = ++genLayout.seq;
     let r;
@@ -1807,6 +1818,7 @@ function genRequestLayout() {
     }
     d.lines.forEach((lay, k) => { if (lay) genLayout.map.set(genKey(font, lines[k]), lay); });
     genLayout.fixed.set(font, d.fixed || []);
+    genLayout.qr = d.qr || null;
     while (genLayout.map.size > 200) genLayout.map.delete(genLayout.map.keys().next().value);
     genDraw(); genStatus();
   }, 120);
