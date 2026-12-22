@@ -1501,10 +1501,22 @@ document.addEventListener("fullscreenchange", fsChanged);
 document.addEventListener("webkitfullscreenchange", fsChanged);
 $("pv-fs").addEventListener("click", () => setFullscreen(!isFullscreen()));
 pvBox.addEventListener("dblclick", e => { if (!e.target.closest("button, .ovl-panel")) setFullscreen(!isFullscreen()); });
+// A key that belongs to the browser or to a field being typed in, not to a
+// shortcut. A checkbox, radio or slider keeps the focus after a click but
+// takes no letters or digits, so shortcuts still work there.
+const keyTaken = e => e.ctrlKey || e.metaKey || e.altKey || e.repeat ||
+  !!e.target.closest("input:not([type=checkbox], [type=radio], [type=range]), textarea, select, [contenteditable]");
+// The shown input (Video Timing's Ref). Nothing to do with one input.
+function pickInput(n) {
+  const vt = (last && last.video_timing) || {}, ins = vt.inputs || [], c = controls.find(x => x.id === "ref_input");
+  if (c && ins.length > 1 && vt.ref !== n && ins.some(v => v.input === n)) send(c, String(n));
+}
 document.addEventListener("keydown", e => {
-  if (setDlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (keyTaken(e)) return;
+  if (e.key === "o" || e.key === "O") { pvOverlay.click(); return; }  // these also with Settings open
+  if (e.key === "1" || e.key === "2") { pickInput(+e.key); return; }
+  if (setDlg.open) return;
   if (e.key === "f" || e.key === "F") { e.preventDefault(); setFullscreen(!isFullscreen()); }
-  else if ((e.key === "o" || e.key === "O") && isFullscreen()) { pvOverlay.click(); }
   else if (e.key === "Escape" && pvBox.classList.contains("pseudo-fs")) setFullscreen(false);
 });
 
@@ -2775,7 +2787,7 @@ const outsideDlg = (e) => {
 setDlg.addEventListener("pointerdown", (e) => { downOutside = outsideDlg(e); });
 setDlg.addEventListener("click", (e) => { if (downOutside && outsideDlg(e)) setDlg.close(); });
 document.addEventListener("keydown", (e) => {
-  if (setDlg.open || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (setDlg.open || keyTaken(e)) return;
   if (e.key === "s" || e.key === "S") { e.preventDefault(); openSettings(); }
 });
 
@@ -3003,8 +3015,8 @@ const TIPS = {
   // Video Timing
   vt: ["Video Timing", `Compares the picture on each input, separately from the audio. Content is how far one input's picture is behind the other's, and Latency is how long the picture took to get here from the generator.
     With matched paths Content reads 0.0 ms, and Latency is only the delay of the equipment in between. Video processing in a path changes both. For lip sync, use AV timing in the channel tables.`],
-  vt_ref: ["Reference input", `The input the other one is compared with, so choose the one you trust. The tables, meters, picture and Listen all follow it.
-    Both inputs are measured all the time, so switching is immediate. With one input, it is always input 1.`],
+  vt_ref: ["Reference input (1, 2)", `The input the other one is compared with, so choose the one you trust. The tables, meters, picture and Listen all follow it.
+    Both inputs are measured all the time, so switching is immediate. The 1 and 2 keys switch too. With one input, it is always input 1.`],
   vt_format: ["Format", `The video format this input is receiving, for example 1080p59.94. If it is not what you meant to send, check the source's output setting and any converter in the path.`],
   vt_qr: ["QR code", `Whether the code in the test picture is being read. It tells the analyzer which source this is and when the picture was made. A green ✓ is normal, and – means no code was found.
     An amber ✓ means the source's clock is not synced, so there is no Latency. If the code is not read, check that Show QR is on and that the picture is not soft, cropped or covered. A phone may be tilted too far.`],
@@ -3037,7 +3049,7 @@ const TIPS = {
   ctl_preview_fps: ["Preview rate", `How many pictures per second are sent to browsers. 30 fps suits most uses; lower it on a slow network or a busy computer. Every frame is still measured, whatever you choose.`],
   ctl_preview_color: ["Preview color", `Color shows the picture as received, and is the normal choice. Luma shows the gray picture the analyzer measures, and takes a little less processing. The measurement is the same either way.`],
   ctl_preview_width: ["Preview resolution", `The size of the picture sent to browsers, never larger than the input. 1280 × 720 is a good balance. 1920 × 1080 is sharper full screen but takes more processing and network. The measurement is not affected.`],
-  overlay: ["Measurement overlay", `Draws what the analyzer has found over the picture in this browser: the clock ring, the band where it follows the hand, and the angle where the event happens. The lines should sit on the clock. If they do not, try Restart measurement.`],
+  overlay: ["Measurement overlay (O)", `Draws what the analyzer has found over the picture in this browser: the clock ring, the band where it follows the hand, and the angle where the event happens. The lines should sit on the clock. If they do not, try Restart measurement. The O key turns it on or off at any time.`],
   ctl_restart: ["Restart measurement", `Throws away the current readings on every channel and finds the clock and tones again, which takes about 20 s. You rarely need it, because the analyzer normally picks up changes by itself.`],
   ctl_marker: ["Insert log marker", `Puts a time-stamped marker in the event list and the log file, so you can find this moment later. Readings are not touched.`],
   ctl_coherence_ref: ["Coherence reference", `The channel all others are compared with in the Coherence column. Auto uses channel 1, or another of 1 to 6 if channel 1 is missing or out of line with the rest. A channel you pick stays, even if it is off.

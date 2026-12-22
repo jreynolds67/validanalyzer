@@ -327,7 +327,9 @@ v210 capture, and ≈ 7 kB more per frame. **Preview resolution** (640, 960, 128
 1920) trades sharpness, mainly full screen, against cost: 1280 is about
 four times the encoding of 640 (≈ 7 ms colour). The full-screen button on
 the picture (or **F**, or a double-click) shows the picture and overlay
-together full screen; **O** toggles the overlay there, **Esc** leaves.
+together full screen; **Esc** leaves. **O** toggles the overlay at any time,
+and with two inputs **1** and **2** choose the one shown (Video Timing's
+Ref). The keys do nothing while a field is being typed in.
 
 The input is read on its own capture thread (spec §5.3) into a ~1 s queue,
 and the 16 channels are analysed in parallel, so the per-second analysis
