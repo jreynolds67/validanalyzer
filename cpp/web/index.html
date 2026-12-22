@@ -2960,207 +2960,165 @@ connect();
 setInterval(tick, 1000);
 
 // ---- tooltips ----------------------------------------------------------
-// One entry per field (Jack, Dec 22): t = name, d = what it is, e = what to
-// expect, a = what changes it; a setting has x = what it affects. An
-// element points at its entry with data-help="key"; tipOn() also gives it
-// a line saying what it shows right now, which goes on top.
+// One entry per field (Jack, Dec 22): its name, then plain sentences that
+// say what it is, what to expect and what changes it (for a setting, what
+// it affects). No "Expect:" style labels. An element points at its entry
+// with data-help="key"; tipOn() also gives it a line saying what it shows
+// right now, which goes on top.
 const TIPS = {
   // Readout tables
-  ch: { t: "Channel", d: "The input audio channel this row measures.",
-    e: "LOCKED on every channel that carries test tone.",
-    a: "Audio routing and channel mapping. If a tone turns up on the wrong row, channels have been swapped or shuffled on the way here." },
-  label: { t: "Label", d: "Your own name for this channel. It is a note, not a measurement.",
-    e: "The channel name used in your plant.", a: "Settings › Analyzer › Channel names. It stays with the channel number even if the signal moves." },
-  roles: { t: "5.1 role", d: "Which 5.1 channel this audio is meant to be, worked out from the tone itself.",
-    e: "One lit square under the position you wired. GLITS groups D to H are stereo pairs and light none.",
-    a: "Swapped channels light the wrong square. A BLITS downmix lights every channel mixed into it. ↓ in the square means inverted polarity." },
-  glits: { t: "GLITS L/R", d: "Which side of a stereo pair this is. A left tone has one short gap per cycle, a right tone has two.",
-    e: "L (red) on left channels, R (green) on right channels, nothing on BLITS channels.",
-    a: "A swapped pair shows R then L. Both lit means left and right have been mixed to mono." },
-  grp: { t: "Group", d: "Which stereo pair or 5.1 set the tone belongs to: GLITS A to H by tone frequency, BLITS 1 or 2 (blue) by its last tone.",
-    e: "The same letter on both channels of a pair. VALID on 16 channels reads A on 1–2 through H on 15–16.",
-    a: "Different letters inside a pair mean channels from two sources were combined. A sample-rate error large enough to shift the tone by over 1.5 Hz shows no letter." },
-  polarity: { t: "Polarity", d: "Whether this channel's waveform is upside down. A pulsing ↓ means inverted; an amber ? means the phase is shifted too far to tell.",
-    e: "No mark.", a: "A phase-invert switch, a reversed balanced cable (pins 2 and 3), or, for the ?, an EQ or filter in the path." },
-  glass: { t: "Glass", d: "The test signal comes from a MatchBox Glass phone in front of the camera, so timing includes the camera and microphone.",
-    e: "Shown only while a Glass phone is in the picture.", a: "Phone distance from the microphone: sound takes about 3 ms per meter." },
-  av: { t: "AV timing", d: "Lip sync at a glance. The bar runs right when audio is late and left when it is early, one box per ms.",
-    e: "Close to the center. Green to 10 ms, amber to 15 ms, red beyond. A blue marker is still settling.",
-    a: "The same delays as the number beside it." },
-  offset: { t: "Offset", d: "How far this channel's audio is from the picture. + is audio late, − is audio early. The analyzer's own fixed error is already removed.",
-    e: (s) => `0.0 ms when in sync. Green within ±${s.green_ms} ms, amber within ±${s.amber_ms} ms, red beyond.`,
-    a: "Any delay that is not matched on the other side. Video processing (frame syncs, scalers, switchers) makes audio early; audio processing makes it late. One frame at 59.94 is 16.7 ms. Correct it by delaying whichever is early." },
-  raw: { t: "Raw offset", d: "How far this channel's audio is from the picture, before calibration. + is audio late, − is audio early. It includes the input's own fixed A/V error.",
-    e: "The true offset plus a small constant that is the same on every channel. Compare channels with each other until UNCAL clears.",
-    a: "Any delay that is not matched on the other side. Video processing makes audio early; audio processing makes it late. One frame at 59.94 is 16.7 ms." },
-  coh: { t: "Coherence", d: "How closely this channel's tone lines up with the reference channel, in audio samples (48 samples = 1 ms). + is later. VALID and GLITS tones only.",
-    e: "0.00 on channels that traveled together. White to ±0.01, yellow to ±0.05, red beyond. An amber reference means the normal reference channel could not be used.",
-    a: "Channels taking different paths, separate sample-rate converters, per-channel delay, EQ or filters. Pick the reference in Settings › Analyzer." },
-  level: { t: "Level", d: "Peak level of the line-up tone alone, leaving out its gaps and any voice idents.",
-    e: "Your line-up level: −20 dBFS (SMPTE, and our generator) or −18 dBFS (EBU), equal on every channel. BLITS downmix channels read a few dB lower.",
-    a: "Gain, faders, trims and downmix levels anywhere in the path." },
-  std: { t: "Jitter", d: "How much the offset moved over the last few cycles (standard deviation).",
-    e: "Near 0.00 on a clean digital path, normally under 0.1 ms.",
-    a: "Video compression, picture or audio noise, and any delay that is drifting. It also rises briefly after a real change in offset." },
-  cycles: { t: "Cycles", d: "How many test-signal cycles this channel has been timed on since it was found.",
-    e: "Up by one about every 4 s (12 s for BLITS). A channel locks at 3 (2 for BLITS).",
-    a: "It stops when the tone or the clock picture is missing, and starts again from 0 after the tone is lost or changed, a break in the input, or a restart." },
-  tone: { t: "Tone frequency", d: "The measured frequency of this channel's line-up tone. It decides the group letter.",
-    e: "A 979.5, B 432.6, C 989.5, D 436.6, E 1005.2, F 444.3, G 1014.0, H 448.6 Hz. Usually blank on BLITS, whose tone keeps changing.",
-    a: "The source tone, and sample-rate errors: a 0.1% pull-up or pull-down moves it by up to 1 Hz." },
+  ch: ["Channel", `The input audio channel this row measures. Every channel carrying test tone should be LOCKED.
+    If a tone turns up on the wrong row, channels were swapped or shuffled by the audio routing on the way here.`],
+  label: ["Label", `Your own name for this channel, set in Settings › Analyzer › Channel names. It is a note, not a measurement, so it stays with the channel number even if the signal moves.`],
+  roles: ["5.1 role", `Which 5.1 channel this audio is meant to be, worked out from the tone itself. You should see one lit square under the position you wired; GLITS groups D to H are stereo pairs and light none.
+    Swapped channels light the wrong square, and a BLITS downmix lights every channel mixed into it. A ↓ in the square means the polarity is inverted.`],
+  glits: ["GLITS L/R", `Which side of a stereo pair this is. A left tone has one short gap per cycle and lights red; a right tone has two and lights green. BLITS channels light neither.
+    If a pair shows R then L, its channels are swapped. Both lit means left and right were mixed to mono.`],
+  grp: ["Group", `Which stereo pair or 5.1 set the tone belongs to: GLITS A to H by its frequency, or BLITS 1 or 2 (blue) by its last tone. Both channels of a pair should show the same letter, and 16 channels of VALID read A on 1–2 through H on 15–16.
+    Different letters inside a pair mean channels from two sources were combined. No letter means the tone is more than 1.5 Hz off, usually from a sample-rate error.`],
+  polarity: ["Polarity", `Whether this channel's waveform is upside down. Normally there is no mark: a pulsing ↓ means it is inverted, and an amber ? means its phase is shifted too far to tell.
+    A phase-invert switch or a reversed balanced cable (pins 2 and 3) causes the ↓. An EQ or filter in the path can cause the ?.`],
+  glass: ["Glass", `The test signal comes from a MatchBox Glass phone in front of the camera, so the timing includes the camera and microphone. Keep the phone close to the microphone, because sound takes about 3 ms to travel each meter.`],
+  av: ["AV timing", `Lip sync at a glance. The bar runs right when audio is late and left when it is early, one box per ms. In sync, it stays close to the center: green reaches 10 ms, amber 15 ms, and red is anything beyond. A blue marker is still settling.
+    It moves with the same delays as the number beside it.`],
+  offset: ["Offset", (s) => `How far this channel's audio is from the picture: + when audio is late, − when it is early. In sync it reads 0.0 ms. It is green within ±${s.green_ms} ms, amber within ±${s.amber_ms} ms and red beyond.
+    Video processing such as frame syncs, scalers and switchers makes audio early, and audio processing makes it late. One frame at 59.94 is 16.7 ms. To correct it, delay whichever is early.`],
+  raw: ["Raw offset", `How far this channel's audio is from the picture before calibration: + when audio is late, − when it is early. It includes a small fixed error from the input itself, the same on every channel, so compare channels with each other until UNCAL clears.
+    Video processing makes audio early and audio processing makes it late. One frame at 59.94 is 16.7 ms.`],
+  coh: ["Coherence", `How closely this channel's tone lines up with the reference channel, in audio samples (48 samples = 1 ms, and + is later). It works on VALID and GLITS tones. Channels that traveled together read 0.00; yellow starts past ±0.01 and red past ±0.05.
+    Different paths, separate sample-rate converters, a per-channel delay, EQ or filters all move it. The reference is set in Settings › Analyzer, and turns amber if the normal one could not be used.`],
+  level: ["Level", `The peak level of the line-up tone alone, leaving out its gaps and any voice idents. It should match your line-up level on every channel: −20 dBFS for SMPTE and our generator, −18 dBFS for EBU. BLITS downmix channels read a few dB lower.
+    Any gain, fader or trim in the path changes it.`],
+  std: ["Jitter", `How much the offset has moved over the last few cycles. On a clean digital path it sits near 0.00, and it normally stays under 0.1 ms.
+    Video compression, noise or a drifting delay will raise it, and it jumps briefly after a real change in offset.`],
+  cycles: ["Cycles", `How many test-signal cycles this channel has been timed on since it was found. It goes up by one about every 4 s, or every 12 s for BLITS, and the channel locks at 3 (2 for BLITS).
+    It stops while the tone or the clock picture is missing. Losing or changing the tone, a break in the input, or a restart sets it back to 0.`],
+  tone: ["Tone frequency", `The measured frequency of this channel's line-up tone, which decides its group letter: A 979.5, B 432.6, C 989.5, D 436.6, E 1005.2, F 444.3, G 1014.0, H 448.6 Hz. It is usually blank on BLITS, whose tone keeps changing.
+    A sample-rate error shifts it. A 0.1% pull-up or pull-down moves it by up to 1 Hz.`],
   // Meters
-  meters: { t: "Audio meters", d: "Peak level of everything on each input channel, tone or program. Click a channel to clear its peak and clip light.",
-    e: "Line-up tone sits at the −20 mark, where green turns amber. Tone drops out briefly at each gap. Red starts at −9.",
-    a: "Source level and gain in the path. The clip light means a sample reached full scale; it clears after 5 s." },
-  peak_hold: { t: "Peak hold", d: "The highest level on this channel in dBFS, held for 2 s and then falling.",
-    e: "−20 with line-up tone from our generator, −18 with EBU tone.", a: "Source level and gain in the path. Click the channel to clear it." },
+  meters: ["Audio meters", `The peak level of everything on each input channel, tone or program. Line-up tone sits at the −20 mark, where green turns amber, and dips briefly at each gap. Red starts at −9.
+    The clip light means a sample reached full scale, and clears after 5 s. Click a channel to clear its peak and clip light.`],
+  peak_hold: ["Peak hold", `The highest level on this channel in dBFS, held for 2 s before it falls. Line-up tone from our generator reads −20, and EBU tone −18. Click the channel to clear it.`],
   // Video Timing
-  vt_ref: { t: "Reference input", d: "The input the other one is compared with. The tables, meters, picture and Listen all follow it.",
-    e: "The input you trust as correct. With one input it is always input 1.", a: "Click the other input's button to switch. Both keep being measured, so there is no wait." },
-  vt_format: { t: "Format", d: "The video format this input is receiving.", e: "The format you meant to send, for example 1080p59.94.",
-    a: "The source's output format and any converter in the path." },
-  vt_qr: { t: "QR code", d: "Whether the code in the test picture is being read. It tells the analyzer which source this is and when the picture was made.",
-    e: "Green ✓. Amber ✓ means it was read but has no usable time, so Latency is blank. – means no code.",
-    a: "Show QR in the generator, and a picture that is soft, cropped, covered or (from a phone) tilted. Amber: the source's clock is not synced." },
-  vt_content: { t: "Content", d: "How much later this input's picture is than the reference input's, when both show the same source. + is later.",
-    e: "0.0 ms when both paths have the same delay. The reference always reads 0.0. Range ±2 s.",
-    a: "Different processing in the two paths. Each frame sync, scaler or switcher usually adds a frame or more (16.7 ms at 59.94)." },
-  vt_latency: { t: "Latency", d: "How long the picture took from the generator to here, using the time in its QR code. (n/5) is how far to trust it: the worse of the two clocks.",
-    e: "Near 0 looped straight back, plus the delay of each device in between. 5/5 is PTP, 4/5 a good local NTP server, 2/5 typical internet NTP. Below 0 means the clocks disagree.",
-    a: "Video processing (one frame at 59.94 is 16.7 ms), and how well both ends are synced to time." },
+  vt_ref: ["Reference input", `The input the other one is compared with, so choose the one you trust. The tables, meters, picture and Listen all follow it.
+    Both inputs are measured all the time, so switching is immediate. With one input, it is always input 1.`],
+  vt_format: ["Format", `The video format this input is receiving, for example 1080p59.94. If it is not what you meant to send, check the source's output setting and any converter in the path.`],
+  vt_qr: ["QR code", `Whether the code in the test picture is being read. It tells the analyzer which source this is and when the picture was made. A green ✓ is normal, and – means no code was found.
+    An amber ✓ means the source's clock is not synced, so there is no Latency. If the code is not read, check that Show QR is on and that the picture is not soft, cropped or covered. A phone may be tilted too far.`],
+  vt_content: ["Content", `How much later this input's picture is than the reference input's when both show the same source. It reads 0.0 ms when both paths have the same delay, and can measure up to ±2 s. The reference always reads 0.0.
+    Each extra frame sync, scaler or switcher in one path usually adds a frame or more, which is 16.7 ms at 59.94.`],
+  vt_latency: ["Latency", `How long the picture took to get here from the generator, using the time in its QR code. Looped straight back it is near 0, and each video device in between adds to it, often by a frame (16.7 ms at 59.94).
+    The (n/5) is how far to trust it, set by the worse of the two clocks: 5 is PTP, 4 a good local NTP server, 2 typical internet NTP. A reading below 0 means the clocks disagree.`],
   // Status & Controls
-  input: { t: "Input", d: "The format being received and where it comes from: the capture card, a file, or the built-in generator.",
-    e: "The format and source you meant to measure.", a: "The source's output format, and the input chosen in the analyzer's config file." },
-  transport: { t: "Transport timing", d: "Where this input's frames start compared with house timing (the PTP frame grid). + is late. It is not a network delay.",
-    e: "0 lines 0 px from a source locked to house timing. “No PTP” is normal for SDI, files and the built-in generator.",
-    a: "The source's PTP lock and its output timing (phase) adjustment." },
-  st2110: { t: "2110 status", d: "The capture card's PTP lock, and how the incoming audio is split into 2110 flows.",
-    e: "Green: PTP locked, and the flows and channels you sent. Amber is a warning, red is no PTP lock. No 2110 input is normal for other sources.",
-    a: "The PTP network, and the flows connected to the card. Two PTP grandmasters, or a channel count that differs from the config, raise a warning." },
-  listen: { t: "Listen", d: "Plays input audio in this browser: one channel, a pair, or all 16 (odd left, even right).",
-    e: "Steady tone with short gaps on a VALID or GLITS channel.", x: "Only what you hear. The measurement is not touched, and the sound runs a little behind the input." },
-  listen_vol: { t: "Listen volume", d: "How loud Listen plays in this browser.", e: "The middle plays at the original level, fully right adds 12 dB.", x: "Only what you hear." },
-  uncal: { t: "Uncalibrated", d: "There is no stored calibration for this format and source, so the tables show raw readings that include the input's own fixed A/V error.",
-    e: "Not shown once calibrated. The built-in generator loop calibrates itself at start.",
-    a: "Changing format or source to one with no entry in the calibration file." },
-  offsets_active: { t: "Offsets active", d: "The built-in generator is sending audio with deliberate test errors.",
-    e: "Not shown in normal use.", a: "Delays, inversion or phase set in Settings › Generator › Offsets. Clear them with Zero all, then Apply offsets." },
-  settings: { t: "Settings (S)", d: "Columns, analyzer controls, status, time servers, events and the generator." },
-  fullscreen: { t: "Full screen (F)", d: "Fills the screen with this page. F or Esc leaves it. Double-clicking the picture does the same." },
-  set_close: { t: "Close (Esc)", d: "Closes Settings. Generator changes you have not applied stay here as a draft." },
+  input: ["Input", `The format being received and where it comes from: the capture card, a file or the built-in generator. The format follows the source's output, and the source is chosen in the analyzer's config file.`],
+  transport: ["Transport timing", `Where this input's frames start compared with house timing (the PTP frame grid), with + meaning late. A source locked to house timing reads 0 lines 0 px. SDI, files and the built-in generator show “No PTP”, which is normal.
+    It changes with the source's PTP lock and its output timing adjustment. Network delay is not part of it.`],
+  st2110: ["2110 status", `The capture card's PTP lock, and how the incoming audio is split into 2110 flows. Green means PTP is locked, amber is a warning and red means no PTP lock. Other kinds of input show “No 2110 input”, which is normal.
+    A warning usually means a flow is not connected, its channel count differs from the config, or two PTP grandmasters are in use.`],
+  listen: ["Listen", `Plays input audio in this browser: one channel, a pair, or all 16 with odd channels left and even channels right. A VALID or GLITS channel sounds like a steady tone with short gaps.
+    It runs a little behind the input and does not affect the measurement.`],
+  listen_vol: ["Listen volume", `How loud Listen plays in this browser. The middle is the original level, and fully right adds 12 dB.`],
+  uncal: ["Uncalibrated", `There is no stored calibration for this format and source, so the tables show raw readings that include the input's own fixed A/V error. It clears once this format and source are in the calibration file.
+    The built-in generator loop calibrates itself at start.`],
+  offsets_active: ["Offsets active", `The built-in generator is sending audio with deliberate test errors, set in Settings › Generator › Offsets. In normal use this is not shown. To clear it, press Zero all there, then Apply offsets.`],
+  settings: ["Settings (S)", `Columns, analyzer controls, status, time servers, events and the generator.`],
+  fullscreen: ["Full screen (F)", `Fills the screen with this page. F or Esc leaves it, and double-clicking the picture does the same.`],
+  set_close: ["Close (Esc)", `Closes Settings. Generator changes you have not applied stay here as a draft.`],
   // Settings › Columns
-  col_all: { t: "Show all", d: "Turns every column on.", x: "This browser only." },
-  col_default: { t: "Use default", d: "Drops this browser's own choice and follows the saved default again.", x: "This browser only." },
-  col_clear: { t: "Clear saved default", d: "Forgets the saved default, going back to the one in the config file.", x: "Every browser without its own choice." },
-  col_save: { t: "Set as default", d: "Saves the columns shown now as the default. It is kept when the analyzer restarts.", x: "Every browser without its own choice." },
+  col_all: ["Show all", `Turns every column on, in this browser only.`],
+  col_default: ["Use default", `Drops this browser's own choice of columns and follows the saved default again.`],
+  col_clear: ["Clear saved default", `Forgets the saved default and goes back to the one in the config file. Browsers with their own choice keep it.`],
+  col_save: ["Set as default", `Saves the columns shown now as the default for every browser that has not made its own choice. It is kept when the analyzer restarts.`],
   // Settings › Analyzer
-  ctl_preview_fps: { t: "Preview rate", d: "How many pictures per second are sent to browsers.", e: "30 fps suits most uses. Lower it on a slow network or a busy computer.",
-    x: "Only how smooth the picture looks. Every frame is measured whatever you choose." },
-  ctl_preview_color: { t: "Preview color", d: "Color shows the picture as received. Luma shows the gray picture the analyzer measures.", e: "Color. Use Luma to see what the analyzer sees.",
-    x: "Only the picture in the browser. Color takes a little more processing." },
-  ctl_preview_width: { t: "Preview resolution", d: "The size of the picture sent to browsers. It is never larger than the input.", e: "1280 × 720. Use 1920 × 1080 for a sharper full screen.",
-    x: "Only the picture in the browser. Larger takes more processing and network." },
-  overlay: { t: "Measurement overlay", d: "Draws what the analyzer has found over the picture: the clock ring, the band where it follows the hand, and the angle where the event happens.",
-    e: "The lines sit on the clock. If they do not, the clock was not found properly; try Restart measurement.", x: "Only the picture in this browser." },
-  ctl_restart: { t: "Restart measurement", d: "Throws away the current readings and finds the clock and tones again.", e: "Readings return in about 20 s. You rarely need it: changes are normally picked up by themselves.",
-    x: "All channels on all inputs." },
-  ctl_marker: { t: "Insert log marker", d: "Puts a time-stamped marker in the event list and the log file, so you can find this moment later.", x: "Only the log. Readings are not touched." },
-  ctl_coherence_ref: { t: "Coherence reference", d: "The channel the others are compared with in the Coherence column.",
-    e: "Auto: channel 1, or another of 1 to 6 if channel 1 is missing or out of line with the rest. A channel you pick stays, even if it is off.",
-    x: "Every value in the Coherence column. Offsets do not change." },
-  names_ch: { t: "Channel name", d: "The name shown for this channel in the Label column.", e: "What the input carries here, for example “Main L”. Up to 24 characters.", x: "Only the label. It does not change what is measured or generated." },
-  names_edit: { t: "Edit names", d: "Asks for the generator password, then lets you change the channel names." },
-  names_save: { t: "Save names", d: "Stores the names on the analyzer, where they are kept after a restart.", x: "The Label column in every browser." },
+  ctl_preview_fps: ["Preview rate", `How many pictures per second are sent to browsers. 30 fps suits most uses; lower it on a slow network or a busy computer. Every frame is still measured, whatever you choose.`],
+  ctl_preview_color: ["Preview color", `Color shows the picture as received, and is the normal choice. Luma shows the gray picture the analyzer measures, and takes a little less processing. The measurement is the same either way.`],
+  ctl_preview_width: ["Preview resolution", `The size of the picture sent to browsers, never larger than the input. 1280 × 720 is a good balance. 1920 × 1080 is sharper full screen but takes more processing and network. The measurement is not affected.`],
+  overlay: ["Measurement overlay", `Draws what the analyzer has found over the picture in this browser: the clock ring, the band where it follows the hand, and the angle where the event happens. The lines should sit on the clock. If they do not, try Restart measurement.`],
+  ctl_restart: ["Restart measurement", `Throws away the current readings on every channel and finds the clock and tones again, which takes about 20 s. You rarely need it, because the analyzer normally picks up changes by itself.`],
+  ctl_marker: ["Insert log marker", `Puts a time-stamped marker in the event list and the log file, so you can find this moment later. Readings are not touched.`],
+  ctl_coherence_ref: ["Coherence reference", `The channel all others are compared with in the Coherence column. Auto uses channel 1, or another of 1 to 6 if channel 1 is missing or out of line with the rest. A channel you pick stays, even if it is off.
+    Changing it changes every Coherence value, but no offsets.`],
+  names_ch: ["Channel name", `The name shown for this channel in the Label column, up to 24 characters. Use whatever the input carries here, such as “Main L”. It does not change what is measured or generated.`],
+  names_edit: ["Edit names", `Asks for the generator password, then lets you change the channel names.`],
+  names_save: ["Save names", `Stores the names on the analyzer and shows them in every browser. They are kept after a restart.`],
   // Settings › Status
-  st_cycle: { t: "Cycle", d: "How long the test signal takes to repeat: one turn of the clock. BLITS runs over three turns.",
-    e: "4.004 s at 59.94 or 29.97, 4.000 s at 50 or 60. BLITS is three times that.",
-    a: "The source's frame rate. Any other value means the signal is being played or converted at the wrong speed." },
-  st_event: { t: "Video event", d: "How the analyzer finds the moment in the picture that audio is timed against. The fit is how closely the clock hand follows a steady turn.",
-    e: "“hand”, with a fit of a few hundredths of a degree. “flash” works but is less precise. “none” means no clock was found. A Glass phone reads “glass fade”.",
-    a: "A soft, noisy, cropped or partly covered clock, dropped or repeated frames, or no test picture." },
-  st_updated: { t: "Updated", d: "When this page last heard from the analyzer.", e: "“just now”. After 5 s a red banner says the readings are old.",
-    a: "The network between this browser and the analyzer, or the analyzer being stopped." },
-  st_stream: { t: "Stream", d: "How long the input has been running, and how many breaks it has had. Each break clears the readings and starts again.",
-    e: "The time keeps counting and the number of breaks (discontinuities) stays the same.",
-    a: "Input signal loss, format changes, a computer too busy to keep up, and Restart measurement." },
-  st_profile: { t: "Analyzer profile", d: "The description of the test signal the analyzer expects at this format.",
-    e: "A profile that matches the input format. UNVERIFIED means it was worked out from another format and not yet checked on a real recording.",
-    a: "The input format. A Glass phone uses none." },
+  st_cycle: ["Cycle", `How long the test signal takes to repeat, which is one turn of the clock: 4.004 s at 59.94 or 29.97, and 4.000 s at 50 or 60. BLITS takes three turns.
+    Any other value means the signal is being played or converted at the wrong speed.`],
+  st_event: ["Video event", `How the analyzer finds the moment in the picture that audio is timed against. It should read “hand”, with a fit of a few hundredths of a degree, or “glass fade” with a Glass phone. “flash” works but is less precise, and “none” means no clock was found.
+    A soft, noisy, cropped or covered clock makes the fit worse, and so do dropped or repeated frames.`],
+  st_updated: ["Updated", `When this page last heard from the analyzer. It should say “just now”. If it falls more than 5 s behind, a red banner warns that the readings are old. Check that the analyzer is running and that this browser can reach it.`],
+  st_stream: ["Stream", `How long the input has been running and how many breaks (discontinuities) it has had. The time should keep counting while the number of breaks stays the same, because each break clears the readings.
+    Signal loss, a format change, an overloaded computer or Restart measurement all add one.`],
+  st_profile: ["Analyzer profile", `The description of the test signal the analyzer expects, chosen to match the input format. A Glass phone uses none. UNVERIFIED means it was worked out from another format and has not been checked on a real recording yet.`],
   // Settings › Clock
-  ntp_live: { t: "Time server in use", d: "The server the analyzer is taking its time from now.", e: "“in use” and your primary server.",
-    a: "The server or the network to it. On “fallback”, the primary is not answering. “not synced” leaves Latency without a trusted time." },
-  ntp_primary: { t: "Primary time server", d: "The NTP server the analyzer sets its own time from.", e: "The name or IP address of a server on your own network, ideally the same one the source uses.",
-    x: "Latency and its (n/5) score only. Lip sync readings do not use it. A nearby server scores higher than one on the internet. Blank turns NTP off." },
-  ntp_fallback: { t: "Fallback time server", d: "The NTP server used when the primary stops answering.", e: "A second server on your network. Blank for none.", x: "Latency and its (n/5) score only." },
-  ntp_save: { t: "Save", d: "Uses these servers from now on.", e: "A few seconds of “not synced” while it asks the new server.", x: "Latency only." },
-  ntp_reset: { t: "Reset", d: "Goes back to the servers in the config file.", x: "Latency only." },
+  ntp_live: ["Time server in use", `The server the analyzer is taking its time from. Normally that is your primary. “Fallback” means the primary is not answering, and “not synced” means neither is, so Latency has no trusted time. Check the server and the network to it.`],
+  ntp_primary: ["Primary time server", `The NTP server the analyzer gets its time from, by name or IP address. Use one on your own network if you can, ideally the same one the source uses. Leave it blank to turn NTP off.
+    It affects only Latency and its (n/5) score, where a nearby server scores higher than one on the internet. Lip sync does not use it.`],
+  ntp_fallback: ["Fallback time server", `The NTP server used when the primary stops answering, ideally a second one on your network. Leave it blank for none. Like the primary, it affects only Latency.`],
+  ntp_save: ["Save", `Switches to these servers now. It may say “not synced” for a few seconds while the new server answers.`],
+  ntp_reset: ["Reset", `Goes back to the servers in the config file.`],
   // Settings › Events
-  events: { t: "Events", d: "What the analyzer has noticed, newest first: locks, losses, changes in offset, and settings changed by operators.",
-    e: "Quiet once every channel is locked.", a: "Any change in the signal. Repeated losses point to an unstable source. Times are UTC." },
+  events: ["Events", `What the analyzer has noticed, newest first, with times in UTC: locks, losses, changes in offset, and settings changed by operators. It goes quiet once every channel is locked. Repeated losses point to an unstable source.`],
   // Generator password
-  pw_asked: { t: "Security question", d: "The question chosen when the password was set. Answer it to set a new password." },
-  pw_current: { t: "Current password", d: "The generator password in use now." },
-  pw_new: { t: "Password", d: "Unlocks the generator settings and channel names in this browser tab.", x: "Only those. Everything else on the page is open to everyone." },
-  pw_again: { t: "Repeat password", d: "The same password again, to catch typing mistakes." },
-  pw_question: { t: "Security question", d: "What Forgot password will ask. Anyone who opens this page can read it, so do not put the answer in it." },
-  pw_answer: { t: "Answer", d: "The answer to the security question. Upper and lower case do not matter." },
-  pw_forgot: { t: "Forgot password", d: "Sets a new password after you answer the security question." },
-  pw_setq: { t: "Security question", d: "Changes the question and answer used by Forgot password." },
-  pw_change: { t: "Change password", d: "Replaces the generator password. You need the current one." },
-  pw_lock: { t: "Lock", d: "Locks the generator settings and channel names in this browser tab. The generator keeps running as it is." },
+  pw_asked: ["Security question", `The question chosen for this password. Answer it to set a new one.`],
+  pw_current: ["Current password", `The generator password in use now.`],
+  pw_new: ["Password", `Unlocks the generator settings and channel names in this browser tab. Everything else on the page is open to everyone.`],
+  pw_again: ["Repeat password", `The same password again, to catch typing mistakes.`],
+  pw_question: ["Security question", `What Forgot password will ask. Anyone who opens this page can read it, so do not put the answer in it.`],
+  pw_answer: ["Answer", `The answer to the security question. Upper and lower case do not matter.`],
+  pw_forgot: ["Forgot password", `Sets a new password after you answer the security question.`],
+  pw_setq: ["Security question", `Changes the question and answer used by Forgot password.`],
+  pw_change: ["Change password", `Replaces the generator password. You need the current one.`],
+  pw_lock: ["Lock", `Locks the generator settings and channel names in this browser tab. The generator keeps running as it is.`],
   // Generator › Text
-  g_canvas: { t: "Text layout", d: "The text on the generated picture. Drag a line to move it, or a corner to resize it. It snaps to centers; hold Shift to place it freely.", e: "Text clear of the clock and the QR code.",
-    x: "The generator's picture, once saved. Text over the clock can disturb the timing." },
-  g_font: { t: "Font", d: "The typeface for all text lines.", e: "Any font from the generator's fonts folder. With none chosen, no text is drawn.", x: "The generator's picture, once saved." },
-  g_text: { t: "Text", d: "What this line says, for example a source or studio name.", e: "Up to 120 characters, 8 lines in all.", x: "The generator's picture, once saved." },
-  g_color: { t: "Color", d: "The color of this line.", e: "White is easiest to read.", x: "The generator's picture, once saved." },
-  g_size: { t: "Size", d: "Line height as a percentage of picture height.", e: "1 to 25%. 4.5% is about 49 lines at 1080.", x: "The generator's picture, once saved." },
-  g_x: { t: "X position", d: "Left edge of the line as a percentage of picture width.", e: "0 to 98%. 0 is the left edge of the picture.", x: "The generator's picture, once saved." },
-  g_y: { t: "Y position", d: "Top edge of the line as a percentage of picture height.", e: "0 to 98%. 0 is the top of the picture.", x: "The generator's picture, once saved." },
-  g_step: { t: "Nudge", d: "Moves the value by 0.1. Hold Shift for 1, or hold the button to repeat." },
-  g_remove: { t: "Remove line", d: "Takes this line out. Nothing changes on the output until you save." },
-  g_add: { t: "Add line", d: "Adds a text line below the last one, up to 8." },
-  g_save: { t: "Save", d: "Saves the text and puts it on the generator's picture. It is kept when the analyzer restarts." },
-  g_revert: { t: "Revert", d: "Throws away the changes on this tab that you have not saved or applied." },
+  g_canvas: ["Text layout", `The text on the generated picture. Drag a line to move it, or a corner to resize it. It snaps to centers; hold Shift to place it freely.
+    Keep text clear of the clock and the QR code, because covering them can disturb the timing. The picture changes when you save.`],
+  g_font: ["Font", `The typeface for all text lines, from the generator's fonts folder. With none chosen, no text is drawn.`],
+  g_text: ["Text", `What this line says, for example a source or studio name. A line can have up to 120 characters, and there can be 8 lines.`],
+  g_color: ["Color", `The color of this line. White is the easiest to read.`],
+  g_size: ["Size", `The height of this line as a percentage of picture height, from 1 to 25%. 4.5% is about 49 picture lines at 1080.`],
+  g_x: ["X position", `How far the left edge of this line is from the left of the picture, from 0 to 98% of its width.`],
+  g_y: ["Y position", `How far the top of this line is from the top of the picture, from 0 to 98% of its height.`],
+  g_step: ["Nudge", `Moves the value by 0.1. Hold Shift for 1, or hold the button to repeat.`],
+  g_remove: ["Remove line", `Takes this line out. Nothing changes on the output until you save.`],
+  g_add: ["Add line", `Adds a text line below the last one, up to 8.`],
+  g_save: ["Save", `Saves the text and puts it on the generator's picture. It is kept when the analyzer restarts.`],
+  g_revert: ["Revert", `Throws away the changes here that you have not saved or applied.`],
   // Generator › Offsets
-  off_all: { t: "All channels", d: "Delays the audio on every generator channel, to test the analyzer or your correction. + is audio late.",
-    e: "0 for normal use. Up to ±6000 ms, but VALID tones can only be read within ±2000.", x: "Every channel's Offset moves by this amount. Coherence does not." },
-  off_units: { t: "Units", d: "Enter offsets in milliseconds or in audio samples.", e: "ms for lip sync, samples for fine coherence tests. 48 samples = 1 ms.", x: "Only how the numbers are shown here." },
-  off_ch: { t: "Channel offset", d: "Extra delay on this generator channel, added to All channels. + is audio late.",
-    e: "0 for normal use. Up to ±6000 ms, but VALID tones can only be read within ±2000.", x: "This channel's Offset and Coherence. It shows within a cycle or two." },
-  off_phase: { t: "Phase", d: "Shifts this channel's tone without moving its gaps, the way an EQ or filter does. VALID tones only.", e: "0 (blank) for normal use. ±20 samples.",
-    x: "This channel's Coherence, while its Offset stays put. Large values make polarity read ?." },
-  off_inv: { t: "Invert", d: "Turns this channel's waveform upside down, like a reversed cable.", e: "Off for normal use.", x: "A pulsing ↓ appears in this channel's ident square. Offset does not change." },
-  off_zero: { t: "Zero all", d: "Sets every delay, phase and invert here back to nothing. Press Apply offsets to send it." },
-  off_apply: { t: "Apply offsets", d: "Sends these test errors to the generator.", e: "OFFSETS ACTIVE shows on this page and on the picture until all are zero. A restart goes back to the config file's offsets, normally none.",
-    x: "The generated audio. Readings follow within a cycle or two." },
+  off_all: ["All channels", `Delays the audio on every generator channel, to test the analyzer or your correction. + makes audio late. Leave it at 0 for normal use. It goes up to ±6000 ms, but VALID tones can only be read within ±2000.
+    Every channel's Offset moves by this amount, while Coherence stays the same.`],
+  off_units: ["Units", `Whether you type offsets in milliseconds or in audio samples (48 samples = 1 ms). Use ms for lip sync and samples for fine coherence tests. Changing it does not change the offsets themselves.`],
+  off_ch: ["Channel offset", `Extra delay on this generator channel, added to All channels. + makes audio late. Leave it at 0 for normal use. It goes up to ±6000 ms, but VALID tones can only be read within ±2000.
+    This channel's Offset and Coherence follow it within a cycle or two.`],
+  off_phase: ["Phase", `Shifts this channel's tone without moving its gaps, the way an EQ or filter does, by up to ±20 samples. It works on VALID tones only. Leave it blank for normal use.
+    This channel's Coherence moves while its Offset stays put. A large shift makes the polarity read ?.`],
+  off_inv: ["Invert", `Turns this channel's waveform upside down, like a reversed cable. Leave it off for normal use. When it is on, a pulsing ↓ appears in this channel's ident square and its Offset stays the same.`],
+  off_zero: ["Zero all", `Sets every delay, phase and invert here back to nothing. Press Apply offsets to send it.`],
+  off_apply: ["Apply offsets", `Sends these test errors to the generator. Readings follow within a cycle or two, and OFFSETS ACTIVE shows on this page and on the picture until all are zero. A restart goes back to the config file's offsets, normally none.`],
   // Generator › Tones
-  tone_ch: { t: "Channel tone", d: "The test tone on this generator channel. B· is BLITS 1 and B2· is BLITS 2, each with its 5.1 position. Lo, Ro and Mono are BLITS downmixes. VALID mono is a left and right pair mixed.",
-    e: "VALID for lip sync. BLITS to check 5.1 order.", x: "The 5.1, GLITS and Group columns. BLITS updates every 12 s instead of 4 s." },
-  tone_valid: { t: "All VALID", d: "VALID tone on all 16 channels: eight stereo pairs, groups A to H.", e: "The normal choice, and the fastest to lock." },
-  tone_blits: { t: "BLITS on 1–6", d: "BLITS 5.1 on channels 1 to 6 (L R C LFE Ls Rs), VALID on the rest.", e: "For checking the order of one 5.1 set." },
-  tone_blits2: { t: "BLITS1 + BLITS2", d: "BLITS 1 on channels 1 to 6, BLITS 2 on 7 to 12, VALID on 13 to 16.", e: "For checking two 5.1 sets that must not be mixed up." },
-  tone_downmix: { t: "Downmix test", d: "BLITS 5.1 on 1 to 6, its stereo downmix on 7 and 8, its mono mix on 9, a mono VALID pair on 10, VALID on the rest.",
-    e: "Channels 7 to 9 light several 5.1 squares. Channel 10 reads as mono." },
-  tone_apply: { t: "Apply tones", d: "Sends these tones to the generator.", e: "Changed channels drop out and lock again on the new tone. A restart goes back to the config file's tones.", x: "The generated audio." },
+  tone_ch: ["Channel tone", `The test tone on this generator channel. Use VALID for lip sync, or BLITS to check 5.1 order. B· is BLITS 1 and B2· is BLITS 2, each with its 5.1 position. Lo, Ro and Mono are BLITS downmixes, and VALID mono is a left and right pair mixed.
+    It changes what the 5.1, GLITS and Group columns show. BLITS readings update every 12 s instead of 4 s.`],
+  tone_valid: ["All VALID", `VALID tone on all 16 channels, as eight stereo pairs in groups A to H. This is the normal choice and the fastest to lock.`],
+  tone_blits: ["BLITS on 1–6", `BLITS 5.1 on channels 1 to 6 (L R C LFE Ls Rs) and VALID on the rest, for checking the order of one 5.1 set.`],
+  tone_blits2: ["BLITS1 + BLITS2", `BLITS 1 on channels 1 to 6, BLITS 2 on 7 to 12 and VALID on 13 to 16, for checking that two 5.1 sets have not been mixed up.`],
+  tone_downmix: ["Downmix test", `BLITS 5.1 on 1 to 6, its stereo downmix on 7 and 8, its mono mix on 9, a mono VALID pair on 10 and VALID on the rest. Channels 7 to 9 should light several 5.1 squares, and channel 10 should read as mono.`],
+  tone_apply: ["Apply tones", `Sends these tones to the generator. Changed channels drop out, then lock again on the new tone. A restart goes back to the config file's tones.`],
   // Generator › Voice
-  voice_on: { t: "Idents", d: "A voice names each channel in between stretches of tone, so people can check channels by ear.", e: "Off for the steadiest measurement.",
-    x: "Tone stops while the voice speaks, so readings pause and then lock again a cycle or two later." },
-  voice_len: { t: "Tone length", d: "How long tone plays between voice idents.", e: "48 s. Longer gives the analyzer more time locked, shorter gives idents more often.", x: "How often readings pause for the voice." },
-  voice_intro: { t: "Common intro", d: "Says each group's name on all its channels together, before the single channel names.", e: "On, so listeners know which mix they are hearing.", x: "The length of the voice block." },
-  voice_stagger: { t: "Ident stagger", d: "Channels in a group speak one after another. When off, they all speak at once.", e: "On, so each name is clear even in a downmix.", x: "The length of the voice block." },
-  voice_sub: { t: "LFE sub ident", d: "Adds a low 55 Hz tone that follows the words on a channel whose ident is L F E, so the subwoofer can be heard.",
-    e: "On. A subwoofer cannot reproduce the voice alone.", x: "Only channels whose ident says L F E." },
-  voice_intro_text: { t: "Group intro", d: "What the voice says for this group before its channel names.", e: "Something like “stereo main” or “5.1 main”. Unknown words are spelled out.", x: "Every channel in this group, when Common intro is on." },
-  voice_ident: { t: "Channel ident", d: "What the voice says on this channel.", e: "Its position, such as “left” or “center”. Unknown words are spelled out.", x: "This channel only. “L F E” also turns on the sub tone." },
-  voice_group: { t: "Ident group", d: "The group this channel belongs to. It decides which intro plays and which channels take turns.", e: "The same group for every channel of one mix.", x: "The order and intro of the voice idents." },
-  voice_apply: { t: "Apply idents", d: "Sends these voice settings to the generator.", x: "The generated audio. Readings pause while the voice speaks." },
+  voice_on: ["Idents", `A voice names each channel in between stretches of tone, so people can check channels by ear. The tone stops while it speaks, so readings pause and lock again a cycle or two later. Leave it off for the steadiest measurement.`],
+  voice_len: ["Tone length", `How long the tone plays between voice idents. 48 s suits most uses. A longer time keeps the analyzer locked for longer, and a shorter one repeats the idents more often.`],
+  voice_intro: ["Common intro", `Says each group's name on all its channels together before the single channel names, so listeners know which mix they are hearing. It is normally on, and makes the voice block a little longer.`],
+  voice_stagger: ["Ident stagger", `Channels in a group speak one after another, so each name is clear even in a downmix. It is normally on. When off, they all speak at once and the voice block is shorter.`],
+  voice_sub: ["LFE sub ident", `Adds a low 55 Hz tone that follows the words on any channel whose ident says L F E. It is normally on, because a subwoofer cannot reproduce the voice alone.`],
+  voice_intro_text: ["Group intro", `What the voice says for this group before its channel names, such as “stereo main” or “5.1 main”. Unknown words are spelled out. Every channel in the group plays it when Common intro is on.`],
+  voice_ident: ["Channel ident", `What the voice says on this channel, normally its position, such as “left” or “centre”. Unknown words are spelled out. “L F E” also adds the sub tone when LFE sub ident is on.`],
+  voice_group: ["Ident group", `The group this channel belongs to, which decides the intro it plays and the channels it takes turns with. Put every channel of one mix in the same group.`],
+  voice_apply: ["Apply idents", `Sends these voice settings to the generator. Readings pause whenever the voice speaks.`],
   // Generator › Picture, Test file
-  pic_circle: { t: "Circle", d: "What the clock in the middle of the picture shows. The colors on its ring map the BLITS sequence or the GLITS gaps.",
-    e: "BLITS, which works with every tone.", x: "How timing is read. BLITS tones need the BLITS ring for their full ±6 s range. Bounce and Off have no clock hand to measure." },
-  pic_edges: { t: "Edge markers", d: "A thin dashed white line around the very edge of the picture.", e: "On. If a side is missing downstream, the picture was cropped or scaled.", x: "Only the picture. Timing does not use it." },
-  pic_qr: { t: "Show QR", d: "Puts a QR code with the source's identity and exact time in the picture.", e: "On.", x: "Without it, Latency is blank and Content cannot confirm both inputs show the same source. Lip sync still works." },
-  render: { t: "Render file", d: "Writes a short test file (three cycles, about 12 s) using the saved text and the applied offsets and tones.", e: "A lossless FFV1 file in the generator's output folder, on the analyzer computer.", x: "Nothing live." },
+  pic_circle: ["Circle", `What the clock in the middle of the picture shows. BLITS is the normal choice and works with every tone. The colors on the ring map the BLITS sequence or the GLITS gaps.
+    BLITS tones need the BLITS ring for their full ±6 s range. Bounce and Off leave no clock hand to measure.`],
+  pic_edges: ["Edge markers", `A thin dashed white line around the very edge of the picture, normally on. If a side is missing downstream, the picture was cropped or scaled. Timing does not use it.`],
+  pic_qr: ["Show QR", `Puts a QR code in the picture with the source's identity and exact time, normally on. Without it there is no Latency, and Content cannot confirm that both inputs show the same source. Lip sync still works.`],
+  render: ["Render file", `Writes a short test file, three cycles or about 12 s, with the saved text and the applied offsets and tones. It is a lossless FFV1 file in the generator's output folder on the analyzer computer. The live output does not change.`],
 };
 
 // Our own tooltips instead of the browser's (Jack, Dec 17). Every title
@@ -3185,7 +3143,7 @@ const TIPS = {
     if (y + r.height > innerHeight - pad) y = Math.max(pad, my - r.height - 10);
     tip.style.left = x + "px"; tip.style.top = y + "px";
   };
-  // Name, what it shows now, what it is, what to expect, what changes it.
+  // Name, what it shows now, then the field's text, one block per line.
   const fill = () => {
     const h = TIPS[cur.dataset.help], now = cur.dataset.tip || "", sig = (cur.dataset.help || "") + "\n" + now;
     if (sig === shown) return false;
@@ -3199,12 +3157,11 @@ const TIPS = {
       tip.append(d);
     };
     if (!h) { add("", "", now); return true; }
-    add("", h.t, "");
+    const [name, text] = h;
+    add("", name, "");
     if (now) add("tip-now", "", now);
-    add("", "", h.d);
-    if (h.e) add("", "Expect:", typeof h.e === "function" ? h.e((last && last.thresholds) || { green_ms: 5, amber_ms: 15 }) : h.e);
-    if (h.a) add("", "Changed by:", h.a);
-    if (h.x) add("", "Affects:", h.x);
+    const said = typeof text === "function" ? text((last && last.thresholds) || { green_ms: 5, amber_ms: 15 }) : text;
+    for (const par of said.split("\n")) add("", "", par.trim());
     return true;
   };
   const hide = () => { clearTimeout(timer); cur = null; shown = ""; tip.classList.remove("show"); tip.hidden = true; };
