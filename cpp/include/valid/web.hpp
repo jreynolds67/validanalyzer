@@ -37,6 +37,8 @@
 //                                line: box size and glyph coverage (PNG), so the
 //                                placement preview matches the output exactly
 //   GET  /api/generator/fonts/<name>  a font file (fallback preview)
+//   GET, PUT /api/labels      channel names in the readout: {"labels": [x16]}; PUT needs the
+//                            generator password, with the generator off too
 //   GET  /api/ui             page layout defaults: {"columns": {"hidden": [...], "source"}}
 //   PUT  /api/ui             save the default hidden columns: {"columns": {"hidden": [...]}}
 //   DELETE /api/ui           forget the saved default (back to web.columns, else all shown)
@@ -66,7 +68,7 @@
 // the controls and the other settings. Every POST must be Content-Type
 // application/json and, when the browser sends an Origin, same-origin -- so
 // another web site cannot drive the controls through an operator's browser.
-// The generator endpoints that change anything also need the generator
+// The channel names and the generator endpoints that change anything also need the generator
 // password (generator_password_file),
 // from every browser including one on the appliance. It keeps operators out
 // of the generator settings; it is not meant to stop an attacker, so
@@ -124,6 +126,11 @@ struct Options {
     // (written by the page). Empty: no password; the generator then follows
     // the controls' access rules.
     std::string generator_password_file;
+
+    // Channel names (the readout's Label column): the config's, replaced by
+    // the ones saved from the page in labels_file (empty: saving is refused).
+    std::map<int, std::string> channel_labels;
+    std::string labels_file;
 
     // Readout table columns (page layout). default_hidden_columns comes from
     // the config (web.columns.hidden); an operator can save another default
@@ -216,6 +223,9 @@ public:
     // Accepted operations since the last call, oldest first.
     std::vector<Action> take_actions();
 
+    // The name of a 1-based channel; empty without one.
+    std::string channel_label(int channel) const;
+
     // Generator: the full state served at GET /api/generator and sent as a
     // "generator" event (idents JSON plus "fonts" and "render"). `busy`
     // refuses render requests while one is running.
@@ -266,6 +276,9 @@ private:
     void handle_generator_password(Client& c, const std::string& what, const std::string& body,
                                    const std::string& content_type, const std::string& origin, const std::string& host,
                                    const std::string& auth);
+    void load_labels();
+    void handle_labels(Client& c, const std::string& method, const std::string& body, const std::string& content_type,
+                       const std::string& origin, const std::string& host, const std::string& auth);
     void load_generator_password();
     bool save_generator_password(const std::string& record, const std::string& question, const std::string& answer);
     std::string controls_json(const Client* c);
@@ -281,7 +294,7 @@ private:
     std::atomic<int> n_preview_{0};
     std::atomic<int> preview_demand_{0};  // preview streams + waiting snapshot requests
 
-    std::mutex mu_;
+    mutable std::mutex mu_;
     std::string status_ = "{}";
     std::deque<std::string> pending_;  // framed SSE messages not yet distributed
     // Server thread only: last /api/generator/layout per peer address, so
