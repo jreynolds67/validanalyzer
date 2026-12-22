@@ -31,7 +31,8 @@
 //              "retention_days": 30, "max_file_mb": 256 },  // rotated daily
 //     "status_interval_s": 10,
 //     "analyzer": { "filter_window": 5, "analysis_interval_s": 1.0,
-//                   "video_window_cycles": 4.0 },
+//                   "video_window_cycles": 4.0,
+//                   "buffer_s": 10 },   // capture card only; see below
 //     "web": { "enabled": true, "host": "127.0.0.1", "port": 8080,
 //              "static_dir": "",
 //              "preview": { "enabled": true, "fps": 30, "width": 640, "quality": 70 },
@@ -62,6 +63,12 @@
 // are offered to the live preview; the operator controls declared in run()
 // (restart, log marker; the server adds the preview rate) are applied
 // between units and each logged as a "control" line.
+//
+// "buffer_s": how many seconds of a capture card's input may wait while the
+// analysis is busy (acquiring 16 channels takes it several seconds) before
+// frames are dropped. 1080p59.94 with 16 channels takes about 130 MB per
+// second, used only while behind. Limited to half the memory. Left out or 0:
+// 10 s, limited to an eighth of the memory.
 //
 // Line types: start, event, measurement, status, control, stop, error. Every line
 // carries "t" (UTC wall time, ISO 8601) and "type". Offsets are in ms,
@@ -160,6 +167,7 @@ struct Config {
     int filter_window = 5;
     double analysis_interval_s = 1.0;
     double video_window_cycles = 4.0;
+    double buffer_s = 0;  // live input queue; 0: automatic (ingest::live_buffer_bytes)
 
     bool web_enabled = false;
     web::Options web;

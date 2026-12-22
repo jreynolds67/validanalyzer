@@ -5,7 +5,37 @@
 #include <chrono>
 #include <cstring>
 
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace valid::ingest {
+
+std::uint64_t physical_memory_bytes() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof m;
+    return GlobalMemoryStatusEx(&m) ? static_cast<std::uint64_t>(m.ullTotalPhys) : 0;
+#elif defined(__APPLE__)
+    std::uint64_t v = 0;
+    std::size_t n = sizeof v;
+    return sysctlbyname("hw.memsize", &v, &n, nullptr, 0) == 0 ? v : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGE_SIZE);
+    return pages > 0 && size > 0 ? static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(size) : 0;
+#endif
+}
+
+std::size_t live_buffer_bytes(double seconds, double bytes_per_s, std::size_t inputs, std::uint64_t memory) {
+    const bool chosen = seconds > 0;
+    const double share = static_cast<double>(memory) / (chosen ? 2.0 : 8.0) / static_cast<double>(std::max<std::size_t>(inputs, 1));
+    const double want = std::min((chosen ? seconds : kLiveBufferS) * bytes_per_s, share);
+    return std::max(kMinBufferBytes, static_cast<std::size_t>(std::max(want, 0.0)));
+}
 
 source::Unit OwnedUnit::view() const {
     source::Unit u;

@@ -14,8 +14,10 @@
 // input's pace whatever the analysis is doing.
 //
 // Queue full (the analysis persistently slower than the input): the capture
-// thread waits -- right for files, which have no deadline. A live source
-// will need a drop-and-mark-discontinuity policy instead (spec 5.4 rule 5).
+// thread waits -- right for files, which have no deadline. A capture card
+// cannot wait: its own short queue then drops frames and marks a
+// discontinuity (spec 5.4 rule 5), so its queue here is sized to ride out
+// the longest analysis burst (live_buffer_bytes).
 #pragma once
 
 #include "valid/source.hpp"
@@ -48,6 +50,18 @@ struct OwnedUnit {
     source::Unit view() const;
     std::size_t bytes() const { return pixels.size() + audio.size() * sizeof(double); }
 };
+
+// This machine's memory; 0 if the system will not say.
+std::uint64_t physical_memory_bytes();
+
+// Queue size for a live input delivering `bytes_per_s`, one of `inputs`:
+// `seconds` of it, within a share of `memory` bytes. seconds <= 0 is
+// automatic: kLiveBufferS, within an eighth of the memory. A length the
+// operator chose may take up to half. Never below kMinBufferBytes. It is a
+// limit, not an allocation: memory is used only while the analysis is behind.
+inline constexpr double kLiveBufferS = 10.0;
+inline constexpr std::size_t kMinBufferBytes = std::size_t(128) << 20;
+std::size_t live_buffer_bytes(double seconds, double bytes_per_s, std::size_t inputs, std::uint64_t memory);
 
 class Ingest {
 public:

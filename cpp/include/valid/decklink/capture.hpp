@@ -41,7 +41,8 @@ struct CaptureOptions {
     std::string mode = "1080p59.94";
     int audio_channels = 16;
     // Frames buffered between the card callback and next(). The ingest
-    // queue behind next() holds ~1 s more; this only absorbs callback jitter.
+    // queue behind next() holds seconds more (ingest::live_buffer_bytes), at
+    // under half the memory per frame; this only absorbs callback jitter.
     std::size_t queue_frames = 16;
     // Tests with a lockstep mock only: wait for room instead of dropping.
     bool block_when_full = false;
