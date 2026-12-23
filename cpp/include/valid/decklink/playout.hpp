@@ -132,6 +132,7 @@ private:
     // following began). Followed once 10 s of completions run at real
     // time (within 0.1 %; a mock card running faster is not), from 3 s
     // after start, so 13 s in. 0 = not yet.
+    // Used only when the card does not give its stream time (frame0_utc()).
     static constexpr std::int64_t kUtcSlackNs = 200'000;        // re-anchor past this
     static constexpr double kFollowAfterS = 10.0;
     static constexpr double kSettleS = 3.0;         // completions before this are not used
@@ -142,9 +143,15 @@ private:
     std::int64_t done_base_ = 0;           // the estimate when following began (0 = not yet)
     std::atomic<std::int64_t> start_frame0_{0};   // utc_frame0_, for the card thread
     std::atomic<std::int64_t> clk_frame0_{0};
+    // Frame 0's UTC from the card's stream clock: now, less where playback
+    // is. The card starts at its next frame slot, up to a frame after the
+    // start call (1-17 ms measured on the DeckLink IP HD Optical), so the
+    // time of that call is not when frame 0 left. nullopt: card gives none.
+    std::optional<std::int64_t> frame0_utc();
     std::array<std::uint8_t, 2> qr_status_{0x00, 0x80};
     std::int64_t qr_frame0_ = 0;           // what the codes now use
     bool qr_ptp_ = false;
+    bool qr_streamed_ = false;             // qr_frame0_ is from frame0_utc()
     std::int64_t synced_checked_k_ = -1000000;
     // From the card's output RTP timestamps (card thread): frame 0's UTC on
     // PTP, and the process-clock time of the last stamp (0 = none yet).

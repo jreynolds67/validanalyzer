@@ -234,6 +234,23 @@ void GeneratorOutput::note_done(std::int64_t k) {
     if (was == 0 || std::llabs(f0 - was) > kUtcSlackNs) clk_frame0_.store(f0);
 }
 
+std::optional<std::int64_t> GeneratorOutput::frame0_utc() {
+    // The clock is read before and after the card; the closest pair of three.
+    std::optional<std::int64_t> best;
+    std::int64_t best_gap = 0;
+    for (int i = 0; i < 3; ++i) {
+        const std::int64_t a = opt_.utc_now();
+        const auto t = out_->stream_time_s();
+        const std::int64_t b = opt_.utc_now();
+        if (!t) return std::nullopt;
+        if (!best || b - a < best_gap) {
+            best_gap = b - a;
+            best = a + (b - a) / 2 - static_cast<std::int64_t>(std::llround(*t * 1e9));
+        }
+    }
+    return best;
+}
+
 void GeneratorOutput::draw_qr(std::int64_t k) {
     const long rb = active_->row_bytes;
     const long pb = long(qr_g1_ - qr_g0_) * 16;
@@ -253,10 +270,17 @@ void GeneratorOutput::draw_qr(std::int64_t k) {
         qr_ptp_ = seen != 0 && opt_.utc_now() - seen < kPtpStaleNs;
         if (qr_ptp_) {
             qr_frame0_ = ptp_frame0_.load();
+            qr_streamed_ = false;
             qr_status_ = gen::qr_clock_status({utc::Quality::Kind::Ptp, std::nullopt});
         } else {
-            const std::int64_t followed = clk_frame0_.load();
-            qr_frame0_ = followed != 0 ? followed : utc_frame0_;
+            if (const auto f0 = frame0_utc()) {
+                if (!qr_streamed_ || std::llabs(*f0 - qr_frame0_) > kUtcSlackNs) qr_frame0_ = *f0;
+                qr_streamed_ = true;
+            } else {
+                const std::int64_t followed = clk_frame0_.load();
+                qr_frame0_ = followed != 0 ? followed : utc_frame0_;
+                qr_streamed_ = false;
+            }
             qr_status_ = gen::qr_clock_status(opt_.utc_quality());
         }
         synced_checked_k_ = k;

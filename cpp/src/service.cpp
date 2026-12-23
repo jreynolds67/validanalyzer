@@ -475,6 +475,7 @@ std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::at
         o.mode = in.decklink_mode;
         o.audio_channels = in.decklink_channels;
         o.stop = stop;
+        if (in.decklink_device != "mock") o.reopen_after_start_frames = 120;  // about 2 s of signal
         if (in.decklink_device == "mock") {
             auto mock = decklink::shared_mock();
             if (in.index == 0) {

@@ -185,8 +185,10 @@ Latency (QR T against the picture) times each captured frame from when its
 first line came in: the card calls back once the whole frame is in, so a
 frame duration is taken off the callback's host time. What remains (driver
 and card buffering, and on the output side the card's playout delay against
-the QR anchor) has to be measured on the card with a cable loop: our own
-QR read back should show close to 0 ms.
+the QR anchor) has to be measured on the card with a loop. The generator's
+QR counts from the card's own stream clock, so the loop reads the card's
+real delay: on the DeckLink IP HD Optical, one frame plus about 2.5 ms
+(19 ms at 1080p59.94), the same on every start.
 
 **Transport timing** (`cpp/include/valid/transport.hpp`): on an ST 2110
 card each captured frame's 90 kHz RTP timestamp (locked to PTP) is compared

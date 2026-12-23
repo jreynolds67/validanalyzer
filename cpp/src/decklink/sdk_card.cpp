@@ -403,6 +403,15 @@ public:
         return n;
     }
 
+    std::optional<double> stream_time_s() override {
+        if (!playing_) return std::nullopt;
+        ensure_com();
+        BMDTimeValue t = 0;
+        double speed = 0;
+        if (out_->GetScheduledStreamTime(1000000000, &t, &speed) != S_OK || !(speed > 0) || t <= 0) return std::nullopt;
+        return double(t) / 1e9;
+    }
+
     void on_completion(CompletionFn cb) override {
         std::lock_guard<std::mutex> lk(m_);
         cb_ = std::move(cb);
