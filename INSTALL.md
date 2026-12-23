@@ -145,9 +145,12 @@ $t = Get-ScheduledTask valid; $t.Settings.Priority = 4; Set-ScheduledTask -Input
 Only one `valid run` can run at a time on a Windows PC. A second one, from
 any folder, says so and exits with code 3; the running one is not affected.
 
+The restart setting covers a task that could not be started. On the Dell PC
+(Windows 10) it did not bring VALID back after its process was killed
+(Dec 22), so do not count on it for a crash.
+
 `valid run` exits with code 0 only when asked to stop (or when a file input
-ends), so any other exit
-counts as a failure and is restarted. On a Mac or Linux bench, launchd
+ends); any other exit is a failure. On a Mac or Linux bench, launchd
 (`KeepAlive`) or systemd (`Restart=always`, `RestartSec=5`) do the same.
 
 ### Log files
