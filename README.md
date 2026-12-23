@@ -122,8 +122,10 @@ every channel, and `stop`. Offsets are ms, + = audio late; `raw_ms` is the
 uncorrected rolling median and `offset_ms` is `raw_ms − K_cal`, or `null`
 (`"calibrated": false`, UNCAL) until the calibration store has an entry for
 this format *and* source class. A K_cal measured from a file is never
-applied to live capture. Exit codes: 0 ok, 1 error, 2 usage/config, 3 input
-refused (no matching profile).
+applied to live capture. Exit codes: 0 ok, 1 error, 2 usage/config, 3 refused
+(no matching profile, or on Windows another copy is already running: one
+`valid run` at a time per PC, from any folder; `analyze` and `generate` are
+not limited).
 
 A file input (`"type": "file"`) is decoded with ffmpeg (on PATH);
 `"realtime": true` paces it like a live feed and `"loop": true` replays it,

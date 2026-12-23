@@ -59,6 +59,7 @@ add_library(valid_core
   src/logfile.cpp
   src/web.cpp
   src/password.cpp
+  src/single_instance.cpp
   src/jpeg.cpp
   src/ingest.cpp
   src/idents.cpp
@@ -343,6 +344,10 @@ add_test(NAME web COMMAND test_web)
 # Timing checks (preview rate, publish latency): a CPU-starved reader thread
 # misses frames the server rightly skips, so never share the CPU with other tests.
 set_tests_properties(web PROPERTIES RUN_SERIAL TRUE)
+
+add_executable(test_single_instance tests/test_single_instance.cpp)
+target_link_libraries(test_single_instance PRIVATE valid_core)
+add_test(NAME single_instance COMMAND test_single_instance)
 
 add_executable(test_meter tests/test_meter.cpp)
 target_link_libraries(test_meter PRIVATE valid_core)

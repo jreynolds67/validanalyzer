@@ -135,6 +135,16 @@ Scheduler (it needs no extra software):
    **999**; untick **Stop the task if it runs longer than**; set **If the
    task is already running** to **Do not start a new instance**.
 
+Task Scheduler gives a task below-normal priority, which can drop frames
+under load. Set it to normal in PowerShell (as administrator):
+
+```powershell
+$t = Get-ScheduledTask valid; $t.Settings.Priority = 4; Set-ScheduledTask -InputObject $t
+```
+
+Only one `valid run` can run at a time on a Windows PC. A second one, from
+any folder, says so and exits with code 3; the running one is not affected.
+
 `valid run` exits with code 0 only when asked to stop (or when a file input
 ends), so any other exit
 counts as a failure and is restarted. On a Mac or Linux bench, launchd
