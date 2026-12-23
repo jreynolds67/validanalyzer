@@ -910,6 +910,7 @@ const STATUS_TEXT = {
   FAMILY_MISMATCH: "NOT VALID. There is audio, but it is not a VALID, GLITS or BLITS tone. Check that test tone, not program, is routed here.",
   MONO_SUM_SUSPECT: "MONO SUMMED? The tone dips where it should break, as when left and right are mixed together. Check for a downmix.",
   LOW_SNR: "TOO NOISY. The noise is too close to the tone to find its gaps. Check gain and what is mixed into this channel.",
+  NO_DATA: "NO DATA. Nothing received from the analyzer for this channel.",
   NOT_DELIVERED: "NOT DELIVERED. The input carries no audio on this channel. Normal when the source sends fewer than 16.",
 };
 // Puts a field's tooltip on an element: `key` names its text in TIPS,
@@ -928,7 +929,7 @@ function median(v) {
 // amber and red at the bar's own limits (AVBAR; Jack, Dec 22).
 function colour(ch, value) {
   if (ch.status === "ACQUIRING") return "c-blue";
-  if (ch.status === "NO_TONE" || ch.status === "NOT_DELIVERED" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
+  if (ch.status === "NO_TONE" || ch.status === "NOT_DELIVERED" || ch.status === "NO_DATA" || ch.status === "NO_VIDEO_EVENT" || ch.status === "FAMILY_MISMATCH" || ch.status === "LOW_SNR" || value === null) return "c-gray";
   const a = Math.abs(value);
   if (ch.status === "LOCKED" && a <= AVBAR.green_ms) return "c-ok";
   return a <= AVBAR.amber_ms ? "c-amber" : "c-red";
@@ -1052,8 +1053,26 @@ function cell(tr, text, cls) {
   return td;
 }
 
+// Without a connection for this long the readings and idents are cleared
+// (Jack, Dec 23): nobody should read numbers from an analyzer that is gone.
+const CLEAR_AFTER_S = 30;
+let cleared = false;
+function clearReadings() {
+  avAnim.clear();  // the next first reading slides out from 0 again
+  draw({});
+  last = null;     // nothing to redraw from until the next status
+  cleared = true;
+}
+
 function render(s) {
-  last = s; lastUpdate = Date.now();
+  lastUpdate = Date.now(); cleared = false;
+  draw(s);
+}
+
+// One status on screen. Anything it lacks (all of it, before the analyzer's
+// first status or after clearReadings()) shows as a placeholder.
+function draw(s) {
+  last = s;
   // Boot screen until the analyzer is ready (an ERROR/REFUSED state shows
   // the page, so its banner can be read).
   $("boot").hidden = !s.calibrating;
@@ -1098,12 +1117,15 @@ function render(s) {
   // includes the capture path's own constant until it is calibrated (the
   // built-in generator calibrates itself).
   for (const h of document.querySelectorAll(".readout th .off-hlabel")) {
-    h.textContent = s.calibrated ? "Offset" : "Raw";
-    h.parentElement.dataset.help = s.calibrated ? "offset" : "raw";
+    const raw = s.calibrated === false;  // a blank page has no readings to call raw
+    h.textContent = raw ? "Raw" : "Offset";
+    h.parentElement.dataset.help = raw ? "raw" : "offset";
   }
 
-  const chans = s.channels || [];
-  $("uncal-badge").hidden = !(s.calibrated === false && chans.length > 0);
+  // Always at least 16 rows, so the tables keep their layout with no readings.
+  const chans = [...(s.channels || [])];
+  for (let n = chans.reduce((m, c) => Math.max(m, c.channel), 0) + 1; n <= 16; n++) chans.push({ channel: n, status: "NO_DATA" });
+  $("uncal-badge").hidden = !(s.calibrated === false && (s.channels || []).length > 0);
   // Two tables side by side: first half of the channels left, the rest
   // right (8 + 8 for 16 channels). Eight or fewer use the left one only.
   const body1 = $("rows"), body2 = $("rows2"), half = chans.length > 8 ? Math.ceil(chans.length / 2) : chans.length;
@@ -1113,7 +1135,7 @@ function render(s) {
   const glass = s.mode === "GLASS" || ((s.qr || {}).sources || []).some(q => q.kind === "GLASS");
   for (const [ci, c] of chans.entries()) {
     const body = ci < half ? body1 : body2;
-    const value = s.calibrated ? c.offset_ms : c.raw_ms;
+    const value = (s.calibrated ? c.offset_ms : c.raw_ms) ?? null;
     const tr = document.createElement("tr");
     tr.id = "ch" + c.channel;
     // Status (no dot any more): the channel number's tooltip says it.
@@ -1348,6 +1370,7 @@ function drawEvents() {
 
 function tick() {
   checkLink();
+  if (!connected && lastUpdate && !cleared && Date.now() - lastUpdate > CLEAR_AFTER_S * 1000) clearReadings();
   $("b-conn").classList.toggle("show", !connected && !stopped);
   if (!connected && !stopped && lastUpdate) {
     $("state").textContent = "DISCONNECTED"; $("state").className = "pill bad";
@@ -2692,6 +2715,7 @@ function mtTick() {
   if (mt.last && now - mt.last > 2) { for (const st of mt.ch) { st.peak = null; mtPaint(st); } mt.last = 0; }
   requestAnimationFrame(mtTick);
 }
+mtBuild(16);  // empty meters until the first levels arrive
 requestAnimationFrame(mtTick);
 
 // ---- settings window ------------------------------------------------------
