@@ -325,6 +325,22 @@ int main() {
         bind_err = true;
     }
     expect(bind_err, "invalid listen address refused at start");
+    {
+        web::Options one;
+        one.port = 0;
+        web::Server a(one);
+        a.start();
+        one.port = a.port();
+        web::Server b(one);
+        bool in_use = false;
+        try { b.start(); } catch (const web::WebError&) { in_use = true; }
+        expect(in_use, "a port another server listens on is refused at start");
+        a.stop();
+        web::Server c(one);
+        c.start();
+        expect(c.port() == one.port, "the port is free again after stop");
+        c.stop();
+    }
 
     // ---- preview ----------------------------------------------------------
     std::printf("preview\n");

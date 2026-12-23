@@ -23,6 +23,7 @@
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
 #include "valid/service.hpp"
+#include "valid/single_instance.hpp"
 #include "valid/source.hpp"
 #include "valid/utc.hpp"
 #include "valid/web.hpp"
@@ -84,6 +85,14 @@ int cmd_run(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::fprintf(stderr, "valid run: %s\n", e.what());
         return service::kUsage;
+    }
+    // Before anything is opened: the log file, port and card belong to the
+    // copy that is running.
+    const SingleInstance only;
+    if (only.taken()) {
+        std::fprintf(stderr, "valid run: VALID is already running on this PC, and only one copy can run at a time. "
+                             "This one did not start; the running one is not affected.\n");
+        return service::kRefused;
     }
     // One clock for the reader and the generator (QR timestamps).
     utc::start_process_clock(cfg.clock);

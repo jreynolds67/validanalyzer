@@ -257,7 +257,14 @@ void Server::start() {
     sock_t s = ::socket(AF_INET, SOCK_STREAM, 0);
     if (s == kBad) throw WebError("web: cannot create socket");
     int yes = 1;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof yes);
+#ifdef _WIN32
+    // SO_REUSEADDR on Windows lets two programs listen on one port at once,
+    // and either may get a connection. This refuses the second one.
+    constexpr int kPortOption = SO_EXCLUSIVEADDRUSE;
+#else
+    constexpr int kPortOption = SO_REUSEADDR;  // no wait after a restart
+#endif
+    setsockopt(s, SOL_SOCKET, kPortOption, reinterpret_cast<const char*>(&yes), sizeof yes);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons(static_cast<unsigned short>(opt_.port));
