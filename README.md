@@ -27,7 +27,7 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 |---|---|
 | M2 characterization — audio | Done. Reproduces the spec's frequency table, cycle period, gap geometry and leg assignment from the reference recording. |
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
-| M1 capture + recorder | Capture and generator playout written against the DeckLink SDK 16.6 (`cpp/src/decklink`), tested end to end through a software mock card; not yet run on hardware. Recorder not started. |
+| M1 capture + recorder | Capture and generator playout written against the DeckLink SDK 16.6 (`cpp/src/decklink`), tested end to end through a software mock card, and run on a DeckLink IP HD Optical (ST 2110 in, generator out) since 2026-12-23; not yet calibrated. Recorder not started. |
 | M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
 | User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate, colour and size). The Python desktop GUI (`python_deprecated/filemode/gui`) is retired. |
 | File input mode | Done in C++ (`valid run` with a file input, `valid analyze`). The Python file tools are kept, frozen, in `python_deprecated/filemode/`. |
@@ -196,7 +196,9 @@ where the source's frames start against house timing, as lines + pixels and
 network delay. Inputs with no PTP clock (file, in-app loopback, SDI card)
 show "No PTP" with the reason on hover. The mock card models a 2110 card
 with `"mock_ptp_offset_us"` in the input (the source's offset from the
-grid). Not yet checked on the DeckLink IP card.
+grid). The DeckLink IP HD Optical (Desktop Video 16.6) returns no RTP
+timestamps through the SDK, so on that card the line shows "No PTP" and
+says why, even while the card is locked to PTP.
 
 ### Generator (spec §15)
 

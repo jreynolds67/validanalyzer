@@ -12,7 +12,10 @@
 // Discontinuities (spec 5.4 rule 5), each delivered as a Discontinuity unit
 // so the reader re-locks rather than blending across the break:
 //   - the card reports no input source (cable pull, flow stopped), and again
-//     when the signal returns;
+//     when the signal returns. The input is then reopened once the signal has
+//     been steady for half a second, and nothing is delivered until it is: the
+//     card's audio and video stream times can come back frames apart. The
+//     source's own times carry on across the reopen;
 //   - the card detects a different input format (the source keeps the
 //     configured mode: the profile was chosen for it);
 //   - a gap in frame stream time (the card dropped frames) or in audio
@@ -66,7 +69,7 @@ public:
     const char* source_class() const override { return class_; }
     source::Unit next() override;
     // Transport timing from the card's per-frame RTP stamps (NoPtp when the
-    // card gives none: not an ST 2110 input).
+    // card gives none: an SDI card, or an ST 2110 card without them).
     transport::Reading transport() const override;
     // The card's PTP lock and margin, from its status poll; a reading is
     // withheld while unlocked.
@@ -75,7 +78,7 @@ public:
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
-        long long audio_gaps = 0;
+        long long audio_gaps = 0, reopens = 0;
     };
     Stats stats() const;
 
@@ -91,12 +94,14 @@ private:
         int sample_rate = 48000;
         std::string text;
         std::int64_t host_ns = 0;  // see source::Unit::host_ns
+        double base_s = 0;         // added to the card's stream time, see base_s_
     };
 
     void on_frame(const CapturedFrame& f) override;
     void on_format_change(const Mode* detected, const std::string& what) override;
     void on_status(const std::string& what) override;
     void push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale);  // holds m_
+    bool reopen_input();  // from next(), without m_; false: reopen_error_ says why
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
     CaptureOptions opt_;
@@ -117,6 +122,14 @@ private:
     bool have_audio_prev_ = false;  // next_audio_ is from a packet since the last reset
     std::int64_t next_time_ = 0, next_audio_ = 0;
     long long pending_overflow_ = 0;
+    // Reopening after a signal loss.
+    bool realign_ = false;    // the signal is back; drop frames until next() reopens
+    bool reopened_ = false;
+    int settled_ = 0, settle_need_ = 0;  // good frames since it came back, and how many to wait for
+    int steady_ = 0;          // good frames delivered since the last reopen (capped)
+    double base_s_ = 0;       // stream time of the inputs closed so far
+    double end_s_ = 0;        // end of the last frame on the card's stream clock
+    std::string reopen_error_;  // next() only
     Stats stats_;
     transport::Timer timer_;
 
