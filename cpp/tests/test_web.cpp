@@ -254,6 +254,28 @@ int main() {
     expect(got && p1 < p2 && p2 < p3 && acc.find("event: measurement\ndata: {\"channel\":1}\n\n") != std::string::npos,
            "published events arrive in order, SSE-framed");
     expect(srv.clients() == 1, "one event client counted");
+    // Nothing published: the stream still speaks about once a second, and
+    // says how old the status is (the page's dead-connection check needs both).
+    acc.clear();
+    const auto quiet0 = clk::now();
+    const bool alive = read_until(es, acc, "event: alive\ndata: {\"status_age_s\":");
+    const double quiet_s = std::chrono::duration<double>(clk::now() - quiet0).count();
+    expect(alive && quiet_s < 3.0, "a quiet stream says it is alive within 3 s");
+    read_until(es, acc, "}\n\n");
+    const auto age_at = acc.find("status_age_s\":");
+    expect(age_at != std::string::npos && std::atof(acc.c_str() + age_at + 14) >= 1.0,
+           "alive carries the status's age");
+    sock_t late = connect_to(port);
+    send_all(late, "GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n");
+    std::string lacc;
+    const bool late_alive = read_until(late, lacc, "event: alive");
+    read_until(late, lacc, "}\n\n");
+    const auto late_at = lacc.rfind("status_age_s\":");
+    expect(late_alive && lacc.find("event: status") < lacc.find("event: alive") && late_at != std::string::npos &&
+               std::atof(lacc.c_str() + late_at + 14) >= 1.0,
+           "a new stream says how old its first status already is");
+    close_sock(late);
+    for (int i = 0; i < 40 && srv.clients() != 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     std::printf("slow client\n");
     sock_t slow = connect_to(port, 4096);

@@ -5,7 +5,10 @@
 //
 //   GET  /                   the UI page (compiled in, or from static_dir)
 //   GET  /api/status         the latest display model (JSON)
-//   GET  /api/events         Server-Sent Events: every published line, by type
+//   GET  /api/events         Server-Sent Events: every published line, by type;
+//                            "alive" {"status_age_s"} on opening and after 1 s
+//                            of silence, so the page can tell a dead
+//                            connection from an analyzer with nothing new
 //   GET  /api/preview.mjpg   live preview (multipart JPEG, latest frame only)
 //   GET  /api/preview.stream the same parts as application/octet-stream (page fetch() reader)
 //   GET  /api/preview.jpg    one preview frame (waits for the next frame)
@@ -251,6 +254,7 @@ public:
     int listen_clients() const { return n_listen_.load(); }
 
 private:
+    std::string alive_event();
     struct Client;
     void loop();
     void handle_request(Client& c);
@@ -296,6 +300,7 @@ private:
 
     mutable std::mutex mu_;
     std::string status_ = "{}";
+    double status_at_ = 0;  // when set_status() last ran (0: never)
     std::deque<std::string> pending_;  // framed SSE messages not yet distributed
     // Server thread only: last /api/generator/layout per peer address, so
     // one viewer cannot keep the server thread rasterizing.
