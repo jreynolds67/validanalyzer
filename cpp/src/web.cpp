@@ -73,7 +73,7 @@ namespace {
 constexpr std::size_t kMaxRequest = 8192;
 constexpr std::size_t kMaxBody = 16384;
 constexpr std::uintmax_t kMaxFontBytes = 32u << 20;
-constexpr double kPingS = 15.0;
+constexpr double kAliveS = 1.0;  // longest silence on an event stream (the page gives up on the link after 5 s)
 constexpr double kShutdownGraceS = 0.3;
 constexpr double kSnapshotWaitS = 3.0;
 constexpr double kLayoutIntervalS = 0.1;  // per peer, /api/generator/layout
@@ -296,6 +296,14 @@ void Server::stop() {
 void Server::set_status(std::string json) {
     std::lock_guard<std::mutex> lk(mu_);
     status_ = std::move(json);
+    status_at_ = now_s();
+}
+
+std::string Server::alive_event() {
+    std::lock_guard<std::mutex> lk(mu_);
+    char age[32] = "null";
+    if (status_at_ > 0) std::snprintf(age, sizeof age, "%.1f", now_s() - status_at_);
+    return std::string("event: alive\ndata: {\"status_age_s\":") + age + "}\n\n";
 }
 
 void Server::publish(const std::string& type, const std::string& json) {
@@ -1540,7 +1548,7 @@ void Server::handle_request(Client& c) {
             setsockopt(c.fd, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&kEventSndBuf), sizeof kEventSndBuf);
             c.out = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n"
                     "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 2000\n\n"
-                    "event: status\ndata: " + st + "\n\n";
+                    "event: status\ndata: " + st + "\n\n" + alive_event();  // how old that status already is
         }
     } else if (path == "/api/preview.mjpg" || path == "/api/preview.stream" || path == "/api/preview.jpg") {
         if (!opt_.preview || preview_fps_.load() <= 0) {
@@ -1626,7 +1634,7 @@ void Server::loop() {
             if (c.kind == Client::Kind::Events) {
                 if (c.out.empty()) c.last_progress = now;  // nothing owed: not stalled
                 for (const auto& m : msgs) c.out += m;
-                if (c.out.empty() && now - c.last_send > kPingS) c.out += ": ping\n\n";  // detects dead peers
+                if (c.out.empty() && now - c.last_send > kAliveS) c.out += alive_event();  // both ends notice a dead link
             } else if (c.kind == Client::Kind::Preview || c.kind == Client::Kind::Listen) {
                 if (c.out.empty()) c.last_progress = now;
             } else if (c.kind == Client::Kind::Snapshot && now - c.opened > kSnapshotWaitS) {

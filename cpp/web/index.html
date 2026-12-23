@@ -1347,6 +1347,7 @@ function drawEvents() {
 }
 
 function tick() {
+  checkLink();
   $("b-conn").classList.toggle("show", !connected && !stopped);
   if (!connected && !stopped && lastUpdate) {
     $("state").textContent = "DISCONNECTED"; $("state").className = "pill bad";
@@ -2939,8 +2940,36 @@ $("col-clear").addEventListener("click", async () => {
 });
 colBuild();
 
+// The browser alone does not notice a server that vanished without closing
+// its connections (a PC reboot, a pulled cable, this computer sleeping): the
+// EventSource stays "open" and silent for good. The server is never silent
+// for more than about a second ("alive" when it has nothing else to send), so
+// after LINK_DEAD_MS without anything the connection is dropped and a new one
+// opened, again and again until one answers. This also retries where the
+// browser gives up by itself (an HTTP error, e.g. from a proxy whose
+// server is still booting).
+const LINK_DEAD_MS = 5000;
+let link = null, linkHeard = 0;
+function checkLink() {
+  if (!link || Date.now() - linkHeard < LINK_DEAD_MS) return;
+  const was = connected;
+  connected = false;
+  link.close();
+  connect();
+  if (was) startPreview();
+}
+
 function connect() {
-  const es = new EventSource("api/events");
+  const es = link = new EventSource("api/events");
+  linkHeard = Date.now();
+  for (const type of ["open", "alive", "status", "meters", "event", "controls", "ui", "generator"])
+    es.addEventListener(type, () => { linkHeard = Date.now(); });
+  // The status sent on opening may be old if the analyzer itself is stuck.
+  es.addEventListener("alive", (m) => {
+    const age = JSON.parse(m.data).status_age_s;
+    if (age !== null) lastUpdate = Date.now() - age * 1000;
+    tick();
+  });
   es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); loadGenerator(); loadColumns(); };
   es.onerror = () => { const was = connected; connected = false; tick(); if (was) startPreview(); };
   es.addEventListener("controls", (m) => renderControls(JSON.parse(m.data).controls || []));

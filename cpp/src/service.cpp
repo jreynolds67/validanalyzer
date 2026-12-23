@@ -1265,6 +1265,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (measured) publish_status();
             return;
         }
+        // The timers may have been set by another input, whose stream time
+        // can be far ahead: never wait longer than one interval.
+        next_status = std::min(next_status, l.stream_t + cfg.status_interval_s);
+        next_web = std::min(next_web, l.stream_t + kWebStatusIntervalS);
         if (l.stream_t >= next_status) {
             write(status(false), "status_log");
             next_status = l.stream_t + cfg.status_interval_s;
