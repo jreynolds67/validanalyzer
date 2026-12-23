@@ -514,8 +514,15 @@ public:
                              : v == static_cast<DLInt>(bmdDeckLinkIPFlowTypeAncillary) ? st2110::FlowType::Ancillary
                                                                                       : st2110::FlowType::Unknown;
             }
-            auto fs = query<IDeckLinkIPFlowStatus>(flow.p, IID_IDeckLinkIPFlowStatus);
-            if (fs) {
+            // An input's own SDP describes what this card sends (seen on the
+            // DeckLink IP HD Optical); the stream routed to it is the peer's.
+            // Empty while nothing is routed.
+            if (f.input) {
+                auto set = query<IDeckLinkIPFlowSetting>(flow.p, IID_IDeckLinkIPFlowSetting);
+                DLString sdp = nullptr;
+                if (set && set->GetString(bmdDeckLinkIPFlowPeerSDP, &sdp) == S_OK && sdp) f.sdp = take(sdp);
+                else if (sdp) take(sdp);
+            } else if (auto fs = query<IDeckLinkIPFlowStatus>(flow.p, IID_IDeckLinkIPFlowStatus)) {
                 DLString sdp = nullptr;
                 if (fs->GetString(bmdDeckLinkIPFlowSDP, &sdp) == S_OK && sdp) f.sdp = take(sdp);
                 else if (sdp) take(sdp);

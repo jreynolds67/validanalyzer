@@ -280,8 +280,10 @@ static void test_tap() {
     // frames until there is signal, so arrival order is not tick order).
     std::map<long, std::vector<std::uint8_t>> fa, fb;
     std::vector<double> aa, ab;
+    std::size_t a0 = 0, b0 = 0;  // first sample each delivered
     int ch = 0;
-    auto next_frame = [&](decklink::DeckLinkSource& s, std::map<long, std::vector<std::uint8_t>>& frames, std::vector<double>& audio) {
+    auto next_frame = [&](decklink::DeckLinkSource& s, std::map<long, std::vector<std::uint8_t>>& frames, std::vector<double>& audio,
+                          std::size_t& first) {
         for (;;) {
             const auto u = s.next();
             if (u.kind == source::Unit::Kind::End) return false;
@@ -289,6 +291,7 @@ static void test_tap() {
                 ch = u.channels;
                 const auto n0 = std::size_t(std::llround(u.t_s * 48000.0));
                 const std::size_t n = u.audio.size() / std::size_t(u.channels);
+                if (audio.empty()) first = n0;
                 if (audio.size() < n0 + n) audio.resize(n0 + n, 0.0);
                 for (std::size_t i = 0; i < n; ++i) audio[n0 + i] = u.audio[i * std::size_t(u.channels)];
             }
@@ -302,7 +305,7 @@ static void test_tap() {
         }
     };
     for (int k = 0; k < 400; ++k)
-        if (!next_frame(a, fa, aa) || !next_frame(b, fb, ab)) break;
+        if (!next_frame(a, fa, aa, a0) || !next_frame(b, fb, ab, b0)) break;
     // The tap may start a few card periods (5 ticks) after input 1: tap
     // frame k = input frame k - j with j = 2 - 5m, its sound then 4004m
     // samples the other way.
@@ -318,13 +321,15 @@ static void test_tap() {
             ++compared;
             same += y == fa[k - j];
         }
-    // Sound: 2 frames (1601.6 -> 1602 samples) + 24 samples.
+    // Sound: 2 frames (1601.6 -> 1602 samples) + 24 samples, over the span
+    // both delivered (each starts when its signal has settled).
     const long d = 1602 + 24 - 4004 * m;
     int s_same = 0, s_cmp = 0;
-    for (std::size_t n = 96000; n < ab.size() && long(n) - d >= 0 && std::size_t(long(n) - d) < aa.size(); ++n, ++s_cmp)
+    const auto from = std::size_t(std::max({96000L, long(b0), long(a0) + d}));
+    for (std::size_t n = from; n < ab.size() && long(n) - d >= 0 && std::size_t(long(n) - d) < aa.size(); ++n, ++s_cmp)
         s_same += ab[n] == aa[std::size_t(long(n) - d)];
-    std::printf("  mock tap: %d/%d frames = input frame k%+d, %d/%d samples = input sample n%+ld (%d ch)\n", same, compared,
-                -j, s_same, s_cmp, -d, ch);
+    std::printf("  mock tap: %d/%d frames = input frame k%+d, %d/%d samples from %zu = input sample n%+ld (%d ch), first samples %zu and %zu\n",
+                same, compared, -j, s_same, s_cmp, from, -d, ch, a0, b0);
     CHECK(compared > 200 && same == compared);
     CHECK(s_cmp > 40000 && s_same == s_cmp);
     bool threw = false;
@@ -441,8 +446,14 @@ int main(int argc, char** argv) {
         decklink::GeneratorOutput out(config(0), po);
         std::vector<std::string> notes;
         long long n = 0;
+        double last_t = -1;
+        bool forward = true;  // times carry on across the reopen
         while (n < 200) {
             const auto u = src.next();
+            if (u.kind == source::Unit::Kind::Frame) {
+                forward = forward && u.t_s > last_t;
+                last_t = u.t_s;
+            }
             if (u.kind == source::Unit::Kind::Frame && ++n == 50) card->pull_cable(true);
             if (u.kind == source::Unit::Kind::Discontinuity) {
                 notes.push_back(u.text);
@@ -456,6 +467,11 @@ int main(int argc, char** argv) {
             restored += s == "input signal restored";
         }
         CHECK(lost >= 1 && restored >= 1 && n == 200);
+        // The input is reopened once per loss, after "restored" and before
+        // any further frame.
+        CHECK(src.stats().reopens == restored);
+        CHECK(!notes.empty() && notes.back() == "input reopened after the signal came back");
+        CHECK(forward);
     }
 
     // 5c. Shutdown with no input signal and no stop flag (an error exit):
@@ -495,6 +511,8 @@ int main(int argc, char** argv) {
         po.card = card;
         po.preroll_frames = 8;
         decklink::GeneratorOutput out(config(0), po);
+        // The input opened without signal, so it is reopened first.
+        while (src.next().kind != source::Unit::Kind::Frame) {}
         std::this_thread::sleep_for(std::chrono::milliseconds(400));  // ~24 frames, queue holds 2
         bool overflow = false;
         for (int i = 0; i < 200 && !overflow; ++i) {

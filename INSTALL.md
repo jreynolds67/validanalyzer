@@ -183,9 +183,12 @@ comes from the card's hardware timestamps, never from the PC clock (spec §5.4).
 
 ## Status of live capture
 
-DeckLink capture and playout are written and tested end to end through
-the software mock card, and CI compiles the SDK binding on Windows and
-macOS. They have **not yet run on a real card**. Calibration (`K_cal`) has
+DeckLink capture and playout are tested end to end through the software
+mock card, and CI compiles the SDK binding on Windows and macOS. They have
+run on a DeckLink IP HD Optical (Desktop Video 16.6, 1080p59.94) since
+2026-12-23: a plant ST 2110 source in, and the generator looped from the
+card's output to its input. That card accepts `preroll_frames` 30 but
+refused 40 and 60. Calibration (`K_cal`) has
 not been measured yet, so the UI shows readings as UNCAL: the header shows
 the median raw A/V reading, and each row shows its channel relative to that.
 

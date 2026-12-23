@@ -121,7 +121,7 @@ void Timer::on_unstamped_frame() {
         offsets_.clear();
         no_ptp_why_ = "the card stopped giving RTP timestamps";
     } else if (!stamped_ && no_ptp_why_.find("stopped") == std::string::npos) {
-        no_ptp_why_ = "the card gives no RTP timestamps (not an ST 2110 input)";
+        no_ptp_why_ = "the card gives no RTP timestamps, so this cannot be measured";
     }
 }
 

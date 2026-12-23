@@ -4,9 +4,18 @@
 #include "valid/utc.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstring>
 
 namespace valid::decklink {
+
+namespace {
+// After a signal loss: good frames in a row before the input is reopened
+// (half a second), doubled while reopening does not bring a steady signal.
+constexpr int kSettleFrames = 30, kSettleFramesMax = 480;
+// Good frames after a reopen that count as steady again.
+constexpr int kSteadyFrames = 120;
+}  // namespace
 
 DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
     try {
@@ -72,6 +81,7 @@ void DeckLinkSource::push_discontinuity(const std::string& why, std::int64_t tim
     it.time = time;
     it.timescale = timescale;
     it.text = why;
+    it.base_s = base_s_;
     q_.push_back(std::move(it));
     cv_.notify_all();
 }
@@ -84,6 +94,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     Item it;
     {
         std::unique_lock<std::mutex> lk(m_);
+        if (f.timescale > 0) end_s_ = double(f.time + f.duration) / double(f.timescale);
         // Transport timing: every frame the card stamps, before any frame is
         // dropped for the reader's sake (it does not depend on the picture).
         if (f.no_signal) timer_.reset();
@@ -96,12 +107,30 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
                 push_discontinuity("no input signal", f.time, f.timescale);
             }
             have_prev_ = false;
+            settled_ = 0;
             return;
         }
         if (in_no_signal_) {
             in_no_signal_ = false;
             push_discontinuity("input signal restored", f.time, f.timescale);
+            // Measured on the DeckLink IP HD Optical: when the picture is
+            // interrupted while capture runs, the card's audio and video
+            // stream times come back apart by whole frames, a steady but
+            // wrong A/V reading. Only reopening the input realigns them, so
+            // nothing is read until next() has done that.
+            if (!realign_) {
+                settle_need_ = steady_ < kSteadyFrames && reopened_ ? std::min(2 * settle_need_, kSettleFramesMax)
+                                                                    : kSettleFrames;
+                realign_ = true;
+            }
+            settled_ = 0;
         }
+        if (realign_) {
+            have_prev_ = false;
+            if (++settled_ == settle_need_) cv_.notify_all();
+            return;
+        }
+        if (steady_ < kSteadyFrames) ++steady_;
         if (f.width != mode_.width || f.height != mode_.height) {
             push_discontinuity("card delivered " + std::to_string(f.width) + "x" + std::to_string(f.height) +
                                    ", expected " + mode_.name + "; frame ignored",
@@ -158,6 +187,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
         }
         ++frames_queued_;  // reserve the slot; filled outside the lock
         ++stats_.frames;
+        it.base_s = base_s_;
     }
     // Copy only (spec 5.3).
     it.kind = Item::Kind::Frame;
@@ -192,8 +222,42 @@ void DeckLinkSource::on_status(const std::string& what) {
     push_discontinuity(what, next_time_, mode_.fps_num);
 }
 
+bool DeckLinkSource::reopen_input() {
+    // Not under m_: stop() waits for a callback in progress. No callback
+    // runs between stop() and start().
+    input_->stop();
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        // The card's stream clock starts again at 0: carry the source's on,
+        // by a number of frames that is also a whole number of samples.
+        long long step = 1;
+        while (step * mode_.fps_den * fmt_.sample_rate % mode_.fps_num != 0) ++step;
+        const double step_s = double(step) * mode_.fps_den / mode_.fps_num;
+        base_s_ += std::ceil(end_s_ / step_s - 1e-6) * step_s;
+        end_s_ = 0;
+        realign_ = false;
+        settled_ = 0;
+        steady_ = 0;
+        reopened_ = true;
+        have_prev_ = false;
+        have_audio_prev_ = false;
+        next_time_ = 0;
+        timer_.reset();
+        ++stats_.reopens;
+        push_discontinuity("input reopened after the signal came back", 0, mode_.fps_num);
+    }
+    try {
+        input_->start(mode_, opt_.audio_channels, *this);
+    } catch (const CardError& e) {
+        reopen_error_ = std::string("decklink: reopening the input failed: ") + e.what();
+        return false;
+    }
+    return true;
+}
+
 source::Unit DeckLinkSource::next() {
     source::Unit u;
+    if (!reopen_error_.empty()) throw source::SourceError(reopen_error_);
     if (audio_pending_) {
         audio_pending_ = false;
         if (current_.audio_frames > 0) {
@@ -203,7 +267,7 @@ source::Unit DeckLinkSource::next() {
             // loopback and ffmpeg's s24 decode do.
             for (std::size_t i = 0; i < n; ++i) audio_[i] = current_.audio[i] / 2147483648.0;
             u.kind = source::Unit::Kind::Audio;
-            u.t_s = double(current_.audio_time) / current_.sample_rate;
+            u.t_s = current_.base_s + double(current_.audio_time) / current_.sample_rate;
             u.audio = std::span<const double>(audio_.data(), n);
             u.channels = opt_.audio_channels;
             return u;
@@ -220,13 +284,20 @@ source::Unit DeckLinkSource::next() {
             u.text = "stopped";
             return u;
         }
+        // The queue is empty: everything from before the loss was read.
+        if (realign_ && settled_ >= settle_need_) {
+            lk.unlock();
+            if (!reopen_input()) throw source::SourceError(reopen_error_);
+            lk.lock();
+            continue;
+        }
         cv_.wait_for(lk, std::chrono::milliseconds(50));
     }
     current_ = std::move(q_.front());
     q_.pop_front();
     if (current_.kind == Item::Kind::Discontinuity) {
         u.kind = source::Unit::Kind::Discontinuity;
-        u.t_s = double(current_.time) / double(current_.timescale);
+        u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
         u.text = current_.text;
         return u;
     }
@@ -237,7 +308,7 @@ source::Unit DeckLinkSource::next() {
     unpack_luma8(current_.v210.data(), current_.row_bytes, mode_.width, mode_.height, luma_.data());
     audio_pending_ = true;
     u.kind = source::Unit::Kind::Frame;
-    u.t_s = double(current_.time) / double(current_.timescale);
+    u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
     u.host_ns = current_.host_ns;
     u.frame = {luma_.data(), mode_.width, mode_.height, mode_.width};
     if (want_color()) {
