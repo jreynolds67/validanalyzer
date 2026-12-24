@@ -19,6 +19,7 @@
 //     // or { "type": "generator", ...generator settings...,  (in-app loopback;
 //     //        "max_frames": 0 }  > 0 ends the run after that many frames)
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
+//                 "send": "auto",   // or "scheduled" / "timed" (decklink/card.hpp SendMode)
 //                 "format": "1080p59.94", "level_dbfs": -20, "offset_ms": 0, ... },
 //     "mode": "AUTO",                                 // or "VALID" / "GLASS" (spec 4, 6.7-6.8)
 //     "glass": { "distance_m": 0, "shutter_fraction": 0.5,
@@ -144,6 +145,7 @@ struct Config {
     bool output_enabled = false;
     std::string output_device = "0";
     int output_preroll_frames = 60;
+    decklink::SendMode output_send = decklink::SendMode::Auto;
     gen::GeneratorConfig output_generator;
 
     std::string mode = "AUTO";  // "AUTO" | "VALID" | "GLASS"

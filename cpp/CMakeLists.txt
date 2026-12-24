@@ -148,6 +148,7 @@ add_library(valid_decklink
   src/decklink/mock.cpp
   src/decklink/capture.cpp
   src/decklink/playout.cpp
+  src/decklink/timed_send.cpp
 )
 target_include_directories(valid_decklink PUBLIC include)
 target_link_libraries(valid_decklink PUBLIC valid_gen valid_transport valid_st2110 Threads::Threads)
@@ -169,7 +170,7 @@ if(VALID_DECKLINK)
     enable_language(C)
     target_sources(valid_decklink PRIVATE "${_midl_out}/DeckLinkAPI_i.c")
     target_include_directories(valid_decklink PRIVATE "${_midl_out}")
-    target_link_libraries(valid_decklink PRIVATE ole32 oleaut32)
+    target_link_libraries(valid_decklink PRIVATE ole32 oleaut32 winmm)
   elseif(APPLE)
     target_sources(valid_decklink PRIVATE "${_dl}/Mac/include/DeckLinkAPIDispatch.cpp")
     target_include_directories(valid_decklink SYSTEM PRIVATE "${_dl}/Mac/include")
@@ -328,6 +329,13 @@ set_tests_properties(generator_roundtrip PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(test_decklink tests/test_decklink.cpp)
 target_link_libraries(test_decklink PRIVATE valid_core valid_decklink)
 add_test(NAME decklink COMMAND test_decklink "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
+add_executable(test_timed_send tests/test_timed_send.cpp)
+target_link_libraries(test_timed_send PRIVATE valid_decklink)
+if(WIN32)
+  target_link_libraries(test_timed_send PRIVATE winmm)
+endif()
+add_test(NAME timed_send COMMAND test_timed_send)
 
 add_executable(test_transport tests/test_transport.cpp)
 target_link_libraries(test_transport PRIVATE valid_core valid_decklink)

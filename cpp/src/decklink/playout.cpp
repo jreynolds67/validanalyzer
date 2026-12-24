@@ -104,7 +104,9 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
         }
         cv_.notify_all();
     });
+    out_->set_send_mode(opt_.send);
     out_->enable(mode_, gen::kChannels);
+    opt_.preroll_frames = std::max(opt_.preroll_frames, out_->min_preroll());
     if (!opt_.utc_now) opt_.utc_now = utc::system_ns;
     if (!opt_.utc_quality) opt_.utc_quality = [] { return utc::Quality{}; };
     qr_ = std::make_unique<gen::QrBeacon>(cfg.format, cfg.lead_in_frames);
@@ -480,8 +482,11 @@ std::vector<std::string> GeneratorOutput::warnings() const {
 }
 
 GeneratorOutput::Stats GeneratorOutput::stats() const {
+    const SendStats send = out_->send_stats();
     std::lock_guard<std::mutex> lk(m_);
-    return stats_;
+    Stats s = stats_;
+    s.send = send;
+    return s;
 }
 
 }  // namespace valid::decklink
