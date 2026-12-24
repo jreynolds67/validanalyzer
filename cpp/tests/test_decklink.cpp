@@ -422,17 +422,20 @@ static void test_handover() {
     CHECK(decklink::first_line_ns(kHost, -1'000, kFrame) == 0);
 
     // When frame 0's first line came in, from the raw frames of an input.
+    // Less the host clock's own drift: a CI Mac's is slewed by 1 ms in 2 s.
+    static const SteadyUtc steady;
     struct Tap final : decklink::CaptureHandler {
         utc::Timeline host;
         double first_s = -1;
         int stamped = 0, unstamped = 0;
         void on_frame(const decklink::CapturedFrame& f) override {
             const std::int64_t now = utc::system_ns();
+            const auto drift = std::int64_t(steady.host_drift_ms() * 1e6);
             if (f.no_signal) return;
             const double t = double(f.time) / double(f.timescale);
             if (first_s < 0) first_s = t;
             ++(f.host_ns ? stamped : unstamped);
-            host.observe(t, f.host_ns ? f.host_ns : now - kFrame);   // as DeckLinkSource does
+            host.observe(t, (f.host_ns ? f.host_ns : now - kFrame) - drift);   // as DeckLinkSource does
         }
         void on_format_change(const decklink::Mode*, const std::string&) override {}
     };
