@@ -31,6 +31,7 @@
 #include "valid/source.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -40,6 +41,26 @@
 #include <vector>
 
 namespace valid::decklink {
+
+class DeckLinkSource;
+
+// Inputs that are reopened together. Measured on the DeckLink IP HD Optical
+// while it also sends 1080p59.94: when one input's signal comes back, the
+// other's sound moves by 64 samples or more and stays there. Only reopening
+// that one too puts it right, with all of them stopped first.
+class InputGroup {
+public:
+    // Reopens every input that has a signal, `first` among them. False: one
+    // of them is not ready (it is held from now on, see distrust()); ask
+    // again. From next() of `first`, not under its m_.
+    bool reopen(DeckLinkSource& first);
+    void add(DeckLinkSource& s);
+    void remove(DeckLinkSource& s);
+
+private:
+    std::mutex m_;   // taken before a source's own
+    std::vector<DeckLinkSource*> members_;
+};
 
 struct CaptureOptions {
     std::string device = "0";         // see open_card()
@@ -57,6 +78,7 @@ struct CaptureOptions {
     // route just made) can keep audio and video apart with no signal loss
     // to show for it: 58 ms once on the DeckLink IP HD Optical.
     int reopen_after_start_frames = 0;
+    std::shared_ptr<InputGroup> group;  // null: reopened alone
     const std::atomic<bool>* stop = nullptr;
     std::shared_ptr<Card> card;       // use this card instead of opening `device`
 };
@@ -86,7 +108,7 @@ public:
     // Something happened that can leave this input's sound out of place for
     // good without the card saying so (service.cpp: pictures copied slowly
     // to the card's output). Nothing more is delivered until the input was
-    // steady for half a second after the last call and has been reopened.
+    // steady for two seconds after the last call and has been reopened.
     // Any thread.
     void distrust(const std::string& why);
 
@@ -115,7 +137,12 @@ private:
     void on_format_change(const Mode* detected, const std::string& what) override;
     void on_status(const std::string& what) override;
     void push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale);  // holds m_
-    bool reopen_input();  // from next(), without m_; false: reopen_error_ says why
+    // For InputGroup, without m_. Dark: no signal, or no word from the card.
+    friend class InputGroup;
+    enum class Ready { Yes, No, Running, Dark };
+    Ready ready() const;
+    void reset_clock();   // between stop() and start() of the input
+    void restart();       // on failure reopen_error_ says why
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
     CaptureOptions opt_;
@@ -145,7 +172,8 @@ private:
     int steady_ = 0;          // good frames delivered since the last reopen (capped)
     double base_s_ = 0;       // stream time of the inputs closed so far
     double end_s_ = 0;        // end of the last frame on the card's stream clock
-    std::string reopen_error_;  // next() only
+    std::string reopen_error_;
+    std::chrono::steady_clock::time_point last_callback_ = std::chrono::steady_clock::now();
     Stats stats_;
     transport::Timer timer_;
 

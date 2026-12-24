@@ -648,8 +648,9 @@ SysMain disabled).
 **The cause.** Scheduled playback copies each picture into the card at a
 moment of the driver's choosing. Sending with `DisplayVideoFrameSync`
 instead lets the program choose it, and the fault follows that moment: no
-jumps when the copy starts 11.7 to 12.9 ms after a frame boundary, jumps
-outside. A copy takes about 3.7 ms alone and 4.2 to 5 ms beside two inputs.
+jumps when the copy starts 11.7 to 12.9 ms after a frame boundary (but for
+one run at 12.5 ms with 0.5 a second), jumps outside. A copy takes about
+3.7 ms alone and 4.2 to 5 ms beside two inputs.
 
 **What VALID does.** On an ST 2110 card in 1080p59.94 the generator sends
 each picture 12.65 ms into the frame and writes the sound continuously
@@ -667,9 +668,20 @@ restores it.
 to 7.3 ms, about ten a second, tore the sound of an input, which then stayed
 about 1 s out of place until the input was reopened; the card reports
 nothing. The holder was SysMain's memory work every 15 minutes, and an hour
-with SysMain disabled had no jump. So VALID counts copies over 5.4 ms, and
-with two inputs five of them in a second reopen both inputs (at most once a
-minute after the first 5 s of a hold-up).
+with SysMain disabled had no jump. Any other heavy program can do the same:
+VALID's own test suite beside it brought copies of 16 ms and overflows, so
+two inputs leave this PC little room. So VALID counts copies over 5.4 ms.
+With two inputs, five of them in a second withhold both inputs' readings
+until the copies have been calm for three seconds and the inputs were
+reopened, at most once a minute.
+
+**An input that comes back.** When input 2 lost its source and got it back
+(a router take), input 1's sound moved by 64 samples and stayed there: it
+read LOCKED at -0.565 instead of +0.769 ms, and worse after the next take.
+So when the card also sends, an input whose signal comes back is reopened
+together with the other, all stopped before any starts, and nothing is read
+from either until then (`InputGroup`, `capture.cpp`). A take on one input
+therefore interrupts the other's reading for a few seconds too.
 
 **Not covered.** 1080p50 with one output into both inputs is clean with
 scheduled playback and stays on it; two different 1080p50 sources were not

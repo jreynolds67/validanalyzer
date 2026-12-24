@@ -557,7 +557,7 @@ int main(int argc, char** argv) {
         CHECK(src.stats().reopens == 1);
     }
 
-    // 5e. An input in doubt (distrust()) is reopened once, half a second
+    // 5e. An input in doubt (distrust()) is reopened once, two seconds
     // after the last call; nothing is delivered meanwhile, times carry on.
     {
         decklink::MockOptions mo;
@@ -593,7 +593,7 @@ int main(int argc, char** argv) {
         CHECK(n == 200 && forward && src.stats().reopens == 1);
         CHECK(notes.size() == 2 && notes.front() == "held up" &&
               notes.back() == "input reopened to put its sound back in place");
-        CHECK(gap > 0.4 && gap < 5.0);
+        CHECK(gap > 1.9 && gap < 7.0);
     }
 
     // 5c. Shutdown with no input signal and no stop flag (an error exit):

@@ -126,6 +126,9 @@ struct InputConfig {
     // (decklink::mock_tap): two paths from one generator.
     int mock_delay_frames = 0;
     double mock_audio_delay_ms = 0;
+    // Set by load_config(): the card also sends and has several inputs, which
+    // are then reopened together (decklink::InputGroup).
+    bool decklink_grouped = false;
 };
 
 // Inputs analysed at once (MatchBox manual 8.3.8: Video Timing between

@@ -450,6 +450,8 @@ Config load_config(const std::string& path) {
     }
     // An old config's "display" (offset colour limits) is ignored: the page
     // colours offsets by the AV timing bar's own limits.
+    if (c.output_enabled && c.inputs.size() > 1)
+        for (auto& in : c.inputs) in.decklink_grouped = true;
     return c;
 }
 
@@ -485,6 +487,8 @@ std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::at
         if (in.decklink_device != "mock") {
             o.reopen_after_start_frames = 120;  // about 2 s of signal
             o.queue_frames = 48;                // 0.8 s: the first tone estimates of two inputs keep the PC busy
+            static const auto group = std::make_shared<decklink::InputGroup>();
+            if (in.decklink_grouped) o.group = group;
         }
         if (in.decklink_device == "mock") {
             auto mock = decklink::shared_mock();
@@ -596,11 +600,11 @@ constexpr double kQrLockS = 2.0;
 // Slow picture copies to the card in a second that put the inputs in doubt:
 // single ones do no harm, the hold-ups that did had about ten.
 constexpr long long kSlowCopiesPerS = 5;
-// The inputs are reopened for it again and again while one hold-up lasts,
-// for this long, and then not before the wait is over: reopening starts the
-// tone estimates again, and that work can itself slow the copies, which must
-// not end in reopening without end.
-constexpr std::chrono::seconds kHoldUp{5}, kDistrustWait{60};
+// Their readings are then withheld until the copies have been calm for a
+// while and the inputs are reopened, and that not sooner than kReopenWait
+// after the last time: reopening starts the tone estimates again, and that
+// work can itself slow the copies, which must not go round in a circle.
+constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
 
 // Two inputs: units of each measured before the rest of the service has its
 // turn (a frame and its sound are two: 67 ms of input).
@@ -1283,7 +1287,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     auto next_out_check = std::chrono::steady_clock::now(), next_slow_log = next_out_check;
     long long slow_logged = 0;
     bool in_doubt = false;  // the copies were held up and the inputs are not reopened yet
-    std::optional<std::chrono::steady_clock::time_point> distrusted_at;
+    std::chrono::steady_clock::time_point last_held_up;
+    std::optional<std::chrono::steady_clock::time_point> reopened_at;
     auto check_output = [&] {
         if (!output) return;
         const auto now = std::chrono::steady_clock::now();
@@ -1303,15 +1308,18 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         // Seen on the DeckLink IP HD Optical with two inputs: copies held up
         // for seconds (a Windows service working on memory) tore the received
         // sound, which then stayed out of place until the input was reopened.
-        const bool held_up = multi && st.send.slow_copies - out_seen.send.slow_copies >= kSlowCopiesPerS;
-        in_doubt = in_doubt || held_up;
-        const bool new_hold_up = !distrusted_at || now - *distrusted_at >= kDistrustWait;
-        if (in_doubt && (new_hold_up || now - *distrusted_at < kHoldUp)) {
-            if (new_hold_up) distrusted_at = now;
-            in_doubt = false;
+        if (multi && st.send.slow_copies - out_seen.send.slow_copies >= kSlowCopiesPerS) {
+            in_doubt = true;
+            last_held_up = now;
+        }
+        if (in_doubt) {
             for (auto& l : lanes)
                 if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src))
                     card->distrust("the card's output was held up, which can put received sound out of place");
+            if (now - last_held_up >= kCopiesCalm && (!reopened_at || now - *reopened_at >= kReopenWait)) {
+                in_doubt = false;   // not called again: the inputs reopen
+                reopened_at = now;
+            }
         }
         if (st.send.slow_copies > slow_logged && now >= next_slow_log) {
             char b[160];
@@ -1571,6 +1579,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     continue;
                 }
                 apply_controls();
+                check_output();   // its health does not wait for an input
             }
             // Input watchdog: after kInputStallS with nothing from an input,
             // stop showing its old readings. Only an input whose queue is
