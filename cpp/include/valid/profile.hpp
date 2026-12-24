@@ -20,8 +20,11 @@ namespace valid::profile {
 // file's metadata).
 struct InputFormat {
     int width = 0, height = 0;
+    // Pictures a second as they are measured. An interlaced input that is
+    // measured by field (by_field) counts fields: 1080i59.94 is 60000/1001.
     int fps_num = 0, fps_den = 1;
     bool progressive = true;
+    bool by_field = false;   // the source hands out each field as a picture
     int sample_rate = 48000;
     int audio_channels = 16;
     double fps() const { return static_cast<double>(fps_num) / fps_den; }

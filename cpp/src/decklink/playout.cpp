@@ -31,11 +31,8 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
     p->base.resize(std::size_t(p->row_bytes) * H);
     pack_rows(g.base(), 0, H, p->base.data(), p->row_bytes);
 
-    // The clock's box (every phase) and the crosshair's (seven phases per
-    // cycle). One patch per frame of the repeat (three turns with the BLITS
-    // ring map).
-    const auto& clk = g.clock();
-
+    // One patch per frame of the repeat (three turns with the BLITS ring
+    // map): what the clock and the crosshair cover in it.
     p->phases.resize(std::size_t(F));
     const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
     std::vector<std::thread> pool;
@@ -44,20 +41,13 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
         pool.emplace_back([&] {
             for (int ph; (ph = next.fetch_add(1)) < F;) {
                 const gen::Frame f = g.video_frame(cfg.lead_in_frames + ph);
-                const auto cb = clk.box(g.phase_of(cfg.lead_in_frames + ph));
-                const bool any = cb.x1 > cb.x0 && cb.y1 > cb.y0;
-                int y0 = any ? cb.y0 : H, y1 = any ? cb.y1 : 0, x0 = any ? cb.x0 : W, x1 = any ? cb.x1 : 0;
-                if (auto cross = clk.crosshair(g.phase_of(cfg.lead_in_frames + ph))) {
-                    y0 = std::min(y0, std::max(0, cross->y0));
-                    y1 = std::max(y1, std::min(H, cross->y0 + cross->height));
-                    x0 = std::min(x0, std::max(0, cross->x0));
-                    x1 = std::max(x1, std::min(W, cross->x0 + cross->width));
-                }
                 auto& patch = p->phases[std::size_t(ph)];
+                const auto box = g.moving_box(cfg.lead_in_frames + ph);
+                const int y0 = box.y0, y1 = box.y1;
                 patch.y0 = y0;
                 patch.y1 = y1;
-                patch.g0 = x0 / 6;
-                patch.g1 = std::min(groups, (x1 + 5) / 6);
+                patch.g0 = box.x0 / 6;
+                patch.g1 = std::min(groups, (box.x1 + 5) / 6);
                 const long pb = long(patch.g1 - patch.g0) * 16;
                 patch.bytes.resize(std::size_t(pb) * (y1 - y0));
                 pack_region(f, y0, y1, patch.g0, patch.g1, patch.bytes.data(), pb, y0, patch.g0);

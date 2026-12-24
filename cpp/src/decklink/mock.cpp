@@ -230,7 +230,8 @@ struct MockCard::State {
                 CapturedFrame f;
                 f.host_ns = utc::system_ns();  // the mock delivers a frame as it starts
                 const bool mismatch = sig && (out_mode.width != k.mode.width || out_mode.height != k.mode.height ||
-                                              out_mode.fps_num != k.mode.fps_num || out_mode.fps_den != k.mode.fps_den);
+                                              out_mode.fps_num != k.mode.fps_num || out_mode.fps_den != k.mode.fps_den ||
+                                              out_mode.progressive != k.mode.progressive);
                 f.width = k.mode.width;
                 f.height = k.mode.height;
                 f.row_bytes = v210_row_bytes(k.mode.width);

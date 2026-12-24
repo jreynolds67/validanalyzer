@@ -29,14 +29,17 @@ void pack_region(const gen::Frame& f, int y0, int y1, int g0, int g1, std::uint8
                  int out_y0 = 0, int out_g0 = 0);
 
 // Full-range 8-bit luma (width * height, tightly packed) from a v210 frame.
-void unpack_luma8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* out);
+// field 0 (upper) or 1 (lower) of an interlaced frame: that field alone as a
+// whole picture, its own lines where they are and the mean of the two around
+// it for each line between, so nothing in it moves up or down.
+void unpack_luma8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* out, int field = -1);
 
 // Display chroma (the web preview's colour) from a v210 frame: full-range
 // 8-bit 4:2:0 Cb and Cr planes, (width / 2) x ((height + 1) / 2), tightly
-// packed, each sample the mean of a vertical 4:2:2 pair. Not on the
-// measurement path.
+// packed, each sample the mean of a vertical 4:2:2 pair. Of one field: that
+// field's line of the pair. Not on the measurement path.
 void unpack_chroma420_8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* cb,
-                        std::uint8_t* cr);
+                        std::uint8_t* cr, int field = -1);
 
 // 10-bit planes from a v210 frame (for tests and the recorder).
 gen::Frame unpack(const std::uint8_t* v210, long row_bytes, int width, int height);

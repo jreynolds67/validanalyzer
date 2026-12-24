@@ -1,5 +1,6 @@
 #include "valid/decklink/v210.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace valid::decklink {
@@ -55,14 +56,14 @@ void pack_rows(const gen::Frame& f, int y0, int y1, std::uint8_t* out, long row_
     pack_region(f, y0, y1, 0, groups, out, row_bytes);
 }
 
-void unpack_luma8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* out) {
+void unpack_luma8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* out, int field) {
     // 1024-entry table: the conversion is a pure function of the code value.
     static const auto lut = [] {
         struct T { std::uint8_t v[1024]; } t{};
         for (int i = 0; i < 1024; ++i) t.v[i] = full8_from_y10(std::uint16_t(i));
         return t;
     }();
-    for (int y = 0; y < height; ++y) {
+    for (int y = std::max(field, 0); y < height; y += field < 0 ? 1 : 2) {
         const std::uint8_t* row = v210 + std::size_t(y) * std::size_t(row_bytes);
         std::uint8_t* o = out + std::size_t(y) * std::size_t(width);
         for (int x0 = 0; x0 < width; x0 += 6) {
@@ -74,10 +75,18 @@ void unpack_luma8(const std::uint8_t* v210, long row_bytes, int width, int heigh
             for (int i = 0; i < n; ++i) o[x0 + i] = lut.v[Y[i]];
         }
     }
+    if (field < 0) return;
+    // The other field's lines.
+    for (int y = 1 - field; y < height; y += 2) {
+        std::uint8_t* o = out + std::size_t(y) * std::size_t(width);
+        const std::uint8_t* above = y > 0 ? o - width : o + width;
+        const std::uint8_t* below = y + 1 < height ? o + width : o - width;
+        for (int x = 0; x < width; ++x) o[x] = std::uint8_t((above[x] + below[x] + 1) / 2);
+    }
 }
 
 void unpack_chroma420_8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* cb,
-                        std::uint8_t* cr) {
+                        std::uint8_t* cr, int field) {
     // 2047-entry table over the sum of a vertical pair.
     static const auto lut = [] {
         struct T { std::uint8_t v[2048]; } t{};
@@ -88,6 +97,8 @@ void unpack_chroma420_8(const std::uint8_t* v210, long row_bytes, int width, int
     for (int cy = 0; cy < ch; ++cy) {
         const std::uint8_t* r0 = v210 + std::size_t(2 * cy) * std::size_t(row_bytes);
         const std::uint8_t* r1 = 2 * cy + 1 < height ? r0 + row_bytes : r0;
+        if (field == 0) r1 = r0;
+        else if (field == 1) r0 = r1;
         std::uint8_t* ob = cb + std::size_t(cy) * std::size_t(cw);
         std::uint8_t* orr = cr + std::size_t(cy) * std::size_t(cw);
         for (int c0 = 0; c0 < cw; c0 += 3) {

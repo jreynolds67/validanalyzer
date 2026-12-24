@@ -144,6 +144,8 @@ private:
     Ready ready() const;
     void reset_clock();   // between stop() and start() of the input
     void restart();       // on failure reopen_error_ says why
+    int fields() const { return mode_.progressive ? 1 : 2; }
+    source::Unit picture(int field);   // of current_
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
     CaptureOptions opt_;
@@ -180,6 +182,7 @@ private:
 
     // next() state: the frame handed out is valid until the following call.
     Item current_;
+    bool field_pending_ = false;        // interlaced: its second field, before the audio
     bool audio_pending_ = false;
     std::vector<std::uint8_t> luma_;
     std::vector<std::uint8_t> chroma_;  // preview colour, only while wanted (Cb then Cr)

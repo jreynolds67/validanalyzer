@@ -59,12 +59,16 @@ public:
 
     const GeneratorConfig& config() const { return cfg_; }
     const VideoFormat& format() const { return cfg_.format; }
+    // Drawn per field when interlaced: its phases then count fields.
     const ClockRenderer& clock() const { return clock_; }
     // Background plus idents, before the clock and crosshair.
     const Frame& base() const { return base_; }
 
     // Video frame for stream frame index k (k >= 0).
     Frame video_frame(int64_t k) const;
+    // The part of frame k that differs from base(): the clock's box and the
+    // crosshair's, of both fields when interlaced. All 0 when there is none.
+    ClockRenderer::Box moving_box(int64_t k) const;
     // Sequence phase of stream frame k; 0 is an epoch frame.
     int phase_of(int64_t k) const;
     // The phase where a live settings change goes on air: a quarter second

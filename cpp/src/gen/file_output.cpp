@@ -38,6 +38,7 @@ std::string quote(const std::string& s) {
 void write_file(Generator& gen, const FileOutputOptions& opt) {
     namespace fs = std::filesystem;
     const auto& f = gen.format();
+    if (f.interlaced) throw std::invalid_argument(f.name + " files are not supported; only a DeckLink output sends it");
     const int64_t n_samples = gen.samples_before_frame(opt.frames);
 
     // Audio first, to a temp file beside the output: 16 ch x 4 B x 48 kHz

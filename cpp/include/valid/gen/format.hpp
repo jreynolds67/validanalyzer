@@ -18,7 +18,13 @@ struct VideoFormat {
     // at 59.94, 200 at 50, 120 at 29.97, and so on.
     int frames_per_cycle = 0;
 
+    bool interlaced = false;  // two fields a frame, upper field first, each its own moment
+
     double fps() const { return double(fps_num) / fps_den; }
+    int fields() const { return interlaced ? 2 : 1; }  // moments a frame shows
+    // The format its fields would make as whole pictures, which the clock is
+    // drawn for. Itself when progressive.
+    VideoFormat field_format() const;
     double cycle_period_s() const {
         return double(frames_per_cycle) * fps_den / fps_num;
     }
@@ -33,8 +39,8 @@ struct VideoFormat {
     bool operator==(const VideoFormat&) const = default;
 };
 
-// Progressive formats only for now; interlaced output needs field-accurate
-// clock rendering and is a follow-up.
+// Rates are frame rates, also for the interlaced formats: "1080i59.94" is
+// 30000/1001 frames, 59.94 fields.
 const std::vector<VideoFormat>& supported_formats();
 
 // Throws std::invalid_argument for an unknown name.

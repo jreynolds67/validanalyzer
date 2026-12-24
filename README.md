@@ -166,6 +166,15 @@ software card whose output is wired to its own input, so
 `config/valid.decklink-mock.example.json` runs generator → card → reader with
 no hardware, exercising everything but the SDK calls.
 
+Modes: 1080p59.94, 50, 29.97, 25, 24 and 23.98, 720p59.94 and 50, 1080i59.94
+and 1080i50. In 1080i the generator draws each field for its own moment, half a
+frame apart, upper field first, and the reader takes each field as a picture of
+its own, so it measures 1080i59.94 as finely as 1080p59.94 and shows it as
+59.94. Reading needs a profile for the format: there are profiles for 59.94 (720p,
+1080p, 1080i) and for 1080 at 50 Hz (`valid8_1080p50.json`, 1080p50 and 1080i50),
+the last one a prediction checked only against our own generator. The other modes
+can be sent, not read. Files and the in-app loopback are progressive only.
+
 The SDK binding (`cpp/src/decklink/sdk_card.cpp`, the only file that includes
 Blackmagic headers) is built with `-DVALID_DECKLINK=ON`, the default on
 Windows; the headers are vendored in `cpp/third_party/decklink` (see its
