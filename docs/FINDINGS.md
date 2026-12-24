@@ -695,8 +695,8 @@ restarted the input.
 
 **The cause.** Reopening did not do it. A break of about 5 ms in the incoming
 sound stream leaves the card's received sound out of place by another amount
-each time, -46 to +15 ms seen, and the card reports nothing: no lost signal,
-no gap in the packet times. When the picture breaks with it, VALID sees the
+each time (the reading moves by -15 to +48 ms), and the card reports nothing:
+no lost signal, no gap in the packet times. When the picture breaks with it, VALID sees the
 signal go and reopens the input, which is why the fault looked like the
 reopening's.
 
@@ -709,26 +709,45 @@ A sound break of 300 ms or more heals by itself. A break of the picture alone
 displaces the sound too, but there reopening the input is enough. After the
 stream was switched, the old displaced sound can go on for 2.1 s.
 
+While the input runs, switching its sound stream does not disturb the
+picture: ten of ten without a missing frame, the sound silent from about
+50 ms to 2.1 s after the switch with its packet times going on, then right.
+An input opened after the switch can deliver the old, displaced sound for
+those 2.1 s.
+
 **What VALID does.** Every reopen on an ST 2110 card also switches the
 input's sound stream off and on, if it carried sound in the last ten seconds
 (one that the router has switched off stays off), and leaves the sound out
-for the next 3 s (`DeckLinkSource::restart_sound`). A break in the sound alone
-gives no sign but the readings: when every LOCKED channel moves by the same
-amount, 0.5 ms or more, the value is not shown; the input is reopened and
-what it reads then counts (`check_moved`, `service.cpp`). The log says
-whether the move was the card's or real.
+for the next 3 s (`DeckLinkSource::restart_sound`).
 
-With the generator looped into the card, breaks made by switching the
-generator's own streams off for 5 ms, sound alone and both together:
-before, VALID showed the displaced value LOCKED (-9.1 ms after a sound break;
-34.2, 35.4 and 40.8 ms after three of both, one input). With the switch 16 of
-16 went back to 0.8 ms, two of them with both inputs running, and no displaced
-value was LOCKED. With 12 threads of load beside it 3 of 3 did, some 30 to
-60 s later as the analysis lags; two more had not locked again when their run
-ended.
+A break in the sound alone gives no sign but the readings, and a real change
+of the source looks the same: every LOCKED channel moves by the same amount.
+So a move of 0.5 ms or more is shown at once, like any other, and checked
+afterwards. When no other move came for 10 s, the sound stream is switched
+off and on with the input running (`check_moved`, `check_sound`,
+`service.cpp`). The last reading stays on show until the channels are LOCKED
+again. A real change is still there then; the card's fault is gone, and the
+log says which it was. `/api/status` has `"checking": true` from the move to
+the end of the check.
 
-**The price.** A real change of 0.5 ms or more on all channels shows LOCKED
-about 15 s later than before, and a reopened input takes about 2 s longer.
+With the generator looped into the card (1080p59.94):
+
+- Before: a displaced value stayed LOCKED (-9.1 ms after a sound break of
+  5 ms; 34.2, 35.4 and 40.8 ms after breaks of sound and picture).
+- Breaks of the sound alone: shown LOCKED after about 3 s, corrected about
+  20 s after the break, 4 of 4 with one input. With both inputs running one
+  took 45 s; a second one could not be judged, because slow picture copies
+  tore the sound of both inputs then (6.8).
+- Breaks of sound and picture: corrected by the reopen, never shown, 9 of 9.
+- Real changes (the generator's offset): 6 of 6 showed and stayed, five of
+  them watched to the end of the check. They took 9 to 20 s to show, and 9 to
+  17 s in the build without the check. Most of that is not explained: a
+  shift by the card shows after 3 s.
+- With 12 threads of load the analysis lags: one break was corrected 140 s
+  after it.
+
+**The price.** The card's fault is on show for about 20 s before it is
+corrected. During a check (about 8 s) the page holds the last reading.
 
 **Not known.** What makes such a break in practice: one came about while the
 PC was very busy. An input that opens with its sound already displaced and

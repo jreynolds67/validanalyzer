@@ -338,6 +338,7 @@ void DeckLinkSource::restart_sound() {
     std::string error;
     bool done = false;
     try {
+        std::lock_guard<std::mutex> one(sound_m_);
         done = input_->restart_sound();
     } catch (const CardError& e) {
         error = e.what();
@@ -348,6 +349,24 @@ void DeckLinkSource::restart_sound() {
         ++stats_.sound_restarts;
     }
     if (!error.empty()) push_discontinuity("switching the input's sound stream off and on failed: " + error, next_time_, mode_.fps_num);
+}
+
+std::optional<double> DeckLinkSource::restart_sound_running(std::string& why) {
+    why.clear();
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (realign_ || in_no_signal_ || sound_from_s_ > 0) return std::nullopt;   // a reopen does it
+    }
+    try {
+        std::lock_guard<std::mutex> one(sound_m_);
+        if (!input_->restart_sound()) return std::nullopt;
+    } catch (const CardError& e) {
+        why = e.what();
+        return std::nullopt;
+    }
+    std::lock_guard<std::mutex> lk(m_);
+    ++stats_.sound_restarts;
+    return base_s_ + end_s_;
 }
 
 void DeckLinkSource::restart() {

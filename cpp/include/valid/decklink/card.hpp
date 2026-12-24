@@ -117,9 +117,11 @@ public:
     virtual void stop() = 0;
     // An ST 2110 card can take this input's sound stream afresh, which puts
     // sound right that a short break displaced (docs/FINDINGS.md 6.9). For
-    // kSoundBackS after restart_sound() the old, displaced sound can go on.
+    // kSoundBackS after restart_sound() a running input delivers silence
+    // with its times and pictures going on; one started after it can deliver
+    // the old, displaced sound.
     virtual bool can_restart_sound() const { return false; }
-    // Between stop() and start(). False: there is none. Throws CardError if
+    // From one thread at a time. False: there is none. Throws CardError if
     // the card refuses.
     virtual bool restart_sound() { return false; }
 };

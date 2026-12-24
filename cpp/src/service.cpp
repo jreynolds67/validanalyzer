@@ -574,10 +574,27 @@ struct Lane {
     std::vector<double> self_cal_deltas;
     std::set<long long> self_cal_cycles;
     // The last LOCKED value of each (tone family, channel) since the input was
-    // opened, and a move of all of them that is being checked (check_moved).
+    // opened, and a move of all of them that is not checked yet (check_moved).
     std::map<std::pair<std::string, int>, double> locked_ms;
-    struct Moved { double from_ms, by_ms; };
+    struct Moved {
+        double from_ms = 0, to_ms = 0;   // one channel's, before the first move and after the last
+        double at_s = 0;                 // stream time of the last move
+        std::optional<double> switched_s;   // the check is under way since
+    };
     std::optional<Moved> moved;
+    // What is shown while the sound is switched off and on, and until when.
+    std::optional<live::Snapshot> held;
+    double held_until_s = 0;
+
+    int locked(const live::Snapshot& s) const {
+        return static_cast<int>(std::count_if(s.channels.begin(), s.channels.end(),
+                                              [](const auto& c) { return c.status == analysis::Status::Locked; }));
+    }
+    void forget_move() {
+        locked_ms.clear();
+        moved.reset();
+        held.reset();
+    }
 
     std::optional<calibration::Entry> kcal_for(std::string_view mode) const {
         return mode == "GLASS" ? kcal_glass : kcal_valid;
@@ -616,6 +633,10 @@ constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
 // All channels moved together: by this much, and by the same within this
 // (check_moved). A steady source varies by under 0.1 ms.
 constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
+// The move is checked once no other came for this long: someone may be
+// adjusting. The last reading stays on show until the channels are LOCKED
+// again, but not longer than kHeldS after the sound is back.
+constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0;
 
 // Two inputs: units of each measured before the rest of the service has its
 // turn (a frame and its sound are two: 67 ms of input).
@@ -885,47 +906,79 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     // A short break in the sound alone leaves an ST 2110 card's received sound
     // out of place, without a word from the card (docs/FINDINGS.md 6.9): every
     // channel moves by the same amount from one cycle to the next. A real
-    // change of the source looks the same, so the input is reopened, which
-    // puts the card's sound right, and what is read then is believed. True:
-    // these measurements are not to be used.
+    // change of the source looks the same, so it is shown at once like any
+    // other. When it has been steady for a while the input's sound stream is
+    // switched off and on, which puts the card's sound right and leaves a real
+    // change as it is; the picture and the reading go on meanwhile.
     auto check_moved = [&](Lane& l, const std::vector<live::Measurement>& ms) {
         auto* card = dynamic_cast<decklink::DeckLinkSource*>(l.src);
-        if (!card || !card->can_restart_sound()) return false;
-        std::vector<std::pair<double, double>> by;   // moved by, from
+        if (!card || !card->can_restart_sound()) return;
+        std::vector<const live::Measurement*> now;
+        std::vector<double> by;
+        double from = 0;
         for (const auto& m : ms) {
             if (m.status != analysis::Status::Locked) continue;
+            now.push_back(&m);
             const auto it = l.locked_ms.find({m.family, m.channel});
-            if (it != l.locked_ms.end()) by.emplace_back(m.delta_ms - it->second, it->second);
+            if (it == l.locked_ms.end()) continue;
+            if (by.empty()) from = it->second;
+            by.push_back(m.delta_ms - it->second);
         }
-        const auto same = [&](const auto& b) {
-            return std::abs(b.first) >= kMovedMs && std::abs(b.first - by.front().first) <= kMovedAlikeMs;
-        };
-        if (!by.empty() && by.size() >= std::min<std::size_t>(2, l.locked_ms.size()) && std::all_of(by.begin(), by.end(), same)) {
-            char b[200];
-            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once: reopening the input to see if that is the card's doing",
-                          by.front().first);
-            l.moved = {by.front().second, by.front().first};
-            l.locked_ms.clear();
-            card->distrust(b);
-            l.an->restart("every channel moved at once", l.stream_t);
-            return true;
-        }
-        for (const auto& m : ms) {
-            if (m.status != analysis::Status::Locked) continue;
-            l.locked_ms[{m.family, m.channel}] = m.delta_ms;
-            if (!l.moved) continue;
-            const bool back = std::abs(m.delta_ms - l.moved->from_ms) < std::abs(l.moved->by_ms) / 2;
-            lane_event(l, m.audio_epoch_s, back ? "the move was the card's doing: the readings are back where they were"
-                                                : "the move is real: it is still there after reopening the input");
+        const bool moved = !by.empty() && by.size() >= std::min<std::size_t>(2, l.locked_ms.size()) &&
+                           std::all_of(by.begin(), by.end(), [&](double b) {
+                               return std::abs(b) >= kMovedMs && std::abs(b - by.front()) <= kMovedAlikeMs;
+                           });
+        char b[200];
+        // The sound is silent at once and then right: no reading in between.
+        if (l.moved && l.moved->switched_s && !by.empty() && now.front()->audio_epoch_s > *l.moved->switched_s + 0.1) {
+            const double to = from + by.front();
+            const bool back = std::abs(to - l.moved->from_ms) < std::abs(l.moved->to_ms - l.moved->from_ms) / 2;
+            // One channel is enough here: the first ones LOCKED come alone.
+            if (std::abs(by.front()) < kMovedMs) std::snprintf(b, sizeof b, "the move is real: it is still there after switching the sound stream");
+            else std::snprintf(b, sizeof b, "%s: %+.2f ms corrected to %+.2f ms", back ? "the move was the card's doing" : "the reading changed with the sound stream switched", from, to);
+            lane_event(l, now.front()->audio_epoch_s, b);
+            // The other channels of this cycle may still come.
             l.moved.reset();
+            l.locked_ms.clear();
+        } else if (moved) {
+            if (!l.moved) {
+                std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once: to be checked once it is steady", by.front());
+                lane_event(l, now.front()->audio_epoch_s, b);
+                l.moved = Lane::Moved{from};
+            }
+            l.moved->to_ms = from + by.front();
+            l.moved->at_s = now.front()->audio_epoch_s;
         }
-        return false;
+        for (const auto* m : now) l.locked_ms[{m->family, m->channel}] = m->delta_ms;
+    };
+    auto check_sound = [&](Lane& l) {
+        if (l.held && (l.stream_t >= l.held_until_s || (!l.moved && l.locked(l.an->snapshot()) >= l.locked(*l.held)))) l.held.reset();
+        if (!l.moved) return;
+        if (!l.moved->switched_s) {
+            if (l.stream_t - l.moved->at_s < kMovedSteadyS) return;
+            std::string why;
+            l.moved->switched_s = dynamic_cast<decklink::DeckLinkSource*>(l.src)->restart_sound_running(why);
+            if (!l.moved->switched_s) {
+                lane_event(l, l.stream_t, "the move is not checked: " + (why.empty() ? "the input is being reopened" : why));
+                l.moved.reset();
+                return;
+            }
+            lane_event(l, l.stream_t, "checking the move: the input's sound stream is switched off and on");
+        }
+        // The analysis can be behind: what came before the switch is shown.
+        const double back_s = *l.moved->switched_s + decklink::kSoundBackS;
+        if (!l.held && l.stream_t >= *l.moved->switched_s && l.stream_t < back_s) {
+            if (auto s = l.an->snapshot(); l.locked(s)) l.held = std::move(s);
+            l.held_until_s = back_s + kHeldS;
+        }
     };
     auto drain = [&](Lane& l) {
         bool any = false;
-        for (const auto& e : l.an->take_events()) lane_event(l, e.t_s, e.text);
+        for (const auto& e : l.an->take_events())   // while held: every channel's tone lost and back
+            if (!l.held || e.text.starts_with("discontinuity")) lane_event(l, e.t_s, e.text);
         const auto ms = l.an->take_measurements();
-        if (check_moved(l, ms)) return true;
+        check_moved(l, ms);
+        check_sound(l);
         for (const auto& m : ms) {
             ++sum.measurements;
             any = true;
@@ -939,6 +992,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("cycle_raw_ms", m.delta_ms, 4).add("audio_epoch_s", m.audio_epoch_s, 6)
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (l.overridden) o.add("profile_overridden", true);
+            if (l.moved) o.add("checking", true);
             write(o, "measurement");
             // Absolute latency against QR event times (QR Notes part 7).
             if (const auto v = l.input_utc.to_utc(m.video_epoch_s))
@@ -1108,7 +1162,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         Lane& l = ref_lane();
         const double t = l.stream_t;
         const auto ours = utc::quality(clock.status());
-        const auto s = l.an->snapshot();
+        const auto s = l.held ? *l.held : l.an->snapshot();
         const auto& broles = s.blits;  // BLITS roles, groups and downmixes (live reader)
         std::optional<double> blits_period;
         const bool glass_shown = s.mode == "GLASS";
@@ -1196,6 +1250,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add("format", l.fmt.describe()).add("profile", glass_shown ? std::string() : l.prof.name)
             .add("profile_verified", l.prof.verified)
             .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal)
+            .add("checking", l.moved || l.held)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
             .add("k_cal_key", glass_shown ? l.glass_cal_mode : std::string("VALID"))
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
@@ -1533,7 +1588,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     // input was closed.
                     if (u.clock_restarted) {
                         l.input_utc.reset();
-                        l.locked_ms.clear();
+                        l.forget_move();
                     }
                     break;
                 case source::Unit::Kind::End: break;

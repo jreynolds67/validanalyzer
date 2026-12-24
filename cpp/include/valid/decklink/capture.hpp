@@ -115,6 +115,11 @@ public:
     void distrust(const std::string& why);
     // The card can put displaced sound right (Input::restart_sound).
     bool can_restart_sound() const { return input_->can_restart_sound(); }
+    // Does so while the input runs: the picture goes on, the sound is silent
+    // and back in its place within kSoundBackS. The stream time (as in
+    // Unit::t_s) at which it was switched; nullopt: it was not, `why` says so
+    // if that is a failure. Any thread.
+    std::optional<double> restart_sound_running(std::string& why);
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
@@ -182,6 +187,7 @@ private:
     // The sound stream is switched off and on only if it carried sound lately:
     // one the router has switched off stays off.
     std::optional<std::chrono::steady_clock::time_point> last_sound_;
+    std::mutex sound_m_;       // one Input::restart_sound() at a time
     double sound_from_s_ = 0;  // stream time from which the sound counts, after such a switch (0: all)
     std::chrono::steady_clock::time_point last_callback_ = std::chrono::steady_clock::now();
     Stats stats_;

@@ -657,6 +657,8 @@ void test_moved_sound(const fs::path& root) {
         std::string text;             // event
         bool locked = false;          // channel 1 of a status or measurement line
         double raw = 0;
+        bool status = false;          // of a status line: what the page shows
+        std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now();
     };
     struct Lines final : std::streambuf {
         std::mutex m;
@@ -672,7 +674,7 @@ void test_moved_sound(const fs::path& root) {
                 if (type == "measurement" && v.number("channel") == 1.0)
                     seen.push_back({{}, v.string("status") == "LOCKED", v.number("raw_ms").value_or(0)});
                 if (const auto* ch = v.find("channels"); type == "status" && ch && !ch->as_array().empty())
-                    seen.push_back({{}, ch->as_array()[0].string("status") == "LOCKED", ch->as_array()[0].number("raw_ms").value_or(0)});
+                    seen.push_back({{}, ch->as_array()[0].string("status") == "LOCKED", ch->as_array()[0].number("raw_ms").value_or(0), true});
             } catch (const std::exception&) {
             }
             part.clear();
@@ -709,22 +711,58 @@ void test_moved_sound(const fs::path& root) {
     const double raw0 = v0.empty() ? 0 : v0.back();
     expect(near(v0, raw0), "a steady reading");
 
-    card->displace_sound(480);        // 10 ms
-    expect(until(told("every channel moved by +10.0")), "the card's fault is noticed");
-    expect(until(told("the move was the card's doing")) && until(locked), "and gone after one reopen");
-    std::this_thread::sleep_for(std::chrono::seconds(9));
-    expect(near(cut(), raw0), "the displaced value was never shown as LOCKED");
-    expect(card->sound_restarts() == 1 && src.stats().reopens == 1, "one reopen");
+    // How long until the page shows this value LOCKED; -1: not within 120 s.
+    const auto shown_after = [&](double x) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = until([&](const Seen& e) { return e.status && e.locked && std::fabs(e.raw - x) < 0.1; });
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("  %+.2f ms shown after %.1f s\n", x, ok ? s : -1.0);
+        return ok ? s : -1.0;
+    };
+    // The page while the check runs, up to its verdict: only this, LOCKED.
+    const auto steady_page = [&](const char* verdict, double x) {
+        std::lock_guard lk(lines.m);
+        int n = 0;
+        bool in = false, good = true;
+        for (const auto& e : lines.seen) {
+            if (e.text.find("checking the move") != std::string::npos) { in = true; n = 0; good = true; }
+            if (e.text.find(verdict) != std::string::npos) in = false;
+            if (!in || !e.status) continue;
+            ++n;
+            good = good && e.locked && std::fabs(e.raw - x) < 0.1;
+        }
+        return n >= 10 && good;
+    };
+    const long long reopens = src.stats().reopens, switches = card->sound_restarts();
 
-    card->displace_sound(-240, false);   // the source itself, 5 ms
-    expect(until(told("every channel moved by -5.0")), "a real change is checked too");
+    // Someone adjusts the source: every step is on the page within two cycles.
+    card->displace_sound(-240, false);   // 5 ms
+    double after = shown_after(raw0 - 5);
+    expect(after >= 0 && after < 9, "a real change is shown at once");
+    card->displace_sound(-480, false);
+    after = shown_after(raw0 - 10);
+    expect(after >= 0 && after < 9 && card->sound_restarts() == switches, "and the next one, before any check");
+    expect(until(told("checking the move")), "then the move is checked");
     expect(until(told("the move is real")), "and believed");
-    std::this_thread::sleep_for(std::chrono::seconds(9));
-    const auto v2 = cut();
-    expect(!v2.empty() && std::fabs(v2.back() - (raw0 - 5)) < 0.1, "the new value is LOCKED");
-    expect(card->sound_restarts() == 2 && src.stats().reopens == 2, "one reopen more, no other");
+    expect(steady_page("the move is real", raw0 - 10), "the page keeps the reading during the check");
+    cut();
+    std::this_thread::sleep_for(std::chrono::seconds(12));
+    expect(near(cut(), raw0 - 10), "and after it");
+
+    card->displace_sound(480);           // the card's fault, 10 ms
+    expect(until(told("the move was the card's doing")), "the card's fault is noticed");
+    expect(steady_page("the move was the card's doing", raw0), "the page keeps the reading until then");
+    cut();
+    after = shown_after(raw0 - 10);
+    expect(after >= 0 && after < 9, "and corrected");
+    cut();
+    std::this_thread::sleep_for(std::chrono::seconds(12));
+    expect(near(cut(), raw0 - 10), "for good");
+    expect(card->sound_restarts() == switches + 2 && src.stats().reopens == reopens, "one switch each, no reopen");
     stop = true;
     t.join();
+    for (const auto& e : lines.seen)
+        if (e.text.find("mov") != std::string::npos || e.text.find("changed") != std::string::npos) std::printf("    event: %s\n", e.text.c_str());
 }
 
 int main(int argc, char** argv) {
