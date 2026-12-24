@@ -100,6 +100,7 @@ void DeckLinkSource::push_discontinuity(const std::string& why, std::int64_t tim
 void DeckLinkSource::on_frame(const CapturedFrame& f) {
     // The card calls back once the whole frame is in: its first line came
     // in a frame earlier (Latency is timed from there, as the QR's T is).
+    // The card layer's own time is better: it leaves out the handover too.
     const std::int64_t host_ns = f.host_ns != 0 ? f.host_ns
         : utc::system_ns() - (f.timescale > 0 && f.duration > 0 ? f.duration * 1'000'000'000LL / f.timescale : 0);
     Item it;

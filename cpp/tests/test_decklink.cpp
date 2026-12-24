@@ -11,7 +11,8 @@
 //  3. Generator -> mock card -> reader reads the same offsets as the in-app
 //     loopback, to 0.001 ms: the card path adds nothing.
 //  4. A card A/V skew (what K_in absorbs) reads back exactly.
-//  5. Cable pull and reader overflow arrive as discontinuities.
+//  5. The card's handover time stays out of a frame's arrival time.
+//  6. Cable pull and reader overflow arrive as discontinuities.
 //
 //   test_decklink <docs/profiles dir>
 #include "valid/qr.hpp"
@@ -410,6 +411,62 @@ static void test_qr_start_time() {
     }
 }
 
+// The time from the end of a frame to the card's callback is not Latency:
+// the card's stamp of each frame takes it off.
+static void test_handover() {
+    constexpr std::int64_t kFrame = 16'683'333, kHost = 1'800'000'000'000'000'000;
+    CHECK(decklink::first_line_ns(kHost, 2'000'000, kFrame) == kHost - 2'000'000 - kFrame);
+    CHECK(decklink::first_line_ns(kHost, 0, kFrame) == kHost - kFrame);
+    CHECK(decklink::first_line_ns(kHost, 16'000'000, kFrame) == kHost - 16'000'000 - kFrame);
+    CHECK(decklink::first_line_ns(kHost, 26'000'000, kFrame) == 0);
+    CHECK(decklink::first_line_ns(kHost, -1'000, kFrame) == 0);
+
+    // When frame 0's first line came in, from the raw frames of an input.
+    struct Tap final : decklink::CaptureHandler {
+        utc::Timeline host;
+        double first_s = -1;
+        int stamped = 0, unstamped = 0;
+        void on_frame(const decklink::CapturedFrame& f) override {
+            const std::int64_t now = utc::system_ns();
+            if (f.no_signal) return;
+            const double t = double(f.time) / double(f.timescale);
+            if (first_s < 0) first_s = t;
+            ++(f.host_ns ? stamped : unstamped);
+            host.observe(t, f.host_ns ? f.host_ns : now - kFrame);   // as DeckLinkSource does
+        }
+        void on_format_change(const decklink::Mode*, const std::string&) override {}
+    };
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    const auto mode = decklink::find_mode("720p59.94");
+    const decklink::MockHandover how[] = {{2'000'000, true}, {3'800'000, true}, {3'800'000, false}};
+    Tap taps[3];
+    std::vector<std::unique_ptr<decklink::Input>> in;
+    for (int i = 0; i < 3; ++i) {
+        in.push_back(decklink::mock_tap(card, 1, 0, how[i])->open_input());
+        in.back()->start(mode, 16, taps[i]);
+    }
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    double err_ms[3];
+    {
+        decklink::GeneratorOutput out(config(0.0), po);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        const std::int64_t left = card->out_frame0_utc_ns();
+        for (auto& i : in) i->stop();
+        for (int i = 0; i < 3; ++i)
+            err_ms[i] = double(taps[i].host.to_utc(taps[i].first_s).value_or(0) - left) / 1e6;
+    }
+    std::printf("  handover: frame 0 timed %+.3f ms (2.0 ms), %+.3f ms (3.8 ms), %+.3f ms (3.8 ms, no stamp); %d of %d frames unstamped\n",
+                err_ms[0], err_ms[1], err_ms[2], taps[0].unstamped + taps[1].unstamped,
+                taps[0].stamped + taps[1].stamped + taps[0].unstamped + taps[1].unstamped);
+    CHECK(std::abs(err_ms[0]) < 0.5 && std::abs(err_ms[1]) < 0.5);
+    CHECK(taps[2].stamped == 0 && err_ms[2] > 3.3 && err_ms[2] < 6.0);
+    CHECK(taps[0].stamped > 0 && taps[1].stamped > 0);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
@@ -423,6 +480,7 @@ int main(int argc, char** argv) {
     test_qr_follows_card_clock(false);
     test_qr_follows_card_clock(true);
     test_qr_start_time();
+    test_handover();
     test_tap();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);

@@ -67,8 +67,9 @@ struct CapturedFrame {
     std::int64_t time = 0, duration = 0, timescale = 1;  // stream time of the frame
     bool no_signal = false;                             // card reports no input source
     // Host clock (utc::system_ns) when the frame's first line came in, if
-    // the card layer knows it. 0: a real card's callback, which comes once
-    // the whole frame is in, so a frame duration before the callback.
+    // the card layer knows it (first_line_ns()). 0: it does not, and a frame
+    // duration before the callback is used, which leaves the card's
+    // handover in Latency. Never used for A/V.
     std::int64_t host_ns = 0;
     const std::int32_t* audio = nullptr;                // interleaved, audio_channels per sample
     long audio_frames = 0;
@@ -81,6 +82,19 @@ struct CapturedFrame {
     bool has_rtp = false;
     std::uint32_t rtp90k = 0;
 };
+
+// CapturedFrame::host_ns from the card's own time stamp of the frame: the
+// card stamps a frame when it is complete and hands it over some ms later.
+// Measured on the DeckLink IP HD Optical at 1080p59.94: 2.0 ms, and 3.8 ms
+// on the second input when both run. `handover_ns` is the card's hardware
+// clock in the callback less that stamp. `host_ns` must be read after that
+// clock: a thread put aside between the two then gives a time too late,
+// never too early, and utc::Timeline keeps the earliest of 10 s.
+//
+// 0 (not known) unless the handover is within a frame. Longer is a callback
+// held up by a busy PC, too late by either reckoning, or a card that stamps
+// the start of a frame, where a frame would be taken off twice.
+std::int64_t first_line_ns(std::int64_t host_ns, std::int64_t handover_ns, std::int64_t frame_ns);
 
 // Called on the card's thread. Copy, stamp and enqueue only (spec 5.3).
 class CaptureHandler {
