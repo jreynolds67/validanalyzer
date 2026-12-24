@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace valid::decklink {
 
@@ -17,6 +18,8 @@ constexpr int kSettleFrames = 30, kSettleFramesMax = 480;
 constexpr int kDistrustFrames = 120;
 // An input the card has not called for this long is not waited for.
 constexpr std::chrono::seconds kNoCallback{1};
+// resetting() at most.
+constexpr std::chrono::seconds kLongestReset{15};
 // Good frames after a reopen that count as steady again.
 constexpr int kSteadyFrames = 120;
 }  // namespace
@@ -44,7 +47,8 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
         luma_.resize(std::size_t(mode_.width) * mode_.height);
         timer_ = transport::Timer(mode_.width, mode_.height, mode_.fps_num, mode_.fps_den);
         if (opt_.reopen_after_start_frames > 0) {
-            realign_ = starting_ = true;
+            realign_ = starting_ = reconnect_ = resetting_ = true;
+            resetting_from_ = std::chrono::steady_clock::now();
             settle_need_ = opt_.reopen_after_start_frames;
         }
         input_ = card_->open_input();
@@ -144,6 +148,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
             return;
         }
         if (steady_ < kSteadyFrames) ++steady_;
+        if (steady_ > kSettleFrames) resetting_ = false;
         if (f.width != mode_.width || f.height != mode_.height) {
             push_discontinuity("card delivered " + std::to_string(f.width) + "x" + std::to_string(f.height) +
                                    ", expected " + mode_.name + "; frame ignored",
@@ -235,8 +240,12 @@ void DeckLinkSource::on_status(const std::string& what) {
     push_discontinuity(what, next_time_, mode_.fps_num);
 }
 
-void DeckLinkSource::distrust(const std::string& why) {
+void DeckLinkSource::distrust(const std::string& why, bool reconnect) {
     std::lock_guard<std::mutex> lk(m_);
+    if (reconnect) {
+        reconnect_ = resetting_ = true;
+        resetting_from_ = std::chrono::steady_clock::now();
+    }
     if (!realign_) {
         push_discontinuity(why, next_time_, mode_.fps_num);
         settle_need_ = kDistrustFrames;
@@ -244,6 +253,11 @@ void DeckLinkSource::distrust(const std::string& why) {
         distrusted_ = true;
     }
     settled_ = 0;
+}
+
+bool DeckLinkSource::resetting() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return resetting_ && std::chrono::steady_clock::now() - resetting_from_ < kLongestReset;
 }
 
 void InputGroup::add(DeckLinkSource& s) {
@@ -273,6 +287,7 @@ bool InputGroup::reopen(DeckLinkSource& first) {
     // Not under a source's m_: stop() waits for a callback in progress. No
     // callback runs between stop() and start().
     for (auto* s : now) s->input_->stop();
+    for (auto* s : now) s->reconnect();
     for (auto* s : now) s->reset_clock();
     for (auto* s : now) s->restart();
     return true;
@@ -309,6 +324,14 @@ void DeckLinkSource::reset_clock() {
     q_.back().clock_restarted = true;
     starting_ = distrusted_ = false;
     last_callback_ = std::chrono::steady_clock::now();
+}
+
+void DeckLinkSource::reconnect() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!std::exchange(reconnect_, false)) return;
+    }
+    input_->reconnect();   // the signal goes and comes back, which reopens the input once more
 }
 
 void DeckLinkSource::restart() {

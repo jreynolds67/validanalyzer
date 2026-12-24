@@ -76,7 +76,8 @@ struct CaptureOptions {
     // start (0: do not), and deliver nothing until then. An input opened
     // while its signal is still settling (our own output just started, a
     // route just made) can keep audio and video apart with no signal loss
-    // to show for it: 58 ms once on the DeckLink IP HD Optical.
+    // to show for it: 58 ms once on the DeckLink IP HD Optical. This reopen
+    // also reconnects the input's streams (Input::reconnect).
     int reopen_after_start_frames = 0;
     std::shared_ptr<InputGroup> group;  // null: reopened alone
     const std::atomic<bool>* stop = nullptr;
@@ -108,9 +109,14 @@ public:
     // Something happened that can leave this input's sound out of place for
     // good without the card saying so (service.cpp: pictures copied slowly
     // to the card's output). Nothing more is delivered until the input was
-    // steady for two seconds after the last call and has been reopened.
-    // Any thread.
-    void distrust(const std::string& why);
+    // steady for two seconds after the last call and has been reopened, with
+    // `reconnect` after switching its ST 2110 streams off and on. Any thread.
+    void distrust(const std::string& why, bool reconnect = false);
+
+    // The launch reset is under way: the reopen after the start, or one asked
+    // for with `reconnect`. True until pictures come steadily again, for 15 s
+    // at most (an input with nothing on it is not resetting). Any thread.
+    bool resetting() const;
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
@@ -143,6 +149,7 @@ private:
     enum class Ready { Yes, No, Running, Dark };
     Ready ready() const;
     void reset_clock();   // between stop() and start() of the input
+    void reconnect();     // between stop() and start(): if asked for
     void restart();       // on failure reopen_error_ says why
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
@@ -168,6 +175,9 @@ private:
     bool realign_ = false;    // the signal is back; drop frames until next() reopens
     bool starting_ = false;   // realign_ is the reopen after the start
     bool distrusted_ = false; // realign_ is from distrust()
+    bool reconnect_ = false;  // the next reopen switches the streams off and on too
+    bool resetting_ = false;  // see resetting(); since resetting_from_
+    std::chrono::steady_clock::time_point resetting_from_;
     bool reopened_ = false;
     int settled_ = 0, settle_need_ = 0;  // good frames since it came back, and how many to wait for
     int steady_ = 0;          // good frames delivered since the last reopen (capped)

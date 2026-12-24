@@ -687,6 +687,35 @@ therefore interrupts the other's reading for a few seconds too.
 scheduled playback and stays on it; two different 1080p50 sources were not
 available to test. Other formats keep scheduled playback.
 
+## 6.9 DeckLink IP HD Optical: sound out of place from the launch (2026-12-24)
+
+Twice in one day the loop read a wrong value, LOCKED on all 16 channels, from
+the first reading on. The card reported nothing either time.
+
+**After a PC start: -13.50 ms instead of +0.77.** VALID started 43 s after
+Windows did, while the PC was still busy (734 pictures dropped as the reader
+fell behind). The reopen two seconds after the start did not help. Taking
+the input's route away and making it again brought back +0.76, so the sound
+was displaced on the receiving side.
+
+**29.05 ms instead of 0.77, on the sending side.** Seen after an afternoon of
+starts in several formats. It stayed through seven new starts of VALID, with timed
+and scheduled sending alike, through reopened inputs and new routes; both
+inputs read it, while a plant source on the same input read its usual 1.08.
+A picture and sound test outside VALID measured the same displacement. One
+run of the output in 1080i59.94 cleared it.
+
+**The trigger is not known.** About 45 starts did not bring it back: after
+format changes, eight idle minutes, VALID killed while sending, routes made
+while sending, and sound torn on purpose. The cure of the second is one
+observation.
+
+**What VALID does at every launch.** It waits until the PC has been up for
+two minutes. On an ST 2110 card the output first sends a second of black and
+silence in another format. The inputs are reopened after two seconds of
+signal, with their streams switched off and on, and once more a minute after
+the launch. Nothing is LOCKED during a reopen.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder

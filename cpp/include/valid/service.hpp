@@ -151,6 +151,13 @@ struct Config {
     decklink::SendMode output_send = decklink::SendMode::Auto;
     gen::GeneratorConfig output_generator;
 
+    // "startup": a DeckLink opened while the PC is still starting can put
+    // sound out of place without a sign of it (docs/FINDINGS.md 6.9). The card
+    // is left alone until the PC has been up for boot_wait_s, and its inputs
+    // are reopened once, reopen_s after the launch. 0 turns either off; the
+    // mock card needs neither.
+    double startup_boot_wait_s = 0, startup_reopen_s = 0;
+
     std::string mode = "AUTO";  // "AUTO" | "VALID" | "GLASS"
     double glass_distance_m = 0, glass_shutter_fraction = 0.5;
     std::optional<std::array<int, 4>> glass_roi;

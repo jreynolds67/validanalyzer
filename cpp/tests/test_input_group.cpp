@@ -27,13 +27,15 @@ struct Wire {
     CaptureHandler* handler = nullptr;   // open inputs only
     std::int64_t k = 0;
     std::atomic<bool> signal{true};
+    int dark = 0;                        // frames without a signal still to come (m)
 };
 
 struct Script {
     Wire wire[2];
     std::mutex log_m;
-    std::string log;                     // "a": input 1 stops, "A": it starts; "b", "B"
+    std::string log;                     // "a": input 1 stops, "1": its streams go off and on, "A": it starts; "b", "2", "B"
     std::atomic<bool> quit{false};
+    std::atomic<bool> dark_after_reconnect{false};
     void note(char c) { std::lock_guard lk(log_m); log += c; }
     std::string take() { std::lock_guard lk(log_m); return std::exchange(log, {}); }
     void feed() {
@@ -53,7 +55,8 @@ struct Script {
                 f.time = w.k * mode.fps_den;
                 f.duration = mode.fps_den;
                 f.timescale = mode.fps_num;
-                f.no_signal = !w.signal;
+                f.no_signal = !w.signal || w.dark > 0;
+                if (w.dark > 0) --w.dark;
                 f.audio = sound.data();
                 f.audio_frames = 960;
                 f.audio_channels = 16;
@@ -79,6 +82,11 @@ public:
         std::lock_guard lk(s_.wire[i_].m);
         if (s_.wire[i_].handler) s_.note(char('a' + i_));
         s_.wire[i_].handler = nullptr;
+    }
+    void reconnect() override {
+        s_.note(char('1' + i_));
+        std::lock_guard lk(s_.wire[i_].m);
+        if (s_.dark_after_reconnect) s_.wire[i_].dark = 5;
     }
 
 private:
@@ -177,9 +185,10 @@ int main() {
         auto group = std::make_shared<InputGroup>();
         Reader a(s, 0, group), b(s, 1, group);
 
-        // The start: both opened, then reopened together.
+        // The start: both opened, then their streams reconnected and both
+        // reopened together.
         CHECK(more(a) && more(b));
-        CHECK(s.take() == "ABabAB");
+        CHECK(s.take() == "ABab12AB");
         a.take();
         b.take();
 
@@ -219,6 +228,24 @@ int main() {
         CHECK(s.take() == "abAB");
         CHECK(a.forward && b.forward);
     }
+
+    // The reconnected streams take a moment to come back: reopened once
+    // more then, without reconnecting again. The same for a later one.
+    s.take();
+    s.dark_after_reconnect = true;
+    {
+        auto group = std::make_shared<InputGroup>();
+        Reader a(s, 0, group), b(s, 1, group);
+        CHECK(more(a) && more(b));
+        CHECK(s.take() == "ABab12ABabAB");
+        a.src.distrust("launch", true);
+        b.src.distrust("launch", true);
+        CHECK(wait([&] { return a.src.stats().reopens == 4 && b.src.stats().reopens == 4; }));
+        CHECK(more(a) && more(b));
+        CHECK(s.take() == "ab12ABabAB");
+        CHECK(a.forward && b.forward);
+    }
+    s.dark_after_reconnect = false;
 
     // Without a shared group each input is on its own.
     s.take();

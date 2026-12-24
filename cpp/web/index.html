@@ -1076,8 +1076,9 @@ function draw(s) {
   last = s;
   // Boot screen until the analyzer is ready (an ERROR/REFUSED state shows
   // the page, so its banner can be read).
-  $("boot").hidden = !s.calibrating;
-  if (s.calibrating) $("boot-sub").textContent = "Calibrating the built-in generator's path at 0 offsets";
+  $("boot").hidden = !s.calibrating && !s.booting;
+  if (s.booting) $("boot-sub").textContent = s.booting;
+  else if (s.calibrating) $("boot-sub").textContent = "Calibrating the built-in generator's path at 0 offsets";
   const st = stopped ? "STOPPED" : s.state || "–";
   const pill = $("state");
   pill.textContent = st.replace(/_/g, " ");

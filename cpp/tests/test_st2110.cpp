@@ -204,11 +204,26 @@ void test_mock() {
 
 }  // namespace
 
+void test_same_stream() {
+    const std::string a = st2110::example_video_sdp(1920, 1080, 60000, 1001, "239.10.1.1", 5004, kGm);
+    std::string b = a;
+    b.insert(b.find("\nm=") + 1, "s=another session\r\n");
+    b += "a=ssrc:12345 cname:other\r\n";
+    expect(st2110::same_stream(a, a), "an SDP is the same stream as itself");
+    expect(st2110::same_stream(a, b), "a new session or SSRC is still the same stream");
+    expect(!st2110::same_stream(a, st2110::example_video_sdp(1920, 1080, 60000, 1001, "239.10.1.2", 5004, kGm)),
+           "another address is another stream");
+    expect(!st2110::same_stream(a, st2110::example_video_sdp(1920, 1080, 60000, 1001, "239.10.1.1", 5006, kGm)),
+           "another port is another stream");
+    expect(!st2110::same_stream("", ""), "no SDP is no stream");
+}
+
 int main() {
     test_channel_order();
     test_parse();
     test_summary();
     test_mock();
+    test_same_stream();
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -166,6 +166,15 @@ software card whose output is wired to its own input, so
 `config/valid.decklink-mock.example.json` runs generator → card → reader with
 no hardware, exercising everything but the SDK calls.
 
+With a real card, VALID leaves it alone until the PC has been up for two
+minutes, and reopens the inputs once, a minute after its own launch; nothing
+is LOCKED for some 15 s then. `"startup": {"boot_wait_s": 120, "reopen_s": 60}`
+sets both, 0 turns either off. The up time does not restart when Windows is
+shut down and switched on again with Fast Startup, only with Restart. On an
+ST 2110 card every launch also sends about a second of black in another
+format first, and switches the input streams off and on again
+(docs/FINDINGS.md 6.9).
+
 The SDK binding (`cpp/src/decklink/sdk_card.cpp`, the only file that includes
 Blackmagic headers) is built with `-DVALID_DECKLINK=ON`, the default on
 Windows; the headers are vendored in `cpp/third_party/decklink` (see its

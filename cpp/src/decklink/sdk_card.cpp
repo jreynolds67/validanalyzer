@@ -67,6 +67,35 @@ std::string take(DLString s) {
 #endif
 }
 
+// A string for the SDK, freed with this.
+struct SdkString {
+    explicit SdkString(const std::string& t) {
+#if defined(_WIN32)
+        const int n = MultiByteToWideChar(CP_UTF8, 0, t.data(), int(t.size()), nullptr, 0);
+        s = SysAllocStringLen(nullptr, UINT(n));
+        if (s && n > 0) MultiByteToWideChar(CP_UTF8, 0, t.data(), int(t.size()), s, n);
+#elif defined(__APPLE__)
+        s = CFStringCreateWithCString(kCFAllocatorDefault, t.c_str(), kCFStringEncodingUTF8);
+#else
+        held = t;
+        s = held.c_str();
+#endif
+    }
+    ~SdkString() {
+#if defined(_WIN32)
+        SysFreeString(s);
+#elif defined(__APPLE__)
+        if (s) CFRelease(s);
+#endif
+    }
+    SdkString(const SdkString&) = delete;
+    SdkString& operator=(const SdkString&) = delete;
+#if !defined(_WIN32) && !defined(__APPLE__)
+    std::string held;
+#endif
+    DLString s = nullptr;
+};
+
 bool is_iunknown(REFIID iid) {
 #if defined(_WIN32)
     return IsEqualIID(iid, IID_IUnknown) != 0;
@@ -190,8 +219,8 @@ void prioritize_callback_thread() {
 
 class SdkInput final : public Input, public IDeckLinkInputCallback {
 public:
-    SdkInput(Ref<IDeckLinkInput> in, Ref<IDeckLinkStatistics> stats)
-        : in_(std::move(in)), stats_(std::move(stats)) {}
+    SdkInput(Ref<IDeckLinkInput> in, Ref<IDeckLinkStatistics> stats, Ref<IDeckLinkIPExtensions> ip)
+        : in_(std::move(in)), stats_(std::move(stats)), ip_(std::move(ip)) {}
     ~SdkInput() override { stop(); }
 
     void start(const Mode& mode, int channels, CaptureHandler& handler) override {
@@ -199,6 +228,7 @@ public:
         mode_ = mode;
         channels_ = channels;
         handler_ = &handler;
+        follow_own_output();
         const BMDDisplayMode dm = bmd_mode(mode);
         BMDDisplayMode actual = dm;  // an enum under MIDL: no int initializer
         DLBool supported = false;
@@ -229,6 +259,18 @@ public:
         in_->DisableAudioInput();
         in_->DisableVideoInput();
         in_->SetCallback(nullptr);
+    }
+
+    // Seen on the DeckLink IP HD Optical after a PC start: sound 14 ms out of
+    // place that stayed when the input was reopened and went when its route
+    // was made again (docs/FINDINGS.md 6.9). Called only for an input that
+    // had a signal, so no stream is switched on that the router had off.
+    void reconnect() override {
+        ensure_com();
+        auto flows = streams(true);
+        for (auto& f : flows) f.flow->Disable();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        for (auto& f : flows) f.flow->Enable();
     }
 
     // IUnknown: owned by this object, not reference counted by the SDK's calls.
@@ -325,8 +367,71 @@ public:
     }
 
 private:
+    struct Stream {
+        Ref<IDeckLinkIPFlow> flow;
+        std::string sdp;   // an output's own; for an input, of the stream routed to it
+    };
+    // The picture and sound streams of every channel of the card (outputs), or
+    // of this one (inputs). None for an SDI card.
+    std::vector<Stream> streams(bool inputs) {
+        std::vector<Stream> r;
+        auto add = [&](IDeckLinkIPExtensions* ip) {
+            Ref<IDeckLinkIPFlowIterator> it;
+            if (!ip || ip->GetDeckLinkIPFlowIterator(it.out()) != S_OK || !it) return;
+            for (Ref<IDeckLinkIPFlow> f; it->Next(f.out()) == S_OK && f;) {
+                DLInt dir = 0, type = 0;
+                auto attrs = query<IDeckLinkIPFlowAttributes>(f.p, IID_IDeckLinkIPFlowAttributes);
+                if (!attrs || attrs->GetInt(bmdDeckLinkIPFlowDirection, &dir) != S_OK ||
+                    attrs->GetInt(bmdDeckLinkIPFlowType, &type) != S_OK ||
+                    dir != static_cast<DLInt>(inputs ? bmdDeckLinkIPFlowDirectionInput : bmdDeckLinkIPFlowDirectionOutput) ||
+                    (type != static_cast<DLInt>(bmdDeckLinkIPFlowTypeVideo) && type != static_cast<DLInt>(bmdDeckLinkIPFlowTypeAudio)))
+                    continue;
+                Stream s;
+                DLString text = nullptr;
+                if (inputs) {
+                    if (auto set = query<IDeckLinkIPFlowSetting>(f.p, IID_IDeckLinkIPFlowSetting))
+                        set->GetString(bmdDeckLinkIPFlowPeerSDP, &text);
+                } else if (auto st = query<IDeckLinkIPFlowStatus>(f.p, IID_IDeckLinkIPFlowStatus)) {
+                    st->GetString(bmdDeckLinkIPFlowSDP, &text);
+                }
+                if (text) s.sdp = take(text);
+                s.flow = std::move(f);
+                r.push_back(std::move(s));
+            }
+        };
+        if (inputs) {
+            add(ip_.p);
+        } else if (ip_) {
+            auto it = make_iterator();
+            for (Ref<IDeckLink> dl; it && it->Next(dl.out()) == S_OK;)
+                add(query<IDeckLinkIPExtensions>(dl.p, IID_IDeckLinkIPExtensions).p);
+        }
+        return r;
+    }
+
+    // An input that is fed by this card's own output: after a change of the
+    // output's format its picture stream has a new RTP source number, and an
+    // input still set to the old one stays without a signal (seen on the
+    // DeckLink IP HD Optical). Gives it the stream's present description.
+    void follow_own_output() {
+        if (!ip_) return;
+        auto in = streams(true);
+        for (const auto& out : streams(false))
+            for (auto& s : in) {
+                if (s.sdp.empty() || s.sdp == out.sdp || !st2110::same_stream(s.sdp, out.sdp)) continue;
+                auto set = query<IDeckLinkIPFlowSetting>(s.flow.p, IID_IDeckLinkIPFlowSetting);
+                if (!set) continue;
+                s.flow->Disable();
+                const SdkString text(out.sdp);
+                set->SetString(bmdDeckLinkIPFlowPeerSDP, text.s);
+                s.flow->Enable();
+                s.sdp = out.sdp;
+            }
+    }
+
     Ref<IDeckLinkInput> in_;
     Ref<IDeckLinkStatistics> stats_;
+    Ref<IDeckLinkIPExtensions> ip_;   // null: an SDI card
     Mode mode_;
     int channels_ = 0;
     CaptureHandler* handler_ = nullptr;
@@ -368,6 +473,7 @@ public:
                                          bmdSupportedVideoModeDefault, &actual, &supported),
               "DoesSupportVideoMode");
         if (!supported) throw CardError("card cannot play " + mode.name + " as 10-bit YUV");
+        if (ip_) run_other_format(dm);
         const auto at_ms = timed_send_ms(mode.name);
         if (send_mode_ == SendMode::Timed && !at_ms)
             throw CardError("timed sending is not set up for " + mode.name);
@@ -529,6 +635,61 @@ private:
     // Frames left alone after they were sent, in case the driver still
     // reads the last one.
     static constexpr std::size_t kSpareFrames = 3;
+
+    // The ST 2110 card has been seen sending sound 28 ms late through every
+    // new start of its output, until the output had run in another format
+    // (docs/FINDINGS.md 6.9). So every launch begins with a second of black
+    // and silence in one. Best effort: what the card refuses here it refuses
+    // again, with a reason, in enable().
+    void run_other_format(BMDDisplayMode wanted) {
+        const BMDDisplayMode other = wanted == bmdModeHD1080i5994 ? bmdModeHD1080p2997 : bmdModeHD1080i5994;
+        constexpr int kW = 1920, kH = 1080, kFrames = 30;
+        constexpr BMDTimeValue kDur = 1001;
+        constexpr BMDTimeScale kScale = 30000;
+        constexpr uint32_t kSamples = 48000;
+        const int32_t row = int32_t(v210_row_bytes(kW));
+        Ref<IDeckLinkMutableVideoFrame> f;
+        if (out_->CreateVideoFrame(kW, kH, row, bmdFormat10BitYUV, bmdFrameFlagDefault, f.out()) != S_OK) return;
+        {
+            auto buf = query<IDeckLinkVideoBuffer>(f.p, IID_IDeckLinkVideoBuffer);
+            void* bytes = nullptr;
+            if (!buf || buf->StartAccess(bmdBufferAccessWrite) != S_OK) return;
+            buf->GetBytes(&bytes);
+            if (bytes) {   // black: Y 64, Cb and Cr 512
+                auto* w = static_cast<std::uint32_t*>(bytes);
+                for (std::size_t i = 0; i < std::size_t(row) / 4 * kH; ++i)
+                    w[i] = i % 2 == 0 ? (512u | 64u << 10 | 512u << 20) : (64u | 512u << 10 | 64u << 20);
+            }
+            buf->EndAccess(bmdBufferAccessWrite);
+        }
+        if (out_->EnableVideoOutput(other, bmdVideoOutputFlagDefault) != S_OK) return;
+        if (out_->EnableAudioOutput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, uint32_t(channels_),
+                                    bmdAudioOutputStreamTimestamped) == S_OK) {
+            std::vector<std::int32_t> silence(std::size_t(kSamples) * std::size_t(channels_), 0);
+            uint32_t done = 0;
+            auto sound = [&] {
+                uint32_t n = 0;
+                if (done < kSamples &&
+                    out_->ScheduleAudioSamples(silence.data(), kSamples - done, BMDTimeValue(done), 48000, &n) == S_OK)
+                    done += n;
+            };
+            out_->BeginAudioPreroll();
+            for (int k = 0; k < kFrames; ++k) out_->ScheduleVideoFrame(f.p, k * kDur, kDur, kScale);
+            sound();
+            out_->EndAudioPreroll();
+            if (out_->StartScheduledPlayback(0, kScale, 1.0) == S_OK) {
+                for (int i = 0; i < 10; ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    sound();
+                }
+                BMDTimeValue at = 0;
+                out_->StopScheduledPlayback(0, &at, kScale);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            out_->DisableAudioOutput();
+        }
+        out_->DisableVideoOutput();
+    }
 
     void open_timed() {
         check(out_->EnableVideoOutput(bmd_mode(mode_), bmdVideoOutputFlagDefault), "EnableVideoOutput");
@@ -699,7 +860,8 @@ public:
         auto in = query<IDeckLinkInput>(dl_.p, IID_IDeckLinkInput);
         if (!in) throw CardError(info_.describe() + " has no capture interface");
         auto stats = query<IDeckLinkStatistics>(dl_.p, IID_IDeckLinkStatistics);
-        return std::make_unique<SdkInput>(std::move(in), std::move(stats));
+        return std::make_unique<SdkInput>(std::move(in), std::move(stats),
+                                          query<IDeckLinkIPExtensions>(dl_.p, IID_IDeckLinkIPExtensions));
     }
 
     std::unique_ptr<Output> open_output() override {

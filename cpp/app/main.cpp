@@ -127,6 +127,34 @@ int cmd_run(int argc, char** argv) {
         }
         std::fprintf(stderr, "valid run: web UI at %s\n", web->url().c_str());
     }
+    // steady_clock counts from the PC start on Windows and Linux.
+    for (std::string last; !g_stop;) {
+        const double up_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (up_s >= cfg.startup_boot_wait_s) break;
+        const std::string msg = "The PC has just started: opening the card in " +
+                                std::to_string(static_cast<int>(std::ceil((cfg.startup_boot_wait_s - up_s) / 10)) * 10) + " s";
+        if (msg != last) {
+            if (last.empty()) {
+                json::Object o;
+                o.add("t", service::utc_now()).add("type", "event").add("text", msg);
+                for (auto* os : out) { *os << o.str() << "\n"; os->flush(); }
+                std::fprintf(stderr, "valid run: %s\n", msg.c_str());
+            }
+            if (web) {
+                json::Object st;
+                st.add("type", "status").add("state", "NO_INPUT").add("booting", msg).add("source", "decklink");
+                web->set_status(st.str());
+            }
+            last = msg;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (g_stop) return service::kOk;
+    if (web && cfg.startup_reopen_s > 0) {
+        json::Object st;
+        st.add("type", "status").add("state", "NO_INPUT").add("booting", "Opening the card").add("source", "decklink");
+        web->set_status(st.str());
+    }
     // Generator out (spec 15.3) first, so a loop through the card (or the
     // mock) has signal on the wire when capture starts. Declared before
     // the inputs, so capture stops first.

@@ -115,6 +115,9 @@ public:
     // Throws CardError if the mode, pixel format or channel count is refused.
     virtual void start(const Mode& mode, int audio_channels, CaptureHandler& handler) = 0;
     virtual void stop() = 0;
+    // ST 2110, while stopped: switches the input's streams off and on again,
+    // from the source they had. Other cards: nothing to do.
+    virtual void reconnect() {}
 };
 
 // How pictures reach the card. Auto: at a chosen moment of the frame
