@@ -306,6 +306,7 @@ void DeckLinkSource::reset_clock() {
     push_discontinuity(starting_     ? "input reopened once after the start"
                        : distrusted_ ? "input reopened to put its sound back in place"
                                      : "input reopened after the signal came back", 0, mode_.fps_num);
+    q_.back().clock_restarted = true;
     starting_ = distrusted_ = false;
     last_callback_ = std::chrono::steady_clock::now();
 }
@@ -364,6 +365,7 @@ source::Unit DeckLinkSource::next() {
         u.kind = source::Unit::Kind::Discontinuity;
         u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
         u.text = current_.text;
+        u.clock_restarted = current_.clock_restarted;
         return u;
     }
     --frames_queued_;

@@ -470,6 +470,70 @@ static void test_handover() {
     CHECK(taps[0].stamped > 0 && taps[1].stamped > 0);
 }
 
+// Opening an input takes a card a while, which the mock alone does not model.
+struct SlowOpenCard final : decklink::Card {
+    std::shared_ptr<decklink::Card> card;
+    explicit SlowOpenCard(std::shared_ptr<decklink::Card> c) : card(std::move(c)) {}
+    struct In final : decklink::Input {
+        std::unique_ptr<decklink::Input> in;
+        void start(const decklink::Mode& m, int ch, decklink::CaptureHandler& h) override {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            in->start(m, ch, h);
+        }
+        void stop() override { in->stop(); }
+    };
+    decklink::DeviceInfo info() const override { return card->info(); }
+    std::unique_ptr<decklink::Input> open_input() override {
+        auto i = std::make_unique<In>();
+        i->in = card->open_input();
+        return i;
+    }
+    std::unique_ptr<decklink::Output> open_output() override { return card->open_output(); }
+};
+
+// An input that was closed and opened again: the source's time stood still
+// meanwhile, so frames after it are put on UTC from their own arrivals only.
+static void test_reopen_utc() {
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    decklink::GeneratorOutput out(config(0.0), po);
+    decklink::CaptureOptions co;
+    co.card = std::make_shared<SlowOpenCard>(card);
+    co.mode = "720p59.94";
+    decklink::DeckLinkSource src(co);
+    ingest::Ingest in(src, std::size_t(64) << 20);
+    utc::Timeline reset, kept;   // as the service keeps it, and as it did
+    int n = 0, after = 0;
+    double worst = 0, worst_kept = 0;
+    for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+         after < 120 && std::chrono::steady_clock::now() < end;) {
+        ingest::OwnedUnit u;
+        if (!in.pop_for(0.2, u)) continue;
+        if (u.kind == source::Unit::Kind::Discontinuity) {
+            if (u.text == "no input signal" && n >= 60) card->pull_cable(false);
+            if (u.clock_restarted) {
+                reset.reset();
+                after = 1;
+            }
+        }
+        if (u.kind != source::Unit::Kind::Frame) continue;
+        if (++n == 60) card->pull_cable(true);
+        reset.observe(u.t_s, u.arrived_ns);
+        kept.observe(u.t_s, u.arrived_ns);
+        if (after == 0) continue;
+        ++after;
+        // A frame is never timed before it arrived by more than its jitter.
+        worst = std::max(worst, double(u.arrived_ns - reset.to_utc(u.t_s).value_or(0)) / 1e6);
+        worst_kept = std::max(worst_kept, double(u.arrived_ns - kept.to_utc(u.t_s).value_or(0)) / 1e6);
+    }
+    std::printf("  reopened input: frames timed up to %.1f ms early (%.1f ms without the reset)\n", worst, worst_kept);
+    CHECK(after == 120 && worst < 10.0 && worst_kept > 15.0);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
@@ -484,6 +548,7 @@ int main(int argc, char** argv) {
     test_qr_follows_card_clock(true);
     test_qr_start_time();
     test_handover();
+    test_reopen_utc();
     test_tap();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);

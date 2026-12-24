@@ -1476,6 +1476,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     }
                     break;
                 case source::Unit::Kind::Discontinuity:
+                    // The earliest arrival of the 10 s before would put
+                    // events too early, and Latency too low, by the time the
+                    // input was closed.
+                    if (u.clock_restarted) l.input_utc.reset();
+                    break;
                 case source::Unit::Kind::End: break;
             }
         } catch (const std::exception& e) {
