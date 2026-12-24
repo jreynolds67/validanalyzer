@@ -711,6 +711,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             st.add("type", "status").add("state", code == kRefused ? "REFUSED" : "ERROR").add("error", msg)
                 .add("format", ref_lane().fmt.describe()).add("source", ref_lane().src_class);
             web->set_status(st.str());
+            web->publish("status", st.str());
         }
         write(line("error").add("message", msg), "error");
         sum.exit_code = code;
