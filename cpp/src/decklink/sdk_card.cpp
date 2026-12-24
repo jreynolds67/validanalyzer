@@ -170,6 +170,20 @@ DeviceInfo info_of(IDeckLink* dl, int index) {
 
 // ---------------------------------------------------------------- capture
 
+// The SDK drops audio when its callback runs late: measured on the DeckLink
+// IP HD Optical, a callback held up by a busy PC is followed about 1 ms later
+// by a frame with no audio packet, and that audio never comes. So the SDK's
+// callback thread runs ahead of the analysis threads. It only copies the
+// frame and queues it, so it holds the processor briefly.
+void prioritize_callback_thread() {
+#if defined(_WIN32)
+    static thread_local bool done = false;  // the SDK may change threads between starts
+    if (done) return;
+    done = true;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+#endif
+}
+
 class SdkInput final : public Input, public IDeckLinkInputCallback {
 public:
     SdkInput(Ref<IDeckLinkInput> in, Ref<IDeckLinkStatistics> stats)
@@ -240,6 +254,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE VideoInputFrameArrived(IDeckLinkVideoInputFrame* vf, IDeckLinkAudioInputPacket* ap) override {
+        prioritize_callback_thread();
         if (!handler_ || !vf) return S_OK;
         CapturedFrame f;
         f.width = int(vf->GetWidth());
