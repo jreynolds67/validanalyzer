@@ -721,12 +721,11 @@ whether the move was the card's or real.
 With the generator looped into the card, breaks made by switching the
 generator's own streams off for 5 ms, sound alone and both together:
 before, VALID showed the displaced value LOCKED (-9.1 ms after a sound break;
-34.2, 35.4 and 40.8 ms after three of both, one input). With the switch 13 of
-13 went back to 0.8 ms, two of them with both inputs running, and no displaced
+34.2, 35.4 and 40.8 ms after three of both, one input). With the switch 16 of
+16 went back to 0.8 ms, two of them with both inputs running, and no displaced
 value was LOCKED. With 12 threads of load beside it 3 of 3 did, some 30 to
 60 s later as the analysis lags; two more had not locked again when their run
 ended.
-
 
 **The price.** A real change of 0.5 ms or more on all channels shows LOCKED
 about 15 s later than before, and a reopened input takes about 2 s longer.
