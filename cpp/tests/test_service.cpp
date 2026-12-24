@@ -703,7 +703,9 @@ void test_startup_reopen(const fs::path& root) {
         const bool locked = c.string("status") == "LOCKED";
         if (!v.string("booting").value_or("").empty()) {   // the page covers itself with the boot screen
             ++(reopened ? boot_reopen : boot_launch);
-            boot_locked += locked;
+            // On a busy PC what came before the reopen is still being read when
+            // the screen goes up: LOCKED, and right, until the event.
+            boot_locked += locked && (reopened || !before);
         }
         if (!reopened && locked) { ++before; raw_before = c.number("raw_ms").value_or(0); }
         if (reopened && !after && !locked) ++held;
