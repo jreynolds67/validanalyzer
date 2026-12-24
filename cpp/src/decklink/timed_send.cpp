@@ -1,0 +1,305 @@
+#include "valid/decklink/timed_send.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace valid::decklink {
+
+namespace {
+// A picture starts leaving at the second frame boundary after it was sent.
+// Measured on the DeckLink IP HD Optical, output looped to input: the code
+// in the picture is then read 18.4 ms after it left, as with scheduled
+// playback (18.8 ms), whose start the card reports itself.
+constexpr int kLeaveBoundaries = 2;
+constexpr double kWakeMarginUs = 1500;     // a slot closer than this is left for the next one
+constexpr long long kLostSlots = 4;        // past this the card's sound has run out (67 ms)
+constexpr int kMaxFailures = 120;          // sends or clock reads refused in a row
+
+void raise(std::atomic<double>& worst, double v) {   // one writer
+    if (v > worst.load(std::memory_order_relaxed)) worst.store(v, std::memory_order_relaxed);
+}
+}  // namespace
+
+std::optional<double> timed_send_ms(const std::string& mode_name) {
+    if (mode_name == "1080p59.94") return 12.65;
+    return std::nullopt;
+}
+
+TimedSender::TimedSender(Port& port, int fps_num, int fps_den, int channels, double at_ms, DoneFn done)
+    : port_(port), num_(fps_num), den_(fps_den), channels_(channels), period_us_(1e6 * fps_den / fps_num),
+      at_us_(at_ms * 1000.0), done_(std::move(done)) {}
+
+TimedSender::~TimedSender() { stop(); }
+
+void TimedSender::push_audio(const std::int32_t* samples, long frames, std::int64_t first) {
+    if (failed_.load(std::memory_order_acquire)) throw std::runtime_error(error_);
+    const std::int64_t end = audio_end_.load(std::memory_order_relaxed);
+    if (have_audio_ && first != end)
+        throw std::runtime_error("timed sending: sound at sample " + std::to_string(first) + ", expected " +
+                                 std::to_string(end));
+    have_audio_ = true;
+    auto s = std::make_unique<Sound>();
+    s->first = first;
+    s->frames = frames;
+    s->pcm.assign(samples, samples + std::size_t(frames) * channels_);
+    if (!sound_.push(s.get())) throw std::runtime_error("timed sending: too much sound queued");
+    s.release();
+    audio_end_.store(first + frames, std::memory_order_release);
+}
+
+void TimedSender::push_frame(void* frame, std::int64_t k) {
+    if (failed_.load(std::memory_order_acquire)) throw std::runtime_error(error_);
+    if (!pictures_.push({k, frame})) throw std::runtime_error("timed sending: too many pictures queued");
+}
+
+void TimedSender::start() {
+    if (thread_.joinable()) return;
+    quit_ = ended_ = false;
+    returner_ = std::thread([this] { give_back(); });
+    thread_ = std::thread([this] {
+        run();
+        picture0_ns_ = 0;
+        ended_ = true;
+        ++done_posted_;
+        done_posted_.notify_one();
+    });
+}
+
+void TimedSender::stop() {
+    quit_ = true;
+    if (thread_.joinable()) thread_.join();
+    if (returner_.joinable()) returner_.join();
+    // Both threads have ended: the rings are this thread's.
+    for (Picture* p; (p = pictures_.front()) != nullptr; pictures_.pop()) hand_over({*p, Result::Flushed, nullptr});
+    for (Sound** s; (s = sound_.front()) != nullptr; sound_.pop()) delete *s;
+}
+
+std::uint32_t TimedSender::queued_frames() const { return std::uint32_t(pictures_.size()); }
+
+std::optional<double> TimedSender::stream_time_s() const {
+    const std::int64_t p0 = picture0_ns_.load();
+    if (p0 == 0) return std::nullopt;
+    const double t = double(std::chrono::duration_cast<std::chrono::nanoseconds>(Host::now().time_since_epoch()).count() - p0) / 1e9;
+    if (t <= 0) return std::nullopt;
+    return t;
+}
+
+SendStats TimedSender::stats() const {
+    SendStats s;
+    s.timed = true;
+    s.at_ms = at_us_ / 1000.0;
+    s.sent = sent_;
+    s.missed_slots = missed_;
+    s.starved = starved_;
+    s.restarts = restarts_;
+    s.slow_copies = slow_;
+    s.worst_copy_ms = worst_copy_ms_;
+    s.worst_late_ms = worst_late_ms_;
+    s.start_us = start_us_;
+    switch (why_.load()) {
+        case Why::None: break;
+        case Why::NoSound: s.restart_reason = "the card ran out of sound"; break;
+        case Why::LostSlots: s.restart_reason = "sending was held up for too long"; break;
+        case Why::ClockStep: s.restart_reason = "the card's clock was stepped"; break;
+    }
+    return s;
+}
+
+// ------------------------------------------------------- returner's thread
+
+void TimedSender::hand_over(const Done& d) {
+    if (d.sound) delete d.sound;
+    else if (done_) done_(d.p.k, d.p.frame, d.r);
+}
+
+void TimedSender::give_back() {
+    for (;;) {
+        const unsigned seen = done_posted_.load();
+        const bool last = ended_.load();
+        for (Done* d; (d = done_ring_.front()) != nullptr;) {
+            const Done x = *d;
+            done_ring_.pop();
+            hand_over(x);
+        }
+        if (last) return;
+        done_posted_.wait(seen);
+    }
+}
+
+// --------------------------------------------------------- sender's thread
+
+void TimedSender::finish(const Picture& p, Result r) {
+    // Never full: at most kMaxQueued pictures and as much sound are out.
+    done_ring_.push({p, r, nullptr});
+    ++done_posted_;
+    done_posted_.notify_one();
+}
+
+void TimedSender::fail(const std::string& why) {
+    error_ = why;
+    failed_.store(true, std::memory_order_release);
+    picture0_ns_ = 0;
+    // Giving them back wakes the feeder, whose next push reports the error.
+    for (Picture* p; (p = pictures_.front()) != nullptr; pictures_.pop()) finish(*p, Result::Dropped);
+}
+
+void TimedSender::drop_before(std::int64_t k) {
+    for (Picture* p; (p = pictures_.front()) != nullptr && p->k < k; pictures_.pop()) finish(*p, Result::Dropped);
+}
+
+// Forgets the sound before sample `to`.
+void TimedSender::skip_sound(std::int64_t to) {
+    audio_next_ = std::max(audio_next_, to);
+    for (Sound** s; (s = sound_.front()) != nullptr && (*s)->first + (*s)->frames <= audio_next_; sound_.pop()) {
+        done_ring_.push({{}, Result::Sent, *s});
+        ++done_posted_;   // no hurry: freed with the next picture
+    }
+}
+
+void TimedSender::top_up() {
+    std::uint32_t have = port_.audio_buffered();
+    while (have < kAudioAhead) {
+        Sound** s = sound_.front();
+        if (!s) return;
+        const std::int64_t at = audio_next_ - (*s)->first;
+        const auto n = std::uint32_t((*s)->frames - at);
+        const std::uint32_t took = std::min(n, port_.write_audio((*s)->pcm.data() + at * channels_, n));
+        if (took == 0) return;
+        have += took;
+        skip_sound(audio_next_ + took);
+    }
+}
+
+bool TimedSender::wait_for(double at_us, Clock& c) {
+    // Sleep to within 1.6 ms, then watch the clock. The host clock ends the
+    // wait if the card's clock is stepped back meanwhile. No yielding: it
+    // gives a waiting ordinary thread this processor for milliseconds.
+    const auto give_up = Host::now() + std::chrono::microseconds(std::int64_t(4 * period_us_));
+    const double w = at_us - c.now_us;
+    if (w > 1800) port_.sleep_ms(int((w - 1600) / 1000));
+    do {
+        if (quit_ || Host::now() > give_up || !port_.clock(c)) return false;
+    } while (c.now_us < at_us);
+    return true;
+}
+
+bool TimedSender::begin(Clock& c) {
+    // Start at a picture that begins exactly on a sample and whose sound has
+    // not gone to the card already (after a restart), once the sound from
+    // there on fills the card's buffer.
+    while (!quit_) {
+        const Picture* p = pictures_.front();
+        if (!p) {
+            port_.sleep_ms(1);
+            continue;
+        }
+        const std::int64_t s = sample_of(p->k);
+        const Sound* const* first = sound_.front();
+        if (s < audio_next_ || p->k * 48000 * den_ % num_ != 0 || (first && s < (*first)->first)) {
+            drop_before(p->k + 1);   // the feeder sends a later one for each
+        } else if (audio_end_.load(std::memory_order_acquire) - s >= std::int64_t(kAudioAhead)) {
+            skip_sound(s);
+            return port_.clock(c);
+        } else {
+            port_.sleep_ms(1);
+        }
+    }
+    return false;
+}
+
+void TimedSender::run() {
+    port_.thread_started();
+    struct End { Port& p; ~End() { p.thread_ending(); } } end{port_};
+    Clock c;
+    bool started = false;
+    std::int64_t k = 0;            // picture of the last slot
+    double last_us = 0;            // that slot's moment
+    int failures = 0;
+
+    auto restart = [&](Why why) {
+        why_ = why;
+        ++restarts_;
+        picture0_ns_ = 0;
+        started = false;
+        if (port_.reopen()) return true;
+        fail("the card refused to start its output again (" + stats().restart_reason + ")");
+        return false;
+    };
+
+    while (!quit_) {
+        const bool first = !started;
+        if (!first) {
+            if (port_.audio_buffered() == 0) {
+                if (!restart(Why::NoSound)) return;
+                continue;
+            }
+            top_up();
+        }
+        if (first ? !begin(c) : !port_.clock(c)) {
+            if (quit_) break;
+            port_.sleep_ms(5);
+            if (++failures > kMaxFailures) return fail("the card gives no frame clock");
+            continue;
+        }
+        if (first) k = pictures_.front()->k;
+
+        // The next slot that can still be met.
+        double at = c.boundary_us + at_us_;
+        while (at < c.now_us + kWakeMarginUs || (!first && at < last_us + period_us_ / 2)) at += period_us_;
+        if (!first) {
+            const long long step = std::llround((at - last_us) / period_us_);
+            if (step > kLostSlots || at > c.now_us + 3 * period_us_) {
+                if (!restart(step > kLostSlots ? Why::LostSlots : Why::ClockStep)) return;
+                continue;
+            }
+            k += step;
+            missed_ += step - 1;
+            drop_before(k);
+        }
+
+        const bool met = wait_for(at, c);
+        const double late_ms = (c.now_us - at) / 1000.0;
+        if (first) {
+            if (!met || late_ms > kLateMs) continue;
+            // The sound starts with the first picture: written just ahead of
+            // it, at the slot's moment, the two leave together.
+            top_up();
+            start_us_ = at - at_us_;
+        } else if (!met) {
+            if (!quit_ && !restart(Why::ClockStep)) return;
+            continue;
+        }
+        started = true;
+        last_us = at;
+
+        const Picture* front = pictures_.front();
+        if (!front || front->k != k) {
+            ++starved_;            // the card repeats its last picture
+            continue;
+        }
+        const Picture p = *front;
+        pictures_.pop();
+        if (late_ms > kLateMs) {
+            ++missed_;
+            finish(p, Result::Dropped);
+            continue;
+        }
+
+        const auto t0 = Host::now();
+        const bool ok = port_.send(p.frame);
+        const double copy_ms = std::chrono::duration<double, std::milli>(Host::now() - t0).count();
+        const double to_go_us = kLeaveBoundaries * period_us_ - at_us_ - (c.now_us - at);
+        picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count() +
+                       std::llround(1e3 * to_go_us - 1e9 * double(k) * den_ / num_);
+        if (ok) ++sent_;
+        if (copy_ms > kSlowCopyMs) ++slow_;
+        raise(worst_copy_ms_, copy_ms);
+        raise(worst_late_ms_, late_ms);
+        finish(p, ok ? Result::Sent : Result::Dropped);
+        failures = ok ? 0 : failures + 1;
+        if (failures > kMaxFailures) return fail("the card refused " + std::to_string(failures) + " pictures in a row");
+    }
+}
+
+}  // namespace valid::decklink

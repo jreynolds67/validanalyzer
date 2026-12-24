@@ -72,6 +72,7 @@ struct Config {
     // later pass: for a live input, which cannot wait for them. Off (files,
     // tests), they run inside the pass, so a run is repeatable bit for bit.
     bool background_estimates = false;
+    int estimate_threads = 0;          // for background_estimates; 0: half the machine's
 };
 
 enum class State { ProfileMismatch, Acquiring, MeasuringBand, Running };

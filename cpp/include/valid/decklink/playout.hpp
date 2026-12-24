@@ -3,7 +3,9 @@
 // Scheduled playback on the card's clock: frame k is scheduled at stream
 // time k frame durations and its audio, samples [S(k), S(k+1)) with
 // S(k) = floor(k * 48000 * den / num), at the same stream clock, so video
-// and audio advance in exact integer lockstep and cannot drift. A feeder
+// and audio advance in exact integer lockstep and cannot drift. (On an
+// ST 2110 card the formats in timed_send.hpp are sent at a chosen moment of
+// each frame instead, numbered by the same clock.) A feeder
 // thread keeps `preroll_frames` scheduled ahead and refills as the card
 // completes frames; a late or dropped frame is counted as an underrun and
 // reported in stats() (spec 15.3: an underrun invalidates the A/V contract).
@@ -37,6 +39,7 @@ struct PlayoutOptions {
     std::string device = "0";           // see open_card()
     std::shared_ptr<Card> card;         // use this card instead of opening `device`
     int preroll_frames = 60;            // ~1 s at 59.94 (spec 15.3)
+    SendMode send = SendMode::Auto;     // how pictures reach the card (card.hpp)
     // UTC for the QR beacon (gen/qr_beacon.hpp): now, and the clock's
     // quality. Frame k is taken to leave at playback start + k frames,
     // corrected from when the card reports frames done (its clock against
@@ -81,6 +84,7 @@ public:
         // or the process clock; and frame 0's UTC either way.
         bool qr_time_ptp = false;
         std::int64_t qr_utc_frame0_ns = 0;
+        SendStats send;
     };
     Stats stats() const;
 

@@ -17,6 +17,7 @@
 // use for measurement (spec 5.4).
 #pragma once
 
+#include "valid/decklink/timed_send.hpp"
 #include "valid/st2110.hpp"
 
 #include <cstdint>
@@ -102,12 +103,22 @@ public:
     virtual void stop() = 0;
 };
 
+// How pictures reach the card. Auto: at a chosen moment of the frame
+// (timed_send.hpp) on an ST 2110 card in a format that needs it, else by the
+// driver's scheduled playback. Timed: CardError where no moment is known.
+enum class SendMode { Auto, Scheduled, Timed };
+
 enum class Completion { Displayed, Late, Dropped, Flushed };
 using CompletionFn = std::function<void(std::int64_t k, Completion c, std::optional<std::uint32_t> rtp90k)>;
 
 class Output {
 public:
     virtual ~Output() = default;
+    // Before enable(). A card without a choice ignores it.
+    virtual void set_send_mode(SendMode m) { (void)m; }
+    // Fewest frames that must be scheduled ahead, once enabled.
+    virtual int min_preroll() const { return 1; }
+    virtual SendStats send_stats() { return {}; }
     // Throws CardError if refused.
     virtual void enable(const Mode& mode, int audio_channels) = 0;
     // Copies one v210 frame into the schedule, to be displayed at stream time

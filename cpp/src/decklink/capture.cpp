@@ -13,6 +13,10 @@ namespace {
 // After a signal loss: good frames in a row before the input is reopened
 // (half a second), doubled while reopening does not bring a steady signal.
 constexpr int kSettleFrames = 30, kSettleFramesMax = 480;
+// After distrust(): two seconds, longer than its caller takes to repeat it.
+constexpr int kDistrustFrames = 120;
+// An input the card has not called for this long is not waited for.
+constexpr std::chrono::seconds kNoCallback{1};
 // Good frames after a reopen that count as steady again.
 constexpr int kSteadyFrames = 120;
 }  // namespace
@@ -48,9 +52,12 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
     } catch (const CardError& e) {
         throw source::SourceError(std::string("decklink: ") + e.what());
     }
+    if (!opt_.group) opt_.group = std::make_shared<InputGroup>();
+    opt_.group->add(*this);
 }
 
 DeckLinkSource::~DeckLinkSource() {
+    opt_.group->remove(*this);
     {
         std::lock_guard<std::mutex> lk(m_);
         opt_.block_when_full = false;  // release a callback waiting for room
@@ -98,6 +105,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     Item it;
     {
         std::unique_lock<std::mutex> lk(m_);
+        last_callback_ = std::chrono::steady_clock::now();
         if (f.timescale > 0) end_s_ = double(f.time + f.duration) / double(f.timescale);
         // Transport timing: every frame the card stamps, before any frame is
         // dropped for the reader's sake (it does not depend on the picture).
@@ -226,44 +234,92 @@ void DeckLinkSource::on_status(const std::string& what) {
     push_discontinuity(what, next_time_, mode_.fps_num);
 }
 
-bool DeckLinkSource::reopen_input() {
-    // Not under m_: stop() waits for a callback in progress. No callback
-    // runs between stop() and start().
-    input_->stop();
-    {
-        std::lock_guard<std::mutex> lk(m_);
-        // The card's stream clock starts again at 0: carry the source's on,
-        // by a number of frames that is also a whole number of samples.
-        long long step = 1;
-        while (step * mode_.fps_den * fmt_.sample_rate % mode_.fps_num != 0) ++step;
-        const double step_s = double(step) * mode_.fps_den / mode_.fps_num;
-        base_s_ += std::ceil(end_s_ / step_s - 1e-6) * step_s;
-        end_s_ = 0;
-        realign_ = false;
-        settled_ = 0;
-        steady_ = 0;
-        reopened_ = !starting_;
-        have_prev_ = false;
-        have_audio_prev_ = false;
-        next_time_ = 0;
-        timer_.reset();
-        ++stats_.reopens;
-        push_discontinuity(starting_ ? "input reopened once after the start"
-                                     : "input reopened after the signal came back", 0, mode_.fps_num);
-        starting_ = false;
+void DeckLinkSource::distrust(const std::string& why) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (!realign_) {
+        push_discontinuity(why, next_time_, mode_.fps_num);
+        settle_need_ = kDistrustFrames;
+        realign_ = true;
+        distrusted_ = true;
     }
+    settled_ = 0;
+}
+
+void InputGroup::add(DeckLinkSource& s) {
+    std::lock_guard<std::mutex> lk(m_);
+    members_.push_back(&s);
+}
+
+void InputGroup::remove(DeckLinkSource& s) {
+    std::lock_guard<std::mutex> lk(m_);
+    std::erase(members_, &s);
+}
+
+bool InputGroup::reopen(DeckLinkSource& first) {
+    std::lock_guard<std::mutex> lk(m_);
+    // Another one's call may have reopened it, or its signal is gone again.
+    if (const auto r = first.ready(); r != DeckLinkSource::Ready::Yes) return r == DeckLinkSource::Ready::Running;
+    std::vector<DeckLinkSource*> now;
+    bool all = true;
+    for (auto* s : members_) {
+        const auto r = s->ready();
+        if (r == DeckLinkSource::Ready::Yes) now.push_back(s);
+        else if (r != DeckLinkSource::Ready::Dark) all = false;
+        if (r == DeckLinkSource::Ready::Running)
+            s->distrust("the card's other input was interrupted, which can put received sound out of place");
+    }
+    if (!all) return false;
+    // Not under a source's m_: stop() waits for a callback in progress. No
+    // callback runs between stop() and start().
+    for (auto* s : now) s->input_->stop();
+    for (auto* s : now) s->reset_clock();
+    for (auto* s : now) s->restart();
+    return true;
+}
+
+DeckLinkSource::Ready DeckLinkSource::ready() const {
+    std::lock_guard<std::mutex> lk(m_);
+    if (in_no_signal_ || std::chrono::steady_clock::now() - last_callback_ > kNoCallback) return Ready::Dark;
+    if (!realign_) return Ready::Running;
+    return settled_ >= settle_need_ ? Ready::Yes : Ready::No;
+}
+
+void DeckLinkSource::reset_clock() {
+    std::lock_guard<std::mutex> lk(m_);
+    // The card's stream clock starts again at 0: carry the source's on,
+    // by a number of frames that is also a whole number of samples.
+    long long step = 1;
+    while (step * mode_.fps_den * fmt_.sample_rate % mode_.fps_num != 0) ++step;
+    const double step_s = double(step) * mode_.fps_den / mode_.fps_num;
+    base_s_ += std::ceil(end_s_ / step_s - 1e-6) * step_s;
+    end_s_ = 0;
+    realign_ = false;
+    settled_ = 0;
+    steady_ = 0;
+    reopened_ = !starting_;
+    have_prev_ = false;
+    have_audio_prev_ = false;
+    next_time_ = 0;
+    timer_.reset();
+    ++stats_.reopens;
+    push_discontinuity(starting_     ? "input reopened once after the start"
+                       : distrusted_ ? "input reopened to put its sound back in place"
+                                     : "input reopened after the signal came back", 0, mode_.fps_num);
+    starting_ = distrusted_ = false;
+    last_callback_ = std::chrono::steady_clock::now();
+}
+
+void DeckLinkSource::restart() {
     try {
         input_->start(mode_, opt_.audio_channels, *this);
     } catch (const CardError& e) {
+        std::lock_guard<std::mutex> lk(m_);
         reopen_error_ = std::string("decklink: reopening the input failed: ") + e.what();
-        return false;
     }
-    return true;
 }
 
 source::Unit DeckLinkSource::next() {
     source::Unit u;
-    if (!reopen_error_.empty()) throw source::SourceError(reopen_error_);
     if (audio_pending_) {
         audio_pending_ = false;
         if (current_.audio_frames > 0) {
@@ -285,7 +341,9 @@ source::Unit DeckLinkSource::next() {
         pool_.push_back(std::move(current_));
         current_ = Item{};
     }
-    while (q_.empty()) {
+    for (;;) {
+        if (!reopen_error_.empty()) throw source::SourceError(reopen_error_);
+        if (!q_.empty()) break;
         if (stopped()) {
             u.text = "stopped";
             return u;
@@ -293,9 +351,9 @@ source::Unit DeckLinkSource::next() {
         // The queue is empty: everything from before the loss was read.
         if (realign_ && settled_ >= settle_need_) {
             lk.unlock();
-            if (!reopen_input()) throw source::SourceError(reopen_error_);
+            const bool done = opt_.group->reopen(*this);
             lk.lock();
-            continue;
+            if (done) continue;
         }
         cv_.wait_for(lk, std::chrono::milliseconds(50));
     }

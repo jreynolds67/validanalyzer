@@ -8,9 +8,11 @@
 #include "valid/decklink/card.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -19,6 +21,7 @@
 #endif
 #include <windows.h>
 #include <objbase.h>
+#include <timeapi.h>
 #include "DeckLinkAPI_h.h"
 using DLString = BSTR;
 using DLBool = BOOL;
@@ -327,18 +330,23 @@ private:
 
 // ---------------------------------------------------------------- playout
 
-class SdkOutput final : public Output, public IDeckLinkVideoOutputCallback {
+class SdkOutput final : public Output, public IDeckLinkVideoOutputCallback, private TimedSender::Port {
 public:
-    explicit SdkOutput(Ref<IDeckLinkOutput> out) : out_(std::move(out)) {}
+    SdkOutput(Ref<IDeckLinkOutput> out, bool ip) : out_(std::move(out)), ip_(ip) {}
     ~SdkOutput() override {
         stop();
         ensure_com();
+        sender_.reset();   // before the outputs close
         if (enabled_) {
             out_->SetScheduledFrameCompletionCallback(nullptr);
             out_->DisableAudioOutput();
             out_->DisableVideoOutput();
         }
     }
+
+    void set_send_mode(SendMode m) override { send_mode_ = m; }
+    int min_preroll() const override { return sender_ ? TimedSender::kMinPreroll : 1; }
+    SendStats send_stats() override { return sender_ ? sender_->stats() : SendStats{}; }
 
     void enable(const Mode& mode, int channels) override {
         ensure_com();
@@ -351,6 +359,17 @@ public:
                                          bmdSupportedVideoModeDefault, &actual, &supported),
               "DoesSupportVideoMode");
         if (!supported) throw CardError("card cannot play " + mode.name + " as 10-bit YUV");
+        const auto at_ms = timed_send_ms(mode.name);
+        if (send_mode_ == SendMode::Timed && !at_ms)
+            throw CardError("timed sending is not set up for " + mode.name);
+        if (at_ms && (send_mode_ == SendMode::Timed || (send_mode_ == SendMode::Auto && ip_))) {
+            open_timed();
+            enabled_ = true;
+            sender_ = std::make_unique<TimedSender>(
+                static_cast<TimedSender::Port&>(*this), mode.fps_num, mode.fps_den, channels, *at_ms,
+                [this](std::int64_t k, void* f, TimedSender::Result r) { sent(k, f, r); });
+            return;
+        }
         check(out_->SetScheduledFrameCompletionCallback(this), "SetScheduledFrameCompletionCallback");
         check(out_->EnableVideoOutput(dm, bmdVideoOutputFlagDefault), "EnableVideoOutput");
         check(out_->EnableAudioOutput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, uint32_t(channels),
@@ -363,9 +382,17 @@ public:
     void schedule_frame(const std::uint8_t* v210, long row_bytes, std::int64_t k) override {
         ensure_com();
         Ref<IDeckLinkMutableVideoFrame> f;
-        check(out_->CreateVideoFrame(int32_t(mode_.width), int32_t(mode_.height), int32_t(row_bytes), bmdFormat10BitYUV,
-                                     bmdFrameFlagDefault, f.out()),
-              "CreateVideoFrame");
+        if (sender_) {   // use sent frames again, oldest first
+            std::lock_guard<std::mutex> lk(m_);
+            if (spare_.size() > kSpareFrames) {
+                f = std::move(spare_.front());
+                spare_.erase(spare_.begin());
+            }
+        }
+        if (!f)
+            check(out_->CreateVideoFrame(int32_t(mode_.width), int32_t(mode_.height), int32_t(row_bytes),
+                                         bmdFormat10BitYUV, bmdFrameFlagDefault, f.out()),
+                  "CreateVideoFrame");
         auto buf = query<IDeckLinkVideoBuffer>(f.p, IID_IDeckLinkVideoBuffer);
         if (!buf) throw CardError("frame has no IDeckLinkVideoBuffer");
         check(buf->StartAccess(bmdBufferAccessWrite), "StartAccess");
@@ -373,6 +400,11 @@ public:
         buf->GetBytes(&bytes);
         if (bytes) std::memcpy(bytes, v210, std::size_t(row_bytes) * mode_.height);
         buf->EndAccess(bmdBufferAccessWrite);
+        if (sender_) {
+            sender_->push_frame(f.p, k);
+            f.p = nullptr;   // sent() gets it back
+            return;
+        }
         {
             std::lock_guard<std::mutex> lk(m_);
             index_.push_back({f.p, k});
@@ -387,6 +419,10 @@ public:
 
     void schedule_audio(const std::int32_t* samples, long frames, std::int64_t first) override {
         ensure_com();
+        if (sender_) {
+            sender_->push_audio(samples, frames, first);
+            return;
+        }
         uint32_t written = 0;
         check(out_->ScheduleAudioSamples(const_cast<std::int32_t*>(samples), uint32_t(frames), BMDTimeValue(first),
                                          48000, &written),
@@ -398,6 +434,11 @@ public:
 
     void start(std::int64_t first_frame) override {
         ensure_com();
+        if (sender_) {   // starts at the first picture queued
+            sender_->start();
+            playing_ = true;
+            return;
+        }
         check(out_->EndAudioPreroll(), "EndAudioPreroll");
         check(out_->StartScheduledPlayback(BMDTimeValue(first_frame) * mode_.fps_den, mode_.fps_num, 1.0),
               "StartScheduledPlayback");
@@ -408,11 +449,16 @@ public:
         if (!playing_) return;
         ensure_com();
         playing_ = false;
+        if (sender_) {
+            sender_->stop();
+            return;
+        }
         BMDTimeValue actual = 0;
         out_->StopScheduledPlayback(0, &actual, mode_.fps_num);
     }
 
     std::uint32_t buffered_frames() override {
+        if (sender_) return sender_->queued_frames();
         uint32_t n = 0;
         out_->GetBufferedVideoFrameCount(&n);
         return n;
@@ -420,6 +466,7 @@ public:
 
     std::optional<double> stream_time_s() override {
         if (!playing_) return std::nullopt;
+        if (sender_) return sender_->stream_time_s();
         ensure_com();
         BMDTimeValue t = 0;
         double speed = 0;
@@ -469,8 +516,88 @@ public:
     HRESULT STDMETHODCALLTYPE ScheduledPlaybackHasStopped() override { return S_OK; }
 
 private:
+    // --- timed sending (timed_send.hpp) ---
+    // Frames left alone after they were sent, in case the driver still
+    // reads the last one.
+    static constexpr std::size_t kSpareFrames = 3;
+
+    void open_timed() {
+        check(out_->EnableVideoOutput(bmd_mode(mode_), bmdVideoOutputFlagDefault), "EnableVideoOutput");
+        check(out_->EnableAudioOutput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, uint32_t(channels_),
+                                      bmdAudioOutputStreamContinuous),
+              "EnableAudioOutput (" + std::to_string(channels_) + " ch)");
+    }
+
+    // The sender is done with a frame (its thread; stop()'s caller for Flushed).
+    void sent(std::int64_t k, void* frame, TimedSender::Result r) {
+        CompletionFn cb;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            spare_.emplace_back(static_cast<IDeckLinkMutableVideoFrame*>(frame));
+            cb = cb_;
+        }
+        const Completion c = r == TimedSender::Result::Sent      ? Completion::Displayed
+                             : r == TimedSender::Result::Dropped ? Completion::Dropped
+                                                                 : Completion::Flushed;
+        if (cb) cb(k, c, std::nullopt);
+    }
+
+    void thread_started() override {
+        ensure_com();
+#if defined(_WIN32)
+        // Sleeps must end within a millisecond or two of the slot.
+        timeBeginPeriod(1);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+#endif
+    }
+    void thread_ending() override {
+#if defined(_WIN32)
+        timeEndPeriod(1);
+#endif
+    }
+    bool clock(TimedSender::Clock& c) override {
+        BMDTimeValue now = 0, in_frame = 0, per_frame = 0;
+        if (out_->GetHardwareReferenceClock(1000000, &now, &in_frame, &per_frame) != S_OK) return false;
+        c.now_us = double(now);
+        c.boundary_us = double(now - in_frame);
+        return true;
+    }
+    void sleep_ms(int ms) override {
+#if defined(_WIN32)
+        Sleep(DWORD(ms));
+#else
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+#endif
+    }
+    bool send(void* frame) override {
+        return out_->DisplayVideoFrameSync(static_cast<IDeckLinkMutableVideoFrame*>(frame)) == S_OK;
+    }
+    std::uint32_t audio_buffered() override {
+        uint32_t n = 0;
+        out_->GetBufferedAudioSampleFrameCount(&n);
+        return n;
+    }
+    std::uint32_t write_audio(const std::int32_t* samples, std::uint32_t frames) override {
+        uint32_t n = 0;
+        out_->WriteAudioSamplesSync(const_cast<std::int32_t*>(samples), frames, &n);
+        return n;
+    }
+    bool reopen() override {
+        out_->DisableAudioOutput();
+        out_->DisableVideoOutput();
+        try {
+            open_timed();
+        } catch (const CardError&) {
+            return false;
+        }
+        return true;
+    }
+
+    // --- both ways ---
     struct Pending { IDeckLinkVideoFrame* frame; std::int64_t k; };
     Ref<IDeckLinkOutput> out_;
+    const bool ip_;               // an ST 2110 card
+    SendMode send_mode_ = SendMode::Auto;
     Mode mode_;
     int channels_ = 0;
     bool enabled_ = false, playing_ = false;
@@ -478,6 +605,8 @@ private:
     std::vector<Pending> index_;  // scheduled frames, by pointer (the SDK holds the reference)
     CompletionFn cb_;
     std::atomic<ULONG> refs_{1};
+    std::vector<Ref<IDeckLinkMutableVideoFrame>> spare_;   // sent, to be used again
+    std::unique_ptr<TimedSender> sender_;                  // null: scheduled playback
 };
 
 // ---------------------------------------------------------------- card
@@ -568,7 +697,8 @@ public:
         ensure_com();
         auto out = query<IDeckLinkOutput>(dl_.p, IID_IDeckLinkOutput);
         if (!out) throw CardError(info_.describe() + " has no playout interface");
-        return std::make_unique<SdkOutput>(std::move(out));
+        const bool ip = bool(query<IDeckLinkIPExtensions>(dl_.p, IID_IDeckLinkIPExtensions));
+        return std::make_unique<SdkOutput>(std::move(out), ip);
     }
 
 private:

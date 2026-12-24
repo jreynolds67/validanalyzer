@@ -54,8 +54,16 @@ source::Unit OwnedUnit::view() const {
     return u;
 }
 
-Ingest::Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame) : src_(src), max_bytes_(max_bytes) {
-    thread_ = std::thread([this, &src, hook = std::move(on_frame)] { run(src, hook); });
+Ingest::Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame, bool cannot_wait)
+    : src_(src), max_bytes_(max_bytes) {
+    thread_ = std::thread([this, &src, hook = std::move(on_frame), cannot_wait] {
+#if defined(_WIN32)
+        if (cannot_wait) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+#else
+        (void)cannot_wait;
+#endif
+        run(src, hook);
+    });
 }
 
 Ingest::~Ingest() {

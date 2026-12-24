@@ -17,6 +17,7 @@
 #include "valid/logfile.hpp"
 #include "valid/profile.hpp"
 #include "valid/st2110.hpp"
+#include "valid/workpool.hpp"
 #include "valid/dsp.hpp"
 #include <set>
 #include "valid/live.hpp"
@@ -283,6 +284,11 @@ Config load_config(const std::string& path) {
         c.output_preroll_frames = static_cast<int>(o->number("preroll_frames").value_or(60));
         if (c.output_preroll_frames < 2 || c.output_preroll_frames > 600)
             throw std::runtime_error(path + ": output.preroll_frames must be 2-600");
+        const std::string send = o->string("send").value_or("auto");
+        if (send == "auto") c.output_send = decklink::SendMode::Auto;
+        else if (send == "scheduled") c.output_send = decklink::SendMode::Scheduled;
+        else if (send == "timed") c.output_send = decklink::SendMode::Timed;
+        else throw std::runtime_error(path + ": output.send must be \"auto\", \"scheduled\" or \"timed\"");
         c.output_generator = parse_generator(*o, base, path + ": output");
         if (c.output_enabled && c.inputs.front().type == "generator")
             throw std::runtime_error(path + ": \"output\" and the in-app loopback input are exclusive "
@@ -444,6 +450,8 @@ Config load_config(const std::string& path) {
     }
     // An old config's "display" (offset colour limits) is ignored: the page
     // colours offsets by the AV timing bar's own limits.
+    if (c.output_enabled && c.inputs.size() > 1)
+        for (auto& in : c.inputs) in.decklink_grouped = true;
     return c;
 }
 
@@ -476,7 +484,12 @@ std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::at
         o.mode = in.decklink_mode;
         o.audio_channels = in.decklink_channels;
         o.stop = stop;
-        if (in.decklink_device != "mock") o.reopen_after_start_frames = 120;  // about 2 s of signal
+        if (in.decklink_device != "mock") {
+            o.reopen_after_start_frames = 120;  // about 2 s of signal
+            o.queue_frames = 48;                // 0.8 s: the first tone estimates of two inputs keep the PC busy
+            static const auto group = std::make_shared<decklink::InputGroup>();
+            if (in.decklink_grouped) o.group = group;
+        }
         if (in.decklink_device == "mock") {
             auto mock = decklink::shared_mock();
             if (in.index == 0) {
@@ -503,6 +516,7 @@ std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
     decklink::PlayoutOptions o;
     o.device = cfg.output_device;
     o.preroll_frames = cfg.output_preroll_frames;
+    o.send = cfg.output_send;
     o.utc_now = [] { return utc::process_clock().now_ns(); };
     o.utc_quality = [] { return utc::quality(utc::process_clock().status()); };
     try {
@@ -544,6 +558,12 @@ struct Lane {
     double stream_t = 0;
     bool stalled = false, ended = false;
     bool empty = false;               // its queue was empty when last polled
+    // Units taken from the queue, measured by measure() and then finished on
+    // the service thread; those before `next` are done with.
+    std::vector<ingest::OwnedUnit> units;
+    std::size_t next = 0, measured = 0;
+    std::string measure_error;        // what stopped the last measure()
+    bool first_repair = false;        // the first repaired packet is not logged yet
     long long frames = 0;
     // Built-in generator self-calibration (loopback input only).
     gen::LoopbackSource* loopback = nullptr;
@@ -576,6 +596,19 @@ double queued_bytes_per_s(const profile::InputFormat& f) {
 
 // A QR source counts as locked while its codes keep being read.
 constexpr double kQrLockS = 2.0;
+
+// Slow picture copies to the card in a second that put the inputs in doubt:
+// single ones do no harm, the hold-ups that did had about ten.
+constexpr long long kSlowCopiesPerS = 5;
+// Their readings are then withheld until the copies have been calm for a
+// while and the inputs are reopened, and that not sooner than kReopenWait
+// after the last time: reopening starts the tone estimates again, and that
+// work can itself slow the copies, which must not go round in a circle.
+constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
+
+// Two inputs: units of each measured before the rest of the service has its
+// turn (a frame and its sound are two: 67 ms of input).
+constexpr std::size_t kUnitsAtOnce = 8;
 
 }  // namespace
 
@@ -770,6 +803,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         lc.analysis_interval_s = cfg.analysis_interval_s;
         lc.video_window_cycles = cfg.video_window_cycles;
         lc.background_estimates = is_card(l.src_class);
+        // Several inputs share that half of the machine: with a full set each,
+        // their estimates held up the generator's copies to the card.
+        if (lanes.size() > 1)
+            lc.estimate_threads = std::max(1, int(std::thread::hardware_concurrency() / 2 / lanes.size()));
         std::unique_ptr<live::Analyzer> valid_reader;
         std::unique_ptr<glass::Analyzer> glass_reader;
         if (l.use_glass) {
@@ -877,6 +914,19 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (c.error.empty()) k.add_null("error");
         else k.add("error", c.error);
         return k.str();
+    };
+    // How the generator output reaches the card; null without one.
+    auto output_json = [&]() -> std::string {
+        if (!output) return "null";
+        const auto st = output->stats();
+        json::Object o;
+        o.add("send", st.send.timed ? "timed" : "scheduled").add("late", st.late).add("dropped", st.dropped);
+        if (st.send.timed)
+            o.add("send_at_ms", st.send.at_ms, 2).add("sent", st.send.sent).add("missed_slots", st.send.missed_slots)
+                .add("starved", st.send.starved).add("restarts", st.send.restarts)
+                .add("slow_copies", st.send.slow_copies).add("worst_copy_ms", st.send.worst_copy_ms, 2)
+                .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0);
+        return o.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).
     auto transport_json = [&](const Lane& l) {
@@ -1125,6 +1175,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("clock", clock_json(l))
             .add_raw("transport", transport_json(l))
             .add_raw("st2110", st2110::to_json(l.ip_now))
+            .add_raw("output", output_json())
             .add_raw("qr", l.qr->json(t, l.input_utc.to_utc(t), ours))
             .add_raw("video_timing", video_timing(ours))
             .add_raw("channels", chans);
@@ -1233,7 +1284,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     // Generator out health (spec 15.3: an underrun is a fault), polled on
     // the wall clock.
     decklink::GeneratorOutput::Stats out_seen;
-    auto next_out_check = std::chrono::steady_clock::now();
+    auto next_out_check = std::chrono::steady_clock::now(), next_slow_log = next_out_check;
+    long long slow_logged = 0;
+    bool in_doubt = false;  // the copies were held up and the inputs are not reopened yet
+    std::chrono::steady_clock::time_point last_held_up;
+    std::optional<std::chrono::steady_clock::time_point> reopened_at;
     auto check_output = [&] {
         if (!output) return;
         const auto now = std::chrono::steady_clock::now();
@@ -1247,6 +1302,33 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                                 " dropped frame(s) (" + std::to_string(st.late) + " / " + std::to_string(st.dropped) +
                                 " in total)");
         if (!st.error.empty() && out_seen.error.empty()) event(stream_t, "generator out stopped: " + st.error);
+        if (st.send.restarts > out_seen.send.restarts)
+            event(stream_t, "generator out: picture and sound started again together, " + st.send.restart_reason + " (" +
+                                std::to_string(st.send.restarts) + " in total)");
+        // Seen on the DeckLink IP HD Optical with two inputs: copies held up
+        // for seconds (a Windows service working on memory) tore the received
+        // sound, which then stayed out of place until the input was reopened.
+        if (multi && st.send.slow_copies - out_seen.send.slow_copies >= kSlowCopiesPerS) {
+            in_doubt = true;
+            last_held_up = now;
+        }
+        if (in_doubt) {
+            for (auto& l : lanes)
+                if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src))
+                    card->distrust("the card's output was held up, which can put received sound out of place");
+            if (now - last_held_up >= kCopiesCalm && (!reopened_at || now - *reopened_at >= kReopenWait)) {
+                in_doubt = false;   // not called again: the inputs reopen
+                reopened_at = now;
+            }
+        }
+        if (st.send.slow_copies > slow_logged && now >= next_slow_log) {
+            char b[160];
+            std::snprintf(b, sizeof b, "generator out: %lld slow picture copies to the card, over %.1f ms (slowest %.1f ms)",
+                          st.send.slow_copies - slow_logged, decklink::TimedSender::kSlowCopyMs, st.send.worst_copy_ms);
+            event(stream_t, b);
+            slow_logged = st.send.slow_copies;
+            next_slow_log = now + std::chrono::minutes(1);
+        }
         out_seen = st;
     };
     // An exception inside the analysis restarts the measurement instead of
@@ -1314,11 +1396,40 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         const bool first = l.repeats.repaired() == 0;
         l.repeats.push(u.audio, u.channels, u.t_s, l.fmt.sample_rate, to_analyzer(l));
-        if (first && l.repeats.repaired() > 0)
-            lane_event(l, u.t_s, "the card repeated an audio packet from 64 ms earlier; such packets are repaired for the measurement and counted");
+        if (first && l.repeats.repaired() > 0) l.first_repair = true;
     };
-    // One unit from an input. False: the input has ended.
-    auto process = [&](Lane& l, ingest::OwnedUnit& owned) -> bool {
+    // The measuring itself, of the units an input has waiting. Touches only
+    // this input's lane, so two inputs are measured at the same time: one
+    // 1080p59.94 input keeps a thread of the appliance PC about half busy,
+    // and one thread for both fell behind until frames were dropped.
+    auto measure = [&](Lane& l) {
+        l.measure_error.clear();
+        for (l.measured = l.next; l.measured < l.units.size();) {
+            const source::Unit u = l.units[l.measured++].view();
+            try {
+                switch (u.kind) {
+                    case source::Unit::Kind::Frame:
+                        l.an->push_frame(u.frame, u.t_s);
+                        l.qr->push(u.frame, u.t_s);
+                        break;
+                    case source::Unit::Kind::Audio: measure_audio(l, u); break;
+                    case source::Unit::Kind::Discontinuity:
+                        flush_audio(l);
+                        l.an->discontinuity(u.text, u.t_s);
+                        break;
+                    case source::Unit::Kind::End: return;
+                }
+            } catch (const std::exception& e) {
+                l.measure_error = e.what();
+                if (l.measure_error.empty()) l.measure_error = "unknown";
+                return;   // the rest wait until the reader was restarted
+            }
+        }
+    };
+    // Everything else a measured unit brings: clocks, meters, log lines, the
+    // web page, controls. Service thread. `failed`: measuring it did.
+    // False: the input has ended.
+    auto process = [&](Lane& l, ingest::OwnedUnit& owned, bool failed) -> bool {
         l.last_unit = std::chrono::steady_clock::now();
         if (l.stalled) {
             l.stalled = false;
@@ -1350,28 +1461,27 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     ++sum.frames;
                     ++l.frames;
                     l.input_utc.observe(u.t_s, owned.arrived_ns + clock.offset_ns());
-                    l.an->push_frame(u.frame, u.t_s);
-                    l.qr->push(u.frame, u.t_s);
                     for (const auto& [et, text] : l.qr->take_events()) lane_event(l, et, text);
                     if (l.use_glass) glass_model_from_qr(l, u.t_s);
                     break;
                 case source::Unit::Kind::Audio:
+                    if (l.first_repair) {
+                        l.first_repair = false;
+                        lane_event(l, u.t_s, "the card repeated an audio packet from 64 ms earlier; such packets are repaired for the measurement and counted");
+                    }
                     // The meters and Listen keep the audio as it came in.
-                    measure_audio(l, u);
                     if (web && shown_now) {
                         l.meters.push(u.audio, u.channels);
                         web->offer_audio(u.audio, u.channels, l.fmt.sample_rate);
                     }
                     break;
                 case source::Unit::Kind::Discontinuity:
-                    flush_audio(l);
-                    l.an->discontinuity(u.text, u.t_s);
-                    break;
                 case source::Unit::Kind::End: break;
             }
         } catch (const std::exception& e) {
             analysis_failed(l, e.what());
         }
+        if (failed) analysis_failed(l, l.measure_error.c_str());
         check_output();
         check_clock(ref_lane().stream_t);
         check_ip(l, l.stream_t);
@@ -1411,39 +1521,65 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 // Chroma only for frames the colour preview will take (display
                 // only; the analysis queue gets luma either way).
                 l->src->set_want_color(web->preview_wants_color());
-            });
+            }, card);
             l->last_unit = std::chrono::steady_clock::now();
         }
-        ingest::OwnedUnit owned;
-        std::size_t next_lane = 0;
+        // With one input every unit is measured and finished here, one at a
+        // time. With two, this thread and a helper each measure an input.
+        const std::size_t most = multi ? kUnitsAtOnce : 1;
+        WorkPool measurers(lanes.size() - 1);
+        std::atomic<std::size_t> take{0};
+        const std::function<void()> measure_next = [&] {
+            for (std::size_t i; (i = take.fetch_add(1)) < lanes.size();)
+                if (lanes[i]->next < lanes[i]->units.size()) measure(*lanes[i]);
+        };
+        auto take_units = [&](Lane& l, double wait_s) {   // false: none waiting
+            if (l.next < l.units.size()) return true;
+            for (auto& u : l.units) l.capture->recycle(std::move(u));
+            l.units.clear();
+            l.next = l.measured = 0;
+            ingest::OwnedUnit owned;
+            while (l.units.size() < most && l.capture->pop_for(l.units.empty() ? wait_s : 0.0, owned)) {
+                l.units.push_back(std::move(owned));
+                owned = {};
+                if (l.units.back().kind == source::Unit::Kind::End) break;
+            }
+            return !l.units.empty();
+        };
+        auto measure_and_finish = [&] {
+            take = 0;
+            measurers.run(measure_next);
+            for (auto& lp : lanes) {
+                Lane& l = *lp;
+                for (; l.next < l.measured && !l.ended; ++l.next)
+                    process(l, l.units[l.next], !l.measure_error.empty() && l.next + 1 == l.measured);
+            }
+        };
         auto stall_web_at = std::chrono::steady_clock::now(), stall_log_at = stall_web_at;
         for (;;) {
-            // Round robin: one unit from each input that has one.
+            // What each input has waiting, a few units at most.
             bool any = false, live = false;
-            for (std::size_t k = 0; k < lanes.size(); ++k) {
-                Lane& l = *lanes[(next_lane + k) % lanes.size()];
+            for (auto& lp : lanes) {
+                Lane& l = *lp;
                 if (l.ended) continue;
                 live = true;
-                l.empty = !l.capture->pop_for(0.0, owned);
-                if (l.empty) continue;
-                any = true;
-                process(l, owned);
-                l.capture->recycle(std::move(owned));
+                l.empty = !take_units(l, 0.0);
+                any = any || !l.empty;
             }
-            next_lane = (next_lane + 1) % lanes.size();
+            if (any) measure_and_finish();
             if (!live) break;
             if (!any) {
                 // Nothing queued: wait on the first live input a little.
                 Lane* w = nullptr;
                 for (auto& lp : lanes)
                     if (!lp->ended) { w = lp.get(); break; }
-                if (w->capture->pop_for(multi ? 0.02 : 0.25, owned)) {
+                if (take_units(*w, multi ? 0.02 : 0.25)) {
                     w->empty = false;
-                    process(*w, owned);
-                    w->capture->recycle(std::move(owned));
+                    measure_and_finish();
                     continue;
                 }
                 apply_controls();
+                check_output();   // its health does not wait for an input
             }
             // Input watchdog: after kInputStallS with nothing from an input,
             // stop showing its old readings. Only an input whose queue is

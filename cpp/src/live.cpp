@@ -259,7 +259,9 @@ Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)), blits_(cfg_.format.sample
     // Half the machine's threads: the estimates are bound by memory, not by
     // arithmetic, and the capture and analysis threads need the rest.
     if (cfg_.background_estimates)
-        f0_pool_ = std::make_unique<EstimatePool>(std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2, 1, 16));
+        f0_pool_ = std::make_unique<EstimatePool>(
+            cfg_.estimate_threads > 0 ? static_cast<std::size_t>(cfg_.estimate_threads)
+                                      : std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2, 1, 16));
     ch_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
     check_ = profile::check(cfg_.profile, cfg_.format);
     for (const auto& w : check_.warnings) emit(0, "profile warning: " + w);

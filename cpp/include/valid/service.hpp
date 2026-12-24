@@ -19,6 +19,7 @@
 //     // or { "type": "generator", ...generator settings...,  (in-app loopback;
 //     //        "max_frames": 0 }  > 0 ends the run after that many frames)
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
+//                 "send": "auto",   // or "scheduled" / "timed" (decklink/card.hpp SendMode)
 //                 "format": "1080p59.94", "level_dbfs": -20, "offset_ms": 0, ... },
 //     "mode": "AUTO",                                 // or "VALID" / "GLASS" (spec 4, 6.7-6.8)
 //     "glass": { "distance_m": 0, "shutter_fraction": 0.5,
@@ -125,6 +126,9 @@ struct InputConfig {
     // (decklink::mock_tap): two paths from one generator.
     int mock_delay_frames = 0;
     double mock_audio_delay_ms = 0;
+    // Set by load_config(): the card also sends and has several inputs, which
+    // are then reopened together (decklink::InputGroup).
+    bool decklink_grouped = false;
 };
 
 // Inputs analysed at once (MatchBox manual 8.3.8: Video Timing between
@@ -144,6 +148,7 @@ struct Config {
     bool output_enabled = false;
     std::string output_device = "0";
     int output_preroll_frames = 60;
+    decklink::SendMode output_send = decklink::SendMode::Auto;
     gen::GeneratorConfig output_generator;
 
     std::string mode = "AUTO";  // "AUTO" | "VALID" | "GLASS"
