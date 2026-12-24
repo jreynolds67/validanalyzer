@@ -1,7 +1,7 @@
 // Two inputs of a card that also sends (InputGroup): when one input's
 // signal comes back, both are held and reopened together, all stopped before
 // any starts; an input without a signal is neither touched nor waited for.
-// The card is a script here: frames from one thread, faster than real ones.
+// The card is a script here: frames from one thread, as fast as they are read.
 #include "valid/decklink/capture.hpp"
 #include "valid/decklink/v210.hpp"
 
@@ -120,7 +120,8 @@ struct Reader {
         o.card = std::make_shared<ScriptCard>(s, i);
         o.mode = "720p50";
         o.reopen_after_start_frames = 40;
-        o.queue_frames = 200;
+        o.queue_frames = 16;
+        o.block_when_full = true;   // the script keeps pace with a slow reader
         o.group = std::move(g);
         o.stop = stop;
         return o;
@@ -128,7 +129,7 @@ struct Reader {
     Reader(Script& s, int i, std::shared_ptr<InputGroup> g) : src(options(s, i, std::move(g), &stop)) {
         t = std::thread([this] {
             double last = -1;
-            while (!stop) {   // next() reports a stop only once its queue is empty
+            while (!stop) {
                 const auto u = src.next();
                 if (u.kind == source::Unit::Kind::End) return;
                 if (u.kind == source::Unit::Kind::Discontinuity) {
