@@ -14,6 +14,9 @@
 //   - a realtime run stops promptly on the stop flag
 
 #include "valid/calibration.hpp"
+#include "valid/decklink/capture.hpp"
+#include "valid/decklink/mock.hpp"
+#include "valid/decklink/playout.hpp"
 #include "valid/gen/loopback.hpp"
 #include "valid/json.hpp"
 #include "valid/ingest.hpp"
@@ -28,7 +31,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
+#include <streambuf>
 #include <thread>
 
 #ifdef _WIN32
@@ -621,6 +626,107 @@ void test_two_inputs(const fs::path& root) {
            "the status shows input 1 of 2");
 }
 
+// The sound of an ST 2110 card moves without a word from the card: VALID
+// reopens the input once. The card's own fault is gone then; a real change
+// of the source is still there and believed.
+void test_moved_sound(const fs::path& root) {
+    std::printf("every channel moves at once (mock ST 2110 card, real time)\n");
+    const auto d = tmp_dir();
+    json::Object in, o;
+    in.add("type", "decklink").add("device", "mock").add("mode", "720p59.94");
+    o.add_raw("input", in.str()).add("mode", "VALID").add("profile_dir", (root / "docs" / "profiles").string());
+    write(d / "mv.json", o.str());
+    auto cfg = service::load_config((d / "mv.json").string());
+    cfg.status_interval_s = 0.25;
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    card->set_ip(decklink::MockIp{});
+    decklink::PlayoutOptions po;
+    po.card = card;
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    decklink::GeneratorOutput gen_out(g, po);
+    std::atomic<bool> stop{false};
+    decklink::CaptureOptions co;
+    co.card = card;
+    co.mode = "720p59.94";
+    co.stop = &stop;
+    decklink::DeckLinkSource src(co);
+    struct Seen {
+        std::string text;             // event
+        bool locked = false;          // channel 1 of a status or measurement line
+        double raw = 0;
+    };
+    struct Lines final : std::streambuf {
+        std::mutex m;
+        std::string part;
+        std::vector<Seen> seen;
+        int overflow(int c) override {
+            if (c != '\n') { part += char(c); return c; }
+            try {
+                const auto v = json::parse(part);
+                const auto type = v.string("type");
+                std::lock_guard lk(m);
+                if (type == "event") seen.push_back({v.string("text").value_or("")});
+                if (type == "measurement" && v.number("channel") == 1.0)
+                    seen.push_back({{}, v.string("status") == "LOCKED", v.number("raw_ms").value_or(0)});
+                if (const auto* ch = v.find("channels"); type == "status" && ch && !ch->as_array().empty())
+                    seen.push_back({{}, ch->as_array()[0].string("status") == "LOCKED", ch->as_array()[0].number("raw_ms").value_or(0)});
+            } catch (const std::exception&) {
+            }
+            part.clear();
+            return c;
+        }
+    } lines;
+    std::ostream out(&lines);
+    std::thread t([&] { service::run(cfg, src, {&out}, stop); });
+    std::size_t from = 0;
+    auto until = [&](auto pred) {     // of the lines since the last call
+        const auto t0 = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(120)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::lock_guard lk(lines.m);
+            if (std::any_of(lines.seen.begin() + long(from), lines.seen.end(), pred)) return true;
+        }
+        return false;
+    };
+    auto cut = [&] {                  // the LOCKED values since the last call
+        std::vector<double> v;
+        std::lock_guard lk(lines.m);
+        for (; from < lines.seen.size(); ++from)
+            if (lines.seen[from].locked) v.push_back(lines.seen[from].raw);
+        return v;
+    };
+    const auto near = [](const std::vector<double>& v, double x) {
+        return !v.empty() && std::all_of(v.begin(), v.end(), [&](double r) { return std::fabs(r - x) < 0.1; });
+    };
+    const auto told = [](const char* s) { return [s](const Seen& e) { return e.text.find(s) != std::string::npos; }; };
+    const auto locked = [](const Seen& e) { return e.locked; };
+    expect(until(locked), "LOCKED");
+    std::this_thread::sleep_for(std::chrono::seconds(9));   // every channel, two cycles
+    const auto v0 = cut();
+    const double raw0 = v0.empty() ? 0 : v0.back();
+    expect(near(v0, raw0), "a steady reading");
+
+    card->displace_sound(480);        // 10 ms
+    expect(until(told("every channel moved by +10.0")), "the card's fault is noticed");
+    expect(until(told("the move was the card's doing")) && until(locked), "and gone after one reopen");
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    expect(near(cut(), raw0), "the displaced value was never shown as LOCKED");
+    expect(card->sound_restarts() == 1 && src.stats().reopens == 1, "one reopen");
+
+    card->displace_sound(-240, false);   // the source itself, 5 ms
+    expect(until(told("every channel moved by -5.0")), "a real change is checked too");
+    expect(until(told("the move is real")), "and believed");
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    const auto v2 = cut();
+    expect(!v2.empty() && std::fabs(v2.back() - (raw0 - 5)) < 0.1, "the new value is LOCKED");
+    expect(card->sound_restarts() == 2 && src.stats().reopens == 2, "one reopen more, no other");
+    stop = true;
+    t.join();
+}
+
 int main(int argc, char** argv) {
     const fs::path root = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("..")).lexically_normal();
     if (argc > 2 && std::string(argv[2]) == "--media") {
@@ -633,6 +739,7 @@ int main(int argc, char** argv) {
         test_loopback_end_to_end(root);
         test_input_stall(root);
         test_two_inputs(root);
+        test_moved_sound(root);
     }
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

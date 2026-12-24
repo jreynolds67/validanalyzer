@@ -30,6 +30,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
@@ -571,6 +573,11 @@ struct Lane {
     double self_cal_from = -1;
     std::vector<double> self_cal_deltas;
     std::set<long long> self_cal_cycles;
+    // The last LOCKED value of each (tone family, channel) since the input was
+    // opened, and a move of all of them that is being checked (check_moved).
+    std::map<std::pair<std::string, int>, double> locked_ms;
+    struct Moved { double from_ms, by_ms; };
+    std::optional<Moved> moved;
 
     std::optional<calibration::Entry> kcal_for(std::string_view mode) const {
         return mode == "GLASS" ? kcal_glass : kcal_valid;
@@ -605,6 +612,10 @@ constexpr long long kSlowCopiesPerS = 5;
 // after the last time: reopening starts the tone estimates again, and that
 // work can itself slow the copies, which must not go round in a circle.
 constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
+
+// All channels moved together: by this much, and by the same within this
+// (check_moved). A steady source varies by under 0.1 ms.
+constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 
 // Two inputs: units of each measured before the rest of the service has its
 // turn (a frame and its sound are two: 67 ms of input).
@@ -871,10 +882,51 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         lane_event(l, t, text);
     };
+    // A short break in the sound alone leaves an ST 2110 card's received sound
+    // out of place, without a word from the card (docs/FINDINGS.md 6.9): every
+    // channel moves by the same amount from one cycle to the next. A real
+    // change of the source looks the same, so the input is reopened, which
+    // puts the card's sound right, and what is read then is believed. True:
+    // these measurements are not to be used.
+    auto check_moved = [&](Lane& l, const std::vector<live::Measurement>& ms) {
+        auto* card = dynamic_cast<decklink::DeckLinkSource*>(l.src);
+        if (!card || !card->can_restart_sound()) return false;
+        std::vector<std::pair<double, double>> by;   // moved by, from
+        for (const auto& m : ms) {
+            if (m.status != analysis::Status::Locked) continue;
+            const auto it = l.locked_ms.find({m.family, m.channel});
+            if (it != l.locked_ms.end()) by.emplace_back(m.delta_ms - it->second, it->second);
+        }
+        const auto same = [&](const auto& b) {
+            return std::abs(b.first) >= kMovedMs && std::abs(b.first - by.front().first) <= kMovedAlikeMs;
+        };
+        if (!by.empty() && by.size() >= std::min<std::size_t>(2, l.locked_ms.size()) && std::all_of(by.begin(), by.end(), same)) {
+            char b[200];
+            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once: reopening the input to see if that is the card's doing",
+                          by.front().first);
+            l.moved = {by.front().second, by.front().first};
+            l.locked_ms.clear();
+            card->distrust(b);
+            l.an->restart("every channel moved at once", l.stream_t);
+            return true;
+        }
+        for (const auto& m : ms) {
+            if (m.status != analysis::Status::Locked) continue;
+            l.locked_ms[{m.family, m.channel}] = m.delta_ms;
+            if (!l.moved) continue;
+            const bool back = std::abs(m.delta_ms - l.moved->from_ms) < std::abs(l.moved->by_ms) / 2;
+            lane_event(l, m.audio_epoch_s, back ? "the move was the card's doing: the readings are back where they were"
+                                                : "the move is real: it is still there after reopening the input");
+            l.moved.reset();
+        }
+        return false;
+    };
     auto drain = [&](Lane& l) {
         bool any = false;
         for (const auto& e : l.an->take_events()) lane_event(l, e.t_s, e.text);
-        for (const auto& m : l.an->take_measurements()) {
+        const auto ms = l.an->take_measurements();
+        if (check_moved(l, ms)) return true;
+        for (const auto& m : ms) {
             ++sum.measurements;
             any = true;
             auto o = line("measurement");
@@ -1479,7 +1531,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     // The earliest arrival of the 10 s before would put
                     // events too early, and Latency too low, by the time the
                     // input was closed.
-                    if (u.clock_restarted) l.input_utc.reset();
+                    if (u.clock_restarted) {
+                        l.input_utc.reset();
+                        l.locked_ms.clear();
+                    }
                     break;
                 case source::Unit::Kind::End: break;
             }

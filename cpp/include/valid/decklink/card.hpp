@@ -115,7 +115,17 @@ public:
     // Throws CardError if the mode, pixel format or channel count is refused.
     virtual void start(const Mode& mode, int audio_channels, CaptureHandler& handler) = 0;
     virtual void stop() = 0;
+    // An ST 2110 card can take this input's sound stream afresh, which puts
+    // sound right that a short break displaced (docs/FINDINGS.md 6.9). For
+    // kSoundBackS after restart_sound() the old, displaced sound can go on.
+    virtual bool can_restart_sound() const { return false; }
+    // Between stop() and start(). False: there is none. Throws CardError if
+    // the card refuses.
+    virtual bool restart_sound() { return false; }
 };
+
+// Measured on the DeckLink IP HD Optical: 2.1 s, every time.
+constexpr double kSoundBackS = 3.0;
 
 // How pictures reach the card. Auto: at a chosen moment of the frame
 // (timed_send.hpp) on an ST 2110 card in a format that needs it, else by the

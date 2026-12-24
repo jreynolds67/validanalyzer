@@ -185,6 +185,12 @@ changes to another format (a router take, a switcher reconfigured), the
 reader logs the change and shows no input until the configured format comes
 back; to measure the new format, change `input.format` and restart.
 
+On an ST 2110 card a move of every channel by the same 0.5 ms or more is not
+shown at once: the card can cause it by itself after a break of a few
+milliseconds in the sound. The reader reopens the input, reads again and
+logs "the move is real" or "the move was the card's doing". A real change
+therefore shows LOCKED about 15 s later than it would otherwise.
+
 Latency (QR T against the picture) times each captured frame from when its
 first line came in: the card calls back once the whole frame is in, so a
 frame duration is taken off the callback's host time. So is the handover,

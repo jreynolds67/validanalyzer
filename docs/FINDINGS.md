@@ -687,6 +687,55 @@ therefore interrupts the other's reading for a few seconds too.
 scheduled playback and stays on it; two different 1080p50 sources were not
 available to test. Other formats keep scheduled playback.
 
+## 6.9 DeckLink IP HD Optical: a short break displaces the sound (2026-12-24)
+
+**The fault.** After an input was reopened, now and then every channel read
+the same few tens of milliseconds wrong, LOCKED, until something else
+restarted the input.
+
+**The cause.** Reopening did not do it. A break of about 5 ms in the incoming
+sound stream leaves the card's received sound out of place by another amount
+each time, -46 to +15 ms seen, and the card reports nothing: no lost signal,
+no gap in the packet times. When the picture breaks with it, VALID sees the
+signal go and reopens the input, which is why the fault looked like the
+reopening's.
+
+| what was tried on displaced sound | put right |
+|---|---|
+| closing and opening the input | 0 of 5 |
+| switching the input's sound stream off and on (`IDeckLinkIPFlow`), off for 0 to 500 ms | 35 of 35 |
+
+A sound break of 300 ms or more heals by itself. A break of the picture alone
+displaces the sound too, but there reopening the input is enough. After the
+stream was switched, the old displaced sound can go on for 2.1 s.
+
+**What VALID does.** Every reopen on an ST 2110 card also switches the
+input's sound stream off and on, if it carried sound in the last ten seconds
+(one that the router has switched off stays off), and leaves the sound out
+for the next 3 s (`DeckLinkSource::restart_sound`). A break in the sound alone
+gives no sign but the readings: when every LOCKED channel moves by the same
+amount, 0.5 ms or more, the value is not shown; the input is reopened and
+what it reads then counts (`check_moved`, `service.cpp`). The log says
+whether the move was the card's or real.
+
+With the generator looped into the card, breaks made by switching the
+generator's own streams off for 5 ms, sound alone and both together:
+before, VALID showed the displaced value LOCKED (-9.1 ms after a sound break;
+34.2, 35.4 and 40.8 ms after three of both, one input). With the switch 13 of
+13 went back to 0.8 ms, two of them with both inputs running, and no displaced
+value was LOCKED. With 12 threads of load beside it 3 of 3 did, some 30 to
+60 s later as the analysis lags; two more had not locked again when their run
+ended.
+
+
+**The price.** A real change of 0.5 ms or more on all channels shows LOCKED
+about 15 s later than before, and a reopened input takes about 2 s longer.
+
+**Not known.** What makes such a break in practice: one came about while the
+PC was very busy. An input that opens with its sound already displaced and
+does not lose its signal has nothing to compare with; the reopen after every
+start covers it.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
