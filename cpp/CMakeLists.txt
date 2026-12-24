@@ -67,6 +67,7 @@ add_library(valid_core
   src/genbridge.cpp
   src/png.cpp
   src/meter.cpp
+  src/repeat_repair.cpp
   src/blits.cpp
   src/glass.cpp
   src/auto_reader.cpp
@@ -352,6 +353,9 @@ add_test(NAME single_instance COMMAND test_single_instance)
 add_executable(test_meter tests/test_meter.cpp)
 target_link_libraries(test_meter PRIVATE valid_core)
 add_test(NAME meter COMMAND test_meter)
+add_executable(test_repeat_repair tests/test_repeat_repair.cpp)
+target_link_libraries(test_repeat_repair PRIVATE valid_core)
+add_test(NAME repeat_repair COMMAND test_repeat_repair)
 add_executable(test_blits tests/test_blits.cpp)
 target_link_libraries(test_blits PRIVATE valid_core)
 add_test(NAME blits COMMAND test_blits)
