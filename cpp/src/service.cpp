@@ -482,7 +482,10 @@ std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::at
         o.mode = in.decklink_mode;
         o.audio_channels = in.decklink_channels;
         o.stop = stop;
-        if (in.decklink_device != "mock") o.reopen_after_start_frames = 120;  // about 2 s of signal
+        if (in.decklink_device != "mock") {
+            o.reopen_after_start_frames = 120;  // about 2 s of signal
+            o.queue_frames = 48;                // 0.8 s: the first tone estimates of two inputs keep the PC busy
+        }
         if (in.decklink_device == "mock") {
             auto mock = decklink::shared_mock();
             if (in.index == 0) {
@@ -589,6 +592,15 @@ double queued_bytes_per_s(const profile::InputFormat& f) {
 
 // A QR source counts as locked while its codes keep being read.
 constexpr double kQrLockS = 2.0;
+
+// Slow picture copies to the card in a second that put the inputs in doubt:
+// single ones do no harm, the hold-ups that did had about ten.
+constexpr long long kSlowCopiesPerS = 5;
+// The inputs are reopened for it again and again while one hold-up lasts,
+// for this long, and then not before the wait is over: reopening starts the
+// tone estimates again, and that work can itself slow the copies, which must
+// not end in reopening without end.
+constexpr std::chrono::seconds kHoldUp{5}, kDistrustWait{60};
 
 // Two inputs: units of each measured before the rest of the service has its
 // turn (a frame and its sound are two: 67 ms of input).
@@ -787,6 +799,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         lc.analysis_interval_s = cfg.analysis_interval_s;
         lc.video_window_cycles = cfg.video_window_cycles;
         lc.background_estimates = is_card(l.src_class);
+        // Several inputs share that half of the machine: with a full set each,
+        // their estimates held up the generator's copies to the card.
+        if (lanes.size() > 1)
+            lc.estimate_threads = std::max(1, int(std::thread::hardware_concurrency() / 2 / lanes.size()));
         std::unique_ptr<live::Analyzer> valid_reader;
         std::unique_ptr<glass::Analyzer> glass_reader;
         if (l.use_glass) {
@@ -905,7 +921,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             o.add("send_at_ms", st.send.at_ms, 2).add("sent", st.send.sent).add("missed_slots", st.send.missed_slots)
                 .add("starved", st.send.starved).add("restarts", st.send.restarts)
                 .add("slow_copies", st.send.slow_copies).add("worst_copy_ms", st.send.worst_copy_ms, 2)
-                .add("worst_late_ms", st.send.worst_late_ms, 2);
+                .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0);
         return o.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).
@@ -1266,6 +1282,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     decklink::GeneratorOutput::Stats out_seen;
     auto next_out_check = std::chrono::steady_clock::now(), next_slow_log = next_out_check;
     long long slow_logged = 0;
+    bool in_doubt = false;  // the copies were held up and the inputs are not reopened yet
+    std::optional<std::chrono::steady_clock::time_point> distrusted_at;
     auto check_output = [&] {
         if (!output) return;
         const auto now = std::chrono::steady_clock::now();
@@ -1282,6 +1300,19 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (st.send.restarts > out_seen.send.restarts)
             event(stream_t, "generator out: picture and sound started again together, " + st.send.restart_reason + " (" +
                                 std::to_string(st.send.restarts) + " in total)");
+        // Seen on the DeckLink IP HD Optical with two inputs: copies held up
+        // for seconds (a Windows service working on memory) tore the received
+        // sound, which then stayed out of place until the input was reopened.
+        const bool held_up = multi && st.send.slow_copies - out_seen.send.slow_copies >= kSlowCopiesPerS;
+        in_doubt = in_doubt || held_up;
+        const bool new_hold_up = !distrusted_at || now - *distrusted_at >= kDistrustWait;
+        if (in_doubt && (new_hold_up || now - *distrusted_at < kHoldUp)) {
+            if (new_hold_up) distrusted_at = now;
+            in_doubt = false;
+            for (auto& l : lanes)
+                if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src))
+                    card->distrust("the card's output was held up, which can put received sound out of place");
+        }
         if (st.send.slow_copies > slow_logged && now >= next_slow_log) {
             char b[160];
             std::snprintf(b, sizeof b, "generator out: %lld slow picture copies to the card, over %.1f ms (slowest %.1f ms)",
@@ -1482,7 +1513,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 // Chroma only for frames the colour preview will take (display
                 // only; the analysis queue gets luma either way).
                 l->src->set_want_color(web->preview_wants_color());
-            });
+            }, card);
             l->last_unit = std::chrono::steady_clock::now();
         }
         // With one input every unit is measured and finished here, one at a

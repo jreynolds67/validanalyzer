@@ -23,7 +23,8 @@
 //     packet time (audio no longer contiguous with the samples counted);
 //   - the queue overflowed because the reader fell behind: frames are
 //     dropped, never allowed to stall the card's callback;
-//   - card status events such as PTP lock lost.
+//   - card status events such as PTP lock lost;
+//   - distrust(): the input is reopened in the same way.
 #pragma once
 
 #include "valid/decklink/card.hpp"
@@ -82,6 +83,12 @@ public:
     // withheld while unlocked.
     void set_ptp_status(std::optional<bool> locked, std::optional<long long> margin_ns);
     std::optional<st2110::CardReport> ip_report() const override { return card_->ip_report(); }
+    // Something happened that can leave this input's sound out of place for
+    // good without the card saying so (service.cpp: pictures copied slowly
+    // to the card's output). Nothing more is delivered until the input was
+    // steady for half a second after the last call and has been reopened.
+    // Any thread.
+    void distrust(const std::string& why);
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
@@ -132,6 +139,7 @@ private:
     // Reopening after a signal loss.
     bool realign_ = false;    // the signal is back; drop frames until next() reopens
     bool starting_ = false;   // realign_ is the reopen after the start
+    bool distrusted_ = false; // realign_ is from distrust()
     bool reopened_ = false;
     int settled_ = 0, settle_need_ = 0;  // good frames since it came back, and how many to wait for
     int steady_ = 0;          // good frames delivered since the last reopen (capped)

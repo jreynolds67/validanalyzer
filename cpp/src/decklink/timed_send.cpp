@@ -96,6 +96,7 @@ SendStats TimedSender::stats() const {
     s.slow_copies = slow_;
     s.worst_copy_ms = worst_copy_ms_;
     s.worst_late_ms = worst_late_ms_;
+    s.start_us = start_us_;
     switch (why_.load()) {
         case Why::None: break;
         case Why::NoSound: s.restart_reason = "the card ran out of sound"; break;
@@ -264,6 +265,7 @@ void TimedSender::run() {
             // The sound starts with the first picture: written just ahead of
             // it, at the slot's moment, the two leave together.
             top_up();
+            start_us_ = at - at_us_;
         } else if (!met) {
             if (!quit_ && !restart(Why::ClockStep)) return;
             continue;

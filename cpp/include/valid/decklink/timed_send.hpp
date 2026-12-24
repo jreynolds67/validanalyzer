@@ -6,7 +6,7 @@
 // receives two inputs and a picture is copied into it at the wrong moment of
 // the frame. The driver picks such a moment for scheduled pictures. Sent
 // 11.7-12.9 ms after the frame boundary the sound is clean (measured Dec 24,
-// 2026; docs/FINDINGS.md 6.7).
+// 2026; docs/FINDINGS.md 6.8).
 //
 // Pictures are numbered by the card's frame clock, never by what is next in
 // the queue: the slot n frames after the first one shows picture first + n.
@@ -58,6 +58,7 @@ struct SendStats {
     long long slow_copies = 0;     // the card took over kSlowCopyMs
     double worst_copy_ms = 0;
     double worst_late_ms = 0;      // furthest past the chosen moment, of those sent
+    double start_us = 0;           // the frame boundary of the first picture, on the card's clock
 };
 
 // A ring with one writer thread and one reader thread.
@@ -178,7 +179,7 @@ private:
     // 0: not running.
     std::atomic<std::int64_t> picture0_ns_{0};
     std::atomic<long long> sent_{0}, missed_{0}, starved_{0}, restarts_{0}, slow_{0};
-    std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0};
+    std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0}, start_us_{0};
     std::atomic<Why> why_{Why::None};
     std::thread thread_, returner_;
 };

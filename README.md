@@ -139,7 +139,11 @@ common settings. Settings it leaves out:
   `{"9": "C2"}` for BLITS2), `blits_variant` (`hitomi` or `ebu`), `circle`
   (`blits` default, `glits`, `blank`, `bounce`, `off`; the older
   `blits_ring: false` means `blank`), `edge_markers` (default true; older
-  name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`.
+  name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`;
+  `output.send` (`"auto"`, `"scheduled"` or `"timed"`): how pictures are handed
+  to the card. `"auto"` times each one itself on an ST 2110 card in 1080p59.94,
+  where scheduled playback disturbs the sound of a second input
+  (`docs/FINDINGS.md` 6.8), and schedules them otherwise.
 - Generator `voice`: spoken idents between runs of tone, as on a MatchBox
   (manual §7.2.2-7.2.4). `{"enabled": true, "tone_length_s": 48,
   "common_intro": true, "stagger": true, "lfe_sub": true, "intro": [4 texts], "group": [16 of
@@ -187,8 +191,8 @@ frame duration is taken off the callback's host time. What remains (driver
 and card buffering, and on the output side the card's playout delay against
 the QR anchor) has to be measured on the card with a loop. The generator's
 QR counts from the card's own stream clock, so the loop reads the card's
-real delay: on the DeckLink IP HD Optical, one frame plus about 2.5 ms
-(19 ms at 1080p59.94), the same on every start.
+real delay: on the DeckLink IP HD Optical at 1080p59.94, one frame plus
+about 2 ms (18.4 to 18.6 ms; 18.8 with `output.send` `"scheduled"`).
 
 **Transport timing** (`cpp/include/valid/transport.hpp`): on an ST 2110
 card each captured frame's 90 kHz RTP timestamp (locked to PTP) is compared

@@ -226,6 +226,17 @@ void DeckLinkSource::on_status(const std::string& what) {
     push_discontinuity(what, next_time_, mode_.fps_num);
 }
 
+void DeckLinkSource::distrust(const std::string& why) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (!realign_) {
+        push_discontinuity(why, next_time_, mode_.fps_num);
+        settle_need_ = kSettleFrames;
+        realign_ = true;
+        distrusted_ = true;
+    }
+    settled_ = 0;
+}
+
 bool DeckLinkSource::reopen_input() {
     // Not under m_: stop() waits for a callback in progress. No callback
     // runs between stop() and start().
@@ -248,9 +259,10 @@ bool DeckLinkSource::reopen_input() {
         next_time_ = 0;
         timer_.reset();
         ++stats_.reopens;
-        push_discontinuity(starting_ ? "input reopened once after the start"
-                                     : "input reopened after the signal came back", 0, mode_.fps_num);
-        starting_ = false;
+        push_discontinuity(starting_     ? "input reopened once after the start"
+                           : distrusted_ ? "input reopened to put its sound back in place"
+                                         : "input reopened after the signal came back", 0, mode_.fps_num);
+        starting_ = distrusted_ = false;
     }
     try {
         input_->start(mode_, opt_.audio_channels, *this);

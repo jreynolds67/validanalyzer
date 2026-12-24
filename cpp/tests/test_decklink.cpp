@@ -557,6 +557,45 @@ int main(int argc, char** argv) {
         CHECK(src.stats().reopens == 1);
     }
 
+    // 5e. An input in doubt (distrust()) is reopened once, half a second
+    // after the last call; nothing is delivered meanwhile, times carry on.
+    {
+        decklink::MockOptions mo;
+        mo.realtime = false;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::PlayoutOptions po;
+        po.card = card;
+        po.preroll_frames = 8;
+        decklink::GeneratorOutput out(config(0), po);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        co.block_when_full = true;
+        decklink::DeckLinkSource src(co);
+        std::vector<std::string> notes;
+        long long n = 0;
+        double last_t = -1, gap = 0;
+        bool forward = true;
+        while (n < 200) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind == source::Unit::Kind::Discontinuity && n >= 50) notes.push_back(u.text);
+            if (u.kind != source::Unit::Kind::Frame) continue;
+            forward = forward && u.t_s > last_t;
+            if (n > 0) gap = std::max(gap, u.t_s - last_t);
+            last_t = u.t_s;
+            if (++n == 50) {
+                src.distrust("held up");
+                src.distrust("held up again");
+            }
+        }
+        std::printf("  input in doubt: %zu notes, longest gap %.2f s\n", notes.size(), gap);
+        CHECK(n == 200 && forward && src.stats().reopens == 1);
+        CHECK(notes.size() == 2 && notes.front() == "held up" &&
+              notes.back() == "input reopened to put its sound back in place");
+        CHECK(gap > 0.4 && gap < 5.0);
+    }
+
     // 5c. Shutdown with no input signal and no stop flag (an error exit):
     // the capture thread is blocked in next() and must be woken, or the
     // service hangs instead of exiting.

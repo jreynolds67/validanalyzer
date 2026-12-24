@@ -68,8 +68,10 @@ public:
     using FrameHook = std::function<void(const video::Frame&, double t_s)>;
 
     // Starts the capture thread. `max_bytes` bounds the queued frame and
-    // audio data (at least two units are always allowed).
-    Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame = {});
+    // audio data (at least two units are always allowed). `cannot_wait`: a
+    // capture card's thread runs ahead of the analysis threads (Windows), or
+    // their bursts at a start hold it up until the card's frames are lost.
+    Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame = {}, bool cannot_wait = false);
     ~Ingest();  // interrupts the source and joins the capture thread
     Ingest(const Ingest&) = delete;
     Ingest& operator=(const Ingest&) = delete;

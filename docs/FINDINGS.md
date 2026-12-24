@@ -633,6 +633,48 @@ reports write failures; a DeckLink input that is missing or fails is
 re-opened every 5 s; analysis threads are kept rather than recreated every
 pass; untagged files decode as BT.709 (HD) on every ffmpeg build.
 
+## 6.8 DeckLink IP HD Optical: when a picture is copied matters (2026-12-24)
+
+Measured in 1080p59.94 with 16 channels, Desktop Video 16.6, on a PCIe 2.0
+x4 slot of a Xeon E5-1650 v3.
+
+**The fault.** With the card sending one stream and receiving two, the
+received sound jumps: 6-sample packets arrive out of place, 140 to 260 times
+a second, on both inputs. Packets on the wire are in order. One input alone
+is clean. It is not specific to VALID (CasparCG 162 to 258 a second), to the
+source, the number of channels, or SysMain (145 and 140 a second with
+SysMain disabled).
+
+**The cause.** Scheduled playback copies each picture into the card at a
+moment of the driver's choosing. Sending with `DisplayVideoFrameSync`
+instead lets the program choose it, and the fault follows that moment: no
+jumps when the copy starts 11.7 to 12.9 ms after a frame boundary, jumps
+outside. A copy takes about 3.7 ms alone and 4.2 to 5 ms beside two inputs.
+
+**What VALID does.** On an ST 2110 card in 1080p59.94 the generator sends
+each picture 12.65 ms into the frame and writes the sound continuously
+(`timed_send.cpp`). In the same build with two inputs, scheduled sending
+locked 0 of 16 channels in 50 s and timed sending 16 of 16.
+
+**The start.** Picture and sound start together, and the loop reads 0.75 to
+0.78 ms from one start to the next (one audio sample; ten of ten). One start
+in the tests read 0.63 ms, about one 6-sample packet less, and kept it while
+the inputs were reopened, so it comes from the output. Scheduled playback
+has done it too. The card reports nothing; starting the output again
+restores it.
+
+**What can still break it.** A copy held up beyond the window. Copies of 5.8
+to 7.3 ms, about ten a second, tore the sound of an input, which then stayed
+about 1 s out of place until the input was reopened; the card reports
+nothing. The holder was SysMain's memory work every 15 minutes, and an hour
+with SysMain disabled had no jump. So VALID counts copies over 5.4 ms, and
+with two inputs five of them in a second reopen both inputs (at most once a
+minute after the first 5 s of a hold-up).
+
+**Not covered.** 1080p50 with one output into both inputs is clean with
+scheduled playback and stays on it; two different 1080p50 sources were not
+available to test. Other formats keep scheduled playback.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
