@@ -58,6 +58,7 @@ struct MockCard::State {
         bool busy = false;             // handler running (stop() waits for it)
         int delay_frames = 0;
         long audio_delay_samples = 0;
+        std::optional<MockHandover> handover;
     };
     static constexpr int kMaxCaptures = 4;
     Cap caps[kMaxCaptures];
@@ -275,8 +276,17 @@ struct MockCard::State {
                 const bool report = mismatch && !k.format_reported;
                 if (mismatch) k.format_reported = true;
                 const Mode detected = out_mode;
+                const bool late = opt.realtime && k.handover.has_value();
+                const MockHandover handover = k.handover.value_or(MockHandover{});
                 k.busy = true;
                 lk.unlock();
+                if (late) {
+                    const auto boundary = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(c * dur));
+                    std::this_thread::sleep_until(boundary + std::chrono::nanoseconds(handover.after_ns));
+                    const std::int64_t frame_ns = std::llround(dur * 1e9);
+                    const std::int64_t since = std::chrono::nanoseconds(Clock::now() - boundary).count();
+                    f.host_ns = handover.stamped ? first_line_ns(utc::system_ns(), since, frame_ns) : 0;
+                }
                 if (report) {
                     const Mode* known = match_mode(detected.width, detected.height, detected.fps_num, detected.fps_den,
                                                    detected.progressive);
@@ -310,8 +320,9 @@ namespace {
 
 class MockInput final : public Input {
 public:
-    MockInput(std::shared_ptr<MockCard::State> s, int delay_frames, long audio_delay_samples)
-        : s_(std::move(s)), delay_frames_(delay_frames), audio_delay_samples_(audio_delay_samples) {}
+    MockInput(std::shared_ptr<MockCard::State> s, int delay_frames, long audio_delay_samples,
+              std::optional<MockHandover> handover)
+        : s_(std::move(s)), delay_frames_(delay_frames), audio_delay_samples_(audio_delay_samples), handover_(handover) {}
     ~MockInput() override { stop(); }
 
     void start(const Mode& mode, int channels, CaptureHandler& handler) override {
@@ -336,6 +347,7 @@ public:
         k.format_reported = false;
         k.delay_frames = delay_frames_;
         k.audio_delay_samples = audio_delay_samples_;
+        k.handover = handover_;
         s_->max_delay_frames = std::max(s_->max_delay_frames, delay_frames_);
         s_->max_delay_samples = std::max(s_->max_delay_samples, s_->delay_samples(k));
         k.active = true;
@@ -358,6 +370,7 @@ private:
     std::shared_ptr<MockCard::State> s_;
     int delay_frames_ = 0;
     long audio_delay_samples_ = 0;
+    std::optional<MockHandover> handover_;
     int slot_ = -1;
 };
 
@@ -365,8 +378,10 @@ private:
 // wire seen late.
 class MockTap final : public Card {
 public:
-    MockTap(std::shared_ptr<MockCard> card, std::shared_ptr<MockCard::State> s, int delay_frames, long audio_delay_samples)
-        : card_(std::move(card)), s_(std::move(s)), delay_frames_(delay_frames), audio_delay_samples_(audio_delay_samples) {}
+    MockTap(std::shared_ptr<MockCard> card, std::shared_ptr<MockCard::State> s, int delay_frames, long audio_delay_samples,
+            std::optional<MockHandover> handover)
+        : card_(std::move(card)), s_(std::move(s)), delay_frames_(delay_frames), audio_delay_samples_(audio_delay_samples),
+          handover_(handover) {}
     DeviceInfo info() const override {
         DeviceInfo d = card_->info();
         d.name += " (input delayed " + std::to_string(delay_frames_) + " frame" + (delay_frames_ == 1 ? "" : "s") + ")";
@@ -374,7 +389,7 @@ public:
         return d;
     }
     std::unique_ptr<Input> open_input() override {
-        return std::make_unique<MockInput>(s_, delay_frames_, audio_delay_samples_);
+        return std::make_unique<MockInput>(s_, delay_frames_, audio_delay_samples_, handover_);
     }
     std::unique_ptr<Output> open_output() override { throw CardError("mock tap: no output"); }
     st2110::CardReport ip_report() override { return card_->ip_report(); }
@@ -384,6 +399,7 @@ private:
     std::shared_ptr<MockCard::State> s_;
     int delay_frames_;
     long audio_delay_samples_;
+    std::optional<MockHandover> handover_;
 };
 
 class MockOutput final : public Output {
@@ -508,14 +524,15 @@ DeviceInfo MockCard::info() const {
     return d;
 }
 
-std::unique_ptr<Input> MockCard::open_input() { return std::make_unique<MockInput>(s_, 0, 0); }
+std::unique_ptr<Input> MockCard::open_input() { return std::make_unique<MockInput>(s_, 0, 0, std::nullopt); }
 
-std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms) {
+std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms,
+                               std::optional<MockHandover> handover) {
     if (!card) throw CardError("mock tap: no card");
     if (delay_frames < 0 || delay_frames > 600) throw CardError("mock tap: delay_frames must be 0-600");
     if (!(audio_delay_ms >= 0 && audio_delay_ms <= 1000)) throw CardError("mock tap: audio delay must be 0-1000 ms");
     auto s = card->s_;
-    return std::make_shared<MockTap>(std::move(card), std::move(s), delay_frames, std::lround(audio_delay_ms * 48.0));
+    return std::make_shared<MockTap>(std::move(card), std::move(s), delay_frames, std::lround(audio_delay_ms * 48.0), handover);
 }
 std::unique_ptr<Output> MockCard::open_output() { return std::make_unique<MockOutput>(s_); }
 

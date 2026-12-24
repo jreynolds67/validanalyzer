@@ -45,6 +45,7 @@ struct OwnedUnit {
     std::vector<double> audio;         // Audio: interleaved
     int channels = 0;
     std::string text;
+    bool clock_restarted = false;      // see source::Unit
     std::string error;                 // End: the source threw this
 
     source::Unit view() const;

@@ -73,6 +73,15 @@ struct MockIp {
     std::vector<std::string> audio_sdps;
 };
 
+// Hands a tap's frames over as a DeckLink does (realtime only): with one
+// frame of delay a frame is complete at the tick, and the callback comes
+// `after_ns` later. Taps are served in the order they were started, so give
+// a later one no smaller a time.
+struct MockHandover {
+    long long after_ns = 0;
+    bool stamped = true;   // false: a card without hardware time stamps
+};
+
 class MockCard final : public Card {
 public:
     explicit MockCard(MockOptions opt = {});
@@ -100,7 +109,8 @@ public:
     struct State;
 
 private:
-    friend std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms);
+    friend std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms,
+                                           std::optional<MockHandover> handover);
     std::shared_ptr<State> s_;
 };
 
@@ -109,7 +119,8 @@ private:
 // generator with a frame sync in it, its sound by the same time plus
 // `audio_delay_ms`. Same card clock and PTP stamps (transport timing does
 // not move; content timing does). Throws CardError on a bad delay.
-std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms = 0);
+std::shared_ptr<Card> mock_tap(std::shared_ptr<MockCard> card, int delay_frames, double audio_delay_ms = 0,
+                               std::optional<MockHandover> handover = std::nullopt);
 
 // The process-wide mock that open_card("mock") returns, created on first
 // use with `opt` (later calls ignore `opt`).

@@ -129,6 +129,7 @@ private:
         std::int64_t audio_time = 0;
         int sample_rate = 48000;
         std::string text;
+        bool clock_restarted = false;  // see source::Unit
         std::int64_t host_ns = 0;  // see source::Unit::host_ns
         double base_s = 0;         // added to the card's stream time, see base_s_
     };

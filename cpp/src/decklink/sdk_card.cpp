@@ -6,6 +6,7 @@
 // Written against SDK 16.6 (third_party/decklink). Not yet run on hardware:
 // everything above this file is exercised through MockCard instead.
 #include "valid/decklink/card.hpp"
+#include "valid/utc.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -260,6 +261,14 @@ public:
         prioritize_callback_thread();
         if (!handler_ || !vf) return S_OK;
         CapturedFrame f;
+        // First, before anything takes time: how long ago the card had the
+        // whole frame. A card that does not say leaves host_ns at 0.
+        BMDTimeValue hw = 0, in_frame = 0, per_frame = 0, stamp = 0, stamp_dur = 0;
+        if (in_->GetHardwareReferenceClock(1000000, &hw, &in_frame, &per_frame) == S_OK) {
+            const std::int64_t host = utc::system_ns();
+            if (vf->GetHardwareReferenceTimestamp(1000000, &stamp, &stamp_dur) == S_OK)
+                f.host_ns = first_line_ns(host, (hw - stamp) * 1000, 1'000'000'000LL * mode_.fps_den / mode_.fps_num);
+        }
         f.width = int(vf->GetWidth());
         f.height = int(vf->GetHeight());
         f.row_bytes = vf->GetRowBytes();

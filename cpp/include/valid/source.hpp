@@ -41,6 +41,10 @@ struct Unit {
     // takes off the frame it waited for). 0: unknown, the time next()
     // returned it is used.
     std::int64_t host_ns = 0;
+    // Discontinuity: t_s stood still for a while of real time here (a card's
+    // input was closed and opened again), so what tied it to UTC before does
+    // not hold after. Whoever keeps a utc::Timeline resets it.
+    bool clock_restarted = false;
 };
 
 class Source {

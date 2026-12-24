@@ -100,6 +100,7 @@ void DeckLinkSource::push_discontinuity(const std::string& why, std::int64_t tim
 void DeckLinkSource::on_frame(const CapturedFrame& f) {
     // The card calls back once the whole frame is in: its first line came
     // in a frame earlier (Latency is timed from there, as the QR's T is).
+    // The card layer's own time is better: it leaves out the handover too.
     const std::int64_t host_ns = f.host_ns != 0 ? f.host_ns
         : utc::system_ns() - (f.timescale > 0 && f.duration > 0 ? f.duration * 1'000'000'000LL / f.timescale : 0);
     Item it;
@@ -305,6 +306,7 @@ void DeckLinkSource::reset_clock() {
     push_discontinuity(starting_     ? "input reopened once after the start"
                        : distrusted_ ? "input reopened to put its sound back in place"
                                      : "input reopened after the signal came back", 0, mode_.fps_num);
+    q_.back().clock_restarted = true;
     starting_ = distrusted_ = false;
     last_callback_ = std::chrono::steady_clock::now();
 }
@@ -363,6 +365,7 @@ source::Unit DeckLinkSource::next() {
         u.kind = source::Unit::Kind::Discontinuity;
         u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
         u.text = current_.text;
+        u.clock_restarted = current_.clock_restarted;
         return u;
     }
     --frames_queued_;
