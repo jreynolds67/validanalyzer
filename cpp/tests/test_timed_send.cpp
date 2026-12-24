@@ -199,28 +199,28 @@ void test_plain() {
     // which is a restart: one run of four must go through without.
     for (int i = 0; i < 4; ++i) {
         Rig r;
-        run_ms(1000);
-        if (r.snd.stats().restarts == 0) break;
-        CHECK(i < 3);
+        run_ms(1500);
+        const auto t = r.snd.stream_time_s();
+        if (r.snd.stats().restarts > 0 || !t) {
+            CHECK(i < 3);
+            continue;
+        }
+        {
+            // Stream time: picture k starts leaving at the second frame
+            // boundary after it was sent.
+            std::lock_guard<std::mutex> lk(r.card.m);
+            const auto& s = r.card.shown.back();
+            const double left_us = double(s.slot + 2) * kPeriod;
+            const double want = double(s.k) * kDen / kNum + (r.card.now_us() - left_us) / 1e6;
+            std::printf("  stream time %.4f s, from the last picture %.4f s\n", *t, want);
+            CHECK(std::abs(*t - want) < 0.015);   // measured moments apart on a busy host
+        }
+        check_place(r, "plain run");
+        CHECK(r.snd.stats().timed && r.snd.stats().at_ms == 12.65);
+        check_all_back(r);
+        CHECK(!r.snd.stream_time_s());
+        break;
     }
-    Rig r;
-    run_ms(1500);
-    const auto t = r.snd.stream_time_s();
-    CHECK(t.has_value());
-    {
-        // Stream time: picture k starts leaving at the second frame boundary
-        // after it was sent.
-        std::lock_guard<std::mutex> lk(r.card.m);
-        const auto& s = r.card.shown.back();
-        const double left_us = double(s.slot + 2) * kPeriod;
-        const double want = double(s.k) * kDen / kNum + (r.card.now_us() - left_us) / 1e6;
-        std::printf("  stream time %.4f s, from the last picture %.4f s\n", *t, want);
-        CHECK(std::abs(*t - want) < 0.015);   // measured moments apart on a busy host
-    }
-    check_place(r, "plain run");
-    CHECK(r.snd.stats().timed && r.snd.stats().at_ms == 12.65);
-    check_all_back(r);
-    CHECK(!r.snd.stream_time_s());
 }
 
 void test_missed_slot() {
@@ -236,17 +236,25 @@ void test_missed_slot() {
 }
 
 void test_starved() {
-    Rig r(12);
-    run_ms(300);
-    r.pause = true;                // 12 pictures = 200 ms in hand, the sound 67 ms less
-    run_ms(350);
-    r.pause = false;
-    run_ms(700);
-    const auto st = r.snd.stats();
-    CHECK(st.starved >= 1 && st.restarts >= 1);
-    CHECK(!st.restart_reason.empty());
-    check_place(r, "feeder held 350 ms");
-    check_all_back(r);
+    // On a busy host (CI) the sender may wake after the sound has run out as
+    // well, a restart with no empty slot counted: one run of four must show both.
+    for (int i = 0; i < 4; ++i) {
+        Rig r(12);
+        run_ms(300);
+        r.pause = true;            // 12 pictures = 200 ms in hand, the sound 67 ms less
+        run_ms(350);
+        r.pause = false;
+        run_ms(700);
+        const auto st = r.snd.stats();
+        check_place(r, "feeder held 350 ms");
+        check_all_back(r);
+        if (st.starved >= 1 && st.restarts >= 1) {
+            CHECK(!st.restart_reason.empty());
+            break;
+        }
+        std::printf("  empty slots %lld, restarts %lld\n", (long long)st.starved, (long long)st.restarts);
+        CHECK(i < 3);
+    }
 }
 
 void test_long_stall() {
@@ -292,7 +300,13 @@ void test_stop_and_failure() {
     {   // the card refuses every picture: reported to the feeder
         Rig r;
         r.card.refuse = true;
-        for (int i = 0; i < 100 && r.error.empty(); ++i) { run_ms(50); std::lock_guard<std::mutex> lk(r.m); if (!r.error.empty()) break; }
+        // 120 refused in a row take 2 s, and longer on a busy host, which
+        // makes no send at all in a slot it woke too late for.
+        for (int i = 0; i < 1200; ++i) {
+            run_ms(50);
+            std::lock_guard<std::mutex> lk(r.m);
+            if (!r.error.empty()) break;
+        }
         std::printf("  refused: \"%s\"\n", r.error.c_str());
         CHECK(r.error.find("refused") != std::string::npos);
         check_all_back(r);

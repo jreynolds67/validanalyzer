@@ -336,6 +336,8 @@ if(WIN32)
   target_link_libraries(test_timed_send PRIVATE winmm)
 endif()
 add_test(NAME timed_send COMMAND test_timed_send)
+# Times every picture against a real clock, as web below.
+set_tests_properties(timed_send PROPERTIES RUN_SERIAL TRUE)
 add_executable(test_input_group tests/test_input_group.cpp)
 target_link_libraries(test_input_group PRIVATE valid_decklink)
 add_test(NAME input_group COMMAND test_input_group)
