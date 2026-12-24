@@ -52,6 +52,9 @@ struct MockOptions {
     bool st2110 = false;
     long long st2110_clock_offset_ns = 0;
     long long output_latency_ns = 0;
+    // The output says where playback is (Output::stream_time_s, realtime
+    // only), as a DeckLink does.
+    bool stream_clock = true;
 };
 
 // Makes the mock pretend to be an ST 2110 card (DeckLink IP) for the
@@ -88,6 +91,8 @@ public:
     // nullopt (the default): an SDI card. Otherwise an ST 2110 card.
     void set_ip(std::optional<MockIp> ip);
     long long ticks() const;
+    // System UTC at which the output's frame 0 left (realtime); 0: not playing.
+    long long out_frame0_utc_ns() const;
     // ST 2110 model (MockOptions::ptp): move the source against the grid,
     // or stop stamping frames (as a card that lost its 2110 flow).
     void set_ptp(bool on, long long offset_ns);

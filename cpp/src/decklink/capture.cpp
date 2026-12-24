@@ -39,6 +39,10 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
         fmt_.audio_channels = opt_.audio_channels;
         luma_.resize(std::size_t(mode_.width) * mode_.height);
         timer_ = transport::Timer(mode_.width, mode_.height, mode_.fps_num, mode_.fps_den);
+        if (opt_.reopen_after_start_frames > 0) {
+            realign_ = starting_ = true;
+            settle_need_ = opt_.reopen_after_start_frames;
+        }
         input_ = card_->open_input();
         input_->start(mode_, opt_.audio_channels, *this);
     } catch (const CardError& e) {
@@ -238,13 +242,15 @@ bool DeckLinkSource::reopen_input() {
         realign_ = false;
         settled_ = 0;
         steady_ = 0;
-        reopened_ = true;
+        reopened_ = !starting_;
         have_prev_ = false;
         have_audio_prev_ = false;
         next_time_ = 0;
         timer_.reset();
         ++stats_.reopens;
-        push_discontinuity("input reopened after the signal came back", 0, mode_.fps_num);
+        push_discontinuity(starting_ ? "input reopened once after the start"
+                                     : "input reopened after the signal came back", 0, mode_.fps_num);
+        starting_ = false;
     }
     try {
         input_->start(mode_, opt_.audio_channels, *this);

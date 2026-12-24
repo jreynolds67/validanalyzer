@@ -121,6 +121,9 @@ public:
     virtual void start(std::int64_t first_frame) = 0;
     virtual void stop() = 0;
     virtual std::uint32_t buffered_frames() = 0;
+    // Where playback is now on the stream clock, in seconds (frame k starts
+    // at k / fps); nullopt before it starts or when the card does not say.
+    virtual std::optional<double> stream_time_s() { return std::nullopt; }
     // Called on the card's thread as each scheduled frame leaves the queue.
     // rtp90k: on an ST 2110 card, the frame's output RTP timestamp (a
     // rolling 90 kHz count of PTP time at the start of the frame, see

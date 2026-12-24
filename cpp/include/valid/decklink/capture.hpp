@@ -15,7 +15,8 @@
 //     when the signal returns. The input is then reopened once the signal has
 //     been steady for half a second, and nothing is delivered until it is: the
 //     card's audio and video stream times can come back frames apart. The
-//     source's own times carry on across the reopen;
+//     source's own times carry on across the reopen. The same is done once
+//     after the start (CaptureOptions::reopen_after_start_frames);
 //   - the card detects a different input format (the source keeps the
 //     configured mode: the profile was chosen for it);
 //   - a gap in frame stream time (the card dropped frames) or in audio
@@ -49,6 +50,12 @@ struct CaptureOptions {
     std::size_t queue_frames = 16;
     // Tests with a lockstep mock only: wait for room instead of dropping.
     bool block_when_full = false;
+    // Reopen the input once, after this many good frames in a row from the
+    // start (0: do not), and deliver nothing until then. An input opened
+    // while its signal is still settling (our own output just started, a
+    // route just made) can keep audio and video apart with no signal loss
+    // to show for it: 58 ms once on the DeckLink IP HD Optical.
+    int reopen_after_start_frames = 0;
     const std::atomic<bool>* stop = nullptr;
     std::shared_ptr<Card> card;       // use this card instead of opening `device`
 };
@@ -124,6 +131,7 @@ private:
     long long pending_overflow_ = 0;
     // Reopening after a signal loss.
     bool realign_ = false;    // the signal is back; drop frames until next() reopens
+    bool starting_ = false;   // realign_ is the reopen after the start
     bool reopened_ = false;
     int settled_ = 0, settle_need_ = 0;  // good frames since it came back, and how many to wait for
     int steady_ = 0;          // good frames delivered since the last reopen (capped)

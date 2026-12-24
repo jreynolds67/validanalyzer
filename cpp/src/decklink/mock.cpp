@@ -466,6 +466,15 @@ public:
         return std::uint32_t(s_->frames.size());
     }
 
+    std::optional<double> stream_time_s() override {
+        std::lock_guard<std::mutex> lk(s_->m);
+        if (!s_->out_playing || !s_->opt.realtime || !s_->opt.stream_clock) return std::nullopt;
+        const double t = std::chrono::duration<double>(Clock::now() - s_->t0).count() -
+                         double(s_->i0) * s_->mode.fps_den / s_->mode.fps_num;
+        if (t <= 0) return std::nullopt;
+        return t;
+    }
+
     void on_completion(CompletionFn cb) override {
         std::lock_guard<std::mutex> lk(s_->m);
         s_->completion = std::move(cb);
@@ -571,6 +580,12 @@ st2110::CardReport MockCard::ip_report() {
                                                      ip.ptime_ms)});
     }
     return r;
+}
+
+long long MockCard::out_frame0_utc_ns() const {
+    std::lock_guard<std::mutex> lk(s_->m);
+    if (!s_->out_playing) return 0;
+    return s_->utc_t0 + (s_->i0 - s_->k0) * 1'000'000'000LL * s_->mode.fps_den / s_->mode.fps_num;
 }
 
 long long MockCard::ticks() const {

@@ -337,22 +337,35 @@ static void test_tap() {
     CHECK(threw);
 }
 
+// UTC for the QR tests: the system time at construction, then the steady clock
+// the mock card runs on. A host whose system clock is being slewed (a macOS CI
+// runner gained about 0.6 ms a second) would otherwise add its own drift.
+struct SteadyUtc {
+    std::int64_t base = utc::system_ns();
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    std::int64_t elapsed_ns() const {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    }
+    double host_drift_ms() const { return static_cast<double>(utc::system_ns() - base - elapsed_ns()) / 1e6; }
+};
+
 // Without PTP the QR's frame-0 UTC follows the card's completions (audit
 // 4, F2): a card clock 500 ppm off UTC moves it by 500 ppm of the time
 // since following began (13 s in), where the old start-time anchor never
 // moved. Run 20 s: about 3.5 ms, give or take the host's wake-up jitter
 // (a loaded macOS CI runner read +7.0 ms), so the bounds are loose; the
 // old code moved 0.
-static void test_qr_follows_card_clock() {
+static void test_qr_follows_card_clock(bool stream_clock) {
     decklink::MockOptions mo;
     mo.realtime = true;
+    mo.stream_clock = stream_clock;
     auto card = std::make_shared<decklink::MockCard>(mo);
     decklink::PlayoutOptions po;
     po.card = card;
     po.preroll_frames = 8;
-    // UTC runs 500 ppm faster than the card's (system) clock.
-    const std::int64_t base = utc::system_ns();
-    po.utc_now = [base] { return base + static_cast<std::int64_t>(static_cast<double>(utc::system_ns() - base) * 1.0005); };
+    // UTC runs 500 ppm faster than the card's (steady) clock.
+    const SteadyUtc host;
+    po.utc_now = [host] { return host.base + static_cast<std::int64_t>(static_cast<double>(host.elapsed_ns()) * 1.0005); };
     po.utc_quality = [] { return utc::Quality{utc::Quality::Kind::Ntp, 1e-3}; };
     decklink::GeneratorOutput out(config(0.0), po);
     std::this_thread::sleep_for(std::chrono::seconds(5));   // past the pre-roll's own anchor
@@ -360,8 +373,41 @@ static void test_qr_follows_card_clock() {
     std::this_thread::sleep_for(std::chrono::seconds(15));
     const auto st = out.stats();
     const double moved_ms = static_cast<double>(st.qr_utc_frame0_ns - start) / 1e6;
-    std::printf("  QR frame 0 followed the card clock: moved %+.3f ms in 20 s (want about +3.5)\n", moved_ms);
-    CHECK(start != 0 && moved_ms > 1.0 && moved_ms < 12.0);
+    std::printf("  QR frame 0 followed the card clock (stream clock %d): moved %+.3f ms in 20 s (host clock drift %+.3f ms)\n", stream_clock, moved_ms,
+                host.host_drift_ms());
+    // With the stream clock: 500 ppm over the 15 s, known to a check a second.
+    if (stream_clock) CHECK(start != 0 && moved_ms > 6.5 && moved_ms < 8.5);
+    else CHECK(start != 0 && moved_ms > 1.0 && moved_ms < 12.0);
+}
+
+// The card starts playback at its next frame slot, not at the start call
+// (1-17 ms later on the DeckLink IP HD Optical): the codes' T must count
+// from when frame 0 really left.
+static void test_qr_start_time() {
+    for (int i = 0; i < 4; ++i) {
+        decklink::MockOptions mo;
+        mo.realtime = true;
+        const SteadyUtc host;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "1080p59.94";
+        decklink::DeckLinkSource src(co);   // the card's clock runs before the output starts
+        std::this_thread::sleep_for(std::chrono::milliseconds(205 + 23 * i));
+        decklink::PlayoutOptions po;
+        po.card = card;
+        po.preroll_frames = 8;
+        po.utc_now = [host] { return host.base + host.elapsed_ns(); };
+        gen::GeneratorConfig c = config(0.0);
+        c.format = gen::find_format(co.mode);
+        const std::int64_t before = utc::system_ns();
+        decklink::GeneratorOutput out(c, po);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        const double err_ms = static_cast<double>(out.stats().qr_utc_frame0_ns - card->out_frame0_utc_ns()) / 1e6;
+        std::printf("  QR frame 0 against when it left: %+.3f ms (it left %.1f ms after the output was opened, host clock drift %+.3f ms)\n",
+                    err_ms, static_cast<double>(card->out_frame0_utc_ns() - before) / 1e6, host.host_drift_ms());
+        CHECK(std::abs(err_ms) < 0.5);
+    }
 }
 
 int main(int argc, char** argv) {
@@ -374,7 +420,9 @@ int main(int argc, char** argv) {
     test_program("1080p59.94", 7);
     test_qr_out();
     test_qr_ptp();
-    test_qr_follows_card_clock();
+    test_qr_follows_card_clock(false);
+    test_qr_follows_card_clock(true);
+    test_qr_start_time();
     test_tap();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);
@@ -472,6 +520,41 @@ int main(int argc, char** argv) {
         CHECK(src.stats().reopens == restored);
         CHECK(!notes.empty() && notes.back() == "input reopened after the signal came back");
         CHECK(forward);
+    }
+
+    // 5d. Reopened once after the start: before any frame, once, times
+    // forward, and not again while the signal stays.
+    {
+        decklink::MockOptions mo;
+        mo.realtime = false;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::PlayoutOptions po;
+        po.card = card;
+        po.preroll_frames = 8;
+        decklink::GeneratorOutput out(config(0), po);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        co.block_when_full = true;
+        co.reopen_after_start_frames = 40;
+        decklink::DeckLinkSource src(co);
+        long long n = 0, before = 0;
+        int told = 0;
+        double last_t = -1;
+        bool forward = true;
+        while (n < 200) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind == source::Unit::Kind::Discontinuity && u.text == "input reopened once after the start") ++told;
+            if (u.kind != source::Unit::Kind::Frame) continue;
+            if (!told) ++before;
+            forward = forward && u.t_s > last_t;
+            last_t = u.t_s;
+            ++n;
+        }
+        std::printf("  reopened after the start: %d time(s), first frame at %.2f s or later\n", told, 40 / 59.94);
+        CHECK(n == 200 && told == 1 && before == 0 && forward);
+        CHECK(src.stats().reopens == 1);
     }
 
     // 5c. Shutdown with no input signal and no stop flag (an error exit):
