@@ -128,7 +128,7 @@ struct Reader {
     Reader(Script& s, int i, std::shared_ptr<InputGroup> g) : src(options(s, i, std::move(g), &stop)) {
         t = std::thread([this] {
             double last = -1;
-            for (;;) {
+            while (!stop) {   // next() reports a stop only once its queue is empty
                 const auto u = src.next();
                 if (u.kind == source::Unit::Kind::End) return;
                 if (u.kind == source::Unit::Kind::Discontinuity) {
