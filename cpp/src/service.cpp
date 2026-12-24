@@ -8,6 +8,7 @@
 #include "valid/glass.hpp"
 #include "valid/qrmon.hpp"
 #include "valid/meter.hpp"
+#include "valid/repeat_repair.hpp"
 
 #include "valid/gen/loopback.hpp"
 
@@ -534,6 +535,7 @@ struct Lane {
     std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
     std::unique_ptr<ingest::Ingest> capture;
     meter::Meter meters;
+    repair::RepeatRepair repeats;     // a card's repeated audio packets, measurement audio only
     st2110::Status ip_now;
     std::string ip_why;
     int ip_channels = 0;
@@ -1126,6 +1128,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("qr", l.qr->json(t, l.input_utc.to_utc(t), ours))
             .add_raw("video_timing", video_timing(ours))
             .add_raw("channels", chans);
+        if (is_card(l.src_class)) o.add("audio_repairs", l.repeats.repaired());
+        else o.add_null("audio_repairs");
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
         if (with_events) {
@@ -1299,6 +1303,20 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                       k, l.self_cal_deltas.size(), kSelfCalCycles, *hi - *lo);
         lane_event(l, l.stream_t, buf);
     };
+    auto to_analyzer = [](Lane& l) {
+        return [&l](std::span<const double> a, int channels, double t_s) { l.an->push_audio(a, channels, t_s); };
+    };
+    auto flush_audio = [&](Lane& l) { l.repeats.flush(to_analyzer(l)); };
+    auto measure_audio = [&](Lane& l, const source::Unit& u) {
+        if (!is_card(l.src_class) || l.fmt.sample_rate != 48000) {
+            l.an->push_audio(u.audio, u.channels, u.t_s);
+            return;
+        }
+        const bool first = l.repeats.repaired() == 0;
+        l.repeats.push(u.audio, u.channels, u.t_s, l.fmt.sample_rate, to_analyzer(l));
+        if (first && l.repeats.repaired() > 0)
+            lane_event(l, u.t_s, "the card repeated an audio packet from 64 ms earlier; such packets are repaired for the measurement and counted");
+    };
     // One unit from an input. False: the input has ended.
     auto process = [&](Lane& l, ingest::OwnedUnit& owned) -> bool {
         l.last_unit = std::chrono::steady_clock::now();
@@ -1338,13 +1356,15 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     if (l.use_glass) glass_model_from_qr(l, u.t_s);
                     break;
                 case source::Unit::Kind::Audio:
-                    l.an->push_audio(u.audio, u.channels, u.t_s);
+                    // The meters and Listen keep the audio as it came in.
+                    measure_audio(l, u);
                     if (web && shown_now) {
                         l.meters.push(u.audio, u.channels);
                         web->offer_audio(u.audio, u.channels, l.fmt.sample_rate);
                     }
                     break;
                 case source::Unit::Kind::Discontinuity:
+                    flush_audio(l);
                     l.an->discontinuity(u.text, u.t_s);
                     break;
                 case source::Unit::Kind::End: break;
@@ -1437,6 +1457,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 const double idle = std::chrono::duration<double>(now - l.last_unit).count();
                 if (!l.stalled && idle >= kInputStallS) {
                     l.stalled = true;
+                    flush_audio(l);
                     l.an->discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", l.stream_t);
                     drain(l);
                     stall_web_at = now;   // show it at once
@@ -1465,7 +1486,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         if (web) web->set_controls({});  // nothing left to operate
         for (auto& lp : lanes) {
-            if (!stop.load()) lp->an->flush();
+            if (!stop.load()) {
+                flush_audio(*lp);
+                lp->an->flush();
+            }
             drain(*lp);
         }
         write(status(false), "status_log");
