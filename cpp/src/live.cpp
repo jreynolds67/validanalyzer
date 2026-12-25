@@ -95,6 +95,9 @@ constexpr double kRightIntraS = 0.75, kRightIntraTolS = 0.06;
 // kGapLearn of them in a row that agree.
 constexpr double kGapNominalS = 0.375, kGapNominalTolS = 0.040, kGapLengthTolS = 0.005;
 constexpr std::size_t kGapLearn = 3;
+// Sound left out by the card (sound_missing): this near an edge it can move
+// it, and a break this short is the missing sound itself.
+constexpr double kMissingNearS = 0.05, kMissingAloneS = 0.1;
 constexpr double kBadGapMemoryS = 34.0;  // as long as kKeepStarts gaps of a left leg last
 constexpr int kMaxStrays = 4;            // gaps in a row fitting no other: not VALID
 // Early left-leg guess (see early_left_leg): a single gap, with clean tone
@@ -350,6 +353,7 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     for (auto& b : bt_) b = BlitsTiming{};
     audio_t0_.reset();
     audio_next_ = 0;
+    missing_.clear();
     last_analysis_t_ = -1e300;
     audio_stalled_ = false;
     // Stream time may restart lower after a discontinuity (a card's streams
@@ -742,6 +746,9 @@ void Analyzer::analyze_blits(bool final) {
     for (const auto& e : blits_.take_edges()) {
         const auto ci = static_cast<std::size_t>(e.channel - 1);
         if (ci >= bt_.size()) continue;
+        // A tone with a piece missing, or one that ends or begins there.
+        const double ended = *audio_t0_ + e.t_end;
+        if (missing_.touches(ended - e.length - kMissingNearS, ended + kMissingNearS)) continue;
         // Hitomi's 12 s sequence only (1.7 s section 3): Tech 3304's 13.4 s
         // loop drifts against the ring.
         if (std::abs(e.length - (blits::kSec3EndS - blits::kSec3StartS) * scale) > kBlitsSec3LenTol) continue;
@@ -1229,6 +1236,13 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
                 if (!known) c.bad_gaps.insert(std::upper_bound(c.bad_gaps.begin(), c.bad_gaps.end(), t), t);
                 return !known;
             };
+            // Sound the card left out is a break too: no gap of the tone's,
+            // unless it hides one or one of its edges.
+            const double ends = t + gap.length_s;
+            if (missing_.touches(t - kMissingNearS, t + kMissingNearS) || missing_.touches(ends - kMissingNearS, ends + kMissingNearS)) {
+                if (gap.length_s > kMissingAloneS) reject();
+                continue;
+            }
             if (gap.length_s > kMaxGapS) {
                 reject();
                 continue;

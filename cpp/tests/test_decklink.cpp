@@ -591,6 +591,15 @@ static void real_time_cases() {
             if (u.kind == source::Unit::Kind::Discontinuity && u.text.find("overflow") != std::string::npos) overflow = true;
         }
         CHECK(overflow);
+        // On the present at once: what follows had not been waiting, and
+        // reading at the card's pace loses no more.
+        const auto waiting = src.next();
+        CHECK(waiting.kind == source::Unit::Kind::Frame && utc::system_ns() - waiting.host_ns < 100'000'000);
+        const long long lost = src.stats().dropped_overflow;
+        bool again = false;
+        for (int i = 0; i < 120; ++i) again = src.next().kind == source::Unit::Kind::Discontinuity || again;
+        std::printf("  reader behind: %lld frames dropped, then %lld\n", lost, src.stats().dropped_overflow - lost);
+        CHECK(!again && src.stats().dropped_overflow == lost);
         CHECK(src.stats().dropped_overflow > 0);
         CHECK(out.stats().late == 0);
     }

@@ -24,6 +24,10 @@ constexpr std::chrono::seconds kNoCallback{1};
 constexpr std::chrono::seconds kLongestReset{15};
 // Good frames after a reopen that count as steady again.
 constexpr int kSteadyFrames = 120;
+// Sound missing for at most two pictures at 59.94 is filled with silence, this
+// often in a minute; more often, something is wrong and the reading restarts.
+constexpr double kFillMaxS = 0.034;
+constexpr std::size_t kFillsPerMinute = 3;
 }  // namespace
 
 DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
@@ -104,6 +108,42 @@ void DeckLinkSource::push_discontinuity(const std::string& why, std::int64_t tim
     cv_.notify_all();
 }
 
+// The reader is so far behind that the queue is full. Dropping only the
+// newest frame would leave it behind: the next one would be lost as well, and
+// each loss restarts the measurement. Everything waiting is dropped instead,
+// and one discontinuity puts the reader on the present.
+void DeckLinkSource::catch_up(std::int64_t time, std::int64_t timescale) {
+    long long dropped = 0;
+    std::erase_if(q_, [&](Item& i) {
+        if (i.kind == Item::Kind::Discontinuity) return false;
+        pool_.push_back(std::move(i));
+        ++dropped;
+        return true;
+    });
+    frames_queued_ = 0;   // on_frame() is the only one to reserve slots, and has none open
+    stats_.dropped_overflow += dropped;
+    // Not read yet since the last time: still one.
+    for (const Item& i : q_)
+        if (i.caught_up) dropped += i.dropped;
+    std::erase_if(q_, [](const Item& i) { return i.caught_up; });
+    push_discontinuity("capture overflow: " + std::to_string(dropped) + " frame(s) dropped, reader behind", time, timescale);
+    q_.back().caught_up = true;
+    q_.back().dropped = dropped;
+}
+
+long DeckLinkSource::fill_for(const CapturedFrame& f) {
+    const std::int64_t gap = f.audio_time - next_audio_;
+    if (no_sound_ < 1 || f.timescale <= 0 || f.audio_channels != opt_.audio_channels) return 0;
+    const double expected = double(no_sound_) * double(f.duration) / double(f.timescale) * f.sample_rate;
+    if (expected > kFillMaxS * f.sample_rate || std::abs(double(gap) - expected) > 1.5) return 0;
+    const auto now = std::chrono::steady_clock::now();
+    while (!fills_.empty() && now - fills_.front() > std::chrono::minutes(1)) fills_.pop_front();
+    if (fills_.size() >= kFillsPerMinute) return 0;
+    fills_.push_back(now);
+    ++stats_.sound_filled;
+    return long(gap);
+}
+
 void DeckLinkSource::on_frame(const CapturedFrame& f) {
     // The card calls back once the whole frame is in: its first line came
     // in a frame earlier (Latency is timed from there, as the QR's T is).
@@ -113,6 +153,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     const std::size_t samples = f.audio ? std::size_t(f.audio_frames) * std::size_t(f.audio_channels) : 0;
     const bool sound = std::any_of(f.audio, f.audio + samples, [](std::int32_t s) { return s != 0; });
     bool sound_counts = true;
+    long fill = 0;
     Item it;
     {
         std::unique_lock<std::mutex> lk(m_);
@@ -164,8 +205,12 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
         }
         // A frame can arrive without an audio packet (the SDK passes none at
         // times). It moves no audio clock: the next packet is checked
-        // against the last one that came, so a lost packet is one gap,
-        // reported once, and a late-delivered one is no gap at all.
+        // against the last one that came, so a lost packet is one gap, and a
+        // late-delivered one is no gap at all. Seen on the DeckLink IP HD
+        // Optical every few minutes: the sound of a picture or two is lost
+        // and the rest is in its place. Silence takes its place then, which
+        // the reader is told not to time (source::Unit::missing); any other
+        // gap starts the measurement again.
         // While its sound stream comes back (restart_sound) an input
         // delivers pictures only: what sound there is can be the old.
         if (sound_from_s_ > 0) {
@@ -186,7 +231,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
                 push_discontinuity("card stream time jumped by " + std::to_string(missing) + " frame(s)", f.time,
                                    f.timescale);
                 have_audio_prev_ = false;  // that discontinuity covers the audio too
-            } else if (has_audio && have_audio_prev_ && f.audio_time != next_audio_) {
+            } else if (has_audio && have_audio_prev_ && f.audio_time != next_audio_ && (fill = fill_for(f)) == 0) {
                 ++stats_.audio_gaps;
                 push_discontinuity("audio packet time not contiguous (" + std::to_string(f.audio_time - next_audio_) +
                                        " samples)",
@@ -195,6 +240,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
         }
         have_prev_ = true;
         next_time_ = f.time + f.duration;
+        no_sound_ = has_audio ? 0 : no_sound_ + 1;
         if (has_audio) {
             next_audio_ = f.audio_time + f.audio_frames;
             have_audio_prev_ = true;
@@ -205,16 +251,9 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
                 cv_.wait(lk, [&] { return frames_queued_ < opt_.queue_frames || !opt_.block_when_full || stopped(); });
             }
             if (frames_queued_ >= opt_.queue_frames) {
-                ++pending_overflow_;
-                ++stats_.dropped_overflow;
-                return;
+                catch_up(f.time, f.timescale);
+                fill = 0;   // the sound starts here
             }
-        }
-        if (pending_overflow_) {
-            push_discontinuity("capture overflow: " + std::to_string(pending_overflow_) +
-                                   " frame(s) dropped, reader behind",
-                               f.time, f.timescale);
-            pending_overflow_ = 0;
         }
         if (!pool_.empty()) {
             it = std::move(pool_.back());
@@ -232,9 +271,12 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     it.row_bytes = f.row_bytes;
     it.v210.assign(f.v210, f.v210 + std::size_t(f.row_bytes) * f.height);
     it.audio_frames = f.audio && sound_counts ? f.audio_frames : 0;
-    it.audio_time = f.audio_time;
     it.sample_rate = f.sample_rate;
-    it.audio.assign(f.audio, f.audio + std::size_t(it.audio_frames) * f.audio_channels);
+    it.audio.assign(std::size_t(fill) * f.audio_channels, 0);
+    it.audio.insert(it.audio.end(), f.audio, f.audio + std::size_t(it.audio_frames) * f.audio_channels);
+    it.audio_frames += fill;
+    it.audio_missing = fill;
+    it.audio_time = f.audio_time - fill;
     if (f.audio_channels != opt_.audio_channels) it.audio_frames = 0;  // refused at start; never mix layouts
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -437,6 +479,7 @@ source::Unit DeckLinkSource::next() {
             u.t_s = current_.base_s + double(current_.audio_time) / current_.sample_rate;
             u.audio = std::span<const double>(audio_.data(), n);
             u.channels = opt_.audio_channels;
+            u.missing = std::size_t(current_.audio_missing);
             return u;
         }
     }
@@ -469,6 +512,7 @@ source::Unit DeckLinkSource::next() {
         u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
         u.text = current_.text;
         u.clock_restarted = current_.clock_restarted;
+        u.caught_up = current_.caught_up;
         return u;
     }
     --frames_queued_;

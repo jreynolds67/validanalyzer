@@ -583,6 +583,7 @@ struct Lane {
     std::vector<ingest::OwnedUnit> units;
     std::size_t next = 0, measured = 0;
     std::string measure_error;        // what stopped the last measure()
+    long long sound_filled = 0;       // times the card left out sound and silence took its place
     bool first_repair = false;        // the first repaired packet is not logged yet
     long long frames = 0;
     // Built-in generator self-calibration (loopback input only).
@@ -1375,6 +1376,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("channels", chans);
         if (is_card(l.src_class)) o.add("audio_repairs", l.repeats.repaired());
         else o.add_null("audio_repairs");
+        if (is_card(l.src_class)) o.add("audio_filled", l.sound_filled);
+        else o.add_null("audio_filled");
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
         if (with_events) {
@@ -1594,6 +1597,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     };
     auto flush_audio = [&](Lane& l) { l.repeats.flush(to_analyzer(l)); };
     auto measure_audio = [&](Lane& l, const source::Unit& u) {
+        if (u.missing) l.an->sound_missing(u.t_s, u.t_s + double(u.missing) / l.fmt.sample_rate);
         if (!is_card(l.src_class) || l.fmt.sample_rate != 48000) {
             l.an->push_audio(u.audio, u.channels, u.t_s);
             return;
@@ -1672,6 +1676,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     if (l.first_repair) {
                         l.first_repair = false;
                         lane_event(l, u.t_s, "the card repeated an audio packet from 64 ms earlier; such packets are repaired for the measurement and counted");
+                    }
+                    if (u.missing) {
+                        ++l.sound_filled;
+                        char b[128];
+                        std::snprintf(b, sizeof b, "the card left out %.1f ms of sound; the reading goes on without the cycle it touches",
+                                      1e3 * double(u.missing) / l.fmt.sample_rate);
+                        lane_event(l, u.t_s, b);
                     }
                     // The meters and Listen keep the audio as it came in.
                     if (web && shown_now) {

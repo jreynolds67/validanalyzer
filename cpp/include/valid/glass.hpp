@@ -86,6 +86,7 @@ public:
 
     void push_frame(const video::Frame& f, double t_s) override;
     void push_audio(std::span<const double> interleaved, int channels, double t_s) override;
+    void sound_missing(double t0_s, double t1_s) override { missing_.add(t0_s, t1_s); }
     void discontinuity(const std::string& why, double t_s) override { reset(why, t_s); }
     void restart(const std::string& why, double t_s) override { reset(why, t_s); }
     void flush() override;
@@ -151,6 +152,7 @@ private:
     std::vector<Channel> ch_;
     std::optional<double> audio_t0_;
     std::int64_t audio_next_ = 0;
+    live::MissingSound missing_;
     double audio_now_ = -1e300;
 
     std::vector<Train> trains_log_;

@@ -79,7 +79,7 @@ struct CapturedFrame {
     // ST 2110 cards: the 32-bit 90 kHz RTP timestamp locked to PTP, sampled
     // at the start of the frame (bmdDeckLinkFrameMetadataInputRTPTimestamp).
     // For transport timing only (valid/transport.hpp), never for A/V. The
-    // DeckLink IP HD Optical gives none (docs/FINDINGS.md 6.11).
+    // DeckLink IP HD Optical gives none (docs/FINDINGS.md 6.13).
     bool has_rtp = false;
     std::uint32_t rtp90k = 0;
 };

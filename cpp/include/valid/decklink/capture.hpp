@@ -130,6 +130,7 @@ public:
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
         long long audio_gaps = 0, reopens = 0, sound_restarts = 0;
+        long long sound_filled = 0;   // gaps in the sound filled with silence
     };
     Stats stats() const;
 
@@ -142,9 +143,12 @@ private:
         std::vector<std::int32_t> audio;
         long audio_frames = 0;
         std::int64_t audio_time = 0;
+        long audio_missing = 0;        // see source::Unit::missing
         int sample_rate = 48000;
         std::string text;
         bool clock_restarted = false;  // see source::Unit
+        bool caught_up = false;        // see source::Unit
+        long long dropped = 0;         // caught_up: frames
         std::int64_t host_ns = 0;  // see source::Unit::host_ns
         double base_s = 0;         // added to the card's stream time, see base_s_
     };
@@ -153,6 +157,10 @@ private:
     void on_format_change(const Mode* detected, const std::string& what) override;
     void on_status(const std::string& what) override;
     void push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale);  // holds m_
+    void catch_up(std::int64_t time, std::int64_t timescale);   // holds m_: the queue is full
+    // Holds m_. The sound of a picture or two did not come and the rest is in
+    // its place: how many samples of silence stand in for it, 0: do not.
+    long fill_for(const CapturedFrame& f);
     // For InputGroup, without m_. Dark: no signal, or no word from the card.
     friend class InputGroup;
     enum class Ready { Yes, No, Running, Dark };
@@ -181,7 +189,8 @@ private:
     bool have_prev_ = false;
     bool have_audio_prev_ = false;  // next_audio_ is from a packet since the last reset
     std::int64_t next_time_ = 0, next_audio_ = 0;
-    long long pending_overflow_ = 0;
+    int no_sound_ = 0;               // pictures in a row, up to the last, that came without sound
+    std::deque<std::chrono::steady_clock::time_point> fills_;   // the last ones, see fill_for()
     // Reopening after a signal loss.
     bool realign_ = false;    // the signal is back; drop frames until next() reopens
     bool starting_ = false;   // realign_ is the reopen after the start

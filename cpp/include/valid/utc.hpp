@@ -134,7 +134,7 @@ struct PtpLock {
 // Our own clock's quality: PTP when the card is locked, else NTP while
 // synced (error = half the round trip of the reply in use), else None. The
 // service passes NTP only: the DeckLink IP HD Optical locks to PTP but gives
-// no PTP time stamps, so nothing here is timed by it (docs/FINDINGS.md 6.11).
+// no PTP time stamps, so nothing here is timed by it (docs/FINDINGS.md 6.13).
 Quality quality(const Status& ntp, const std::optional<PtpLock>& ptp = std::nullopt);
 
 // ST 2110 RTP timestamps (SMPTE 2059-1): a 32-bit count of 90 kHz ticks of

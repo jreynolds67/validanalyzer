@@ -35,6 +35,9 @@ struct Unit {
     video::Frame frame;              // Frame: valid until the next call to next()
     std::span<const double> audio;   // Audio: interleaved, `channels` per sample
     int channels = 0;
+    // Audio: a capture card left out the first `missing` samples (per
+    // channel); they are silence here, and nothing may be timed on them.
+    std::size_t missing = 0;
     std::string text;                // Discontinuity: why; End: why the input ended
     // Frame: host clock time (utc::system_ns) the frame's first line came
     // in, when the source knows it (a capture card stamps its callback and
@@ -45,6 +48,10 @@ struct Unit {
     // input was closed and opened again), so what tied it to UTC before does
     // not hold after. Whoever keeps a utc::Timeline resets it.
     bool clock_restarted = false;
+    // Discontinuity: the reader fell behind and the source skipped to the
+    // present. Pictures and sound from before it still waiting to be measured
+    // are not worth measuring: whoever holds some drops them.
+    bool caught_up = false;
 };
 
 class Source {

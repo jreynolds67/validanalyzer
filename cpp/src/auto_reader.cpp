@@ -51,6 +51,11 @@ void AutoReader::push_audio(std::span<const double> interleaved, int channels, d
     decide(t_s);
 }
 
+void AutoReader::sound_missing(double t0_s, double t1_s) {
+    if (valid_) valid_->sound_missing(t0_s, t1_s);
+    if (glass_) glass_->sound_missing(t0_s, t1_s);
+}
+
 void AutoReader::discontinuity(const std::string& why, double t_s) {
     if (valid_) valid_->discontinuity(why, t_s);
     if (glass_) glass_->discontinuity(why, t_s);
