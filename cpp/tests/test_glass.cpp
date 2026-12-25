@@ -63,6 +63,7 @@ struct Scene {
     int phone_w = 160, phone_h = 90;
     unsigned seed = 1;
     int W = 640, H = 360, nch = 2;
+    std::vector<double> holes;  // s from a cycle's first click, one cycle each: 33 ms of sound the card left out
     std::string valid_profile;  // set: read with AutoReader (VALID + Glass)
 };
 
@@ -146,6 +147,13 @@ Outcome run_scene(const Scene& sc) {
         }
     }
 
+    std::vector<std::pair<std::size_t, std::size_t>> holes;   // samples
+    for (std::size_t i = 0; i < sc.holes.size() && i < centres.size(); ++i) {
+        const auto from = static_cast<std::size_t>((centres[i] + sc.offset_ms / 1000.0 + sc.holes[i]) * fs);
+        holes.emplace_back(from, std::min(from + 1602, ns));
+        std::fill(au.begin() + long(from * nch), au.begin() + long(holes.back().second * nch), 0.0);
+    }
+
     profile::InputFormat fmt;
     fmt.width = W;
     fmt.height = H;
@@ -205,6 +213,8 @@ Outcome run_scene(const Scene& sc) {
         }
         const auto a_end = std::min(ns, static_cast<std::size_t>(std::floor((k + 1) / fps * fs)));
         if (a_end > a_pos) {
+            for (const auto& [from, to] : holes)
+                if (from >= a_pos && from < a_end) an.sound_missing(double(from) / fs, double(to) / fs);
             an.push_audio(std::span<const double>(au.data() + a_pos * nch, (a_end - a_pos) * nch), nch,
                           static_cast<double>(a_pos) / fs);
             a_pos = a_end;
@@ -345,6 +355,28 @@ int main(int argc, char** argv) {
         check(o.headline && std::abs(*o.headline - c.offset) <= 1.0,
               std::string(c.name) + ": headline within 1 ms");
         check(o.status == "LOCKED", std::string(c.name) + ": LOCKED (" + o.status + ")");
+    }
+    if (!only) {
+        // Sound left out over the first click, the third one, just ahead of
+        // the train, in its burst, and well before it.
+        Scene sc;
+        sc.fps = 59.94;
+        sc.offset_ms = 37.5;
+        sc.duration_s += 2 * sc.period_s;
+        const auto whole = run_scene(sc).readings.size();
+        sc.holes = {-0.01, 0.04, -0.035, 0.5, -1.0};
+        const auto o = run_scene(sc);
+        std::string rs;
+        double worst = 0;
+        for (double r : o.readings) {
+            char b[32];
+            std::snprintf(b, sizeof b, " %+.2f", r);
+            rs += b;
+            worst = std::max(worst, std::abs(r - sc.offset_ms));
+        }
+        std::printf("     sound left out: %zu readings instead of %zu:%s\n", o.readings.size(), whole, rs.c_str());
+        check(o.readings.size() < whole && o.readings.size() + 3 >= whole, "sound left out: only the cycles it touches are skipped");
+        check(worst <= 2.0, "sound left out: every reading within 2 ms");
     }
     if (!profiles.empty() && !only) {
         Scene sc;

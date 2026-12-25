@@ -129,9 +129,14 @@ public:
     // with its times and pictures going on; one started after it can deliver
     // the old, displaced sound.
     virtual bool can_restart_sound() const { return false; }
-    // From one thread at a time. False: there is none. Throws CardError if
-    // the card refuses.
+    // From one thread at a time, start() and switch_on() included. False:
+    // there is none. Throws CardError if the card refuses.
     virtual bool restart_sound() { return false; }
+    // A stream that restart_sound() or start() had to switch off for a moment
+    // stayed off, because the card refused to switch it on again.
+    virtual bool streams_off() const { return false; }
+    // Tries once more. True: none is off any longer.
+    virtual bool switch_on() { return true; }
 };
 
 // Measured on the DeckLink IP HD Optical: 2.1 s, every time.

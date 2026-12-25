@@ -51,6 +51,7 @@ struct MockCard::State {
         int channels = 0;
         CaptureHandler* handler = nullptr;
         long long c0 = 0;              // first tick delivered
+        int lose_sound = 0;            // pictures still to come without their sound
         long long audio_from = -1;     // tick whose samples were held back (late_audio_every)
         bool format_reported = false;
         std::vector<std::int32_t> audio;
@@ -274,6 +275,11 @@ struct MockCard::State {
                 k.audio_from = -1;
                 if (opt.late_audio_every > 0 && (c - k.c0) % opt.late_audio_every == opt.late_audio_every - 1) {
                     k.audio_from = a0;  // as the SDK: no packet, and no packet time
+                    f.audio = nullptr;
+                    f.audio_frames = 0;
+                    f.audio_time = 0;
+                } else if (k.lose_sound > 0) {
+                    --k.lose_sound;
                     f.audio = nullptr;
                     f.audio_frames = 0;
                     f.audio_time = 0;
@@ -564,6 +570,11 @@ std::unique_ptr<Output> MockCard::open_output() { return std::make_unique<MockOu
 void MockCard::pull_cable(bool pulled) {
     std::lock_guard<std::mutex> lk(s_->m);
     s_->cable_pulled = pulled;
+}
+
+void MockCard::lose_sound(int pictures) {
+    std::lock_guard<std::mutex> lk(s_->m);
+    for (auto& k : s_->caps) k.lose_sound = pictures;
 }
 
 void MockCard::displace_sound(long samples, bool by_card) {

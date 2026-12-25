@@ -15,6 +15,10 @@
 
 namespace valid::ingest {
 
+namespace {
+constexpr std::size_t kFreePixels = 8;   // picture buffers kept for reuse
+}
+
 std::uint64_t physical_memory_bytes() {
 #if defined(_WIN32)
     MEMORYSTATUSEX m{};
@@ -43,6 +47,7 @@ source::Unit OwnedUnit::view() const {
     u.t_s = t_s;
     u.text = text;
     u.clock_restarted = clock_restarted;
+    u.caught_up = caught_up;
     if (kind == source::Unit::Kind::Frame) {
         u.frame.data = pixels.data();
         u.frame.width = width;
@@ -51,6 +56,7 @@ source::Unit OwnedUnit::view() const {
     } else if (kind == source::Unit::Kind::Audio) {
         u.audio = audio;
         u.channels = channels;
+        u.missing = missing;
     }
     return u;
 }
@@ -79,8 +85,18 @@ Ingest::~Ingest() {
     if (thread_.joinable()) thread_.join();
 }
 
+void Ingest::drop_waiting() {
+    std::erase_if(q_, [&](OwnedUnit& u) {
+        if (u.kind == source::Unit::Kind::Discontinuity) return false;
+        if (u.pixels.capacity() && free_pixels_.size() < kFreePixels) free_pixels_.push_back(std::move(u.pixels));
+        return true;
+    });
+    bytes_ = 0;
+}
+
 bool Ingest::push(OwnedUnit&& u) {
     std::unique_lock<std::mutex> lk(mu_);
+    if (u.caught_up) drop_waiting();
     const std::size_t b = u.bytes();
     not_full_.wait(lk, [&] { return closed_ || q_.size() < 2 || bytes_ + b <= max_bytes_; });
     if (closed_) return false;
@@ -116,7 +132,7 @@ bool Ingest::pop_for(double timeout_s, OwnedUnit& out) {
 void Ingest::recycle(OwnedUnit&& u) {
     if (u.pixels.capacity() == 0) return;
     std::lock_guard<std::mutex> lk(mu_);
-    if (free_pixels_.size() < 8) free_pixels_.push_back(std::move(u.pixels));
+    if (free_pixels_.size() < kFreePixels) free_pixels_.push_back(std::move(u.pixels));
 }
 
 void Ingest::run(source::Source& src, const UnitHook& on_unit) {
@@ -129,6 +145,7 @@ void Ingest::run(source::Source& src, const UnitHook& on_unit) {
             o.t_s = u.t_s;
             o.text = u.text;
             o.clock_restarted = u.clock_restarted;
+            o.caught_up = u.caught_up;
             if (on_unit && (u.kind == source::Unit::Kind::Frame || u.kind == source::Unit::Kind::Audio)) on_unit(u);
             if (u.kind == source::Unit::Kind::Frame) {
                 {
@@ -147,6 +164,7 @@ void Ingest::run(source::Source& src, const UnitHook& on_unit) {
             } else if (u.kind == source::Unit::Kind::Audio) {
                 o.audio.assign(u.audio.begin(), u.audio.end());
                 o.channels = u.channels;
+                o.missing = u.missing;
             }
         } catch (const std::exception& e) {
             o = OwnedUnit{};

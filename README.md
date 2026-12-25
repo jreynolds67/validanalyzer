@@ -181,8 +181,9 @@ software card whose output is wired to its own input, so
 no hardware, exercising everything but the SDK calls.
 
 With a real card, VALID leaves it alone until the PC has been up for two
-minutes, and reopens the inputs once, a minute after its own launch; nothing
-is LOCKED for some 15 s then. `"startup": {"boot_wait_s": 120, "reopen_s": 60}`
+minutes, and reopens the inputs once, a minute after its own launch. The page
+shows a booting screen with a countdown until the readings are back after that,
+about 80 s in all; the status, the log and the output go on meanwhile. `"startup": {"boot_wait_s": 120, "reopen_s": 60}`
 sets both, 0 turns either off. The up time does not restart when Windows is
 shut down and switched on again with Fast Startup, only with Restart. On an
 ST 2110 card every launch also sends about a second of black in another
@@ -240,9 +241,10 @@ T, so the frame is the input's; the loop read the same one frame in the other
 formats. The generator's QR counts from the card's own stream clock, so a
 loop reads about 0, and a source on house timing its real delay in whole
 frames. A few hundredths of a ms below 0 are normal. The card puts the stamp
-on its own frame boundary, so for a source that is not on house timing Latency
-is probably when the card had taken the picture in, not when it arrived (not
-measured).
+on its own frame boundary, so a source that is not on house timing reads low
+by the time its pictures start after that boundary, up to one frame. Nothing
+the card passes on shows this, so VALID can neither correct it nor warn
+(`FINDINGS.md` 6.11). Lip sync is not affected.
 
 **Transport timing** (`cpp/include/valid/transport.hpp`): on an ST 2110
 card each captured frame's 90 kHz RTP timestamp (locked to PTP) is compared

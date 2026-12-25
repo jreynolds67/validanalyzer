@@ -827,7 +827,9 @@ two minutes. On an ST 2110 card the output first sends a second of black and
 silence in another format. The inputs are reopened after two seconds of
 signal and once more a minute after the launch, each time with their sound
 stream switched off and on (6.9), which would also have cured the first of
-the two. Nothing is LOCKED during a reopen.
+the two. Nothing is LOCKED during a reopen. The page keeps its booting screen
+until the readings are back after the second one: once in 11 launches with two
+inputs both read -0.55 ms LOCKED until then (2026-12-25).
 
 ## 6.11 DeckLink IP HD Optical: what it reads by itself (2026-12-23)
 
@@ -852,6 +854,26 @@ starts on the network at the QR's T, within 0.04 ms, in 1080p59.94,
 1080p29.97, 720p59.94 and 1080i59.94. VALID takes both off (`first_line_ns()`), so the loop reads
 about 0. The card stamps pictures on its own frame boundary, so Latency moves
 in whole frames there.
+
+**Sources off house timing (2026-12-25).** The loop was sent through a format
+converter whose vertical reference offset moves the picture within the frame,
+at 1080p59.94. Packet captures of the converter's output gave the real delay
+at offset 0 and 562 lines; at 281 and 843 it is calculated.
+
+| offset | picture delay | Latency | lip sync expected | lip sync read |
+|---|---|---|---|---|
+| 0 | 16.62 ms | 16.55 to 16.78 ms | -15.21 ms | -15.19 to -15.21 ms |
+| 281 lines | 4.15 ms | -0.06 ms | -2.69 ms | -2.69 ms |
+| 562 lines | 8.31 ms | -0.06 to 0.11 ms | -6.86 ms | -6.87 ms |
+| 843 lines | 12.5 ms | 0.06 ms | -11.03 ms | -11.04 to -11.11 ms |
+
+Lip sync is right everywhere. Latency is low by the time from the last frame
+boundary to the picture's start, up to one frame. The converter's 1080i59.94
+output read one field low even at offset 0, because its first field starts
+half a frame off the grid. The time from stamp to callback, the stream times
+and the sound sample counts are the same as for a source on house timing, so
+VALID can neither correct this nor warn.
+
 The step-by-step timing is in "DeckLink IP card: timing and latency reference"
 (https://claude.ai/artifact/1ZAMSiyc3Ryfxyhngi9vSW).
 
@@ -876,9 +898,6 @@ VALID reopens the input after each (spec §5.2).
 - At some openings one group of channels sat one sample (0.02 ms) from the
   others for the whole run, seen in a test program. That is within reach of
   the coherence column, which shows 0.01 samples.
-- Sources that are not on house timing: none was available. Latency is the
-  reading in doubt there, because the card stamps frames on its own frame
-  boundary.
 
 ## 6.12 DeckLink IP HD Optical: repeated and lost sound (2026-12-23)
 
@@ -903,7 +922,27 @@ callback can run late. The next one follows about 1 ms later with a picture
 and no sound, and that sound (800 or 801 samples) never comes. A small
 program without VALID shows it too. The callback thread now runs at the
 highest priority on Windows: 7 losses in 60 s of heavy load became none on a
-plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it.
+plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it; 6.13 says
+what VALID does then.
+
+## 6.13 DeckLink IP HD Optical: a picture without its sound (2026-12-25)
+
+With two 1080p59.94 inputs and the output running, the card now and then
+hands over a picture without a sound packet, and that sound never comes: 10
+times in 21 minutes, nine of them one picture's 800 or 801 samples, once two pictures'
+1602. The next packet is in its right place. The driver's callback was on
+time in each case, and only one input was affected at a time.
+
+A gap in the packet times restarted the measurement, so an input lost its
+readings for about ten seconds each time. VALID now puts silence in the gap
+(two pictures at most, three times a minute) and goes on. Nothing is timed
+on an edge within 50 ms of it. With pieces taken out at random places in the
+signal, every remaining VALID and BLITS reading was the same as with the
+sound whole, to 0.0001 ms, and all channels stayed LOCKED. A change of the
+source or the card's own displacement (6.9) at the same moment still shows.
+
+The count is on the page (Settings, Status: Missing audio filled) and in the
+log (`audio_filled`).
 
 ## 7. Not yet verified
 
@@ -925,6 +964,11 @@ plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it.
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
   §6.12, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
+- **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
+  tagged as interlaced reads 8.35 ms low (sound early): half a field pair,
+  because both fields show the same instant while the reader takes the second
+  one as half a frame later. Seen with a file (2026-12-25), no such plant
+  signal tried. A true 1080i59.94 source is right.
 - **Gap depth / mono-sum diagnostic (§6.3).** The gap floor is not
   perfectly silent — low-level carrier leakage around −60 dBFS is present
   near the end of some gaps, far below the −20 dB full-break threshold, so

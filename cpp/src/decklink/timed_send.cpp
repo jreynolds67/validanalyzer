@@ -13,6 +13,9 @@ namespace {
 constexpr int kSoundLeaves = 2;
 constexpr double kWakeMarginUs = 1500;     // a slot closer than this is left for the next one
 constexpr long long kLostSlots = 4;        // past this the card's sound has run out (kAudioAheadFrames)
+// With pictures leaving at the second boundary: a copy that ends this long
+// before the first one can leave there instead. Measured about 1 ms.
+constexpr double kEdgeUs = 1000;
 constexpr int kMaxFailures = 120;          // sends or clock reads refused in a row
 
 void raise(std::atomic<double>& worst, double v) {   // one writer
@@ -108,6 +111,8 @@ SendStats TimedSender::stats() const {
     s.worst_copy_ms = worst_copy_ms_;
     s.worst_late_ms = worst_late_ms_;
     s.start_us = start_us_;
+    s.early_start = early_start_;
+    s.first_copy_ms = first_copy_ms_;
     switch (why_.load()) {
         case Why::None: break;
         case Why::NoSound: s.restart_reason = "the card ran out of sound"; break;
@@ -179,6 +184,21 @@ void TimedSender::top_up() {
         if (took == 0) return;
         have += took;
         skip_sound(audio_next_ + took);
+    }
+}
+
+// The card's clock and this machine's, read together: held between the two,
+// the QR codes' time would be late by as much. Better the last one than that.
+void TimedSender::note_time(std::int64_t k, double leaves_us) {
+    Clock c;
+    for (int i = 0; i < 4; ++i) {
+        const auto before = Host::now();
+        if (!port_.clock(c)) return;
+        const auto took = Host::now() - before;
+        if (took > std::chrono::microseconds(200) && (i < 3 || picture0_ns_ != 0)) continue;
+        picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>((before + took / 2).time_since_epoch()).count() +
+                       std::llround(1e3 * (leaves_us - c.now_us) - 1e9 * double(k) * den_ / num_);
+        return;
     }
 }
 
@@ -304,9 +324,11 @@ void TimedSender::run() {
         const auto t0 = Host::now();
         const bool ok = port_.send(p.frame);
         const double copy_ms = std::chrono::duration<double, std::milli>(Host::now() - t0).count();
-        const double to_go_us = leaves_ * period_us_ - at_us_ - (c.now_us - at);
-        picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count() +
-                       std::llround(1e3 * to_go_us - 1e9 * double(k) * den_ / num_);
+        note_time(k, at - at_us_ + leaves_ * period_us_);
+        if (first && ok) {
+            first_copy_ms_ = copy_ms;
+            early_start_ = leaves_ > 1 && c.now_us + 1000 * copy_ms < at - at_us_ + period_us_ - kEdgeUs;
+        }
         if (ok) ++sent_;
         if (copy_ms > kSlowCopyMs) ++slow_;
         raise(worst_copy_ms_, copy_ms);

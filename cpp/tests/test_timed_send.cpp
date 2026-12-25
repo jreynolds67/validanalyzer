@@ -47,6 +47,7 @@ struct Fmt {
     int num = 60000, den = 1001;
     decklink::SendTiming timing{12.65, 2};
     double period_us() const { return 1e6 * den / num; }
+    int copy_ms = 1;             // how long the card takes for a picture
     std::int64_t S(std::int64_t k) const { return k * 48000 * den / num; }
 };
 const Fmt k1080p59, k25{25, 1, {3.0, 1, 2.0}}, k23{24000, 1001, {3.0, 1, 2.0}}, k29{30000, 1001, {3.0, 1, 2.0}},
@@ -100,7 +101,7 @@ struct FakeCard final : TimedSender::Port {
             shown.push_back({slot, std::int64_t(reinterpret_cast<std::intptr_t>(f)) - 1, (t - slot * kPeriod) / 1000,
                              double(first_sample) + played, opened});
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1 + stall_ms.exchange(0)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(fmt.copy_ms + stall_ms.exchange(0)));
         return !refuse;
     }
     std::uint32_t audio_buffered() override { std::lock_guard<std::mutex> lk(m); return std::uint32_t(left()); }
@@ -232,6 +233,9 @@ void test_plain(const Fmt& f, const char* what) {
         }
         check_place(r, what);
         CHECK(r.snd.stats().timed && r.snd.stats().at_ms == f.timing.at_ms);
+        // This card takes a picture in a millisecond: too fast where it must
+        // not leave at the first boundary.
+        CHECK(r.snd.stats().early_start == (f.timing.leaves == 2));
         {
             // The frame boundary of the first picture, whose sound may have
             // been started a frame before.
@@ -243,6 +247,24 @@ void test_plain(const Fmt& f, const char* what) {
         CHECK(!r.snd.stream_time_s());
         break;
     }
+}
+
+// A first picture that the card takes too fast can leave a frame early, where
+// it must not leave at the first boundary (1080p59.94).
+void test_early_start() {
+    const auto early = [](Fmt f, int copy_ms, double at_least_ms, double at_most_ms) {
+        f.copy_ms = copy_ms;
+        for (int i = 0; i < 6; ++i) {       // a busy host sends late or copies slowly: again
+            Rig r(30, f);
+            run_ms(300);
+            const auto st = r.snd.stats();
+            const double took = st.first_copy_ms + st.worst_late_ms;
+            if (st.first_copy_ms > 0 && took >= at_least_ms && took <= at_most_ms) return st.early_start ? 1 : 0;
+        }
+        return -1;
+    };
+    CHECK(early(k1080p59, 1, 0, 2.8) == 1);
+    CHECK(early(k1080p59, 4, 3.2, 100) == 0);
 }
 
 void test_missed_slot(const Fmt& f) {
@@ -350,6 +372,7 @@ int main() {
     test_plain(k25, "1080p25");
     test_plain(k29, "1080p29.97");
     test_plain(k23, "1080p23.98");
+    test_early_start();
     test_missed_slot(k1080p59);
     test_missed_slot(k25);
     test_starved();

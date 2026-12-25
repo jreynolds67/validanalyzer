@@ -34,6 +34,7 @@ public:
 
     void push_frame(const video::Frame& f, double t_s) override;
     void push_audio(std::span<const double> interleaved, int channels, double t_s) override;
+    void sound_missing(double t0_s, double t1_s) override;
     void discontinuity(const std::string& why, double t_s) override;
     void restart(const std::string& why, double t_s) override;
     void flush() override;
