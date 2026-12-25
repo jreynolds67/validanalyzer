@@ -3085,6 +3085,7 @@ const TIPS = {
   vt_content: ["Content", `How much later this input's picture is than the reference input's when both show the same source. It reads 0.0 ms when both paths have the same delay, and can measure up to ±2 s. The reference always reads 0.0.
     Each extra frame sync, scaler or switcher in one path usually adds a frame or more, which is 16.7 ms at 59.94.`],
   vt_latency: ["Latency", `How long the picture took to get here from the generator, using the time in its QR code. Looped straight back it is near 0, also through the DeckLink IP card, whose own delay is taken off. Each video device in between adds to it, often by a frame.
+    On the DeckLink IP card, a source that is not on house timing reads too low, by up to one frame, and the analyzer cannot detect it. Measure the delay of such a source with an ST 2110 analyzer. Lip sync is not affected.
     The (n/5) is how far to trust it, set by the worse of the two clocks: 4 is a good local NTP server and 2 typical internet NTP. The analyzer's own clock runs on NTP, so 4 is the most it shows. A reading more than about 1 ms below 0 means the clocks disagree.`],
   // Status & Controls
   sc: ["Status & Controls", `What the analyzer is receiving and how it is timed, with the controls for listening, Settings and full screen below. A yellow UNCAL or red OFFSETS ACTIVE badge here means the readings need care.`],
