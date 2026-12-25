@@ -29,7 +29,7 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 | M2 characterization — video | Done. Auto-acquires clock geometry, detects the flash vertex, tracks the hand at 1.5000°/frame, and verifies the §3.4 decode rule to 0.47 ms. |
 | M1 capture + recorder | Capture and generator playout written against the DeckLink SDK 16.6 (`cpp/src/decklink`), tested end to end through a software mock card, and run on a DeckLink IP HD Optical (ST 2110 in, generator out) since 2026-12-23; not yet calibrated. Recorder not started. |
 | M3 decoders — Python reference | Done and **frozen** (2026-12-05, spec §5.2c). Kept as the oracle for the C++ port and as the file toolkit; not extended further. |
-| User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate, colour and size). The Python desktop GUI (`python_deprecated/filemode/gui`) is retired. |
+| User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, coherence reference), with every page choosing its own input. The Python desktop GUI (`python_deprecated/filemode/gui`) is retired. |
 | File input mode | Done in C++ (`valid run` with a file input, `valid analyze`). The Python file tools are kept, frozen, in `python_deprecated/filemode/`. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
 | M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), DeckLink input (in use on a DeckLink IP HD Optical since 2026-12-23), embedded web UI. Next: `valid calibrate`. |
@@ -358,32 +358,29 @@ the path's K_cal (about 20 s). Until then the page shows "VALID system is
 booting" and offset/tone changes are refused (HTTP 409); the configured
 offsets go back on air afterwards.
 
-**Live preview.** The picture the analyzer is measuring (in colour, 640 px wide,
-30 fps by default — every second frame of a 59.94 input), with the acquired
-geometry drawn over it: clock ring, hand band and event angle. A misplaced
-clock or a band off the hand is obvious there. Frames are copied and
-JPEG-encoded only while someone is watching, and only at the preview rate:
-≈ 2 ms per preview frame and ≈ 15 kB per frame. Measured on the 1080p file,
-the preview adds about a tenth of one core at 30 fps or at full rate, next
-to ~70 % for the analyzer itself; per viewer it is ≈ 0.5 MB/s (4 Mbit/s) at
-30 fps and ≈ 0.9 MB/s (7.5 Mbit/s) at full rate. A browser tab in the
-background stops its stream. The rate (1 fps up to **Full rate**, every
-frame: 59.94/60) can be changed, or the preview turned off, from the
-Controls panel; `web.preview.fps` sets the default (0–60).
+**Live preview.** The picture the analyzer is measuring (4:2:0 color, 1280 px
+wide, 30 fps by default: every second frame of a 59.94 input), with the
+acquired geometry drawn over it: clock ring, hand band and event angle. A
+misplaced clock or a band off the hand is obvious there. Every input's
+picture is encoded all the time, watched or not, on a low-priority thread of
+its own, so opening a page adds no load beside the analyzer; all viewers of
+an input share one encoding. The source attaches chroma only to the frames
+the preview takes (the analysis never sees it), and the 709 picture is
+converted to the 601 matrix browsers decode JPEG with. A browser tab in the
+background stops its stream. Size, rate and quality are set in the
+configuration only: `web.preview.width`, `web.preview.fps` (up to 60, 0 for no
+preview) and `web.preview.quality`; 1920 at 60 fps is about four and a half
+times the encoding of the default.
 
-**Colour, size and full screen.** The preview is 4:2:0 colour by default:
-the source attaches chroma only to the frames the preview takes (the
-analysis never sees it), and the 709 picture is converted to the 601
-matrix browsers decode JPEG with. **Controls › Preview colour** switches to
-**Luma**, the grey picture the analyzer measures. Colour costs ≈ 0.3 ms more
-encoding per frame at 640 px, plus ≈ 0.9 ms to unpack chroma from a 1080p
-v210 capture, and ≈ 7 kB more per frame. **Preview resolution** (640, 960, 1280,
-1920) trades sharpness, mainly full screen, against cost: 1280 is about
-four times the encoding of 640 (≈ 7 ms colour). The full-screen button on
+**Two inputs, several operators.** Every page looks at the input picked with
+Video Timing's Ref (or the keys **1** and **2**), and that choice is the
+browser's own: one operator can look at input 1 while another looks at
+input 2. Tables, meters, picture and Listen follow it. Both inputs are
+measured and encoded either way.
+
+The full-screen button on
 the picture (or **F**, or a double-click) shows the picture and overlay
-together full screen; **Esc** leaves. **O** toggles the overlay at any time,
-and with two inputs **1** and **2** choose the one shown (Video Timing's
-Ref). The keys do nothing while a field is being typed in.
+together full screen; **Esc** leaves. **O** toggles the overlay at any time. The keys do nothing while a field is being typed in.
 
 The input is read on its own capture thread (spec §5.3) into a ~1 s queue,
 and the 16 channels are analysed in parallel, so the per-second analysis
@@ -392,8 +389,8 @@ bursts never hold up the input or the preview.
 **Controls.** The page draws whatever controls the analyzer declares
 (buttons, toggles, choices, in groups), so adding one is a server-side
 change only. Today: *Restart measurement* (re-acquires clock, band and
-tones; asks first), *Insert log marker*, *Preview rate*, *Preview color/luma*
-and *Preview resolution*. Each operation
+tones; asks first), *Insert log marker* and *Coherence reference*.
+Each operation
 is applied on the measurement thread between frames and written to the log
 as a `control` line with the requesting address.
 
@@ -485,7 +482,8 @@ trusted management network. `"static_dir": "cpp/web"` serves the page from
 disk instead of the compiled-in copy, so it can be edited with a browser
 reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
 `/api/preview.mjpg`, `/api/preview.stream`, `/api/preview.jpg`, `/api/controls`,
-`POST /api/controls/<id>` with `{"value": …}`, and with the generator
+`POST /api/controls/<id>` with `{"value": …}` (status, events and preview
+take `?input=2` for the second input), and with the generator
 enabled `GET`/`PUT /api/generator`, `PUT /api/generator/offsets`,
 `PUT /api/generator/tones` and
 `GET /api/generator/fonts/<name>`.

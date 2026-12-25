@@ -58,8 +58,7 @@
       "enabled": true,
       "fps": 30,
       "width": 1280,
-      "quality": 70,
-      "color": true
+      "quality": 70
     },
     "controls": {
       "enabled": true

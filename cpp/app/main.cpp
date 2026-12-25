@@ -118,6 +118,7 @@ int cmd_run(int argc, char** argv) {
 
     std::unique_ptr<web::Server> web;
     if (cfg.web_enabled) {
+        cfg.web.inputs = static_cast<int>(cfg.inputs.size());
         web = std::make_unique<web::Server>(cfg.web);
         try {
             web->start();

@@ -3,6 +3,7 @@
 #include "valid/idents.hpp"
 #include "valid/jpeg.hpp"
 #include "valid/json.hpp"
+#include "valid/low_priority.hpp"
 #include "valid/password.hpp"
 #include "valid/utc.hpp"
 
@@ -10,6 +11,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -83,13 +85,6 @@ constexpr double kLayoutIntervalS = 0.1;  // per peer, /api/generator/layout
 // few kB/s; this is plenty for any link, and keeps max_backlog_bytes honest.
 constexpr int kEventSndBuf = 128 * 1024;
 constexpr const char* kBoundary = "validframe";
-constexpr const char* kPreviewControl = "preview_fps";
-constexpr const char* kColorControl = "preview_color";
-constexpr const char* kWidthControl = "preview_width";
-
-// The preview's own controls, kept across set_controls().
-bool server_control(const std::string& id) { return id == kPreviewControl || id == kColorControl || id == kWidthControl; }
-
 double now_s() {
     using namespace std::chrono;
     return duration<double>(steady_clock::now().time_since_epoch()).count();
@@ -147,12 +142,6 @@ bool loopback_host(const std::string& host_header) {
     return h == "localhost" || h.rfind("127.", 0) == 0;
 }
 
-std::string fps_value(double fps) {
-    char b[32];
-    std::snprintf(b, sizeof b, "%g", fps);
-    return b;
-}
-
 std::string control_json(const Control& c) {
     std::string ch = "[";
     for (const auto& x : c.choices) {
@@ -192,52 +181,62 @@ struct Server::Client {
     double opened = 0;
     double last_send = 0;      // last byte sent (keepalive pings)
     double last_progress = 0;  // last time the backlog was empty or shrank (stall detection)
+    int input = 0;                   // the input it looks at, from 0
+    long long preview_seq = 0;       // Preview, Snapshot: the last picture sent, or not wanted
     int listen_l = 0, listen_r = 0;  // Listen: 0-based channels
     bool listen_all = false;         // Listen: every channel, odd left / even right
 };
 
+// What one input shows: its status, its preview and its sound for Listen.
+struct Server::Input {
+    // Under Server::mu_.
+    std::string status = "{}";
+    double status_at = 0;  // when set_status() last ran (0: never)
+
+    // Which frames are taken (offer_frame's thread only, except the atomic).
+    double next_due = 0;  // wall time the next preview frame is due
+    double last_offer = 0, in_period = 0;
+    bool color_seen = false;
+    int chroma_skips = 0;
+    std::atomic<bool> want_chroma{false};
+
+    // The newest taken frame, waiting for the encoder.
+    struct Picture {
+        std::vector<std::uint8_t> luma;
+        std::vector<std::uint8_t> chroma;  // Cb plane then Cr plane; empty: luma only
+        int w = 0, h = 0, cw = 0, ch = 0;
+        double t = 0;
+    };
+    std::mutex frame_mu;
+    std::condition_variable frame_cv;
+    Picture frame;
+    bool fresh = false, stop = false;
+
+    // The newest encoded picture, for the server thread.
+    struct Jpeg {
+        std::string data, meta;
+    };
+    std::mutex jpeg_mu;
+    std::shared_ptr<const Jpeg> jpeg;
+    std::atomic<long long> encoded{0};  // which one `jpeg` is, from 1
+    std::thread encoder;
+
+    // Audio offered since the server thread last took it, capped.
+    std::mutex au_mu;
+    std::vector<float> au_buf;
+    int au_channels = 0;
+    std::atomic<int> au_rate{48000};
+    std::atomic<int> listeners{0};
+};
+
 Server::Server(Options opt) : opt_(std::move(opt)) {
-    preview_fps_ = opt_.preview ? std::max(0.0, opt_.preview_fps) : 0.0;
-    if (opt_.preview) {
-        Control c;
-        c.id = kPreviewControl;
-        c.label = "Preview rate";
-        c.kind = Control::Kind::Choice;
-        c.group = "Preview";
-        c.help = "Frames per second sent to browsers watching the preview. Full rate sends every frame (59.94 or 60). "
-                 "Off stops encoding entirely.";
-        c.choices = {{"0", "Off"}, {"1", "1 fps"}, {"5", "5 fps"}, {"10", "10 fps"}, {"15", "15 fps"}, {"30", "30 fps"}, {"60", "Full rate"}};
-        c.value = fps_value(preview_fps_.load());
-        if (std::none_of(c.choices.begin(), c.choices.end(), [&](const Choice& x) { return x.value == c.value; }))
-            c.choices.push_back({c.value, c.value + " fps"});
-        controls_.push_back(std::move(c));
+    for (int i = 0; i < std::max(1, opt_.inputs); ++i) inputs_.push_back(std::make_unique<Input>());
+    if (opt_.preview_fps <= 0) opt_.preview = false;
+    opt_.preview_width = std::max(64, opt_.preview_width);
+}
 
-        preview_color_ = opt_.preview_color;
-        Control col;
-        col.id = kColorControl;
-        col.label = "Preview color/luma";
-        col.kind = Control::Kind::Choice;
-        col.group = "Preview";
-        col.help = "Color sends the picture as 4:2:0 Y'CbCr; Luma sends the grey picture the analyzer measures. "
-                   "Color costs about a third more encoding, and only while someone watches.";
-        col.choices = {{"color", "Color"}, {"luma", "Luma"}};
-        col.value = opt_.preview_color ? "color" : "luma";
-        controls_.push_back(std::move(col));
-
-        preview_width_ = std::max(64, opt_.preview_width);
-        Control wc;
-        wc.id = kWidthControl;
-        wc.label = "Preview resolution";
-        wc.kind = Control::Kind::Choice;
-        wc.group = "Preview";
-        wc.help = "Width the preview is scaled to (never above the source's). Larger is sharper full screen but costs "
-                  "more to encode and send: 1280 is about four times the work of 640.";
-        wc.choices = {{"640", "640 × 360"}, {"960", "960 × 540"}, {"1280", "1280 × 720"}, {"1920", "1920 × 1080"}};
-        wc.value = std::to_string(preview_width_.load());
-        if (std::none_of(wc.choices.begin(), wc.choices.end(), [&](const Choice& x) { return x.value == wc.value; }))
-            wc.choices.push_back({wc.value, wc.value});
-        controls_.push_back(std::move(wc));
-    }
+Server::Input* Server::input_at(int input) const {
+    return input >= 0 && input < static_cast<int>(inputs_.size()) ? inputs_[static_cast<std::size_t>(input)].get() : nullptr;
 }
 
 Server::~Server() { stop(); }
@@ -283,164 +282,196 @@ void Server::start() {
     set_nonblocking(s);
     listen_ = static_cast<std::intptr_t>(s);
     running_ = true;
+    if (opt_.preview)
+        for (auto& in : inputs_) in->encoder = std::thread([this, p = in.get()] { encode_loop(*p); });
     thread_ = std::thread([this] { loop(); });
 }
 
 void Server::stop() {
     if (!running_.exchange(false)) return;
     if (thread_.joinable()) thread_.join();
+    for (auto& in : inputs_) {
+        {
+            std::lock_guard<std::mutex> lk(in->frame_mu);
+            in->stop = true;
+        }
+        in->frame_cv.notify_all();
+        if (in->encoder.joinable()) in->encoder.join();
+    }
     close_sock(static_cast<sock_t>(listen_));
     listen_ = -1;
 }
 
-void Server::set_status(std::string json) {
+void Server::set_status(std::string json, int input) {
     std::lock_guard<std::mutex> lk(mu_);
-    status_ = std::move(json);
-    status_at_ = now_s();
+    const double now = now_s();
+    for (int i = 0; i < static_cast<int>(inputs_.size()); ++i) {
+        if (input != kAllInputs && input != i) continue;
+        Input& in = *inputs_[static_cast<std::size_t>(i)];
+        in.status = json;
+        in.status_at = now;
+    }
 }
 
-std::string Server::alive_event() {
+std::string Server::alive_event(int input) {
     std::lock_guard<std::mutex> lk(mu_);
+    const double at = inputs_[static_cast<std::size_t>(input)]->status_at;
     char age[32] = "null";
-    if (status_at_ > 0) std::snprintf(age, sizeof age, "%.1f", now_s() - status_at_);
+    if (at > 0) std::snprintf(age, sizeof age, "%.1f", now_s() - at);
     return std::string("event: alive\ndata: {\"status_age_s\":") + age + "}\n\n";
 }
 
-void Server::publish(const std::string& type, const std::string& json) {
+void Server::publish(const std::string& type, const std::string& json, int input) {
     std::string msg = "event: " + type + "\ndata: " + json + "\n\n";
     std::lock_guard<std::mutex> lk(mu_);
-    pending_.push_back(std::move(msg));
+    pending_.push_back({input, std::move(msg)});
     while (pending_.size() > 4096) pending_.pop_front();  // server thread stalled: drop oldest
 }
 
 // ---- preview --------------------------------------------------------------
 
-void Server::offer_frame(const video::Frame& f, double stream_t) {
-    if (preview_demand_.load(std::memory_order_relaxed) == 0) {
-        pv_want_chroma_.store(false, std::memory_order_relaxed);
-        return;
-    }
-    const double fps = preview_fps_.load(std::memory_order_relaxed);
-    if (fps <= 0 || !f.data || f.width <= 0 || f.height <= 0) {
-        pv_want_chroma_.store(false, std::memory_order_relaxed);
-        return;
-    }
+long long Server::preview_frames_encoded(int input) const {
+    const Input* in = input_at(input);
+    return in ? in->encoded.load() : 0;
+}
+
+bool Server::preview_wants_color(int input) const {
+    const Input* in = input_at(input);
+    return in && in->want_chroma.load(std::memory_order_relaxed);
+}
+
+void Server::offer_frame(const video::Frame& f, double stream_t, int input) {
+    Input* p = input_at(input);
+    if (!p || !opt_.preview || !f.data || f.width <= 0 || f.height <= 0) return;
+    Input& in = *p;
+    const double fps = opt_.preview_fps;
     const double now = now_s();
     // Input frame interval on the wall clock (smoothed), to tell whether the
     // next frame will be taken.
-    if (pv_last_offer_ > 0) {
-        const double d = std::clamp(now - pv_last_offer_, 0.001, 0.2);
-        pv_in_period_ = pv_in_period_ > 0 ? 0.9 * pv_in_period_ + 0.1 * d : d;
+    if (in.last_offer > 0) {
+        const double d = std::clamp(now - in.last_offer, 0.001, 0.2);
+        in.in_period = in.in_period > 0 ? 0.9 * in.in_period + 0.1 * d : d;
     }
-    pv_last_offer_ = now;
-    const bool color = preview_color_.load(std::memory_order_relaxed);
+    in.last_offer = now;
     // Chroma is asked of the source only for frames likely to be taken, so
     // at 30 fps from 59.94 Hz every other frame costs no chroma unpack.
     auto want_next = [&](double next_due) {
-        pv_want_chroma_.store(color && now + 1.25 * pv_in_period_ >= next_due - 0.25 / fps, std::memory_order_relaxed);
+        in.want_chroma.store(now + 1.25 * in.in_period >= next_due - 0.25 / fps, std::memory_order_relaxed);
     };
     // A fixed schedule (not "period since the last one taken"), with a
     // quarter-period of slack, so arrival jitter costs no frames: 30 fps from
     // a 59.94 Hz input is every second frame. After a gap the schedule
     // restarts rather than catching up in a burst.
-    const double period = 1.0 / fps, due = pv_next_due_.load(std::memory_order_relaxed);
+    const double period = 1.0 / fps, due = in.next_due;
     if (now < due - 0.25 * period) {
         want_next(due);
         return;
     }
-    // Due, colour wanted, and this source gives colour, but this frame came
-    // without it (asked too late): take the next one instead of flashing a
-    // grey frame. A source that stops giving colour falls back after three.
-    if (color && !f.has_color() && pv_color_seen_ && pv_chroma_skips_ < 3) {
-        ++pv_chroma_skips_;
-        pv_want_chroma_.store(true, std::memory_order_relaxed);
+    // Due, and this source gives colour, but this frame came without it
+    // (asked too late): take the next one instead of flashing a grey frame.
+    // A source that stops giving colour falls back after three.
+    if (!f.has_color() && in.color_seen && in.chroma_skips < 3) {
+        ++in.chroma_skips;
+        in.want_chroma.store(true, std::memory_order_relaxed);
         return;
     }
-    pv_chroma_skips_ = 0;
-    pv_color_seen_ = f.has_color();
+    in.chroma_skips = 0;
+    in.color_seen = f.has_color();
     // The schedule follows the arrival phase a little (a quarter of each
     // taken frame's lateness, within the slack), so the chroma prediction
     // above stays right when frames arrive consistently late against where
     // the schedule was first anchored (timer jitter on a busy host).
-    const double next_due = due + period < now
-                                ? now + period
-                                : due + period + 0.25 * std::clamp(now - due, -0.25 * period, 0.25 * period);
-    pv_next_due_ = next_due;
-    want_next(next_due);
-    std::lock_guard<std::mutex> lk(pv_mu_);
-    pv_raw_.resize(static_cast<std::size_t>(f.width) * static_cast<std::size_t>(f.height));
-    for (int y = 0; y < f.height; ++y)
-        std::memcpy(pv_raw_.data() + static_cast<std::size_t>(y) * f.width, f.data + y * f.stride,
-                    static_cast<std::size_t>(f.width));
-    if (f.has_color() && preview_color_.load(std::memory_order_relaxed)) {
-        const std::size_t plane = static_cast<std::size_t>(f.chroma_width) * static_cast<std::size_t>(f.chroma_height);
-        pv_chroma_.resize(2 * plane);
-        for (int y = 0; y < f.chroma_height; ++y) {
-            std::memcpy(pv_chroma_.data() + static_cast<std::size_t>(y) * f.chroma_width, f.cb + y * f.chroma_stride,
-                        static_cast<std::size_t>(f.chroma_width));
-            std::memcpy(pv_chroma_.data() + plane + static_cast<std::size_t>(y) * f.chroma_width,
-                        f.cr + y * f.chroma_stride, static_cast<std::size_t>(f.chroma_width));
+    in.next_due = due + period < now ? now + period
+                                     : due + period + 0.25 * std::clamp(now - due, -0.25 * period, 0.25 * period);
+    want_next(in.next_due);
+    {
+        std::lock_guard<std::mutex> lk(in.frame_mu);
+        Input::Picture& pic = in.frame;
+        pic.luma.resize(static_cast<std::size_t>(f.width) * static_cast<std::size_t>(f.height));
+        for (int y = 0; y < f.height; ++y)
+            std::memcpy(pic.luma.data() + static_cast<std::size_t>(y) * f.width, f.data + y * f.stride,
+                        static_cast<std::size_t>(f.width));
+        if (f.has_color()) {
+            const std::size_t plane = static_cast<std::size_t>(f.chroma_width) * static_cast<std::size_t>(f.chroma_height);
+            pic.chroma.resize(2 * plane);
+            for (int y = 0; y < f.chroma_height; ++y) {
+                std::memcpy(pic.chroma.data() + static_cast<std::size_t>(y) * f.chroma_width, f.cb + y * f.chroma_stride,
+                            static_cast<std::size_t>(f.chroma_width));
+                std::memcpy(pic.chroma.data() + plane + static_cast<std::size_t>(y) * f.chroma_width,
+                            f.cr + y * f.chroma_stride, static_cast<std::size_t>(f.chroma_width));
+            }
+            pic.cw = f.chroma_width;
+            pic.ch = f.chroma_height;
+        } else {
+            pic.chroma.clear();
+            pic.cw = pic.ch = 0;
         }
-        pv_cw_ = f.chroma_width;
-        pv_ch_ = f.chroma_height;
-    } else {
-        pv_chroma_.clear();
-        pv_cw_ = pv_ch_ = 0;
+        pic.w = f.width;
+        pic.h = f.height;
+        pic.t = stream_t;
+        in.fresh = true;
     }
-    pv_w_ = f.width;
-    pv_h_ = f.height;
-    pv_t_ = stream_t;
-    ++pv_seq_;
+    in.frame_cv.notify_one();
 }
 
-void Server::encode_preview(std::vector<Client>& clients, double now) {
-    static thread_local std::vector<std::uint8_t> raw, chroma;
-    int w = 0, h = 0, cw = 0, ch = 0;
-    double t = 0;
-    {
-        std::lock_guard<std::mutex> lk(pv_mu_);
-        if (pv_seq_ == pv_encoded_seq_) return;
-        pv_encoded_seq_ = pv_seq_;
-        raw.swap(pv_raw_);
-        chroma.swap(pv_chroma_);
-        w = pv_w_;
-        h = pv_h_;
-        cw = pv_cw_;
-        ch = pv_ch_;
-        t = pv_t_;
+void Server::encode_loop(Input& in) {
+    this_thread_can_wait();  // a late preview picture is skipped; a late measurement is not
+    Input::Picture pic;
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lk(in.frame_mu);
+            in.frame_cv.wait(lk, [&] { return in.fresh || in.stop; });
+            if (in.stop) return;
+            in.fresh = false;
+            std::swap(pic, in.frame);  // the buffers go back and forth
+        }
+        const int w = pic.w, h = pic.h, cw = pic.cw, ch = pic.ch;
+        int ow = 0, oh = 0;
+        // Not "small": rpcndr.h (via winsock2.h) defines it as a macro.
+        auto scaled = jpeg::downscale(pic.luma.data(), w, h, w, opt_.preview_width, ow, oh);
+        const bool color = cw > 0 && ch > 0 && pic.chroma.size() == 2 * static_cast<std::size_t>(cw) * ch;
+        auto out = std::make_shared<Input::Jpeg>();
+        if (color) {
+            // Chroma straight from the source's subsampled planes to the
+            // preview's 4:2:0 size, then BT.709 -> the BT.601 matrix JPEG
+            // decoders assume (HD sources), at preview size where it is cheap.
+            const int pcw = (ow + 1) / 2, pch = (oh + 1) / 2;
+            const auto plane = static_cast<std::size_t>(cw) * ch;
+            auto cb = jpeg::resize_area(pic.chroma.data(), cw, ch, cw, pcw, pch);
+            auto cr = jpeg::resize_area(pic.chroma.data() + plane, cw, ch, cw, pcw, pch);
+            if (h >= 720) jpeg::bt709_to_jfif(scaled.data(), ow, oh, cb.data(), cr.data());
+            out->data = jpeg::encode_ycc420(scaled.data(), ow, oh, ow, cb.data(), cr.data(), pcw, opt_.preview_quality);
+        } else {
+            out->data = jpeg::encode_gray(scaled.data(), ow, oh, ow, opt_.preview_quality);
+        }
+        char meta[192];
+        std::snprintf(meta, sizeof meta, "X-Stream-Time: %.3f\r\nX-Source-Size: %dx%d\r\nX-Preview-Color: %d\r\n", pic.t,
+                      w, h, color ? 1 : 0);
+        out->meta = meta;
+        std::lock_guard<std::mutex> lk(in.jpeg_mu);
+        in.jpeg = std::move(out);
+        ++in.encoded;
     }
-    int ow = 0, oh = 0;
-    // Not "small": rpcndr.h (via winsock2.h) defines it as a macro.
-    const auto scaled = jpeg::downscale(raw.data(), w, h, w, preview_width_.load(), ow, oh);
-    const bool color = cw > 0 && ch > 0 && chroma.size() == 2 * static_cast<std::size_t>(cw) * ch;
-    std::string jpg;
-    if (color) {
-        // Chroma straight from the source's subsampled planes to the
-        // preview's 4:2:0 size, then BT.709 -> the BT.601 matrix JPEG
-        // decoders assume (HD sources), at preview size where it is cheap.
-        const int pcw = (ow + 1) / 2, pch = (oh + 1) / 2;
-        const auto plane = static_cast<std::size_t>(cw) * ch;
-        auto cb = jpeg::resize_area(chroma.data(), cw, ch, cw, pcw, pch);
-        auto cr = jpeg::resize_area(chroma.data() + plane, cw, ch, cw, pcw, pch);
-        auto yy = scaled;
-        if (h >= 720) jpeg::bt709_to_jfif(yy.data(), ow, oh, cb.data(), cr.data());
-        jpg = jpeg::encode_ycc420(yy.data(), ow, oh, ow, cb.data(), cr.data(), pcw, opt_.preview_quality);
-    } else {
-        jpg = jpeg::encode_gray(scaled.data(), ow, oh, ow, opt_.preview_quality);
-    }
-    ++encoded_;
-    char meta[192];
-    std::snprintf(meta, sizeof meta, "X-Stream-Time: %.3f\r\nX-Source-Size: %dx%d\r\nX-Preview-Color: %d\r\n", t, w, h,
-                  color ? 1 : 0);
+}
+
+void Server::send_previews(std::vector<Client>& clients, double now) {
     for (auto& c : clients) {
-        if (c.fd == kBad) continue;
+        if (c.fd == kBad || (c.kind != Client::Kind::Preview && c.kind != Client::Kind::Snapshot)) continue;
+        if (!c.out.empty()) continue;  // still sending the last picture: the ones in between are skipped
+        Input& in = *inputs_[static_cast<std::size_t>(c.input)];
+        if (in.encoded.load() == c.preview_seq) continue;
+        std::shared_ptr<const Input::Jpeg> pic;
+        {
+            std::lock_guard<std::mutex> lk(in.jpeg_mu);
+            pic = in.jpeg;
+            c.preview_seq = in.encoded.load();
+        }
         if (c.kind == Client::Kind::Preview) {
-            if (!c.out.empty()) continue;  // still sending the last frame: this one is skipped
             c.out = std::string("--") + kBoundary + "\r\nContent-Type: image/jpeg\r\nContent-Length: " +
-                    std::to_string(jpg.size()) + "\r\n" + meta + "\r\n" + jpg + "\r\n";
+                    std::to_string(pic->data.size()) + "\r\n" + pic->meta + "\r\n" + pic->data + "\r\n";
             c.last_progress = now;
-        } else if (c.kind == Client::Kind::Snapshot) {
-            c.out = response(200, "OK", "image/jpeg", jpg, meta);
+        } else {
+            c.out = response(200, "OK", "image/jpeg", pic->data, pic->meta);
             c.kind = Client::Kind::Request;
             c.closing = true;
         }
@@ -455,34 +486,36 @@ constexpr double kListenHoldS = 1.0;      // audio held for the server thread at
 constexpr double kListenBacklogS = 0.5;   // a listener this far behind skips audio rather than lag
 }  // namespace
 
-void Server::offer_audio(std::span<const double> x, int channels, int sample_rate) {
-    if (n_listen_.load(std::memory_order_relaxed) == 0 || channels <= 0) return;
-    au_rate_ = sample_rate;
-    std::lock_guard<std::mutex> lk(au_mu_);
-    if (au_channels_ != channels) { au_buf_.clear(); au_channels_ = channels; }
+void Server::offer_audio(std::span<const double> x, int channels, int sample_rate, int input) {
+    Input* in = input_at(input);
+    if (!in || in->listeners.load(std::memory_order_relaxed) == 0 || channels <= 0) return;
+    in->au_rate = sample_rate;
+    std::lock_guard<std::mutex> lk(in->au_mu);
+    if (in->au_channels != channels) { in->au_buf.clear(); in->au_channels = channels; }
     const std::size_t cap = static_cast<std::size_t>(kListenHoldS * sample_rate) * static_cast<std::size_t>(channels);
-    if (au_buf_.size() + x.size() > cap) au_buf_.clear();  // server thread fell behind: drop, don't grow
-    au_buf_.insert(au_buf_.end(), x.begin(), x.end());
+    if (in->au_buf.size() + x.size() > cap) in->au_buf.clear();  // server thread fell behind: drop, don't grow
+    in->au_buf.insert(in->au_buf.end(), x.begin(), x.end());
 }
 
-void Server::send_listen(std::vector<Client>& clients, double now) {
-    if (n_listen_.load() == 0) return;
+void Server::send_listen(std::vector<Client>& clients, double now, int input) {
+    Input& in = *inputs_[static_cast<std::size_t>(input)];
+    if (in.listeners.load() == 0) return;
     std::vector<float> a;
     int nch = 0;
     {
-        std::lock_guard<std::mutex> lk(au_mu_);
-        a.swap(au_buf_);
-        nch = au_channels_;
+        std::lock_guard<std::mutex> lk(in.au_mu);
+        a.swap(in.au_buf);
+        nch = in.au_channels;
     }
     if (a.empty() || nch <= 0) return;
     const std::size_t frames = a.size() / static_cast<std::size_t>(nch);
-    const std::size_t cap = static_cast<std::size_t>(kListenBacklogS * au_rate_.load()) * 4;
+    const std::size_t cap = static_cast<std::size_t>(kListenBacklogS * in.au_rate.load()) * 4;
     auto s16 = [](float v) {
         const float c = std::clamp(v, -1.0f, 1.0f) * 32767.0f;
         return static_cast<std::int16_t>(std::lround(c));
     };
     for (auto& c : clients) {
-        if (c.fd == kBad || c.kind != Client::Kind::Listen) continue;
+        if (c.fd == kBad || c.kind != Client::Kind::Listen || c.input != input) continue;
         if (c.out.size() > cap) continue;  // not keeping up: skip this audio
         const int l = std::min(c.listen_l, nch - 1), r = std::min(c.listen_r, nch - 1);
         // All channels: odd ones (1, 3, ...) left, even ones right, each side scaled
@@ -518,13 +551,7 @@ void Server::send_listen(std::vector<Client>& clients, double now) {
 void Server::set_controls(std::vector<Control> controls) {
     {
         std::lock_guard<std::mutex> lk(mu_);
-        controls_.erase(std::remove_if(controls_.begin(), controls_.end(),
-                                       [](const Control& c) { return !server_control(c.id); }),
-                        controls_.end());
-        for (auto& c : controls) {
-            if (server_control(c.id)) continue;
-            controls_.push_back(std::move(c));
-        }
+        controls_ = std::move(controls);
     }
     publish("controls", controls_json(nullptr));
 }
@@ -596,16 +623,6 @@ void Server::handle_control(Client& c, const std::string& id, const std::string&
         }
         if (!code) {
             if (it->kind != Control::Kind::Button) it->value = act.value;
-            if (id == kPreviewControl) {
-                preview_fps_ = std::stod(act.value);
-                act.applied = true;
-            } else if (id == kColorControl) {
-                preview_color_ = act.value == "color";
-                act.applied = true;
-            } else if (id == kWidthControl) {
-                preview_width_ = std::max(64, std::stoi(act.value));
-                act.applied = true;
-            }
             actions_.push_back(act);
             while (actions_.size() > 256) actions_.erase(actions_.begin());
         }
@@ -1458,6 +1475,14 @@ void Server::handle_request(Client& c) {
     c.in.clear();
     const auto q = target.find('?');
     const std::string path = target.substr(0, q);
+    auto arg = [&](const char* key) {  // a number in the query, 0 without it
+        const std::string qs = q == std::string::npos ? std::string() : "&" + target.substr(q + 1);
+        const std::string k = "&" + std::string(key) + "=";
+        const auto at = qs.find(k);
+        return at == std::string::npos ? 0 : std::atoi(qs.c_str() + at + k.size());
+    };
+    int input = arg("input") - 1;
+    if (!input_at(input)) input = 0;
     const std::string control_prefix = "/api/controls/";
 
     if (method == "POST" && path.rfind(control_prefix, 0) == 0 && path.size() > control_prefix.size()) {
@@ -1511,7 +1536,7 @@ void Server::handle_request(Client& c) {
         std::string st;
         {
             std::lock_guard<std::mutex> lk(mu_);
-            st = status_;
+            st = inputs_[static_cast<std::size_t>(input)]->status;
         }
         c.out = response(200, "OK", "application/json", st);
     } else if (path == "/api/controls") {
@@ -1523,27 +1548,32 @@ void Server::handle_request(Client& c) {
             std::string st;
             {
                 std::lock_guard<std::mutex> lk(mu_);
-                st = status_;
+                st = inputs_[static_cast<std::size_t>(input)]->status;
             }
+            c.input = input;
             c.kind = Client::Kind::Events;
             c.closing = false;
             ++n_clients_;
             setsockopt(c.fd, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&kEventSndBuf), sizeof kEventSndBuf);
             c.out = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n"
                     "Connection: keep-alive\r\nX-Accel-Buffering: no\r\n\r\nretry: 2000\n\n"
-                    "event: status\ndata: " + st + "\n\n" + alive_event();  // how old that status already is
+                    "event: status\ndata: " + st + "\n\n" + alive_event(input);  // how old that status already is
         }
     } else if (path == "/api/preview.mjpg" || path == "/api/preview.stream" || path == "/api/preview.jpg") {
-        if (!opt_.preview || preview_fps_.load() <= 0) {
+        if (!opt_.preview) {
             c.out = response(503, "Service Unavailable", "text/plain", "preview is off\n");
         } else if (path == "/api/preview.jpg") {
             c.kind = Client::Kind::Snapshot;  // answered by the next encoded frame
+            c.input = input;
+            c.preview_seq = inputs_[static_cast<std::size_t>(input)]->encoded.load();
             c.closing = false;
         } else if (n_preview_.load() >= opt_.max_preview_clients) {
             c.out = response(503, "Service Unavailable", "text/plain", "too many preview viewers\n", "Retry-After: 5\r\n");
         } else {
             c.kind = Client::Kind::Preview;
             c.closing = false;
+            c.input = input;
+            c.preview_seq = inputs_[static_cast<std::size_t>(input)]->encoded.load();  // from the next one on
             ++n_preview_;
             // preview.stream: the same parts as plain bytes, for the page's
             // fetch() reader (Safari refuses to stream a multipart/x-mixed-replace
@@ -1557,20 +1587,6 @@ void Server::handle_request(Client& c) {
     } else if (path == "/api/listen.stream") {
         // ?l=CH&r=CH, 1-based; r=0 (or absent) plays l on both sides.
         // ?mix=all: every channel, odd ones left, even ones right.
-        auto arg = [&](const char* key) {
-            if (q == std::string::npos) return 0;
-            const std::string qs = target.substr(q + 1);
-            const std::string k = std::string(key) + "=";
-            std::size_t at = 0;
-            while (at < qs.size()) {
-                const auto amp = qs.find('&', at);
-                const std::string kv = qs.substr(at, amp == std::string::npos ? std::string::npos : amp - at);
-                if (kv.rfind(k, 0) == 0) return std::atoi(kv.c_str() + k.size());
-                if (amp == std::string::npos) break;
-                at = amp + 1;
-            }
-            return 0;
-        };
         const bool all = q != std::string::npos &&
                          ("&" + target.substr(q + 1) + "&").find("&mix=all&") != std::string::npos;
         const int l = all ? 1 : arg("l"), r = all ? 0 : arg("r");
@@ -1581,12 +1597,14 @@ void Server::handle_request(Client& c) {
         } else {
             c.kind = Client::Kind::Listen;
             c.closing = false;
+            c.input = input;
             c.listen_l = l - 1;
             c.listen_r = (r ? r : l) - 1;
             c.listen_all = all;
             ++n_listen_;
+            ++inputs_[static_cast<std::size_t>(input)]->listeners;
             c.out = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\n"
-                    "X-Content-Type-Options: nosniff\r\nX-Sample-Rate: " + std::to_string(au_rate_.load()) +
+                    "X-Content-Type-Options: nosniff\r\nX-Sample-Rate: " + std::to_string(inputs_[static_cast<std::size_t>(input)]->au_rate.load()) +
                     "\r\nX-Channels: 2\r\nAccess-Control-Expose-Headers: X-Sample-Rate\r\nConnection: close\r\n\r\n";
         }
     } else if (path == "/favicon.ico") {
@@ -1604,9 +1622,10 @@ void Server::loop() {
     const sock_t lsock = static_cast<sock_t>(listen_);
     std::vector<Client> clients;
     char buf[4096];
+    bool streaming = false;  // someone watches a preview or listens
     while (running_.load()) {
         // Distribute published events.
-        std::deque<std::string> msgs;
+        std::deque<Pending> msgs;
         {
             std::lock_guard<std::mutex> lk(mu_);
             msgs.swap(pending_);
@@ -1616,8 +1635,9 @@ void Server::loop() {
             if (c.fd == kBad) continue;
             if (c.kind == Client::Kind::Events) {
                 if (c.out.empty()) c.last_progress = now;  // nothing owed: not stalled
-                for (const auto& m : msgs) c.out += m;
-                if (c.out.empty() && now - c.last_send > kAliveS) c.out += alive_event();  // both ends notice a dead link
+                for (const auto& m : msgs)
+                    if (m.input == kAllInputs || m.input == c.input) c.out += m.msg;
+                if (c.out.empty() && now - c.last_send > kAliveS) c.out += alive_event(c.input);  // both ends notice a dead link
             } else if (c.kind == Client::Kind::Preview || c.kind == Client::Kind::Listen) {
                 if (c.out.empty()) c.last_progress = now;
             } else if (c.kind == Client::Kind::Snapshot && now - c.opened > kSnapshotWaitS) {
@@ -1635,8 +1655,8 @@ void Server::loop() {
                 (c.out.size() > opt_.max_backlog_bytes || (!c.out.empty() && now - c.last_progress > opt_.stall_s)))
                 close_client(c);
         }
-        encode_preview(clients, now);
-        send_listen(clients, now);
+        send_previews(clients, now);
+        for (int i = 0; i < static_cast<int>(inputs_.size()); ++i) send_listen(clients, now, i);
 
         fd_set rd, wr;
         FD_ZERO(&rd);
@@ -1650,8 +1670,8 @@ void Server::loop() {
             maxfd = std::max(maxfd, c.fd);
         }
         // The wait bounds publish latency, and the preview's: at full rate a
-        // frame arrives every 16.7 ms and must be encoded before the next.
-        timeval tv{0, preview_demand_.load() > 0 ? 4000 : 20000};
+        // picture arrives every 16.7 ms and must be sent before the next.
+        timeval tv{0, streaming ? 4000 : 20000};
         const int n = ::select(static_cast<int>(maxfd + 1), &rd, &wr, nullptr, &tv);
         if (n < 0) {  // e.g. EINTR; never spin on a persistent error
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1717,8 +1737,10 @@ void Server::loop() {
         clients.erase(std::remove_if(clients.begin(), clients.end(), [](const Client& c) { return c.fd == kBad; }),
                       clients.end());
         int ev = 0, pv = 0, snap = 0, ls = 0;
+        std::vector<int> listeners(inputs_.size(), 0);
         for (const auto& c : clients) {
             ls += c.kind == Client::Kind::Listen;
+            if (c.kind == Client::Kind::Listen) ++listeners[static_cast<std::size_t>(c.input)];
             ev += c.kind == Client::Kind::Events;
             pv += c.kind == Client::Kind::Preview;
             snap += c.kind == Client::Kind::Snapshot;
@@ -1726,7 +1748,8 @@ void Server::loop() {
         n_clients_ = ev;
         n_preview_ = pv;
         n_listen_ = ls;
-        preview_demand_ = pv + snap + ls;
+        for (std::size_t i = 0; i < inputs_.size(); ++i) inputs_[i]->listeners = listeners[i];
+        streaming = pv + snap + ls > 0;
     }
     // Shutting down: deliver what was published last (typically the stop
     // record), giving clients a short grace period, then close.
@@ -1734,7 +1757,8 @@ void Server::loop() {
         std::lock_guard<std::mutex> lk(mu_);
         for (auto& c : clients)
             if (c.kind == Client::Kind::Events && c.fd != kBad)
-                for (const auto& m : pending_) c.out += m;
+                for (const auto& m : pending_)
+                    if (m.input == kAllInputs || m.input == c.input) c.out += m.msg;
         pending_.clear();
     }
     const double deadline = now_s() + kShutdownGraceS;
@@ -1753,7 +1777,7 @@ void Server::loop() {
     for (auto& c : clients) close_client(c);
     n_clients_ = 0;
     n_preview_ = 0;
-    preview_demand_ = 0;
+    n_listen_ = 0;
 }
 
 }  // namespace valid::web

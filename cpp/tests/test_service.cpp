@@ -216,9 +216,9 @@ std::string sh(const std::string& cmd) {
 }
 
 // The status a web::Server holds, via a real request.
-std::string web_status(web::Server& ws) {
+std::string web_status(web::Server& ws, int input = 1) {
     ws.start();
-    const std::string url = "curl -s http://127.0.0.1:" + std::to_string(ws.port()) + "/api/status";
+    const std::string url = "curl -s http://127.0.0.1:" + std::to_string(ws.port()) + "/api/status?input=" + std::to_string(input);
     std::string body;
     if (std::FILE* p = popen(url.c_str(), "r")) {
         char buf[4096];
@@ -642,6 +642,7 @@ void test_two_inputs(const fs::path& root) {
     gen::LoopbackSource b(gc, lo);
     web::Options wo;
     wo.port = 0;
+    wo.inputs = 2;
     web::Server ws(wo);
     std::ostringstream out;
     const auto sum = service::run(cfg, std::vector<source::Source*>{&a, &b}, {&out}, no_stop, &ws);
@@ -665,7 +666,12 @@ void test_two_inputs(const fs::path& root) {
                                               std::to_string(m2) + ")");
     expect(ended2, "input 2 ending is an event; input 1 carries on");
     const json::Value* last = nullptr;
-    for (const auto& l : lines) if (l.string("type") == "status") last = &l;
+    int of2 = 0;
+    for (const auto& l : lines) {
+        if (l.string("type") != "status") continue;
+        if (l.find("input")->as_number() == 1) last = &l;
+        else ++of2;
+    }
     const auto* vt = last ? last->find("video_timing") : nullptr;
     const auto* rows = vt ? vt->find("inputs") : nullptr;
     bool ok = rows && rows->is_array() && rows->as_array().size() == 2 && vt->find("ref")->as_number() == 1;
@@ -683,6 +689,17 @@ void test_two_inputs(const fs::path& root) {
     expect(ok, "Video Timing: two rows, input 1 the reference at 0.0, QR state on each, input 2 ENDED");
     expect(last && last->find("input")->as_number() == 1 && last->find("inputs")->as_number() == 2,
            "the status shows input 1 of 2");
+    expect(of2 >= 1, "input 2 has its own status lines (" + std::to_string(of2) + ")");
+    // Each page looks at the input it chose, which is then its reference.
+    if (const auto body = web_status(ws, 2); body.empty()) {
+        std::printf("  skip curl not available: input 2's page not checked\n");
+    } else {
+        const auto s2 = json::parse(body);
+        const auto* v2 = s2.find("video_timing");
+        expect(s2.find("input")->as_number() == 2 && v2->find("ref")->as_number() == 2 &&
+                   v2->find("inputs")->as_array()[1].find("ref")->as_bool() && s2.string("state") == "ENDED",
+               "input 2's page: its own state, itself the reference");
+    }
 }
 
 // The sound of an ST 2110 card moves without a word from the card: VALID

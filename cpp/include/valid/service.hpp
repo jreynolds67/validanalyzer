@@ -36,7 +36,7 @@
 //                   "buffer_s": 10 },   // capture card only; see below
 //     "web": { "enabled": true, "host": "127.0.0.1", "port": 8080,
 //              "static_dir": "",
-//              "preview": { "enabled": true, "fps": 30, "width": 640, "quality": 70 },
+//              "preview": { "enabled": true, "fps": 30, "width": 1280, "quality": 70 },
 //              "controls": { "enabled": true } },
 //     "generator": { "enabled": true, "text_file": "generator_text.json",
 //                    "fonts_dir": "fonts" }
@@ -64,7 +64,7 @@
 // (and not disabled): /api/status carries the display model built here,
 // /api/events every log line plus status updates twice a second. Frames
 // are offered to the live preview; the operator controls declared in run()
-// (restart, log marker; the server adds the preview rate) are applied
+// (restart, log marker, coherence reference) are applied
 // between units and each logged as a "control" line.
 //
 // "buffer_s": how many seconds of a capture card's input may wait while the
