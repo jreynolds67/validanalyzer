@@ -89,7 +89,7 @@ std::string Panel::state_json() const {
         .add("max_text_bytes", static_cast<long long>(idents::kMaxTextBytes))
         .add("min_size", idents::kMinSize, 3).add("max_size", idents::kMaxSize, 3).add("max_pos", idents::kMaxPos, 3);
     json::Object extra;
-    extra.add_raw("fonts", json_list(fonts_)).add("warning", warning_)
+    extra.add_raw("fonts", json_list(fonts_)).add("warning", warning_.empty() ? refused_ : warning_)
         .add_raw("limits", limits.str())
         .add_raw("offsets", idents::to_json(offsets_)).add_raw("tones", idents::to_json(tones_))
         .add_raw("tone_names", json_list(idents::tone_names())).add("live_tones", static_cast<bool>(hooks_.live_tones)).add("live", hooks_.live_name)
@@ -116,9 +116,10 @@ void Panel::loop() {
                     // Already validated by the server; parsed again against
                     // the font list as it is now.
                     idents::Text t = idents::parse(json::parse(a.text_json), idents::font_list(opt_.fonts_dir));
+                    const std::string font = t.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / t.font).string();
+                    if (hooks_.check_font && !font.empty()) hooks_.check_font(font);
                     idents::save(opt_.text_file, t);
-                    if (hooks_.live_text)
-                        hooks_.live_text(t, t.font.empty() ? std::string() : (fs::path(opt_.fonts_dir) / t.font).string());
+                    if (hooks_.live_text) hooks_.live_text(t, font);
                     {
                         std::lock_guard<std::mutex> lk(mu_);
                         text_ = std::move(t);
@@ -205,6 +206,17 @@ void Panel::loop() {
                     warning_ = std::string("generator picture setting not applied: ") + e.what();
                 }
                 changed = true;
+            }
+        }
+        if (hooks_.live_error) {
+            std::string e = hooks_.live_error();
+            if (!e.empty()) e = "the generator refused the last change and keeps its old settings: " + e;
+            std::unique_lock<std::mutex> lk(mu_);
+            if (e != refused_) {
+                refused_ = e;
+                changed = true;
+                lk.unlock();
+                if (!e.empty()) event(e);
             }
         }
         if (clk::now() >= next_scan) {

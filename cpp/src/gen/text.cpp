@@ -87,6 +87,8 @@ TextRenderer::TextRenderer(const std::string& path) : impl_(std::make_unique<Imp
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("cannot open font '" + path + "'");
     impl_->data.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    // An empty file has nothing for the font reader to look at.
+    if (impl_->data.empty()) throw std::runtime_error("font '" + path + "' is empty");
     const int offset = stbtt_GetFontOffsetForIndex(impl_->data.data(), 0);
     if (offset < 0 || !stbtt_InitFont(&impl_->info, impl_->data.data(), offset))
         throw std::runtime_error("cannot load font '" + path + "' (TTF/OTF with TrueType outlines expected)");

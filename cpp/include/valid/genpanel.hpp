@@ -38,6 +38,12 @@ struct Hooks {
     // loopback, spec 15): saved text and keyed offsets are applied to it
     // live. The analyzer is never told -- it sees only the new signal.
     std::function<void(const idents::Text&, const std::string& font_path)> live_text;
+    // Throws when the generator could not draw text with this font file;
+    // asked before the text is saved.
+    std::function<void(const std::string& font_path)> check_font;
+    // Why the generator turned down the last change, which it finds out only
+    // when it builds it ("" = it did not).
+    std::function<std::string()> live_error;
     std::function<void(const idents::Offsets&)> live_offsets;
     std::function<void(const idents::Tones&)> live_tones;
     std::function<void(bool)> live_qr;  // show/hide the generator's QR code
@@ -101,6 +107,7 @@ private:
     bool edge_markers_ = true;
     std::vector<std::string> fonts_;
     std::string warning_;  // shown on the page, e.g. an unreadable saved file
+    std::string refused_;  // hooks_.live_error(), shown when there is no warning_
 };
 
 }  // namespace valid::genpanel
