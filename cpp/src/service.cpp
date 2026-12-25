@@ -86,7 +86,7 @@ bool get_bool(const json::Value& v, std::string_view key, bool dflt, const std::
 gen::GeneratorConfig parse_generator(const json::Value& in, const fs::path& base, const std::string& where) {
     gen::GeneratorConfig g;
     try {
-        g.format = gen::find_format(in.string("format").value_or("1080p59.94"));
+        g.format = gen::find_offered_format(in.string("format").value_or("1080p59.94"));
         g.background = gen::parse_background(in.string("background").value_or("pathological"));
         g.audio.tone_dbfs = in.number("level_dbfs").value_or(g.audio.tone_dbfs);
         // As valid generate --level-dbfs: this level goes on the wire.
@@ -225,6 +225,7 @@ Config load_config(const std::string& path) {
             x.decklink_channels = static_cast<int>(in->number("channels").value_or(16));
             const bool mock = x.decklink_device == "mock";
             try {
+                gen::find_offered_format(x.decklink_mode);   // the card's modes have the same names
                 decklink::find_mode(x.decklink_mode);
             } catch (const std::exception& e) {
                 throw std::runtime_error(path + ": " + where + ".mode: " + e.what());

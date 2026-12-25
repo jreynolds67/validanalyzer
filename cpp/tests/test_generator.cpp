@@ -39,6 +39,17 @@ static void test_formats() {
     CHECK(g.samples_per_cycle() == 192000);
     CHECK(find_format("1080p29.97").frames_per_cycle == 120);
     CHECK(find_format("1080p23.98").samples_per_cycle() == 192192);
+    // 25 and 50 Hz work, but nobody can choose them.
+    CHECK(offered_formats() == " 720p59.94 1080p59.94 1080p29.97 1080p23.98 1080p24 1080i59.94");
+    for (const auto& a : all_formats()) {
+        bool refused = false;
+        try {
+            CHECK(find_offered_format(a.name) == a);
+        } catch (const std::invalid_argument&) {
+            refused = true;
+        }
+        CHECK(refused == !a.offered());
+    }
 }
 
 // BLITS per EBU Tech 3304: 13.4 s loop, idents L R C LFE Ls Rs at 0.8 s

@@ -65,6 +65,25 @@ bool throws(const fs::path& cfg) {
     return false;
 }
 
+// 25 and 50 Hz are not offered: not as an input, the loopback or the output.
+void test_formats_offered() {
+    std::printf("formats a config can name\n");
+    const auto d = tmp_dir();
+    const auto cfg = [&](const std::string& in, const std::string& out) {
+        write(d / "f.json", R"({"input":{"type":"decklink","device":"mock","mode":")" + in +
+            R"("},"output":{"type":"decklink","device":"mock","format":")" + out + R"("},"profile_dir":"."})");
+        return throws(d / "f.json");
+    };
+    const auto loop = [&](const std::string& f) {
+        write(d / "f.json", R"({"input":{"type":"generator","format":")" + f + R"("},"profile_dir":"."})");
+        return throws(d / "f.json");
+    };
+    for (const char* f : {"1080p59.94", "720p59.94", "1080i59.94"}) expect(!cfg(f, f), std::string(f) + " accepted");
+    for (const char* f : {"1080p50", "720p50", "1080i50", "1080p25"})
+        expect(cfg(f, "1080p59.94") && cfg("1080p59.94", f) && loop(f), std::string(f) + " refused");
+    expect(!loop("1080p59.94"), "1080p59.94 loopback accepted");
+}
+
 void test_json() {
     std::printf("json writer\n");
     json::Object o;
@@ -979,6 +998,7 @@ int main(int argc, char** argv) {
         if (!test_end_to_end(root)) return 77;
     } else {
         test_json();
+        test_formats_offered();
         test_live_buffer();
         test_config();
         test_calibration();
