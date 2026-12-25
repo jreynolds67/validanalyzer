@@ -120,6 +120,12 @@ DeckLinkSource::Stats DeckLinkSource::stats() const {
     return stats_;
 }
 
+std::optional<double> DeckLinkSource::closed_for_s() const {
+    std::lock_guard<std::mutex> lk(m_);
+    if (!resting_) return std::nullopt;
+    return std::max(0.0, std::chrono::duration<double>(rest_until_ - std::chrono::steady_clock::now()).count());
+}
+
 void DeckLinkSource::push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale) {
     Item it;
     it.kind = Item::Kind::Discontinuity;
