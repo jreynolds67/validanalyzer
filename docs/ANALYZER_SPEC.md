@@ -48,6 +48,8 @@ Build a dedicated-PC application that:
 
 **Changed 2026-12-24 (Jack's decision):** 1080i59.94 and 1080i50 are in scope on a DeckLink input and output, and in files. Each field is one picture at its own moment, half a frame apart, upper field first, and is measured as such (§6.6 step 6). Still no raster-position correction.
 
+**Changed 2026-12-25 (Jack's decision):** 25 and 50 Hz are out of scope for now: VALID is for North America, and there is no real 50 Hz source to check against. The config, the generator and the profiles no longer offer them. The code stays free of frame-rate constants and is still tested at 50 Hz, so the rules above hold and the formats can come back.
+
 **Changed 2026-12-15 (Jack's decision):** the Glass and MatchBox QR payload is now decoded and generated, in the format worked out from captured codes in `QR Notes.md` (§4.3). It gives absolute latency and the phone model. **Still out of scope:** generating Hitomi's proprietary "advanced signature" patterns. The generator emits only the documented legacy VALID/GLITS-compatible structure. Relative camera-to-camera latency (no decode required) is a supported future feature.
 
 ---
@@ -613,7 +615,7 @@ Must pass before production use:
 | BLITS support | Elevated from "future" to planned (§3.7: first-party generators assign BLITS1/BLITS2 per channel as normal practice). Structure per EBU Tech 3304 + an M2 characterization recording of a BLITS-configured generator. Coherence readout applies to BLITS channels (§3.6). |
 | Cross-family epoch alignment | Unverified whether the generator aligns GLITS/BLITS1/BLITS2 sequence epochs to each other and to the family-locked circle (§3.7). Evidence for: §3.6 screenshot shows all families reporting AV timing simultaneously. Resolve with one M2 recording of a mixed-family configuration; until then the §7 family gate withholds cross-family numbers. |
 | DeckLink IP stream count | The DeckLink IP HD Optical has 2 inputs and 2 outputs, as two devices of one each (Blackmagic's specification). VALID uses 1 output with 1 or 2 inputs. Two inputs need timed sending in 1080p59.94 and 1080i59.94 (§15.3). Two outputs with two inputs left too little margin in tests and are not offered (2026-12-24). The CLI still refuses at startup, naming the missing stream, if a configured stream cannot be opened. |
-| Interlaced sources | 1080i59.94 and 1080i50 are measured by field on a DeckLink input and from files (2026-12-24, §6.6 step 6). Checked on the card with our own generator only. A file is read by its field order tag: one tagged the wrong way still reads, about 0.2 ms off. |
+| Interlaced sources | 1080i59.94 is measured by field on a DeckLink input and from files (2026-12-24, §6.6 step 6). Checked on the card with our own generator only. A file is read by its field order tag: one tagged the wrong way still reads, about 0.2 ms off. |
 | Glass phone-model emission latency | Per-model K_cal profiles (§8.3). |
 | Glass QR payload | Decoded since 2026-12-15 (§4.3). Fields 04, 05, 06 and 09 and the generator status bytes are still not understood; they are passed through, never interpreted. Not yet tested against a real Hitomi Analyser. |
 | Audio embedded groups 3–4 mangled by upstream gear | Per-channel presence detection + status display handles gracefully. |

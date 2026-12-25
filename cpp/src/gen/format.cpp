@@ -32,7 +32,7 @@ VideoFormat VideoFormat::field_format() const {
     return f;
 }
 
-const std::vector<VideoFormat>& supported_formats() {
+const std::vector<VideoFormat>& all_formats() {
     static const std::vector<VideoFormat> formats = [] {
         std::vector<VideoFormat> v = {
             make("720p59.94", 1280, 720, 60000, 1001),
@@ -57,11 +57,22 @@ const std::vector<VideoFormat>& supported_formats() {
 }
 
 VideoFormat find_format(const std::string& name) {
-    for (const auto& f : supported_formats())
+    for (const auto& f : all_formats())
         if (f.name == name) return f;
-    std::string known;
-    for (const auto& f : supported_formats()) known += " " + f.name;
-    throw std::invalid_argument("unknown format '" + name + "'; supported:" + known);
+    throw std::invalid_argument("unknown format '" + name + "'; supported:" + offered_formats());
+}
+
+VideoFormat find_offered_format(const std::string& name) {
+    const VideoFormat f = find_format(name);
+    if (!f.offered()) throw std::invalid_argument(name + ": 25 and 50 Hz formats are not supported; supported:" + offered_formats());
+    return f;
+}
+
+std::string offered_formats() {
+    std::string names;
+    for (const auto& f : all_formats())
+        if (f.offered()) names += " " + f.name;
+    return names;
 }
 
 }  // namespace valid::gen
