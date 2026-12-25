@@ -356,6 +356,10 @@ add_executable(test_input_group tests/test_input_group.cpp)
 target_link_libraries(test_input_group PRIVATE valid_decklink)
 add_test(NAME input_group COMMAND test_input_group)
 
+add_executable(test_missing_sound tests/test_missing_sound.cpp)
+target_link_libraries(test_missing_sound PRIVATE valid_core valid_decklink)
+add_test(NAME missing_sound COMMAND test_missing_sound "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
 add_executable(test_interlaced tests/test_interlaced.cpp)
 target_link_libraries(test_interlaced PRIVATE valid_core valid_decklink)
 add_test(NAME interlaced COMMAND test_interlaced "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles")
@@ -422,7 +426,10 @@ add_test(NAME st2110 COMMAND test_st2110)
 
 add_executable(test_utc tests/test_utc.cpp)
 target_link_libraries(test_utc PRIVATE valid_utc)
+# Alone: beside a test that keeps every core busy, Windows took over 200 ms to
+# wake the test's time server.
 add_test(NAME utc COMMAND test_utc)
+set_tests_properties(utc PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(test_jpeg tests/test_jpeg.cpp)
 target_link_libraries(test_jpeg PRIVATE valid_core)

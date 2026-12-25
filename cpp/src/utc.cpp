@@ -62,6 +62,26 @@ void put64(unsigned char* p, std::uint64_t v) {
     for (int i = 7; i >= 0; --i, v >>= 8) p[i] = static_cast<unsigned char>(v & 0xff);
 }
 
+// A PC's clock drifts by a few ppm against the server: 5.5 measured on the
+// appliance. Counted against an older reply, however short its round trip.
+constexpr double kDrift = 6e-6;
+// More than the clocks can come apart by drift or slewing (which Windows and
+// ntpd do at up to 500 ppm) and the replies' own errors: it was stepped.
+constexpr double kSlew = 500e-6, kStepSlackS = 0.0005;
+// After a change of server its replies are used once one is as good as the
+// one in use, or a round trip is this short, or this many came.
+constexpr double kShortTripS = 0.002;
+constexpr int kTrustReplies = 4;
+constexpr int kFastReplies = 8;
+
+double age_s(const Sample& s, std::int64_t now_ns) { return std::fabs(static_cast<double>(now_ns - s.at_ns)) / 1e9; }
+// How far off a reply's offset can be by now.
+double error_s(const Sample& s, std::int64_t now_ns) { return s.delay_s / 2 + kDrift * age_s(s, now_ns); }
+bool stepped(const Sample& was, const Sample& now) {
+    return std::fabs(now.offset_s - was.offset_s) >
+           (now.delay_s + was.delay_s) / 2 + kSlew * age_s(was, now.at_ns) + kStepSlackS;
+}
+
 }  // namespace
 
 std::int64_t system_ns() {
@@ -157,16 +177,21 @@ void Clock::set_servers(const std::string& primary, const std::string& fallback)
         cfg_.fallback_server = fallback;
         ++generation_;
         history_.clear();
+        replies_.clear();
         primary_fails_ = 0;
         // The current correction stays until the new servers answer, so
         // the time doesn't jump back to the system clock meanwhile.
-        const double off = status_.offset_ms;
+        const double off = status_.offset_ms, delay = status_.delay_ms;
         status_ = Status{};
+        status_.delay_ms = delay;
         status_.server = primary;
         status_.primary = primary;
         status_.fallback = fallback;
         status_.offset_ms = off;
-        if (primary.empty()) offset_ns_.store(0, std::memory_order_relaxed);
+        if (primary.empty()) {
+            offset_ns_.store(0, std::memory_order_relaxed);
+            used_.reset();
+        }
     }
     cv_.notify_all();
 }
@@ -187,6 +212,7 @@ Status Clock::status() const {
     Status s = status_;
     s.synced = s.checked_ns != 0 && system_ns() - s.checked_ns < static_cast<std::int64_t>(4 * cfg_.interval_s * 1e9) &&
                history_.count(s.server) && !history_.at(s.server).empty();
+    if (used_) s.age_error_ms = 1e3 * kDrift * age_s(*used_, system_ns());
     return s;
 }
 
@@ -196,8 +222,7 @@ void Clock::feed(const Sample& s) {
 }
 
 void Clock::feed_from(const Sample& s, const std::string& server) {
-    // Another server: its offsets are not comparable with the last one's,
-    // so each server keeps its own samples.
+    // Each server keeps its own samples.
     if (s.ok && server != status_.server) status_.server = server;
     status_.on_fallback = s.ok && !status_.primary.empty() && server != status_.primary;
     if (!s.ok) {
@@ -210,16 +235,26 @@ void Clock::feed_from(const Sample& s, const std::string& server) {
         return;
     }
     auto& recent = history_[server];
+    // This machine's clock was stepped since: what came before is void.
+    std::erase_if(recent, [&](const Sample& r) { return stepped(r, s); });
     recent.push_back(s);
     while (recent.size() > 8) recent.pop_front();
-    // The shortest round trip has the least room for asymmetry.
-    const auto best = *std::min_element(recent.begin(), recent.end(),
-                                        [](const Sample& x, const Sample& y) { return x.delay_s < y.delay_s; });
+    ++replies_[server];
+    status_.checked_ns = s.at_ns;
+    // The shortest round trip has the least room for asymmetry; an old one
+    // leaves room for drift instead.
+    const auto best = *std::min_element(recent.begin(), recent.end(), [&](const Sample& x, const Sample& y) {
+        return error_s(x, s.at_ns) < error_s(y, s.at_ns);
+    });
+    // A new server's first replies can be far worse than what is in use.
+    if (used_ && !stepped(*used_, s) && replies_[server] < kTrustReplies && best.delay_s > kShortTripS &&
+        error_s(best, s.at_ns) > error_s(*used_, s.at_ns))
+        return;
+    used_ = best;
     offset_ns_.store(static_cast<std::int64_t>(std::llround(best.offset_s * 1e9)), std::memory_order_relaxed);
     status_.offset_ms = best.offset_s * 1000;
     status_.delay_ms = best.delay_s * 1000;
     status_.stratum = best.stratum;
-    status_.checked_ns = s.at_ns;
 }
 
 void Clock::run() {
@@ -258,7 +293,7 @@ void Clock::run() {
         // until 8 good replies are in, so the shortest round trip among them
         // (the one used, and what the clock quality is scored on) is found
         // within a minute of a start or a server change; then every interval.
-        const double wait = history_[used].size() >= 8 ? cfg_.interval_s : std::min(5.0, cfg_.interval_s);
+        const double wait = replies_[used] >= kFastReplies ? cfg_.interval_s : std::min(5.0, cfg_.interval_s);
         cv_.wait_for(lk, std::chrono::duration<double>(wait), [&] { return stop_ || generation_ != gen; });
     }
 }
@@ -311,7 +346,7 @@ Quality quality(const Status& ntp, const std::optional<PtpLock>& ptp) {
         if (ptp->margin_ns) q.error_s = *ptp->margin_ns * 1e-9;
     } else if (!ntp.server.empty() && ntp.synced) {
         q.kind = Quality::Kind::Ntp;
-        q.error_s = 0.5 * ntp.delay_ms * 1e-3;
+        q.error_s = (0.5 * ntp.delay_ms + ntp.age_error_ms) * 1e-3;
     }
     return q;
 }

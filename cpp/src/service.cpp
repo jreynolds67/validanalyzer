@@ -574,7 +574,7 @@ struct Lane {
     std::optional<calibration::Entry> kcal_valid, kcal_glass;
     std::string glass_cfg_mode, glass_cal_mode;
     std::unique_ptr<live::AutoReader> an;
-    utc::Timeline input_utc;
+    utc::Timeline input_utc;          // stream time on this machine's clock, see utc_of()
     std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
     std::unique_ptr<ingest::Ingest> capture;
     meter::Meter meters;
@@ -592,6 +592,7 @@ struct Lane {
     std::vector<ingest::OwnedUnit> units;
     std::size_t next = 0, measured = 0;
     std::string measure_error;        // what stopped the last measure()
+    long long sound_filled = 0;       // times the card left out sound and silence took its place
     bool first_repair = false;        // the first repaired packet is not logged yet
     long long frames = 0;
     // Built-in generator self-calibration (loopback input only).
@@ -664,11 +665,13 @@ constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
 
 // All channels moved together: by this much, and by the same within this
 // (check_moved). A steady source varies by under 0.1 ms.
+// Latency this far below 0 is not measuring noise.
+constexpr double kLatencySlackMs = 2.0;
 constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 // The move is checked once no other came for this long: someone may be
 // adjusting. The last reading stays on show until the channels are LOCKED
 // again, but not longer than kHeldS after the sound is back.
-constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0;
+constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0, kCheckMostS = 40.0;   // the last: a check without an answer
 
 // The booting screen waits no longer than this for the readings after that
 // reopen: what was LOCKED before may be gone.
@@ -982,6 +985,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     // timeline on UTC, for absolute latency against a QR code's T and for
     // Content between inputs.
     utc::Clock& clock = utc::process_clock();
+    // The correction goes on here, not on the arrivals: one that changes holds
+    // at once, not when the arrivals from before it are forgotten.
+    const auto utc_of = [&clock](const Lane& l, double stream_s) -> std::optional<std::int64_t> {
+        const auto pc = l.input_utc.to_utc(stream_s);
+        if (!pc) return std::nullopt;
+        return *pc + clock.offset_ns();
+    };
     // Auto K_cal key: GLASS:<model> from the Glass phone's QR code. A
     // model with no entry falls back to the configured key's entry.
     auto glass_model_from_qr = [&](Lane& l, double t) {
@@ -1069,6 +1079,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         // The analysis can be behind: what came before the switch is shown.
         const double back_s = *l.moved->switched_s + decklink::kSoundBackS;
+        // The sound went meanwhile: nothing is left to compare with.
+        if (l.stream_t >= back_s + kCheckMostS) {
+            lane_event(l, l.stream_t, "the move is not checked: no reading came back");
+            l.moved.reset();
+            return;
+        }
         if (!l.held && l.stream_t >= *l.moved->switched_s && l.stream_t < back_s) {
             if (auto s = l.an->snapshot(); l.locked(s)) l.held = std::move(s);
             l.held_until_s = back_s + kHeldS;
@@ -1097,8 +1113,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (l.moved) o.add("checking", true);
             write(o, "measurement");
             // Absolute latency against QR event times (QR Notes part 7).
-            if (const auto v = l.input_utc.to_utc(m.video_epoch_s))
-                l.qr->epoch(*v, l.input_utc.to_utc(m.audio_epoch_s));
+            if (const auto v = utc_of(l, m.video_epoch_s))
+                l.qr->epoch(*v, utc_of(l, m.audio_epoch_s));
             if (l.self_cal && l.self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && std::string_view(m.family) == "VALID" &&
                 m.status == analysis::Status::Locked && m.audio_epoch_s > l.self_cal_from) {
                 l.self_cal_deltas.push_back(m.delta_ms);
@@ -1118,7 +1134,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         k.add("primary", c.primary).add("fallback", c.fallback).add("on_fallback", c.on_fallback);
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
-            .add("stratum", c.stratum).add("input_on_utc", l.input_utc.to_utc(0).has_value());
+            .add("stratum", c.stratum).add("input_on_utc", utc_of(l, 0).has_value());
         if (c.error.empty()) k.add_null("error");
         else k.add("error", c.error);
         return k.str();
@@ -1128,12 +1144,16 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (!output) return "null";
         const auto st = output->stats();
         json::Object o;
-        o.add("send", st.send.timed ? "timed" : "scheduled").add("late", st.late).add("dropped", st.dropped);
+        o.add("send", st.send.timed ? "timed" : "scheduled").add("late", st.late).add("dropped", st.dropped)
+            .add("refused", st.refused).add("reopens", st.reopens);
+        if (st.error.empty()) o.add_null("error");
+        else o.add("error", st.error);
         if (st.send.timed)
             o.add("send_at_ms", st.send.at_ms, 2).add("sent", st.send.sent).add("missed_slots", st.send.missed_slots)
                 .add("starved", st.send.starved).add("restarts", st.send.restarts)
                 .add("slow_copies", st.send.slow_copies).add("worst_copy_ms", st.send.worst_copy_ms, 2)
-                .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0);
+                .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0)
+                .add("first_copy_ms", st.send.first_copy_ms, 2).add("early_start", st.send.early_start);
         return o.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).
@@ -1171,7 +1191,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         for (auto& lp : lanes) {
             Lane& l = *lp;
             const double t = l.stream_t;
-            const auto now_utc = l.input_utc.to_utc(t);
+            const auto now_utc = utc_of(l, t);
             json::Object in;
             const bool is_ref = &l == &rl;
             in.add("input", l.index + 1).add("ref", is_ref).add("format", l.format_short)
@@ -1185,13 +1205,21 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             std::optional<double> latency;
             std::optional<int> quality;
             int n = 0;
+            bool clocks_disagree = false;
             if (p && p->time_usable() && now_utc) {
                 const auto tm = l.qr->timing(*p, *now_utc);
                 latency = tm.video_ms;
                 n = tm.n;
                 quality = qrmon::clock_score(*p, ours);
+                // Seen before it was sent: the clocks are further apart than
+                // they say.
+                if (latency && *latency < -kLatencySlackMs) {
+                    quality = 0;
+                    clocks_disagree = true;
+                }
             }
-            in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours));
+            in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours))
+                .add("clocks_disagree", clocks_disagree);
             if (quality) in.add("quality", *quality);
             else in.add_null("quality");
             if (p) in.add("source_score", utc::score(qrmon::source_quality(*p, ours)));
@@ -1423,11 +1451,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("transport", transport_json(l))
             .add_raw("st2110", st2110::to_json(l.ip_now))
             .add_raw("output", output_json())
-            .add_raw("qr", l.qr->json(t, l.input_utc.to_utc(t), ours))
+            .add_raw("qr", l.qr->json(t, utc_of(l, t), ours))
             .add_raw("video_timing", video_timing(ours))
             .add_raw("channels", chans);
         if (is_card(l.src_class)) o.add("audio_repairs", l.repeats.repaired());
         else o.add_null("audio_repairs");
+        if (is_card(l.src_class)) o.add("audio_filled", l.sound_filled);
+        else o.add_null("audio_filled");
         if (log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
         if (with_events) {
@@ -1548,7 +1578,22 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             event(stream_t, "generator out: " + std::to_string(late) + " late, " + std::to_string(dropped) +
                                 " dropped frame(s) (" + std::to_string(st.late) + " / " + std::to_string(st.dropped) +
                                 " in total)");
-        if (!st.error.empty() && out_seen.error.empty()) event(stream_t, "generator out stopped: " + st.error);
+        if (!st.error.empty() && out_seen.error.empty()) event(stream_t, "generator out stopped: " + st.error + "; trying to start it again");
+        if (st.refused > out_seen.refused)
+            event(stream_t, "generator out: the card refused " + std::to_string(st.refused - out_seen.refused) + " picture(s) (" +
+                                std::to_string(st.refused) + " in total)");
+        if (st.reopens > out_seen.reopens) {
+            event(stream_t, "generator out started again, it had stopped: " + st.reopen_reason);
+            for (auto& l : lanes)
+                if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src))
+                    card->distrust("the card's output was started again, which can put received sound out of place");
+        }
+        if (st.send.early_start && !out_seen.send.early_start) {
+            char b[200];
+            std::snprintf(b, sizeof b, "generator out: the first picture reached the card too fast (%.1f ms), the pictures may leave a frame before "
+                                       "their sound; restart VALID", st.send.first_copy_ms);
+            event(stream_t, b);
+        }
         if (st.send.restarts > out_seen.send.restarts)
             event(stream_t, "generator out: picture and sound started again together, " + st.send.restart_reason + " (" +
                                 std::to_string(st.send.restarts) + " in total)");
@@ -1637,6 +1682,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     };
     auto flush_audio = [&](Lane& l) { l.repeats.flush(to_analyzer(l)); };
     auto measure_audio = [&](Lane& l, const source::Unit& u) {
+        if (u.missing) l.an->sound_missing(u.t_s, u.t_s + double(u.missing) / l.fmt.sample_rate);
         if (!is_card(l.src_class) || l.fmt.sample_rate != 48000) {
             l.an->push_audio(u.audio, u.channels, u.t_s);
             return;
@@ -1707,7 +1753,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 case source::Unit::Kind::Frame:
                     ++sum.frames;
                     ++l.frames;
-                    l.input_utc.observe(u.t_s, owned.arrived_ns + clock.offset_ns());
+                    l.input_utc.observe(u.t_s, owned.arrived_ns);
                     for (const auto& [et, text] : l.qr->take_events()) lane_event(l, et, text);
                     if (l.use_glass) glass_model_from_qr(l, u.t_s);
                     break;
@@ -1715,6 +1761,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     if (l.first_repair) {
                         l.first_repair = false;
                         lane_event(l, u.t_s, "the card repeated an audio packet from 64 ms earlier; such packets are repaired for the measurement and counted");
+                    }
+                    if (u.missing) {
+                        ++l.sound_filled;
+                        char b[128];
+                        std::snprintf(b, sizeof b, "the card left out %.1f ms of sound; the reading goes on without the cycle it touches",
+                                      1e3 * double(u.missing) / l.fmt.sample_rate);
+                        lane_event(l, u.t_s, b);
                     }
                     // The meters and Listen keep the audio as it came in.
                     if (web && shown_now) {

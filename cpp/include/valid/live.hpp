@@ -38,6 +38,7 @@
 #include "valid/qr.hpp"
 #include "valid/video.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -46,6 +47,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace valid::live {
@@ -193,11 +195,29 @@ struct Event {
 };
 
 // What the service drives: one reader per measurement mode (VALID, Glass).
+// The stretches of sound a card left out lately.
+class MissingSound {
+public:
+    void add(double t0_s, double t1_s) {
+        at_.emplace_back(t0_s, t1_s);
+        if (at_.size() > 16) at_.pop_front();
+    }
+    void clear() { at_.clear(); }
+    bool touches(double t0_s, double t1_s) const {
+        return std::any_of(at_.begin(), at_.end(), [&](const auto& m) { return m.first < t1_s && m.second > t0_s; });
+    }
+private:
+    std::deque<std::pair<double, double>> at_;
+};
+
 class Reader {
 public:
     virtual ~Reader() = default;
     virtual void push_frame(const video::Frame& f, double t_s) = 0;
     virtual void push_audio(std::span<const double> interleaved, int channels, double t_s) = 0;
+    // The sound from t0_s to t1_s never came; what push_audio() is about to
+    // bring for it is silence. The reading goes on, without a cycle it touches.
+    virtual void sound_missing(double t0_s, double t1_s) = 0;
     virtual void discontinuity(const std::string& why, double t_s) = 0;
     virtual void restart(const std::string& why, double t_s) = 0;
     virtual void flush() = 0;
@@ -217,6 +237,7 @@ public:
     void push_features(double flash_metric, std::span<const float> polar, double t_s);
     // Interleaved audio, `frames` samples per channel, first sample at t_s.
     void push_audio(std::span<const double> interleaved, int channels, double t_s) override;
+    void sound_missing(double t0_s, double t1_s) override { missing_.add(t0_s, t1_s); }
 
     // Skip acquisition with known clock geometry.
     void set_clock(const video::ClockGeometry& g, video::PolarBand band);
@@ -445,6 +466,7 @@ private:
     std::vector<Channel> ch_;
     std::optional<double> audio_t0_;     // time of absolute sample index 0
     std::int64_t audio_next_ = 0;        // absolute index of the next sample
+    MissingSound missing_;
     double last_analysis_t_ = -1e300;
 
     std::size_t f0_window_ = 0;       // samples an f0 estimate reads (see kF0EstimateMaxS)
