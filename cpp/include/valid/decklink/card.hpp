@@ -130,8 +130,8 @@ public:
 constexpr double kSoundBackS = 3.0;
 
 // How pictures reach the card. Auto: at a chosen moment of the frame
-// (timed_send.hpp) on an ST 2110 card in a format that needs it, else by the
-// driver's scheduled playback. Timed: CardError where no moment is known.
+// (timed_send.hpp) on an ST 2110 card, else by the driver's scheduled
+// playback. Timed: CardError in a format whose moment is not known.
 enum class SendMode { Auto, Scheduled, Timed };
 
 enum class Completion { Displayed, Late, Dropped, Flushed };

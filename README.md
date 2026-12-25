@@ -142,9 +142,9 @@ common settings. Settings it leaves out:
   name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`
   (how many frames are queued ahead, at most half a second of them);
   `output.send` (`"auto"`, `"scheduled"` or `"timed"`): how pictures are handed
-  to the card. `"auto"` times each one itself on an ST 2110 card in 1080p59.94,
-  where scheduled playback disturbs the sound of a second input
-  (`docs/FINDINGS.md` 6.8), and schedules them otherwise.
+  to the card. `"auto"` times each one itself on an ST 2110 card, where
+  scheduled playback can disturb the sound of a second input
+  (`docs/FINDINGS.md` 6.8), and schedules them on others.
 - Generator `voice`: spoken idents between runs of tone, as on a MatchBox
   (manual §7.2.2-7.2.4). `{"enabled": true, "tone_length_s": 48,
   "common_intro": true, "stagger": true, "lfe_sub": true, "intro": [4 texts], "group": [16 of
