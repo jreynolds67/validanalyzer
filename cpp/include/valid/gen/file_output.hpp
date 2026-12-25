@@ -1,7 +1,6 @@
 // File output engine: renders N frames of the generator into a media file
-// via ffmpeg. Stand-in for the DeckLink scheduled-playback engine (spec
-// 15.3) until hardware arrives; it consumes the generator through the same
-// stream-index interface that engine will.
+// via ffmpeg. Needs no card. It consumes the generator through the same
+// stream-index interface as the DeckLink output (decklink/playout.hpp).
 #pragma once
 
 #include <atomic>

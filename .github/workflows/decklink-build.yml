@@ -3,6 +3,8 @@
 # machine free, and cancels the job after 15 minutes without one. That is not
 # a fault in VALID; run it again by hand. Windows, the appliance target, is
 # covered on every pull request by ctest.yml.
+# No machine there has a card: what the card itself does needs a run on the
+# appliance (docs/FINDINGS.md 6.8 to 6.12).
 name: decklink-build
 
 on:

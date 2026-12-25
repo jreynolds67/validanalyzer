@@ -21,6 +21,9 @@
 namespace valid::st2110 {
 
 // The card's PTP follower state (IDeckLinkStatus / IDeckLinkStatistics).
+// The DeckLink IP HD Optical (Desktop Video 16.6) answers "not implemented"
+// for the margin and the loss-of-lock count even while locked, so both stay
+// empty there. The margin's unit is taken to be ns and has never been checked.
 struct Ptp {
     bool available = false;              // the card has a PTP clock at all (an IP card)
     bool locked = false;                 // the card reports a grandmaster (SDK: no lock = no GM identity)
