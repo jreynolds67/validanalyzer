@@ -99,9 +99,9 @@ std::shared_ptr<Card> open_card(const std::string& device) {
     throw CardError(msg);
 }
 
-std::int64_t first_line_ns(std::int64_t host_ns, std::int64_t handover_ns, std::int64_t frame_ns) {
+std::int64_t first_line_ns(std::int64_t host_ns, std::int64_t handover_ns, std::int64_t frame_ns, int held_frames) {
     if (handover_ns < 0 || handover_ns >= frame_ns) return 0;
-    return host_ns - handover_ns - frame_ns;
+    return host_ns - handover_ns - (1 + held_frames) * frame_ns;
 }
 
 }  // namespace valid::decklink
