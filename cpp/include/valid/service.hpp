@@ -152,7 +152,7 @@ struct Config {
     gen::GeneratorConfig output_generator;
 
     // "startup": a DeckLink opened while the PC is still starting can put
-    // sound out of place without a sign of it (docs/FINDINGS.md 6.9). The card
+    // sound out of place without a sign of it (docs/FINDINGS.md 6.10). The card
     // is left alone until the PC has been up for boot_wait_s, and its inputs
     // are reopened once, reopen_s after the launch. 0 turns either off; the
     // mock card needs neither.

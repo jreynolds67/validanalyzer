@@ -31,7 +31,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
+#include <streambuf>
 #include <thread>
 
 #ifdef _WIN32
@@ -633,6 +635,187 @@ void test_two_inputs(const fs::path& root) {
            "the status shows input 1 of 2");
 }
 
+// The sound of an ST 2110 card moves without a word from the card: VALID
+// reopens the input once. The card's own fault is gone then; a real change
+// of the source is still there and believed.
+void test_moved_sound(const fs::path& root) {
+    std::printf("every channel moves at once (mock ST 2110 card, real time)\n");
+    const auto d = tmp_dir();
+    json::Object in, o;
+    in.add("type", "decklink").add("device", "mock").add("mode", "720p59.94");
+    o.add_raw("input", in.str()).add("mode", "VALID").add("profile_dir", (root / "docs" / "profiles").string());
+    write(d / "mv.json", o.str());
+    auto cfg = service::load_config((d / "mv.json").string());
+    cfg.status_interval_s = 0.25;
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    card->set_ip(decklink::MockIp{});
+    decklink::PlayoutOptions po;
+    po.card = card;
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    decklink::GeneratorOutput gen_out(g, po);
+    std::atomic<bool> stop{false};
+    decklink::CaptureOptions co;
+    co.card = card;
+    co.mode = "720p59.94";
+    co.stop = &stop;
+    decklink::DeckLinkSource src(co);
+    struct Seen {
+        std::string text;             // event
+        bool locked = false;          // channel 1 of a status or measurement line
+        double raw = 0;
+        bool status = false;          // of a status line: what the page shows
+        std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now();
+    };
+    struct Lines final : std::streambuf {
+        std::mutex m;
+        std::string part;
+        std::vector<Seen> seen;
+        int overflow(int c) override {
+            if (c != '\n') { part += char(c); return c; }
+            try {
+                const auto v = json::parse(part);
+                const auto type = v.string("type");
+                std::lock_guard lk(m);
+                if (type == "event") seen.push_back({v.string("text").value_or("")});
+                if (type == "measurement" && v.number("channel") == 1.0)
+                    seen.push_back({{}, v.string("status") == "LOCKED", v.number("raw_ms").value_or(0)});
+                if (const auto* ch = v.find("channels"); type == "status" && ch && !ch->as_array().empty())
+                    seen.push_back({{}, ch->as_array()[0].string("status") == "LOCKED", ch->as_array()[0].number("raw_ms").value_or(0), true});
+            } catch (const std::exception&) {
+            }
+            part.clear();
+            return c;
+        }
+    } lines;
+    std::ostream out(&lines);
+    std::thread t([&] { service::run(cfg, src, {&out}, stop); });
+    std::size_t from = 0;
+    auto until = [&](auto pred) {     // of the lines since the last call
+        const auto t0 = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::lock_guard lk(lines.m);
+            if (std::any_of(lines.seen.begin() + long(from), lines.seen.end(), pred)) return true;
+        }
+        return false;
+    };
+    auto cut = [&] {                  // the LOCKED values since the last call
+        std::vector<double> v;
+        std::lock_guard lk(lines.m);
+        for (; from < lines.seen.size(); ++from)
+            if (lines.seen[from].locked) v.push_back(lines.seen[from].raw);
+        return v;
+    };
+    const auto near = [](const std::vector<double>& v, double x) {
+        return !v.empty() && std::all_of(v.begin(), v.end(), [&](double r) { return std::fabs(r - x) < 0.1; });
+    };
+    const auto told = [](const char* s) { return [s](const Seen& e) { return e.text.find(s) != std::string::npos; }; };
+    const auto locked = [](const Seen& e) { return e.locked; };
+    expect(until(locked), "LOCKED");
+    std::this_thread::sleep_for(std::chrono::seconds(9));   // every channel, two cycles
+    const auto v0 = cut();
+    const double raw0 = v0.empty() ? 0 : v0.back();
+    expect(near(v0, raw0), "a steady reading");
+
+    // How long until the page shows this value LOCKED; -1: not within 120 s.
+    const auto shown_after = [&](double x) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = until([&](const Seen& e) { return e.status && e.locked && std::fabs(e.raw - x) < 0.1; });
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("  %+.2f ms shown after %.1f s\n", x, ok ? s : -1.0);
+        return ok ? s : -1.0;
+    };
+    // The page while the check runs, up to its verdict: only this, LOCKED.
+    const auto steady_page = [&](const char* verdict, double x) {
+        std::lock_guard lk(lines.m);
+        int n = 0;
+        bool in = false, good = true;
+        for (const auto& e : lines.seen) {
+            if (e.text.find("checking the move") != std::string::npos) { in = true; n = 0; good = true; }
+            if (e.text.find(verdict) != std::string::npos) in = false;
+            if (!in || !e.status) continue;
+            ++n;
+            good = good && e.locked && std::fabs(e.raw - x) < 0.1;
+        }
+        return n >= 10 && good;
+    };
+    // A machine too slow for real time loses input, and the reader starts
+    // over: such a run says nothing, and is made again.
+    for (int run = 1;; ++run) {
+        std::vector<std::pair<bool, std::string>> got;
+        const auto want = [&](bool ok, const char* what) { got.emplace_back(ok, what); };
+        std::size_t first = 0;
+        {
+            std::lock_guard lk(lines.m);
+            first = lines.seen.size();
+        }
+        const long long reopens = src.stats().reopens, switches = card->sound_restarts();
+
+        // Someone adjusts the source: every step is on the page within two cycles.
+        card->displace_sound(-240, false);   // 5 ms
+        double after = shown_after(raw0 - 5);
+        want(after >= 0 && after < 9, "a real change is shown at once");
+        card->displace_sound(-480, false);
+        after = shown_after(raw0 - 10);
+        want(after >= 0 && after < 9 && card->sound_restarts() == switches, "and the next one, before any check");
+        want(until(told("checking the move")), "then the move is checked");
+        want(until(told("the move is real")), "and believed");
+        want(steady_page("the move is real", raw0 - 10), "the page keeps the reading during the check");
+        cut();
+        std::this_thread::sleep_for(std::chrono::seconds(12));
+        want(near(cut(), raw0 - 10), "and after it");
+
+        card->displace_sound(480);           // the card's fault, 10 ms
+        want(until(told("the move was the card's doing")), "the card's fault is noticed");
+        want(steady_page("the move was the card's doing", raw0), "the page keeps the reading until then");
+        cut();
+        after = shown_after(raw0 - 10);
+        want(after >= 0 && after < 9, "and corrected");
+        cut();
+        std::this_thread::sleep_for(std::chrono::seconds(12));
+        want(near(cut(), raw0 - 10), "for good");
+        want(card->sound_restarts() == switches + 2 && src.stats().reopens == reopens, "one switch each, no reopen");
+
+        const bool good = std::all_of(got.begin(), got.end(), [](const auto& g) { return g.first; });
+        std::string lost;
+        {
+            std::lock_guard lk(lines.m);
+            for (std::size_t i = first; i < lines.seen.size(); ++i)
+                if (lines.seen[i].text.starts_with("discontinuity")) lost = lines.seen[i].text;
+        }
+        if (good || lost.empty() || run == 4) {
+            for (const auto& [ok, what] : got) expect(ok, what.c_str());
+            break;
+        }
+        std::printf("  run %d not counted: %s\n", run, lost.c_str());
+        cut();
+        card->displace_sound(0, false);
+        until(told("the move is real"));
+        until(locked);
+        std::this_thread::sleep_for(std::chrono::seconds(9));
+        cut();
+    }
+
+    // The signal goes while the page holds a reading: it does not outlive it.
+    card->displace_sound(0, false);
+    expect(until(told("checking the move")), "another check");
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    card->pull_cable(true);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    cut();
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    expect(cut().empty(), "nothing LOCKED without a signal");
+    card->pull_cable(false);
+    expect(until(locked), "LOCKED again with it");
+    stop = true;
+    t.join();
+    for (const auto& e : lines.seen)
+        if (e.text.find("mov") != std::string::npos || e.text.find("changed") != std::string::npos) std::printf("    event: %s\n", e.text.c_str());
+}
+
 // "startup": the card's input is reopened once, a while after the launch;
 // nothing is LOCKED until the new readings are there, and they agree.
 void test_startup_reopen(const fs::path& root) {
@@ -653,6 +836,7 @@ void test_startup_reopen(const fs::path& root) {
     decklink::MockOptions mo;
     mo.realtime = true;
     auto card = std::make_shared<decklink::MockCard>(mo);
+    card->set_ip(decklink::MockIp{});
     decklink::PlayoutOptions po;
     po.card = card;
     gen::GeneratorConfig g;
@@ -712,7 +896,8 @@ void test_startup_reopen(const fs::path& root) {
         if (reopened && locked && held) { ++after; raw_after = c.number("raw_ms").value_or(1e9); }
         if (reopened && locked && !held) expect(false, "a channel stayed LOCKED through the reopen");
     }
-    expect(reopened == 1 && src.stats().reopens == 2, "reopened once after the start and once more");
+    expect(reopened == 1 && src.stats().reopens == 2 && card->sound_restarts() == 2,
+           "reopened once after the start and once more, each time with the sound stream switched");
     expect(before > 0 && held > 0 && after > 0, "LOCKED (" + std::to_string(before) + " status lines), then not (" +
                                                     std::to_string(held) + "), then LOCKED again (" + std::to_string(after) + ")");
     expect(std::fabs(raw_before - raw_after) < 0.05, "the same reading before and after");
@@ -733,6 +918,7 @@ int main(int argc, char** argv) {
         test_loopback_end_to_end(root);
         test_input_stall(root);
         test_two_inputs(root);
+        test_moved_sound(root);
         test_startup_reopen(root);
     }
     std::printf("%s\n", failures ? "FAIL" : "PASS");

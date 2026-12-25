@@ -261,16 +261,27 @@ public:
         in_->SetCallback(nullptr);
     }
 
-    // Seen on the DeckLink IP HD Optical after a PC start: sound 14 ms out of
-    // place that stayed when the input was reopened and went when its route
-    // was made again (docs/FINDINGS.md 6.9). Called only for an input that
-    // had a signal, so no stream is switched on that the router had off.
-    void reconnect() override {
+    // Sound only: the picture comes back in place by itself when the input is
+    // reopened, and is gone for seconds when its stream is switched.
+    bool can_restart_sound() const override { return bool(ip_); }
+    bool restart_sound() override {
+        Ref<IDeckLinkIPFlowIterator> it;
+        if (!ip_) return false;
         ensure_com();
-        auto flows = streams(true);
-        for (auto& f : flows) f.flow->Disable();
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        for (auto& f : flows) f.flow->Enable();
+        check(ip_->GetDeckLinkIPFlowIterator(it.out()), "GetDeckLinkIPFlowIterator");
+        bool any = false;
+        for (Ref<IDeckLinkIPFlow> f; it && it->Next(f.out()) == S_OK && f;) {
+            DLInt dir = 0, type = 0;
+            auto attrs = query<IDeckLinkIPFlowAttributes>(f.p, IID_IDeckLinkIPFlowAttributes);
+            if (!attrs || attrs->GetInt(bmdDeckLinkIPFlowDirection, &dir) != S_OK ||
+                attrs->GetInt(bmdDeckLinkIPFlowType, &type) != S_OK || dir != DLInt(bmdDeckLinkIPFlowDirectionInput) ||
+                type != DLInt(bmdDeckLinkIPFlowTypeAudio))
+                continue;
+            f->Disable();
+            check(f->Enable(), "IDeckLinkIPFlow::Enable (sound)");
+            any = true;
+        }
+        return any;
     }
 
     // IUnknown: owned by this object, not reference counted by the SDK's calls.
@@ -638,7 +649,7 @@ private:
 
     // The ST 2110 card has been seen sending sound 28 ms late through every
     // new start of its output, until the output had run in another format
-    // (docs/FINDINGS.md 6.9). So every launch begins with a second of black
+    // (docs/FINDINGS.md 6.10). So every launch begins with a second of black
     // and silence in one. Best effort: what the card refuses here it refuses
     // again, with a reason, in enable().
     void run_other_format(BMDDisplayMode wanted) {

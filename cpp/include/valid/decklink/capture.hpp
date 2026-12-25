@@ -15,7 +15,9 @@
 //     when the signal returns. The input is then reopened once the signal has
 //     been steady for half a second, and nothing is delivered until it is: the
 //     card's audio and video stream times can come back frames apart. The
-//     source's own times carry on across the reopen. The same is done once
+//     source's own times carry on across the reopen. On an ST 2110 card the
+//     input's sound stream is switched off and on with it, and the sound is
+//     left out for the kSoundBackS that takes. The same is done once
 //     after the start (CaptureOptions::reopen_after_start_frames);
 //   - the card detects a different input format (the source keeps the
 //     configured mode: the profile was chosen for it);
@@ -76,8 +78,7 @@ struct CaptureOptions {
     // start (0: do not), and deliver nothing until then. An input opened
     // while its signal is still settling (our own output just started, a
     // route just made) can keep audio and video apart with no signal loss
-    // to show for it: 58 ms once on the DeckLink IP HD Optical. This reopen
-    // also reconnects the input's streams (Input::reconnect).
+    // to show for it: 58 ms once on the DeckLink IP HD Optical.
     int reopen_after_start_frames = 0;
     std::shared_ptr<InputGroup> group;  // null: reopened alone
     const std::atomic<bool>* stop = nullptr;
@@ -109,18 +110,26 @@ public:
     // Something happened that can leave this input's sound out of place for
     // good without the card saying so (service.cpp: pictures copied slowly
     // to the card's output). Nothing more is delivered until the input was
-    // steady for two seconds after the last call and has been reopened, with
-    // `reconnect` after switching its ST 2110 streams off and on. Any thread.
-    void distrust(const std::string& why, bool reconnect = false);
+    // steady for two seconds after the last call and has been reopened. `launch`:
+    // this is the launch's second reset (resetting()). Any thread.
+    void distrust(const std::string& why, bool launch = false);
 
     // The launch reset is under way: the reopen after the start, or one asked
-    // for with `reconnect`. True until pictures come steadily again, for 15 s
-    // at most (an input with nothing on it is not resetting). Any thread.
+    // for with `launch`. True until pictures come steadily and the sound counts
+    // again, for 15 s at most (an input with nothing on it is not resetting).
+    // Any thread.
     bool resetting() const;
+    // The card can put displaced sound right (Input::restart_sound).
+    bool can_restart_sound() const { return input_->can_restart_sound(); }
+    // Does so while the input runs: the picture goes on, the sound is silent
+    // and back in its place within kSoundBackS. The stream time (as in
+    // Unit::t_s) at which it was switched; nullopt: it was not, `why` says so
+    // if that is a failure. Any thread.
+    std::optional<double> restart_sound_running(std::string& why);
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
-        long long audio_gaps = 0, reopens = 0;
+        long long audio_gaps = 0, reopens = 0, sound_restarts = 0;
     };
     Stats stats() const;
 
@@ -148,8 +157,8 @@ private:
     friend class InputGroup;
     enum class Ready { Yes, No, Running, Dark };
     Ready ready() const;
+    void restart_sound(); // between stop() and start() of the input
     void reset_clock();   // between stop() and start() of the input
-    void reconnect();     // between stop() and start(): if asked for
     void restart();       // on failure reopen_error_ says why
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
@@ -175,7 +184,6 @@ private:
     bool realign_ = false;    // the signal is back; drop frames until next() reopens
     bool starting_ = false;   // realign_ is the reopen after the start
     bool distrusted_ = false; // realign_ is from distrust()
-    bool reconnect_ = false;  // the next reopen switches the streams off and on too
     bool resetting_ = false;  // see resetting(); since resetting_from_
     std::chrono::steady_clock::time_point resetting_from_;
     bool reopened_ = false;
@@ -184,6 +192,11 @@ private:
     double base_s_ = 0;       // stream time of the inputs closed so far
     double end_s_ = 0;        // end of the last frame on the card's stream clock
     std::string reopen_error_;
+    // The sound stream is switched off and on only if it carried sound lately:
+    // one the router has switched off stays off.
+    std::optional<std::chrono::steady_clock::time_point> last_sound_;
+    std::mutex sound_m_;       // one Input::restart_sound() at a time
+    double sound_from_s_ = 0;  // stream time from which the sound counts, after such a switch (0: all)
     std::chrono::steady_clock::time_point last_callback_ = std::chrono::steady_clock::now();
     Stats stats_;
     transport::Timer timer_;

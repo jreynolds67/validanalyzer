@@ -172,8 +172,7 @@ is LOCKED for some 15 s then. `"startup": {"boot_wait_s": 120, "reopen_s": 60}`
 sets both, 0 turns either off. The up time does not restart when Windows is
 shut down and switched on again with Fast Startup, only with Restart. On an
 ST 2110 card every launch also sends about a second of black in another
-format first, and switches the input streams off and on again
-(docs/FINDINGS.md 6.9).
+format first (docs/FINDINGS.md 6.10).
 
 The SDK binding (`cpp/src/decklink/sdk_card.cpp`, the only file that includes
 Blackmagic headers) is built with `-DVALID_DECKLINK=ON`, the default on
@@ -193,6 +192,14 @@ The input stays in the format the configuration names. If the signal
 changes to another format (a router take, a switcher reconfigured), the
 reader logs the change and shows no input until the configured format comes
 back; to measure the new format, change `input.format` and restart.
+
+On an ST 2110 card the received sound can shift by itself after a break of a
+few milliseconds. So when every channel moves by the same 0.5 ms or more, the
+new reading is shown at once with a CHECKING mark, and about 10 s after the
+last change the reader switches the input's sound stream off and on. The last
+reading stays on show for those few seconds. The log then says "the move is
+real" or "the move was the card's doing", and in that case the reading is
+corrected.
 
 Latency (QR T against the picture) times each captured frame from when its
 first line came in: the card calls back once the whole frame is in, so a

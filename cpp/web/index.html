@@ -693,6 +693,7 @@
           <select id="listen-ch" class="ibtn" aria-label="Listen to"></select>
           <input type="range" id="listen-vol" min="0" max="100" value="50" aria-label="Listen volume" data-help="listen_vol"></label>
           <span class="spacer"></span>
+          <span class="badge uncal-badge" id="check-badge" hidden data-help="checking">CHECKING</span>
           <span class="badge uncal-badge" id="uncal-badge" hidden data-help="uncal">UNCAL</span>
           <span class="badge off-badge" id="gen-offbadge" hidden data-help="offsets_active">OFFSETS ACTIVE</span>
           <button class="ibtn" type="button" id="set-open" data-help="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -1129,6 +1130,7 @@ function draw(s) {
   // Always at least 16 rows, so the tables keep their layout with no readings.
   const chans = [...(s.channels || [])];
   for (let n = chans.reduce((m, c) => Math.max(m, c.channel), 0) + 1; n <= 16; n++) chans.push({ channel: n, status: "NO_DATA" });
+  $("check-badge").hidden = !s.checking;
   $("uncal-badge").hidden = !(s.calibrated === false && (s.channels || []).length > 0);
   // Two tables side by side: first half of the channels left, the rest
   // right (8 + 8 for 16 channels). Eight or fewer use the left one only.
@@ -3093,6 +3095,7 @@ const TIPS = {
   listen: ["Listen", `Plays input audio in this browser: one channel, a pair, or all 16 with odd channels left and even channels right. A VALID or GLITS channel sounds like a steady tone with short gaps.
     It runs a little behind the input and does not affect the measurement.`],
   listen_vol: ["Listen volume", `How loud Listen plays in this browser. The middle is the original level, and fully right adds 12 dB.`],
+  checking: ["Checking a change", `Every channel moved by the same amount. The new reading is shown at once. About 10 s after the last change VALID switches the input's sound stream off and on, because this card can shift the sound by itself. The reading stays as it is during that. If the card had shifted the sound, the reading is corrected.`],
   uncal: ["Uncalibrated", `There is no stored calibration for this format and source, so the tables show raw readings that include the input's own fixed A/V error. It clears once this format and source are in the calibration file.
     The built-in generator loop calibrates itself at start.`],
   offsets_active: ["Offsets active", `The built-in generator is sending audio with deliberate test errors, set in Settings › Generator › Offsets. In normal use this is not shown. To clear it, press Zero all there, then Apply offsets.`],
