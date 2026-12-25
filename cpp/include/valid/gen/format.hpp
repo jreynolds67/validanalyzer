@@ -36,14 +36,25 @@ struct VideoFormat {
     }
     // Hand rotation per frame, degrees (1.5 at 59.94).
     double degrees_per_frame() const { return 360.0 / frames_per_cycle; }
+    // 25 and 50 Hz: everything here and below works with them, but VALID does
+    // not offer them (Jack, 2026-12-25: it is for North America, and no real
+    // 50 Hz source was ever read). To bring them back, let this say true and
+    // move cpp/tests/profiles/valid8_1080p50.json to docs/profiles.
+    bool offered() const { return fps_num != 25 * fps_den && fps_num != 50 * fps_den; }
     bool operator==(const VideoFormat&) const = default;
 };
 
 // Rates are frame rates, also for the interlaced formats: "1080i59.94" is
 // 30000/1001 frames, 59.94 fields.
-const std::vector<VideoFormat>& supported_formats();
+const std::vector<VideoFormat>& all_formats();
 
 // Throws std::invalid_argument for an unknown name.
 VideoFormat find_format(const std::string& name);
+
+// For what a person chooses, a setting or an option: also throws for a format
+// that is not offered().
+VideoFormat find_offered_format(const std::string& name);
+// The names of the offered ones, a space before each.
+std::string offered_formats();
 
 }  // namespace valid::gen
