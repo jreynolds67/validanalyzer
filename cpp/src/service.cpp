@@ -475,6 +475,14 @@ Config load_config(const std::string& path) {
     return c;
 }
 
+std::string ready_in(double seconds) {
+    const int s = static_cast<int>(std::ceil(seconds));
+    if (s <= 0) return "Almost ready";
+    char b[48];
+    std::snprintf(b, sizeof b, "Ready in %d:%02d", s / 60, s % 60);
+    return b;
+}
+
 std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::atomic<bool>* stop) {
     if (in.type == "file") {
         source::FileOptions o;
@@ -661,9 +669,9 @@ constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 // again, but not longer than kHeldS after the sound is back.
 constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0;
 
-// From the reopen after the launch until its readings are back: usually, and at
-// most for the booting screen (what was LOCKED before may be gone).
-constexpr double kLaunchReadingsS = 17.0, kLaunchReadingsMaxS = 45.0;
+// The booting screen waits no longer than this for the readings after that
+// reopen: what was LOCKED before may be gone.
+constexpr double kLaunchReadingsMaxS = 45.0;
 
 // Two inputs: units of each measured before the rest of the service has its
 // turn, at most (a frame and its sound are two: 1 s of input at 59.94). Each
@@ -1279,8 +1287,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 return l->launch_locked == 0 || (l->launch_reopened && l->locked(l->an->snapshot()) >= l->launch_locked);
             });
             launching = !back && left > -kLaunchReadingsMaxS;
-            const int n = static_cast<int>(std::ceil(left + kLaunchReadingsS));
-            if (launching) return n > 0 ? "Still booting: ready in about " + std::to_string(n) + " s" : "Still booting: almost ready";
+            if (launching) return ready_in(left + kLaunchReadingsS);
         }
         return resetting ? "Resetting the inputs" : "";
     };

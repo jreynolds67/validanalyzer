@@ -174,6 +174,8 @@ void test_config() {
                ks.web.clock_config_primary == "time.apple.com" && ks.web.clock_file == (d / "clock_settings.json").string(),
            "servers saved from Settings win over the config's");
     fs::remove(d / "clock_settings.json");
+    expect(service::ready_in(79.2) == "Ready in 1:20" && service::ready_in(5) == "Ready in 0:05" && service::ready_in(0) == "Almost ready",
+           "the booting screen's countdown");
     // The wait after a PC start and the reopen are for a real card only.
     write(d / "s0.json", R"({"input":{"type":"decklink","device":"0"},"profile":"p"})");
     const auto s0 = service::load_config((d / "s0.json").string());
