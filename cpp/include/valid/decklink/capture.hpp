@@ -56,6 +56,11 @@ public:
     // of them is not ready (it is held from now on, see distrust()); ask
     // again. From next() of `first`, not under its m_.
     bool reopen(DeckLinkSource& first);
+    // `s` loses its signal again and again, and every return costs the others
+    // their reading: closes it for a while. False: there is no other one with
+    // a signal to protect. From next() of `s`.
+    bool rest(DeckLinkSource& s);
+    void wake(DeckLinkSource& s);   // opens it again
     void add(DeckLinkSource& s);
     void remove(DeckLinkSource& s);
 
@@ -81,6 +86,7 @@ struct CaptureOptions {
     // to show for it: 58 ms once on the DeckLink IP HD Optical.
     int reopen_after_start_frames = 0;
     std::shared_ptr<InputGroup> group;  // null: reopened alone
+    double rest_s = 30;                 // the first rest of an input that comes and goes (InputGroup::rest)
     const std::atomic<bool>* stop = nullptr;
     std::shared_ptr<Card> card;       // use this card instead of opening `device`
 };
@@ -166,7 +172,8 @@ private:
     enum class Ready { Yes, No, Running, Dark };
     Ready ready() const;
     void restart_sound(); // between stop() and start() of the input
-    void reset_clock();   // between stop() and start() of the input
+    void reset_clock(const std::string& why = {});   // between stop() and start() of the input
+    void switch_on();     // streams the card refused to switch on, from next()
     void restart();       // on failure reopen_error_ says why
     int fields() const { return mode_.progressive ? 1 : 2; }
     source::Unit picture(int field);   // of current_
@@ -203,6 +210,16 @@ private:
     double base_s_ = 0;       // stream time of the inputs closed so far
     double end_s_ = 0;        // end of the last frame on the card's stream clock
     std::string reopen_error_;
+    // An input that keeps losing its signal is closed for a while, see
+    // InputGroup::rest().
+    std::deque<std::chrono::steady_clock::time_point> returns_;   // of the signal, lately
+    bool want_rest_ = false, resting_ = false;
+    bool had_signal_ = false;            // since it was opened (after a rest: again)
+    bool on_trial_ = false;   // opened again after a rest, at trial_from_
+    std::chrono::steady_clock::time_point trial_from_;
+    double rest_for_s_ = 0;   // the last rest
+    std::chrono::steady_clock::time_point rest_until_;
+    std::chrono::steady_clock::time_point switch_on_at_{};   // next()'s own: the next try
     // The sound stream is switched off and on only if it carried sound lately:
     // one the router has switched off stays off.
     std::optional<std::chrono::steady_clock::time_point> last_sound_;

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace valid::decklink {
 
@@ -28,6 +29,14 @@ constexpr int kSteadyFrames = 120;
 // often in a minute; more often, something is wrong and the reading restarts.
 constexpr double kFillMaxS = 0.034;
 constexpr std::size_t kFillsPerMinute = 3;
+// An input whose signal came back this often within this time is closed for a
+// while (InputGroup::rest), twice as long each time until it held for
+// kTrial (one more loss before that is enough). Someone going through sources makes fewer takes than that.
+constexpr std::size_t kReturns = 5;
+constexpr std::chrono::seconds kReturnsWithin{90}, kTrial{120};
+constexpr double kRestMaxS = 240;
+// Between tries to switch a refused stream on.
+constexpr std::chrono::seconds kSwitchOnEvery{5};
 }  // namespace
 
 DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
@@ -178,6 +187,11 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
         if (in_no_signal_) {
             in_no_signal_ = false;
             push_discontinuity("input signal restored", f.time, f.timescale);
+            if (last_callback_ - trial_from_ > kTrial) on_trial_ = false;
+            if (had_signal_) returns_.push_back(last_callback_);
+            while (!returns_.empty() && last_callback_ - returns_.front() > kReturnsWithin) returns_.pop_front();
+            want_rest_ = on_trial_ ? had_signal_ : returns_.size() >= kReturns;
+            if (want_rest_) cv_.notify_all();
             // Measured on the DeckLink IP HD Optical: when the picture is
             // interrupted while capture runs, the card's audio and video
             // stream times come back apart by whole frames, a steady but
@@ -190,6 +204,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
             }
             settled_ = 0;
         }
+        had_signal_ = true;
         if (realign_) {
             have_prev_ = false;
             if (++settled_ == settle_need_) cv_.notify_all();
@@ -352,14 +367,54 @@ bool InputGroup::reopen(DeckLinkSource& first) {
     return true;
 }
 
+bool InputGroup::rest(DeckLinkSource& s) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (std::none_of(members_.begin(), members_.end(), [&](DeckLinkSource* o) { return o != &s && o->ready() != DeckLinkSource::Ready::Dark; }))
+        return false;
+    s.input_->stop();
+    {
+        std::lock_guard<std::mutex> ls(s.m_);
+        s.rest_for_s_ = s.on_trial_ ? std::min(2 * s.rest_for_s_, kRestMaxS) : s.opt_.rest_s;
+        s.rest_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::llround(1e3 * s.rest_for_s_));
+        s.resting_ = true;
+        s.settled_ = 0;
+        s.push_discontinuity("this input's signal keeps coming and going: the input is closed for " +
+                                 std::to_string(std::lround(s.rest_for_s_)) + " s, so that the other one can be read",
+                             s.next_time_, s.mode_.fps_num);
+    }
+    // Its last return may have moved their sound without a reopen after it.
+    for (auto* o : members_)
+        if (o != &s && o->ready() == DeckLinkSource::Ready::Running)
+            o->distrust("the card's other input was interrupted, which can put received sound out of place");
+    return true;
+}
+
+void InputGroup::wake(DeckLinkSource& s) {
+    std::lock_guard<std::mutex> lk(m_);
+    s.reset_clock("this input is opened again, to see if its signal holds");
+    {
+        std::lock_guard<std::mutex> ls(s.m_);
+        s.resting_ = false;
+        s.on_trial_ = true;
+        s.trial_from_ = std::chrono::steady_clock::now();
+        s.had_signal_ = false;
+        s.returns_.clear();
+        s.in_no_signal_ = false;
+        s.realign_ = true;   // reopened with the others once it was steady
+        s.settle_need_ = kSettleFrames;
+    }
+    s.restart();
+}
+
 DeckLinkSource::Ready DeckLinkSource::ready() const {
     std::lock_guard<std::mutex> lk(m_);
+    if (resting_) return Ready::Dark;
     if (in_no_signal_ || std::chrono::steady_clock::now() - last_callback_ > kNoCallback) return Ready::Dark;
     if (!realign_) return Ready::Running;
     return settled_ >= settle_need_ ? Ready::Yes : Ready::No;
 }
 
-void DeckLinkSource::reset_clock() {
+void DeckLinkSource::reset_clock(const std::string& why) {
     std::lock_guard<std::mutex> lk(m_);
     // The card's stream clock starts again at 0: carry the source's on,
     // by a number of frames that is also a whole number of samples.
@@ -377,7 +432,8 @@ void DeckLinkSource::reset_clock() {
     next_time_ = 0;
     timer_.reset();
     ++stats_.reopens;
-    push_discontinuity(starting_     ? "input reopened once after the start"
+    push_discontinuity(!why.empty()  ? why
+                       : starting_   ? "input reopened once after the start"
                        : distrusted_ ? "input reopened to put its sound back in place"
                                      : "input reopened after the signal came back", 0, mode_.fps_num);
     q_.back().clock_restarted = true;
@@ -389,7 +445,8 @@ void DeckLinkSource::restart_sound() {
     {
         std::lock_guard<std::mutex> lk(m_);
         sound_from_s_ = 0;
-        if (!last_sound_ || std::chrono::steady_clock::now() - *last_sound_ > kSoundLately) return;
+        // Silent because the card refused to switch it on: not the router's doing.
+        if (!input_->streams_off() && (!last_sound_ || std::chrono::steady_clock::now() - *last_sound_ > kSoundLately)) return;
     }
     std::string error;
     bool done = false;
@@ -425,7 +482,25 @@ std::optional<double> DeckLinkSource::restart_sound_running(std::string& why) {
     return base_s_ + end_s_;
 }
 
+void DeckLinkSource::switch_on() {
+    const auto now = std::chrono::steady_clock::now();
+    if (!input_->streams_off() || now < switch_on_at_) return;
+    switch_on_at_ = now + kSwitchOnEvery;
+    bool on = false;
+    try {
+        std::lock_guard<std::mutex> one(sound_m_);
+        on = input_->switch_on();
+    } catch (const CardError&) {
+    }
+    if (!on) return;
+    std::lock_guard<std::mutex> lk(m_);
+    sound_from_s_ = end_s_ + kSoundBackS;
+    last_sound_ = now;   // a reopen before it is heard does not take it for the router's
+    push_discontinuity("the card switched the input's stream on again, which it had refused", next_time_, mode_.fps_num);
+}
+
 void DeckLinkSource::restart() {
+    std::lock_guard<std::mutex> one(sound_m_);
     try {
         input_->start(mode_, opt_.audio_channels, *this);
     } catch (const CardError& e) {
@@ -491,10 +566,23 @@ source::Unit DeckLinkSource::next() {
     }
     for (;;) {
         if (!reopen_error_.empty()) throw source::SourceError(reopen_error_);
+        if (input_->streams_off()) {
+            lk.unlock();
+            switch_on();
+            lk.lock();
+        }
         if (!q_.empty()) break;
         if (stopped()) {
             u.text = "stopped";
             return u;
+        }
+        if (want_rest_ || (resting_ && std::chrono::steady_clock::now() >= rest_until_)) {
+            const bool rest = std::exchange(want_rest_, false);
+            lk.unlock();
+            if (rest) opt_.group->rest(*this);
+            else opt_.group->wake(*this);
+            lk.lock();
+            continue;
         }
         // The queue is empty: everything from before the loss was read.
         if (realign_ && settled_ >= settle_need_) {
