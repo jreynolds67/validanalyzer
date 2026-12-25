@@ -25,15 +25,19 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -569,7 +573,7 @@ struct Lane {
     st2110::Status ip_now;
     std::string ip_why;
     int ip_channels = 0;
-    std::chrono::steady_clock::time_point next_ip_check, last_unit;
+    std::chrono::steady_clock::time_point last_unit;
     std::deque<double> analysis_errors;
     double stream_t = 0;
     bool stalled = false, ended = false;
@@ -653,8 +657,67 @@ constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0;
 
 // Two inputs: units of each measured before the rest of the service has its
-// turn (a frame and its sound are two: 67 ms of input).
-constexpr std::size_t kUnitsAtOnce = 8;
+// turn, at most (a frame and its sound are two: 1 s of input at 59.94). Each
+// such round waits for the slower input. In rounds shorter than the time
+// between two analysis passes, the inputs' passes fall into different rounds
+// and add up instead of running side by side: on the appliance PC, with rounds
+// of 8, the reader fell behind by 0.1 s a second until frames were dropped,
+// with the PC 30 to 43% busy. A round takes only what is waiting, so it is
+// this long only while the reader is behind.
+constexpr std::size_t kUnitsAtOnce = 120;
+
+// Asks each card for its ST 2110 state about once a second, on a thread of
+// its own: a driver call per value and flow, which must not hold up the
+// measuring of either input. For display and the log only.
+class IpPoller {
+public:
+    explicit IpPoller(std::vector<const source::Source*> srcs) : srcs_(std::move(srcs)), latest_(srcs_.size()) {
+        if (!srcs_.empty()) thread_ = std::thread([this] { run(); });
+    }
+    ~IpPoller() {
+        {
+            std::lock_guard lk(m_);
+            quit_ = true;
+        }
+        cv_.notify_all();
+        if (thread_.joinable()) thread_.join();
+    }
+    IpPoller(const IpPoller&) = delete;
+    IpPoller& operator=(const IpPoller&) = delete;
+
+    // What the card said since the last call; nullopt: nothing new.
+    std::optional<st2110::CardReport> take(const source::Source* src) {
+        std::lock_guard lk(m_);
+        for (std::size_t i = 0; i < srcs_.size(); ++i)
+            if (srcs_[i] == src) return std::exchange(latest_[i], std::nullopt);
+        return std::nullopt;
+    }
+
+private:
+    void run() {
+        std::unique_lock lk(m_);
+        while (!cv_.wait_for(lk, std::chrono::seconds(1), [&] { return quit_; })) {
+            for (std::size_t i = 0; i < srcs_.size() && !quit_; ++i) {
+                lk.unlock();
+                std::optional<st2110::CardReport> r;
+                try {
+                    r = srcs_[i]->ip_report();
+                } catch (const std::exception&) {
+                    // The next one may do: what is shown stays.
+                }
+                lk.lock();
+                if (r) latest_[i] = std::move(r);
+            }
+        }
+    }
+
+    const std::vector<const source::Source*> srcs_;
+    std::vector<std::optional<st2110::CardReport>> latest_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    bool quit_ = false;
+    std::thread thread_;
+};
 
 }  // namespace
 
@@ -1133,7 +1196,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     };
     // ST 2110 diagnostics (build plan item 10, display only): the card's
     // PTP lock and margin of error and the input audio flow layout from its
-    // SDPs, polled about once a second on the wall clock. Not a measurement
+    // SDPs, polled about once a second (IpPoller). Not a measurement
     // input: the reader still learns offsets from the signal alone.
     auto read_ip = [&](const Lane& l) {
         const auto r = l.src->ip_report();
@@ -1153,14 +1216,16 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         l.ip_channels = ci < cfg.inputs.size() && cfg.inputs[ci].type == "decklink" ? cfg.inputs[ci].decklink_channels : 0;
         l.ip_now = read_ip(l);
         if (l.ip_now.input == st2110::InputKind::Ip) lane_event(l, 0.0, "2110 input: " + l.ip_now.text);
-        l.next_ip_check = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     }
+    std::vector<const source::Source*> ip_cards;
+    for (const auto& l : lanes)
+        if (l->ip_now.input == st2110::InputKind::Ip) ip_cards.push_back(l->src);
+    IpPoller ip_poller(std::move(ip_cards));
     auto check_ip = [&](Lane& l, double t) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now < l.next_ip_check) return;
-        l.next_ip_check = now + std::chrono::seconds(1);
+        const auto r = ip_poller.take(l.src);
+        if (!r) return;
         st2110::Status was = std::move(l.ip_now);
-        l.ip_now = read_ip(l);
+        l.ip_now = st2110::summarize(*r, l.ip_channels);
         if (l.ip_now.input != st2110::InputKind::Ip) return;
         const auto& p = l.ip_now.ptp;
         // Transport timing holds its reading while the card's PTP is unlocked.

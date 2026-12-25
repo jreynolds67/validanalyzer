@@ -31,7 +31,7 @@ std::vector<cplx> hilbert(std::span<const double> x);
 std::vector<double> firwin_lowpass(int numtaps, double cutoff_hz, double fs);
 
 // scipy.signal.lfilter(taps, 1.0, x) for complex x: the first x.size()
-// samples of the full convolution (computed by FFT).
+// samples of the full convolution (computed by FFT, block by block).
 std::vector<cplx> fir_filter(std::span<const double> taps, std::span<const cplx> x);
 
 // numpy.convolve(x, ones(k)/k, mode="same") for x.size() >= k.

@@ -245,9 +245,9 @@ Times are from the first click `C`:
 - Fields used: **02** time, u64 little-endian ns since 1970 UTC plus 2 status bytes (Glass `xx 03` synced, `7f 80` no time server, so not usable for latency); **03** model, OS, software version, serial, model release week; **07** generators: the next 02's time, a second early; **0a** network; **0b** generator cycle counter. 04, 05, 06 and 09 are per-model constants of unknown meaning, passed through unchanged.
 - **Glass: T (field 02) is close to the first click, by a model-dependent amount** (−1 ms on an iPad Pro 10.5 to about +72 ms on an iPhone 16 Pro). The fade centre and first click remain the lip-sync epochs (§4.1, §4.2); T gives absolute delay on an NTP/PTP-synced analyzer, and field 03's model selects K_cal.
 - A device ID of all `ff` with only field 04 is Glass's tilt warning: no time, no identity.
-- **The analyzer's own clock** (`cpp/include/valid/utc.hpp`, config `clock.ntp_server`): system time corrected by SNTP, taking the offset of the shortest recent round trip, as Glass corrects its own. Each input frame is stamped with the system time it arrived, and the input's timeline is mapped onto UTC by the smallest arrival-minus-timestamp over 10 s (a frame cannot arrive before it happened). The status line's `clock` object shows server, sync, offset, round trip and stratum. On ST 2110 the DeckLink's RTP timestamp (`bmdDeckLinkFrameMetadataInputRTPTimestamp`, 90 kHz, PTP-locked) is a better source and can replace the arrival mapping later.
+- **The analyzer's own clock** (`cpp/include/valid/utc.hpp`, config `clock.ntp_server`): system time corrected by SNTP, taking the offset of the shortest recent round trip, as Glass corrects its own. Each input frame is stamped with the system time it arrived, and the input's timeline is mapped onto UTC by the smallest arrival-minus-timestamp over 10 s (a frame cannot arrive before it happened). The status line's `clock` object shows server, sync, offset, round trip and stratum. On a card that stamps its frames, the time it took to hand the frame over is taken off first. The DeckLink's RTP timestamp (`bmdDeckLinkFrameMetadataInputRTPTimestamp`, 90 kHz, PTP-locked) would be a better source, but the DeckLink IP HD Optical does not return it (Desktop Video 16.6, FINDINGS 6.11), so the clock here is NTP even while the card is locked to PTP.
 - The burst (§4.2) is identical every cycle and on every device; it carries no data.
-- **Our generator's beacon** (`cpp/include/valid/gen/qr_beacon.hpp`) changes on 4 fixed slots per cycle, 0.5 s off the event as a MatchBox does. T is the event frame's UTC (from the card's RTP timestamps on PTP, else the NTP-corrected clock, followed against the card's frame clock) and is taken once per event, when its first slot begins, so the code never changes mid-slot (audit 4, Dec 2026).
+- **Our generator's beacon** (`cpp/include/valid/gen/qr_beacon.hpp`) changes on 4 fixed slots per cycle, 0.5 s off the event as a MatchBox does. T is the event frame's UTC (from the card's RTP timestamps on PTP where it gives them, else the NTP-corrected clock, followed against the card's stream clock; the DeckLink IP HD Optical gives none, so there it is always the latter) and is taken once per event, when its first slot begins, so the code never changes mid-slot (audit 4, Dec 2026).
 
 ### 4.4 Glass-mode measurement rules
 
@@ -311,8 +311,8 @@ The appliance uses two DeckLink streams, both ST 2110 on the DeckLink IP card in
 
 | Stream | Direction | Content | Timing |
 |---|---|---|---|
-| **Reader in** | input | Signal under test (VALID, later Glass). | Measurement path — hardware timestamps only (§5.4). |
-| **Generator out** | output | VALID source per §15. | Scheduled playback on the reference clock (PTP / genlock); A/V lockstep is the generator's contract (§15.3). |
+| **Reader in** (one or two) | input | Signal under test (VALID or Glass). | Measurement path — hardware timestamps only (§5.4). |
+| **Generator out** | output | VALID source per §15. | On the card's clock, by scheduled playback or timed sending (§15.3); A/V lockstep is the generator's contract. |
 
 Consequences:
 
@@ -361,7 +361,7 @@ The DeckLink SDK exposes the same interfaces on every platform; only object crea
 
 Requirements specific to the Windows appliance:
 
-- **Timing does not depend on the OS scheduler.** Windows is not real-time, which is acceptable *only because* §5.4 forbids host clocks in measurement: callback jitter affects required buffer depth, never the measured offset. Any code path that derives a measurement from `QueryPerformanceCounter`, `GetTickCount`, `std::chrono::steady_clock` or callback arrival time is a defect.
+- **Timing does not depend on the OS scheduler.** Windows is not real-time, which is acceptable *only because* §5.4 forbids host clocks in measurement: callback jitter affects required buffer depth, never the measured offset. (*Learned on the DeckLink IP HD Optical, Dec 2026:* there are two exceptions, both inside the card or its driver. A callback held up too long loses that frame's audio, which is a discontinuity, and a picture copy held up too long can displace received sound without any sign. Hence the raised thread priority, timed sending and the reopening rules of §5.2; FINDINGS 6.8 and 6.12.) Any code path that derives a measurement from `QueryPerformanceCounter`, `GetTickCount`, `std::chrono::steady_clock` or callback arrival time is a defect.
 - **Callback discipline (§5.3) is stricter here:** the callback copies, timestamps and enqueues only. Ring depths in §5.2 are sized for multi-hundred-ms scheduling stalls (antivirus scans, update services).
 - **Appliance hardening:** High Performance power plan; Defender real-time-scan exclusions for capture/recording directories; Windows Update deferred with restarts confined to maintenance windows; Desktop Video version pinned (§8.1, §13).
 - **ST 2110 (DeckLink IP):** network, PTP and SDP/NMOS configuration is done in Blackmagic Desktop Video Setup, not by this software. The analyzer reads whatever audio channels arrive on its capture input. Fewer than the generator's 16 is a normal workflow, not an error: the generator makes 16 channels, but after a mixer or a 2110-30 flow often only two or three come back (changed Dec 18, 2026 at Jack's request; it used to refuse VALID below 16). Each channel is identified by its own tone (§6.1), so the profile is still selected, a warning names the channel count once at startup, and channels with no tone show `NO_TONE`. The flow layout and channel count are reported on the 2110 diagnostics line. PTP lock state is reported by the card and should be logged alongside measurements; loss of PTP lock is a discontinuity per §5.4 rule 5.
@@ -494,6 +494,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 1. Feed the Generator (or the known-good file played out through the plant's normal playout device) **directly** into the DeckLink — shortest possible path.
 2. Run 10+ minutes. The reading is by definition 0.0 ms; whatever the system reports is `K_cal(VALID, format)`. Store per format.
+   *Measured 2026-12-23, not stored as K_cal:* the DeckLink IP HD Optical, output looped to input, reads 0.73–0.79 ms in every format with timed sending, steady from start to start but for rare exceptions (scheduled sending read about −0.2 ms at 1080p29.97). About 0.65 ms of the 0.8 comes from the input side and 0.1 ms from the output, all of it in the sound. A loop alone cannot tell the two apart (§15.4), and only the input's part belongs in `K_cal` for a plant source (FINDINGS 6.11).
 3. Repeat after any DeckLink driver update (timestamp semantics have historically shifted between drivers) and for every video format in use (1080i50, 1080p59.94, 720p59.94, …). K_cal values are format-specific.
 
 ### 8.2 Linearity verification
@@ -562,7 +563,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 | Plant video processing (non-linear transfer) | ≤ 0.6 ms for a gamma change of 2.2× either way; ~0 for linear gain/lift/contrast | The hand's leading edge is located by the centroid of its brightening, which a non-linear transfer re-weights (~0.1 px). Measured on the C++ reader, Dec 2026 audit: −0.57 / +0.34 ms on the reference, −0.53 / +0.36 ms on the generator. Not in the total below, which assumes a linear path. |
 | Video epoch via flash vertex | ≤ 1–2 ms | symmetric ~133 ms pulse, vertex interpolation over ~8 frames (§6.6); sub-frame even at 50 Hz; validate empirically |
 | Video epoch via flash edges only (legacy fallback) | ± half frame | quantization-limited |
-| DeckLink A/V skew | 0 after cal | absorbed in K_cal; stability verified in 24 h soak |
+| DeckLink A/V skew | 0 after cal | absorbed in K_cal. Measured on the DeckLink IP HD Optical: 0.73–0.79 ms output to input with timed sending, the same from start to start but for rare starts 0.15 ms lower (FINDINGS 6.8, 6.11). Not calibrated yet; the 24 h soak is still to do |
 | Clock consistency | ~0 | single hardware clock for all measurement timestamps |
 | **Total (VALID, hand method)** | **≈ ± 0.5 ms** | display resolution 0.1 ms; accuracy claim ± 1 ms with margin |
 | **Total (Glass)** | **± half frame class** | phone emission + camera exposure dominate |
@@ -596,7 +597,7 @@ Must pass before production use:
 - **M6 — Glass mode:** §6.7–6.8, Glass calibration. *Exit: item 7.*
 - **M7 — Hardening:** soak, degradation, discontinuity handling. *Exit: full matrix green.*
 - **M8 — Generator subsystem (§15):** audio/video synthesis, scheduled output, genlock, deliberate-offset feature, loopback calibration. *Exit: closed-loop soak (validation item 9) green; §8.2 linearity re-run using the internal offset feature.*
-- **Done since (Dec 2026):** carrier-phase coherence readout (display in samples per §3.6); BLITS role reader (`cpp/src/blits.cpp`); the web UI and its HTTP API (§9.1); two-input analysis with Content, per-input format and the 5-point (n/5) clock-quality score (§3.6/§3.8); ST 2110 transport timing against the PTP grid (mock-tested). **Future:** more than two inputs; SDI-vs-reference transport timing in lines+pixels (§3.8, feasibility uncertain on DeckLink).
+- **Done since (Dec 2026):** carrier-phase coherence readout (display in samples per §3.6); BLITS role reader (`cpp/src/blits.cpp`); the web UI and its HTTP API (§9.1); two-input analysis with Content, per-input format and the 5-point (n/5) clock-quality score (§3.6/§3.8); ST 2110 transport timing against the PTP grid (works on the mock card only: the DeckLink IP HD Optical gives no RTP timestamps). **Future:** more than two inputs; SDI-vs-reference transport timing in lines+pixels (§3.8, feasibility uncertain on DeckLink).
 
 ---
 
@@ -605,12 +606,12 @@ Must pass before production use:
 | Item | Status / plan |
 |---|---|
 | Hitomi's exact event-frame convention (which boundary of the 2-frame flash) | Absorbed into K_cal via §8.4 reconciliation. |
-| ST 2110 channel delivery on DeckLink IP | The channels that do arrive are read whatever their count (§5.2b). Still to verify in Desktop Video Setup when the card is installed: which channels the plant's 2110-30 flows put on the capture input. |
-| DeckLink frame-timestamp semantics per model/driver | Treated as constant-per-config; verified in §8.1; re-cal on driver change. Pin driver version on the appliance. |
+| ST 2110 channel delivery on DeckLink IP | Settled on the card (2026-12-23): a 16-channel 2110-30 flow from a plant sender arrives as channels 1–16 of one input, and whatever count arrives is read (§5.2b). The card itself opens with 2, 8 or 16 channels; it refused 4, 32 and 64. |
+| DeckLink frame-timestamp semantics per model/driver | Constant per format on the DeckLink IP HD Optical once the input has opened on a steady signal. An input opened or interrupted while the signal is changing can hold picture and sound a wrong, steady distance apart, so it is reopened (§5.2). Re-cal on driver change; pin the driver version on the appliance (16.6 is the one measured). |
 | Frequency table / geometry on other formats (1080i, 50 Hz) | Re-derive with M2 tooling; profiles are data, not code. 50 Hz sources make hand tracking mandatory (flash-only can never resolve sub-frame at 50 Hz — cycle is commensurate with frame rate). |
 | BLITS support | Elevated from "future" to planned (§3.7: first-party generators assign BLITS1/BLITS2 per channel as normal practice). Structure per EBU Tech 3304 + an M2 characterization recording of a BLITS-configured generator. Coherence readout applies to BLITS channels (§3.6). |
 | Cross-family epoch alignment | Unverified whether the generator aligns GLITS/BLITS1/BLITS2 sequence epochs to each other and to the family-locked circle (§3.7). Evidence for: §3.6 screenshot shows all families reporting AV timing simultaneously. Resolve with one M2 recording of a mixed-family configuration; until then the §7 family gate withholds cross-family numbers. |
-| DeckLink IP stream count | **Confirmed by the operator (2026-12-06):** the plant's DeckLink IP card can run 1 capture + 2 playout ST 2110 streams simultaneously (§5.2c); the appliance now needs only 1 + 1 since Monitor out was dropped for the web UI. The CLI still refuses at startup, naming the missing stream, if a configured stream cannot be opened. |
+| DeckLink IP stream count | The DeckLink IP HD Optical has 2 inputs and 2 outputs, as two devices of one each (Blackmagic's specification). VALID uses 1 output with 1 or 2 inputs. Two inputs need timed sending in 1080p59.94 and 1080i59.94 (§15.3). Two outputs with two inputs left too little margin in tests and are not offered (2026-12-24). The CLI still refuses at startup, naming the missing stream, if a configured stream cannot be opened. |
 | Interlaced sources | 1080i59.94 and 1080i50 are measured by field on a DeckLink input and from files (2026-12-24, §6.6 step 6). Checked on the card with our own generator only. A file is read by its field order tag: one tagged the wrong way still reads, about 0.2 ms off. |
 | Glass phone-model emission latency | Per-model K_cal profiles (§8.3). |
 | Glass QR payload | Decoded since 2026-12-15 (§4.3). Fields 04, 05, 06 and 09 and the generator status bytes are still not understood; they are passed through, never interpreted. Not yet tested against a real Hitomi Analyser. |
@@ -746,9 +747,9 @@ The app can also *be* the VALID source: synthesize the full 16-channel tone sequ
 
 ### 15.3 Output engine
 
-- `IDeckLinkOutput` **scheduled playback**: `EnableVideoOutput` + `EnableAudioOutput` (16 ch, 24-bit), ~1 s pre-roll, then `ScheduleVideoFrame` / `ScheduleAudioSamples` against the same stream clock, refilled from `ScheduledFrameCompleted` / render-audio callbacks.
+- `IDeckLinkOutput` **scheduled playback**: `EnableVideoOutput` + `EnableAudioOutput` (16 ch, 24-bit), up to half a second of pre-roll (the DeckLink IP HD Optical holds 1 s of sound and did not start with a full second queued), then `ScheduleVideoFrame` / `ScheduleAudioSamples` against the same stream clock, refilled from `ScheduledFrameCompleted` / render-audio callbacks.
 - Video (240 frames) and audio (192 192 samples) advance in exact integer lockstep on one clock — **drift between them is structurally impossible.** Assert the sample/frame ratio continuously anyway and log any scheduler underrun as a critical fault (an underrun invalidates the A/V contract until sequence restart).
-- **Genlock:** lock output timing to the DeckLink reference input; surface genlock status (locked / free-run) in the UI and refuse "calibrated source" status while free-running if house-locked operation is configured. *Pending (Dec 2026): not implemented; needs the card.*
+- **Genlock:** lock output timing to the DeckLink reference input; surface genlock status (locked / free-run) in the UI and refuse "calibrated source" status while free-running if house-locked operation is configured. *Pending (Dec 2026): not implemented. On the DeckLink IP HD Optical the web page shows the card's PTP lock, but nothing checks that the output follows it.*
 - **Deliberate-offset feature:** user-settable audio delay/advance, global and per-channel, ±2 000 ms in 0.1 ms steps, implemented as a sample-offset (+ fractional-delay filter for sub-sample steps) applied to the audio schedule. This turns the generator into the **known-delay rig required by §8.2 linearity verification** — no external delay line needed — and into a test source for downstream lip-sync correctors.
 
 - **In-app loopback (bench testing without hardware).** The generator can feed the reader inside the appliance (`input.type = "generator"`). It is an ordinary `Source` of class `generator`: the reader receives only frames, audio and index-derived timestamps, never the generator's settings, so every deliberate offset must be recovered from the signal. Settings changes apply at an epoch and are not announced (no discontinuity), as on a real wire: the reader must find the step in the signal. This exercises everything except the card; it does not replace the §15.4 hardware loopback.

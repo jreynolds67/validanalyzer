@@ -12,7 +12,7 @@ namespace {
 
 constexpr const char* kScheme = "pbkdf2-sha256";
 // The web server hashes on its own thread between clients, so this stays at
-// a few milliseconds; the server also limits wrong attempts.
+// a few milliseconds. Wrong attempts are not limited, on purpose.
 constexpr int kIterations = 20000;
 constexpr int kMaxIterations = 1000000;
 
