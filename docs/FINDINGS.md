@@ -631,7 +631,9 @@ NO_VIDEO_EVENT, NO_INPUT within 2 s); stream time that restarts lower no
 longer halts the reader; the log rotates daily with 30-day retention and
 reports write failures; a DeckLink input that is missing or fails is
 re-opened every 5 s; analysis threads are kept rather than recreated every
-pass; untagged files decode as BT.709 (HD) on every ffmpeg build.
+pass; untagged files decode the same on every ffmpeg build
+(since 2026-12-25 tagged ones too: ffmpeg 8 converted the luma of coloured
+areas of a BT.709 file on its way to gray, magenta 121 instead of 100).
 
 ## 6.8 DeckLink IP HD Optical: when a picture is copied matters (2026-12-24)
 
