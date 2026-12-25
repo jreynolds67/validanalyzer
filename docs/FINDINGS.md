@@ -677,12 +677,22 @@ With two inputs both read 0.74 to 0.78 ms in 1080i59.94, 1080i50, 1080p50,
 **A late picture.** A copy that ends after the boundary makes its picture leave
 a frame later, and the card stays that way: the following pictures leave late
 too, though they are sent on time, until one is copied within about the first
-half of a frame (sent by 4 ms in 1080p59.94, 7 ms in 1080p50 and 720p59.94,
-8 ms in 720p50, 14 ms in 1080i59.94, 18 ms in 1080p24). The sound does not move
-with them, so lip sync would read a frame wrong. These formats are therefore
-sent 3 ms into the frame, 5 ms at the latest: one late picture is followed by
-one in its place. 1080p59.94 at 12.65 ms always leaves at the second boundary, whatever
-the picture before it did.
+half of a frame (sent by 4 ms in 1080p59.94, 7 in 1080p50 and 720p59.94, 8 in
+720p50, 14 in 1080p29.97 and 1080i59.94, 17 in 1080p25 and 1080i50, 18 in 1080p24
+and 1080p23.98). The sound does not move with them, and the time in the QR code
+does not either. With the generator sending 1080p50 at 8 ms, one picture held up
+by 14 ms left VALID LOCKED at -19.22 ms instead of 0.78, with a latency of 40
+instead of 20 ms. The other formats are therefore sent 3 ms into the frame, 5 ms
+at the latest: one late picture is followed by one in its place, and the same
+test reads 0.78 ms throughout.
+
+1080p59.94 stays at 12.65 ms, since its sound is clean nowhere earlier. Started
+from 12.1 ms on, it leaves at the second boundary, at 12.0 ms at the first:
+the edge is a copy that ends about 1 ms before the boundary. A copy takes 3.5 ms
+at least here, so 12.65 ms is 0.6 ms past it, and a slower copy only adds to
+that. Pictures held up by 8, 22 and 38 ms left the reading at 0.79 ms. A PC that
+copies in under 3 ms would start on the wrong side; there the moment has to be
+measured again.
 
 **The start.** Picture and sound start together, and the loop reads 0.75 to
 0.78 ms from one start to the next (one audio sample; ten of ten). One start
