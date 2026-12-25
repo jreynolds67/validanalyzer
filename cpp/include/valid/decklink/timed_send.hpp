@@ -6,7 +6,8 @@
 // receives two inputs and a picture is copied into it at the wrong moment of
 // the frame. The driver picks such a moment for scheduled pictures. Sent
 // 11.7-12.9 ms after the frame boundary the sound is clean (measured Dec 24,
-// 2026; docs/FINDINGS.md 6.8).
+// 2026; docs/FINDINGS.md 6.8). The other formats are sent the same way, so
+// that picture, sound and latency are counted alike in all of them.
 //
 // Pictures are numbered by the card's frame clock, never by what is next in
 // the queue: the slot n frames after the first one shows picture first + n.
@@ -14,8 +15,8 @@
 // One the sender wakes too late for is missed on purpose: a picture sent
 // outside the clean moments damages sound, one sent after the boundary would
 // show a frame late.
-// Sound is one continuous stream, started with the first picture. If the
-// card runs out of it, or slots are lost for longer than its buffer lasts,
+// Sound is one continuous stream, started so that it leaves with the first
+// picture. If the card runs out of it, or slots are lost for longer than its buffer lasts,
 // sound and picture are started again together: the card gives no other way
 // to place sound in time in this mode.
 //
@@ -41,10 +42,14 @@
 
 namespace valid::decklink {
 
-// When to send, in ms after the frame boundary, for the formats where the
-// driver's own timing damages received sound and a clean moment is known;
-// nullopt: leave the format on scheduled playback.
-std::optional<double> timed_send_ms(const std::string& mode_name);
+// When a format's pictures are sent.
+struct SendTiming {
+    double at_ms = 0;              // after a frame boundary
+    int leaves = 2;                // the picture leaves at this boundary after that one: 1 or 2
+    double late_ms = 0.5;          // later than this past at_ms: do not send
+};
+// nullopt: not measured, leave the format on scheduled playback.
+std::optional<SendTiming> send_timing(const std::string& mode_name);
 
 // Counts since the output started.
 struct SendStats {
@@ -88,8 +93,7 @@ private:
 class TimedSender {
 public:
     static constexpr double kSlowCopyMs = 5.4;       // sound was damaged by copies of 5.8 ms and up
-    static constexpr double kLateMs = 0.5;           // later than this into the frame: do not send
-    static constexpr std::uint32_t kAudioAhead = 3200;  // samples kept in the card (67 ms)
+    static constexpr int kAudioAheadFrames = 4;      // sound kept in the card (67 ms at 59.94)
     static constexpr int kMinPreroll = 8;            // pictures queued ahead that this needs
     static constexpr std::size_t kMaxQueued = 1024;  // and the most it takes
 
@@ -119,7 +123,7 @@ public:
     // thread of its own (from stop(): on the caller's), no lock held.
     using DoneFn = std::function<void(std::int64_t k, void* frame, Result r)>;
 
-    TimedSender(Port& port, int fps_num, int fps_den, int channels, double at_ms, DoneFn done);
+    TimedSender(Port& port, int fps_num, int fps_den, int channels, SendTiming timing, DoneFn done);
     ~TimedSender();
     TimedSender(const TimedSender&) = delete;
     TimedSender& operator=(const TimedSender&) = delete;
@@ -161,7 +165,9 @@ private:
 
     Port& port_;
     const int num_, den_, channels_;
-    const double period_us_, at_us_;
+    const double period_us_, at_us_, late_ms_;
+    const int leaves_;
+    const std::uint32_t audio_ahead_;                // samples
     DoneFn done_;
 
     HandoffRing<Picture> pictures_{kMaxQueued};      // caller -> sender
