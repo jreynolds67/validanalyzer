@@ -472,10 +472,8 @@ saved text and applied offsets go to the running generator live (from the
 next sequence epoch, up to ~4 s); the reader is told nothing and re-locks
 on the new signal. *Channel tones* picks the tone on each channel: VALID, or a
 BLITS 5.1 role (experimental; presets *All VALID* and *BLITS on 1–6*),
-applied live to the loopback like the offsets. *Render file* writes a
-test-signal file (FFV1, 3 cycles) with the saved text and the applied
-offsets and tones into `output_dir`. Saving,
-offsets and rendering follow the same access rules as the controls.
+applied live to the loopback like the offsets. Test-signal files are made on
+the command line only (`valid generate`).
 
 Note: the loopback calibrates itself at start, so an offset keyed on *all*
 channels shows in every row.
@@ -489,7 +487,7 @@ reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
 `/api/preview.mjpg`, `/api/preview.stream`, `/api/preview.jpg`, `/api/controls`,
 `POST /api/controls/<id>` with `{"value": …}`, and with the generator
 enabled `GET`/`PUT /api/generator`, `PUT /api/generator/offsets`,
-`PUT /api/generator/tones`, `POST /api/generator/render` and
+`PUT /api/generator/tones` and
 `GET /api/generator/fonts/<name>`.
 
 ## Characterization toolkit

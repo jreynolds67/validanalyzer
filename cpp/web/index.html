@@ -400,8 +400,6 @@
   .gen-actions .spacer { flex: 1; }
   #gen-msg { font-size: 12px; min-height: 16px; margin-top: 8px; }
   #gen-msg.err { color: var(--red); } #gen-msg.ok { color: var(--green); } #gen-msg.warn { color: var(--amber); }
-  #gen-render { font-size: 12px; color: var(--dim); margin-top: 6px; word-break: break-all; }
-  #gen-render.failed { color: var(--red); } #gen-render.done { color: var(--green); }
   .gen-sub { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase;
              letter-spacing: .06em; display: flex; gap: 8px; }
   .gen-sub .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
@@ -805,7 +803,6 @@
           <button type="button" role="tab" class="tab" id="tabb-tones" data-tab="tones" aria-controls="tab-tones">Tones</button>
           <button type="button" role="tab" class="tab" id="tabb-voice" data-tab="voice" aria-controls="tab-voice">Voice</button>
           <button type="button" role="tab" class="tab" id="tabb-picture" data-tab="picture" aria-controls="tab-picture">Picture</button>
-          <button type="button" role="tab" class="tab" id="tabb-render" data-tab="render" aria-controls="tab-render">Test file</button>
         </div><span class="spacer"></span>
           <button class="ctl" type="button" id="pw-setq" data-help="pw_setq">Security question</button>
           <button class="ctl" type="button" id="pw-change" data-help="pw_change">Change password</button>
@@ -888,13 +885,6 @@
         <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
         <div class="gen-actions" style="margin-top:0"><label class="qr-show" data-help="pic_qr"><input type="checkbox" id="qr-show"> Show QR</label></div>
         <div id="qr-msg" class="ctl-note"></div>
-      </section>
-      <section class="set-panel" id="tab-render" role="tabpanel" aria-labelledby="tabb-render" hidden>
-        <h3 class="gen-sub">Test file</h3>
-        <div class="gen-actions" style="margin-top:0">
-          <button class="ctl" type="button" id="gen-renderbtn" data-help="render">Render file</button>
-        </div>
-        <div id="gen-render"></div>
       </section>
       </div>
     </section>
@@ -1854,7 +1844,7 @@ function genOverlay(snap) {
 
 // Ask the server for any line it has not laid out yet (debounced).
 function genRequestLayout() {
-  if (!gen.draft || !genLayout.ok || !gen.server || !gen.server.can_render) return;
+  if (!gen.draft || !genLayout.ok || !gen.server) return;
   const font = gen.draft.font;  // with none, only the QR code can be placed
   const missing = () => font ? gen.draft.lines.filter((l) => l.text && !genLayout.map.has(genKey(font, l))) : [];
   if (genLayout.fixed.has(font) && !missing().length) return;
@@ -1999,14 +1989,6 @@ function genStatus() {
   $("gen-revert").disabled = !gen.dirty;
   const said = $("gen-msg").className;  // an error stays until the next edit, "Saved." unless there is a warning
   if (said !== "err" && (said !== "ok" || warns.length)) genMessage(warns.join(" "), warns.length ? "warn" : "");
-  const r = gen.server && gen.server.render, rb = $("gen-renderbtn"), rs = $("gen-render");
-  const canRender = !!(gen.server && gen.server.can_render);
-  rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
-  rb.title = !canRender ? "Rendering is not available in this build yet"
-           : gen.dirty ? "Save the text first" : "";
-  rs.className = r ? r.state : "";
-  rs.textContent = !r || r.state === "idle" ? "" : r.state === "running" ? `Rendering ${r.output}…`
-                 : r.state === "done" ? `Rendered ${r.output}` : `Render failed: ${r.message}`;
 }
 
 function genChanged(rebuildRows) {
@@ -2250,9 +2232,6 @@ $("gen-save").addEventListener("click", async () => {
   genMessage("Saved.", "ok");
   genStatus();
 });
-$("gen-renderbtn").addEventListener("click", async () => {
-  if (await genSend("POST", "api/generator/render", {})) genMessage("Render started.", "ok");
-});
 document.fonts && document.fonts.addEventListener && document.fonts.addEventListener("loadingdone", () => gen.draft && genDraw());
 
 
@@ -2323,7 +2302,7 @@ function offShow(fill) {
   for (const u of document.querySelectorAll(".off-unit")) u.textContent = offScale() === 1 ? "ms" : "samples";
   const active = !!(srv && srv.active);
   $("gen-offbadge").hidden = !active;
-  $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "no generator is running";
   $("off-apply").disabled = !gen.allowed || !off.dirty || [...ins, ...offPhase()].some((i) => i.classList.contains("bad"));
   $("off-revert").disabled = !off.dirty;
   $("off-zero").disabled = !gen.allowed;
@@ -2383,7 +2362,7 @@ function toneShow(fill) {
     sel.classList.toggle("blits", tone.draft[i] !== "valid");
     sel.disabled = !gen.allowed;
   });
-  $("tone-live").textContent = gen.server && gen.server.live_tones ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("tone-live").textContent = gen.server && gen.server.live_tones ? `applied live to the ${gen.server.live}` : "no generator is running";
   $("tone-apply").disabled = !gen.allowed || !tone.dirty;
   $("tone-revert").disabled = !tone.dirty;
   $("tone-valid").disabled = $("tone-blits").disabled = $("tone-blits2").disabled = $("tone-downmix").disabled = !gen.allowed;
@@ -2490,7 +2469,7 @@ function voiceShow(fill) {
   });
   $("voice-intros").querySelectorAll("input").forEach(inp => { inp.disabled = ro; });
   for (const id of ["voice-on", "voice-intro", "voice-stagger", "voice-sub", "voice-len"]) $(id).disabled = ro;
-  $("voice-live").textContent = gen.server && gen.server.live_voice && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("voice-live").textContent = gen.server && gen.server.live_voice && gen.server.live ? `applied live to the ${gen.server.live}` : "no generator is running";
   $("voice-apply").disabled = ro || !voice.dirty;
   $("voice-revert").disabled = !voice.dirty;
 }
@@ -2734,7 +2713,7 @@ requestAnimationFrame(mtTick);
 // the last tab and subtab are remembered in this browser.
 const setDlg = $("set-dlg");
 const TABS = ["columns", "analyzer", "status", "clock", "events", "generator"];
-const GEN_TABS = ["text", "offsets", "tones", "voice", "picture", "render"];
+const GEN_TABS = ["text", "offsets", "tones", "voice", "picture"];
 let setTab = null, genTab = "text", evSeen = null;
 function tabAvailable(t) { return !$("tabb-" + t).hidden; }
 
@@ -3199,7 +3178,6 @@ const TIPS = {
     BLITS tones need the BLITS ring for their full ±6 s range. Bounce and Off leave no clock hand to measure.`],
   pic_edges: ["Edge markers", `A thin dashed white line around the very edge of the picture, normally on. If a side is missing downstream, the picture was cropped or scaled. Timing does not use it.`],
   pic_qr: ["Show QR", `Puts a QR code in the picture with the source's identity and exact time, normally on. Without it there is no Latency, and Content cannot confirm that both inputs show the same source. Lip sync still works.`],
-  render: ["Render file", `Writes a short test file, three cycles or about 12 s, with the saved text and the applied offsets and tones. It is a lossless FFV1 file in the generator's output folder on the analyzer computer. The live output does not change.`],
 };
 
 // Our own tooltips instead of the browser's (Jack, Dec 17). Every title

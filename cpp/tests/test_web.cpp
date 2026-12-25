@@ -615,7 +615,7 @@ int main() {
         go.port = 0;
         go.generator = true;
         go.generator_password_file = (dir / "pw.json").string();
-        const std::string render = "/api/generator/render", unlock = "/api/generator/unlock", setpw = "/api/generator/password";
+        const std::string probe = "/api/generator/qr", show = R"({"show":true})", unlock = "/api/generator/unlock", setpw = "/api/generator/password";
         auto token_of = [](const std::string& resp) { return json::parse(body_of(resp)).string("token").value_or(""); };
         std::string bearer;
         {
@@ -635,7 +635,7 @@ int main() {
             auto r1 = post(gp, setpw, R"({"password":"hunter2"})", h);
             bearer = "Authorization: Bearer " + token_of(r1) + "\r\n";
             expect(status_code(r1) == 200 && token_of(r1).size() == 48, "first password set, browser unlocked");
-            expect(status_code(post(gp, render, "{}", h + bearer)) == 202, "generator: unlocked");
+            expect(status_code(post(gp, probe, show, h + bearer)) == 202, "generator: unlocked");
             expect(status_code(post(gp, setpw, R"({"password":"other"})", h)) == 401, "changing needs the current password");
             std::ifstream f(go.generator_password_file);
             const std::string saved((std::istreambuf_iterator<char>(f)), {});
@@ -648,17 +648,17 @@ int main() {
             gs.start();
             const int gp = gs.port();
             const std::string h = "Host: valid.plant\r\nContent-Type: application/json\r\n";
-            expect(status_code(post(gp, render, "{}", h + bearer)) == 401, "restart locks every browser");
+            expect(status_code(post(gp, probe, show, h + bearer)) == 401, "restart locks every browser");
             auto r1 = post(gp, unlock, R"({"password":"hunter2"})", h);
             const std::string b1 = "Authorization: Bearer " + token_of(r1) + "\r\n";
-            expect(status_code(r1) == 200 && status_code(post(gp, render, "{}", h + b1)) == 202, "unlocked from the network");
+            expect(status_code(r1) == 200 && status_code(post(gp, probe, show, h + b1)) == 202, "unlocked from the network");
             gs.take_generator_actions();
             auto r2 = post(gp, setpw, R"({"password":"newpass","current":"hunter2"})", h);
             const std::string b2 = "Authorization: Bearer " + token_of(r2) + "\r\n";
-            expect(status_code(r2) == 200 && status_code(post(gp, render, "{}", h + b1)) == 401, "a change locks other browsers");
-            expect(status_code(post(gp, render, "{}", h + b2)) == 202, "and keeps the one that made it");
+            expect(status_code(r2) == 200 && status_code(post(gp, probe, show, h + b1)) == 401, "a change locks other browsers");
+            expect(status_code(post(gp, probe, show, h + b2)) == 202, "and keeps the one that made it");
             post(gp, "/api/generator/lock", "{}", h + b2);
-            expect(status_code(post(gp, render, "{}", h + b2)) == 401, "lock forgets this browser");
+            expect(status_code(post(gp, probe, show, h + b2)) == 401, "lock forgets this browser");
             for (int i = 0; i < 10; ++i) post(gp, unlock, R"({"password":"hunter2"})", h);
             expect(status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 200, "guesses are not limited");
             gs.stop();
@@ -695,7 +695,7 @@ int main() {
             expect(status_code(post(gp, reset, R"({"answer":"old rex","password":"x"})", h)) == 400, "reset: password too short");
             auto r1 = post(gp, reset, R"({"answer":"  OLD  rex ","password":"third"})", h);
             expect(status_code(r1) == 200 && token_of(r1).size() == 48, "reset: answer in any case and spacing");
-            expect(status_code(post(gp, render, "{}", h + b)) == 401, "reset locks other browsers");
+            expect(status_code(post(gp, probe, show, h + b)) == 401, "reset locks other browsers");
             expect(status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 401 &&
                        status_code(post(gp, unlock, R"({"password":"third"})", h)) == 200, "reset: only the new password works");
             for (int i = 0; i < 10; ++i) post(gp, reset, R"({"answer":"fido","password":"mine"})", h);

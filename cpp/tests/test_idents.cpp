@@ -1,5 +1,4 @@
-// Generator ident text (spec 15.6): the model, the web endpoints and the
-// render path.
+// Generator ident text (spec 15.6): the model and the web endpoints.
 //
 //   - parse() accepts a good document and refuses each kind of bad field
 //     with a message naming the line; fonts must come from the folder
@@ -11,9 +10,8 @@
 //     name only (no path tricks)
 //   - offsets: validated (±6000 ms, 16 channels), applied to the live
 //     generator, shown as active, not saved
-//   - render: the renderer gets the saved text and the font's path on a
-//     worker thread; a second render while one runs is refused (409); a
-//     build with no renderer says so instead of hanging
+//   - no file can be rendered from the page; the panel works without a
+//     generator too
 
 #include "valid/genbridge.hpp"
 #include "valid/genpanel.hpp"
@@ -103,11 +101,6 @@ bool wait_for(F ok, double s = 5.0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     return ok();
-}
-
-std::string slurp(const fs::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(f)), {});
 }
 
 const char* kGood = R"({"font":"Test.ttf","lines":[
@@ -224,26 +217,6 @@ int main() {
     }
 
     std::printf("http\n");
-    // A stand-in renderer: records what it was given and writes a file.
-    std::mutex rmu;
-    idents::Text rendered;
-    std::string rendered_font;
-    std::atomic<bool> slow{false};
-    idents::Offsets rendered_offsets;
-    idents::Tones rendered_tones;
-    genpanel::Renderer fake = [&](const idents::Text& tx, const std::string& font, const idents::Offsets& offs,
-                                  const idents::Tones& tones, const std::string& out,
-                                  const std::atomic<bool>& stop) -> std::string {
-        for (int i = 0; slow.load() && i < 50 && !stop.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        std::lock_guard<std::mutex> lk(rmu);
-        rendered = tx;
-        rendered_font = font;
-        rendered_offsets = offs;
-        rendered_tones = tones;
-        std::ofstream(out) << "rendered";
-        return tx.lines.empty() ? "nothing to draw" : "";
-    };
-
     web::Options wo;
     wo.port = 0;
     wo.preview = false;
@@ -255,14 +228,12 @@ int main() {
     genpanel::Options go;
     go.text_file = (dir / "state" / "web.json").string();
     go.fonts_dir = wo.fonts_dir;
-    go.output_dir = (dir / "renders").string();
     // A stand-in live generator: records what the panel applies to it.
     std::mutex lmu;
     idents::Text live_text;
     idents::Offsets live_offs;
     int live_offs_calls = 0;
     genpanel::Hooks hooks;
-    hooks.render = fake;
     hooks.live_text = [&](const idents::Text& tx, const std::string&) { std::lock_guard<std::mutex> lk(lmu); live_text = tx; };
     hooks.live_offsets = [&](const idents::Offsets& o) { std::lock_guard<std::mutex> lk(lmu); live_offs = o; ++live_offs_calls; };
     idents::Tones live_tones = idents::default_tones();
@@ -377,59 +348,19 @@ int main() {
     expect(code_of(request(port, "GET", "/api/generator/fonts/..%2F..%2Fetc%2Fpasswd")) == 404, "encoded path in font name -> 404");
     expect(code_of(request(port, "GET", "/api/generator/fonts/readme.txt")) == 404, "non-font file -> 404");
 
-    std::printf("render\n");
-    expect(code_of(request(port, "POST", "/api/generator/render", "{}", jh)) == 202, "POST render -> 202");
-    std::string out;
-    expect(wait_for([&] {
-               const auto s = json::parse(panel.state_json());
-               out = s.find("render")->string("output").value_or("");
-               return s.find("render")->string("state").value_or("") == "done";
-           }),
-           "render finished");
-    {
-        std::lock_guard<std::mutex> lk(rmu);
-        expect(idents::to_json(rendered) == idents::to_json(panel.text()) &&
-                   rendered_font == (dir / "fonts" / "Test.ttf").string() && slurp(out) == "rendered" &&
-                   rendered_offsets.global_ms == 12.5 && rendered_tones[5] == "Rs",
-               "renderer got the saved text, the font's path and the offsets");
-    }
-    st = json::parse(body_of(request(port, "GET", "/api/generator")));
-    expect(st.find("render")->string("state").value_or("") == "done" && st.find("can_render")->as_bool(),
-           "GET shows the finished render");
-
-    slow = true;
-    expect(code_of(request(port, "POST", "/api/generator/render", "{}", jh)) == 202, "second render starts");
-    wait_for([&] { return json::parse(panel.state_json()).find("render")->string("state").value_or("") == "running"; });
-    expect(code_of(request(port, "POST", "/api/generator/render", "{}", jh)) == 409, "render while one runs -> 409");
-    expect(wait_for([&] { return json::parse(panel.state_json()).find("render")->string("state").value_or("") == "done"; }),
-           "slow render finished");
-    slow = false;
-
-    request(port, "PUT", "/api/generator", R"({"font":"","lines":[]})", jh);
-    wait_for([&] { return panel.text().lines.empty(); });
-    request(port, "POST", "/api/generator/render", "{}", jh);
-    expect(wait_for([&] {
-               const auto s = json::parse(panel.state_json());
-               return s.find("render")->string("state").value_or("") == "failed" &&
-                      s.find("render")->string("message").value_or("") == "nothing to draw";
-           }),
-           "a renderer error is reported");
+    expect(code_of(request(port, "POST", "/api/generator/render", "{}", jh)) == 405, "no rendering from the page -> 405");
     panel.stop();
     srv.stop();
 
-    // No renderer in this build: editing works, rendering says why not.
+    // No generator running: the text can still be edited and saved.
     web::Server srv2(wo);
     srv2.start();
-    go.text_file = (dir / "state" / "norender.json").string();
+    go.text_file = (dir / "state" / "bare.json").string();
     genpanel::Panel bare(go, srv2);
     bare.start();
     const std::string jh2 = "Host: 127.0.0.1:" + std::to_string(srv2.port()) + "\r\nContent-Type: application/json\r\n";
-    request(srv2.port(), "POST", "/api/generator/render", "{}", jh2);
-    expect(wait_for([&] {
-               const auto s = json::parse(bare.state_json());
-               return s.find("render")->string("state").value_or("") == "failed" && !s.find("can_render")->as_bool();
-           }),
-           "no renderer -> render reported unavailable");
+    request(srv2.port(), "PUT", "/api/generator", kGood, jh2);
+    expect(wait_for([&] { return fs::exists(go.text_file) && bare.text().lines.size() == 2; }), "without a generator the text is saved");
     bare.stop();
     srv2.stop();
 

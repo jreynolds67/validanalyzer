@@ -65,7 +65,6 @@
   "generator": {
     "enabled": true,
     "text_file": "generator_text.json",
-    "fonts_dir": "../fonts",
-    "output_dir": "../renders"
+    "fonts_dir": "../fonts"
   }
 }

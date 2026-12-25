@@ -463,7 +463,6 @@ Config load_config(const std::string& path) {
         auto& o = c.panel;
         o.text_file = resolve(base, g->string("text_file").value_or("generator_text.json"));
         o.fonts_dir = resolve(base, g->string("fonts_dir").value_or("fonts"));
-        o.output_dir = resolve(base, g->string("output_dir").value_or("renders"));
         if (c.panel_enabled && !c.web_enabled)
             throw std::runtime_error(path + ": \"generator\" needs \"web\" enabled (it is edited in the web UI)");
         c.web.generator = c.panel_enabled;

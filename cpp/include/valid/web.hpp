@@ -19,7 +19,7 @@
 //                            control. Monitoring only: never part of a measurement.
 //   GET  /api/controls       the control descriptors and current values
 //   POST /api/controls/<id>  operate a control: {"value": ...}
-//   GET  /api/generator      generator ident text, fonts, render state (spec 15.6)
+//   GET  /api/generator      generator ident text, fonts (spec 15.6)
 //   PUT  /api/generator      replace the ident text: {"font": ..., "lines": [...]}
 //   PUT  /api/generator/offsets  keyed audio offsets: {"global_ms", "channel_ms": [16]}
 //   PUT  /api/generator/tones    tone per channel: {"tones": ["valid"|"L"|"R"|"C"|"LFE"|"Ls"|"Rs"|"L2".."Rs2", x16]}
@@ -35,7 +35,6 @@
 //                                (the first one may bring "question" and "answer")
 //   POST /api/generator/question {"question", "answer", "current"}: set the security question
 //   POST /api/generator/reset    {"answer", "password"}: a new password for the right answer
-//   POST /api/generator/render   render a file with the current settings
 //   POST /api/generator/layout   the generator's own rendering of draft text, per
 //                                line: box size and glyph coverage (PNG), so the
 //                                placement preview matches the output exactly
@@ -173,7 +172,7 @@ struct Control {
 
 // One accepted generator request, for the generator panel to apply.
 struct GeneratorAction {
-    enum class Kind { Text, Offsets, Tones, Qr, Picture, Render, Voice };
+    enum class Kind { Text, Offsets, Tones, Qr, Picture, Voice };
     Kind kind = Kind::Text;
     std::string text_json;  // Text / Offsets: validated, normalized idents::to_json()
     std::string peer;
@@ -232,7 +231,7 @@ public:
     // Generator: the full state served at GET /api/generator and sent as a
     // "generator" event (idents JSON plus "fonts" and "render"). `busy`
     // refuses render requests while one is running.
-    void set_generator_state(std::string json, bool busy);
+    void set_generator_state(std::string json);
     std::vector<GeneratorAction> take_generator_actions();
     // Non-empty: generator offset and tone changes are refused (409) with
     // this reason (the built-in generator is calibrating itself).
@@ -314,7 +313,6 @@ private:
     std::vector<Control> controls_;    // server's own first, then the application's
     std::vector<Action> actions_;
     std::string gen_state_ = "{}";
-    bool gen_busy_ = false;
     std::vector<GeneratorAction> gen_actions_;
     std::string gen_lock_;
     std::vector<std::string> notes_;

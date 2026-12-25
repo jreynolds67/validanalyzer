@@ -627,11 +627,10 @@ void Server::set_generator_lock(std::string reason) {
     gen_lock_ = std::move(reason);
 }
 
-void Server::set_generator_state(std::string json, bool busy) {
+void Server::set_generator_state(std::string json) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         gen_state_ = json;
-        gen_busy_ = busy;
     }
     if (opt_.generator) publish("generator", json);
 }
@@ -1184,22 +1183,6 @@ void Server::handle_generator(Client& c, const std::string& method, const std::s
             gen_actions_.push_back({GeneratorAction::Kind::Picture, norm, c.peer});
         }
         c.out = json_response(202, "Accepted", json::Object().add("ok", true).add("circle", circle).add("edge_markers", edges).str());
-        return;
-    }
-    if (path == "/api/generator/render" && method == "POST") {
-        if (!authorize_generator(c, content_type, origin, host, auth)) return;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            const bool queued = std::any_of(gen_actions_.begin(), gen_actions_.end(), [](const GeneratorAction& a) {
-                return a.kind == GeneratorAction::Kind::Render;
-            });
-            if (gen_busy_ || queued) {
-                c.out = json_response(409, "Conflict", error_json("a render is already running"));
-                return;
-            }
-            gen_actions_.push_back({GeneratorAction::Kind::Render, "", c.peer});
-        }
-        c.out = json_response(202, "Accepted", json::Object().add("ok", true).str());
         return;
     }
     c.out = response(405, "Method Not Allowed", "text/plain", "\n");

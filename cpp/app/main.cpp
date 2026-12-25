@@ -225,7 +225,7 @@ int cmd_run(int argc, char** argv) {
     if (web && cfg.panel_enabled) {
         gen::LiveGenerator* live = output ? static_cast<gen::LiveGenerator*>(output.get())
                                           : dynamic_cast<gen::LiveGenerator*>(srcs.front().get());
-        gen::GeneratorConfig base;  // renders without a loopback: the deployment format
+        gen::GeneratorConfig base;  // without a running one: the deployment format
         base.format = gen::find_format("1080p59.94");
         panel = std::make_unique<genpanel::Panel>(cfg.panel, *web, genbridge::hooks(base, live, cfg.panel.fonts_dir));
         panel->start();

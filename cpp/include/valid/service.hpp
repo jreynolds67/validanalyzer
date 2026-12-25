@@ -39,7 +39,7 @@
 //              "preview": { "enabled": true, "fps": 30, "width": 640, "quality": 70 },
 //              "controls": { "enabled": true } },
 //     "generator": { "enabled": true, "text_file": "generator_text.json",
-//                    "fonts_dir": "fonts", "output_dir": "renders" }
+//                    "fonts_dir": "fonts" }
 //   }
 //
 // "mode" AUTO (default) runs the VALID reader and the MatchBox Glass reader
