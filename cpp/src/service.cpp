@@ -653,9 +653,9 @@ struct Lane : Reading {
     std::set<long long> self_cal_cycles;
     // The last LOCKED value of each (tone family, channel) since the input was
     // opened, and a move of all of them that is not checked yet (check_moved).
-    std::map<std::pair<std::string, int>, double> locked_ms;
+    CommonMove common_move;
     struct Moved {
-        double from_ms = 0, to_ms = 0;   // one channel's, before the first move and after the last
+        CommonMove::Values from;         // every channel's value before the first move
         double at_s = 0;                 // stream time of the last move
         std::optional<double> switched_s;   // the check is under way since
     };
@@ -681,7 +681,7 @@ struct Lane : Reading {
     bool launch_reopened = false;
 
     void forget_move() {
-        locked_ms.clear();
+        common_move.clear();
         moved.reset();
         held.reset();
         sound_wrong = reopen_asked = false;
@@ -1269,48 +1269,51 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     auto check_moved = [&](Lane& l, const std::vector<live::Measurement>& ms) {
         auto* card = dynamic_cast<decklink::DeckLinkSource*>(l.src);
         if (!card || !card->can_restart_sound() || l.sound_wrong) return;
-        std::vector<const live::Measurement*> now;
-        std::vector<ChannelStep> steps;
-        for (const auto& m : ms) {
-            if (m.status != analysis::Status::Locked) continue;
-            now.push_back(&m);
-            const auto it = l.locked_ms.find({m.family, m.channel});
-            if (it != l.locked_ms.end()) steps.push_back({m.audio_epoch_s, it->second, m.delta_ms - it->second});
-        }
-        const ChannelStep* const moved = common_move(steps, l.locked_ms.size());
+        std::vector<CommonMove::Mark> marks;
+        for (const auto& m : ms)
+            if (m.status == analysis::Status::Locked) marks.push_back({{m.family, m.channel}, m.audio_epoch_s, m.delta_ms});
         char b[200];
         // The sound is silent at once and then right: no reading in between.
-        if (l.moved && l.moved->switched_s && !steps.empty() && steps.back().at_s > *l.moved->switched_s + 0.1) {
-            const double to = steps.back().from_ms + steps.back().by_ms;
+        if (l.moved && l.moved->switched_s) {
             // One channel is enough here: the first ones LOCKED come alone.
-            if (std::abs(to - l.moved->to_ms) < kMovedMs) std::snprintf(b, sizeof b, "the move is real: it is still there after switching the sound stream");
-            else if (std::abs(to - l.moved->from_ms) < kMovedMs) std::snprintf(b, sizeof b, "the move was the card's doing: %+.2f ms corrected to %+.2f ms", l.moved->to_ms, to);
-            else {
-                // Neither: the switch itself has put the sound somewhere.
-                std::snprintf(b, sizeof b, "the sound came back out of place, at %+.2f ms after %+.2f and %+.2f ms: the inputs are reopened", to, l.moved->from_ms, l.moved->to_ms);
-                l.sound_wrong = true;
+            const auto& last = l.common_move.last();
+            const auto now = std::find_if(marks.begin(), marks.end(), [&](const auto& m) {
+                return m.at_s > *l.moved->switched_s + 0.1 && last.contains(m.key);
+            });
+            if (now != marks.end()) {
+                const double to = last.at(now->key);
+                const auto it = l.moved->from.find(now->key);
+                const double from = it == l.moved->from.end() ? to : it->second;
+                if (std::abs(now->ms - to) < kMovedMs) std::snprintf(b, sizeof b, "the move is real: it is still there after switching the sound stream");
+                else if (std::abs(now->ms - from) < kMovedMs) std::snprintf(b, sizeof b, "the move was the card's doing: %+.2f ms corrected to %+.2f ms", to, now->ms);
+                else {
+                    // Neither: the switch itself has put the sound somewhere.
+                    std::snprintf(b, sizeof b, "the sound came back out of place, at %+.2f ms after %+.2f and %+.2f ms: the inputs are reopened", now->ms, from, to);
+                    l.sound_wrong = true;
+                }
+                lane_event(l, now->at_s, b);
+                // The other channels of this cycle may still come.
+                l.moved.reset();
+                l.common_move.clear();
             }
-            lane_event(l, steps.back().at_s, b);
-            // The other channels of this cycle may still come.
-            l.moved.reset();
-            l.locked_ms.clear();
-        } else if (const double blocks = moved ? moved->by_ms * l.fmt.sample_rate / 1000 / kCardBlock : 0;
-                   moved && std::abs(blocks - std::round(blocks)) * kCardBlock <= kCardBlockTol &&
-                   (!l.wrong_at || std::chrono::steady_clock::now() - *l.wrong_at >= kReopenWait)) {
-            // Within kReopenWait the check below has to do.
-            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once, %.0f of the card's blocks of sound: the inputs are reopened", moved->by_ms, std::abs(blocks));
-            lane_event(l, moved->at_s, b);
-            l.sound_wrong = true;
-        } else if (moved) {
-            if (!l.moved) {
-                std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once: to be checked once it is steady", moved->by_ms);
-                lane_event(l, moved->at_s, b);
-                l.moved.emplace().from_ms = moved->from_ms;
-            }
-            l.moved->to_ms = moved->from_ms + moved->by_ms;
-            l.moved->at_s = moved->at_s;
         }
-        for (const auto* m : now) l.locked_ms[{m->family, m->channel}] = m->delta_ms;
+        const auto move = l.common_move.add(marks);
+        if (!move) return;
+        const double blocks = move->by_ms * l.fmt.sample_rate / 1000 / kCardBlock;
+        if (std::abs(blocks - std::round(blocks)) * kCardBlock <= kCardBlockTol &&
+            (!l.wrong_at || std::chrono::steady_clock::now() - *l.wrong_at >= kReopenWait)) {
+            // Within kReopenWait the check below has to do.
+            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once, %.0f of the card's blocks of sound: the inputs are reopened", move->by_ms, std::abs(blocks));
+            lane_event(l, move->at_s, b);
+            l.sound_wrong = true;
+            return;
+        }
+        if (!l.moved) {
+            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once: to be checked once it is steady", move->by_ms);
+            lane_event(l, move->at_s, b);
+            l.moved.emplace().from = move->from;
+        }
+        l.moved->at_s = move->at_s;
     };
     auto check_sound = [&](Lane& l) {
         if (l.sound_wrong) {

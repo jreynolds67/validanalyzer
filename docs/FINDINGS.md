@@ -1063,9 +1063,10 @@ before it (6.9), and the check believed what it read. So now:
   real change in 20 looks like that, 4 ms among them, and is LOCKED some 15 s
   later than others.
 
-A move that falls between the left legs' marks and the right legs', with both
-read in one go, was not noticed at all until now, in 6.9's check either: half
-the channels seemed to stand still. The marks' times decide that now
+A move that falls inside the short silence that marks the event was not noticed
+at all until now, in 6.9's check either: half the channels are timed by the end
+of the silence and half by its start, so the halves step one cycle apart. A step
+of some channels is now held against the next cycle once more
 (`valid/common_move.hpp`).
 
 The mock card can do both (`MockCard::misplace_restart`, `displace_sound`); on
