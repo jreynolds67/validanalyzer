@@ -138,7 +138,10 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
         qr_g1_ = std::min(int(active_->row_bytes / 16), (b.x0 + b.size + 5) / 6);
     }
     play(*out_);
-    worker_ = std::thread([this] { worker(); });
+    worker_ = std::thread([this] {
+        this_thread_can_wait();
+        worker();
+    });
     feeder_ = std::thread([this] { feeder(); });
 }
 
