@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -433,6 +434,55 @@ static void damaged_picture(const std::string& dir) {
     }
 }
 
+// Rows of a picture that come from two pictures earlier, as an ST 2110 card
+// hands them over now and then: in the flash they are too bright or too dark,
+// and the flash read up to 1.5 ms late for it, LOCKED, for four turns.
+static void old_rows(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    double clean = 0;
+    // The share of the rows round the centre, and in how many pictures: every
+    // third is two or three of each flash, every seventh one or two.
+    struct Damage { int percent, every; };
+    for (const auto [percent, every] : {Damage{0, 1}, Damage{2, 3}, Damage{5, 3}, Damage{10, 7}, Damage{20, 7}}) {
+        gen::LoopbackSource src(g, o);
+        live::Config cfg;
+        cfg.format = src.format();
+        cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+        live::Analyzer an(cfg);
+        const int w = cfg.format.width, h = cfg.format.height;
+        std::deque<std::vector<std::uint8_t>> before;
+        double worst = 0, lo = 1e9, hi = -1e9;
+        int n = 0, read = 0;
+        while (n < 60 * 40) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind == source::Unit::Kind::Audio) {
+                an.push_audio(u.audio, u.channels, u.t_s);
+            } else if (u.kind == source::Unit::Kind::Frame) {
+                std::vector<std::uint8_t> pic(static_cast<std::size_t>(w) * h);
+                for (int row = 0; row < h; ++row)
+                    std::copy_n(u.frame.data + static_cast<std::size_t>(row) * u.frame.stride, w, pic.data() + static_cast<std::size_t>(row) * w);
+                before.push_back(pic);
+                if (before.size() > 3) before.pop_front();
+                if (++n % every == 0 && n > 600)
+                    for (int row = h / 2 - 50; row < h / 2 + 50; ++row)
+                        if ((row * 37 + n * 11) % 100 < percent)
+                            std::copy_n(before.front().data() + static_cast<std::size_t>(row) * w, w, pic.data() + static_cast<std::size_t>(row) * w);
+                an.push_frame(video::Frame{pic.data(), w, h, w}, u.t_s);
+            }
+            for (const auto& m : an.take_measurements())
+                if (m.status == analysis::Status::Locked && m.channel == 1) lo = std::min(lo, m.delta_ms), hi = std::max(hi, m.delta_ms), ++read;
+        }
+        if (!percent) clean = lo;
+        worst = std::max(std::abs(lo - clean), std::abs(hi - clean));
+        std::printf("%2d %% of the rows from two pictures earlier, every %d pictures: %d readings, %.3f to %.3f ms, worst %.3f ms off\n", percent, every, read, lo, hi, worst);
+        CHECK(read >= 4 && worst < 0.03);
+    }
+}
+
 // Audio buried in noise (SNR about 0 dB): the gaps cannot be found. The
 // channel must say it is too noisy (LOW_SNR), not that the tone is not
 // VALID (it read FAMILY_MISMATCH).
@@ -552,7 +602,7 @@ int main(int argc, char** argv) {
         {"odd_channels", odd_channels},   {"lost_picture", lost_picture},   {"dropout_recovery", dropout_recovery},
         {"tone_switch", tone_switch},     {"voice_idents", voice_idents},   {"stream_stops", stream_stops},
         {"noisy_picture", noisy_picture}, {"noisy_audio", noisy_audio},
-        {"damaged_picture", damaged_picture},
+        {"damaged_picture", damaged_picture}, {"old_rows", old_rows},
     };
     int ran = 0;
     for (const auto& c : cases)

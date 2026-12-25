@@ -4,6 +4,7 @@
 #include "valid/dsp.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -454,12 +455,16 @@ FeatureExtractor::FeatureExtractor(const ClockGeometry& g, PolarBand band) : wid
     for (int y = 0; y < g.height; ++y)
         for (int x = 0; x < g.width; ++x) {
             const double d = std::hypot(x - g.center_x, y - g.center_y);
-            if (d < 0.50 * g.ring_radius) pie_index_.push_back(y * g.width + x);
+            if (d < 0.50 * g.ring_radius) {
+                pie_index_.push_back(y * g.width + x);
+                const int band = static_cast<int>((y - g.center_y + 0.50 * g.ring_radius) / g.ring_radius * (kFlashStrips / 2));
+                pie_strip_.push_back(static_cast<std::uint16_t>(2 * std::clamp(band, 0, kFlashStrips / 2 - 1) + (x > g.center_x)));
+            }
             if (d > 1.20 * g.ring_radius && d < 1.8 * g.ring_radius) surround_index_.push_back(y * g.width + x);
         }
 }
 
-double FeatureExtractor::extract(const Frame& f, std::span<float> polar_out) const {
+double FeatureExtractor::extract(const Frame& f, std::span<float> polar_out, std::span<float> strips_out) const {
     auto px = [&](std::int32_t idx) {
         return f.data[(idx / width_) * f.stride + (idx % width_)];
     };
@@ -469,10 +474,16 @@ double FeatureExtractor::extract(const Frame& f, std::span<float> polar_out) con
         polar_out[j] = static_cast<float>(sum) / static_cast<float>(kPolarRadii);
     }
     long long dark = 0, ref = 0;
-    for (auto i : pie_index_) dark += px(i);
+    std::array<long long, kFlashStrips> strip{};
+    for (std::size_t k = 0; k < pie_index_.size(); ++k) strip[pie_strip_[k]] += px(pie_index_[k]);
+    for (const long long s : strip) dark += s;
     for (auto i : surround_index_) ref += px(i);
     const double ref_mean = surround_index_.empty() ? 0.0 : static_cast<double>(ref) / surround_index_.size();
     const double dark_mean = pie_index_.empty() ? 0.0 : static_cast<double>(dark) / pie_index_.size();
+    if (strips_out.size() == strip.size())
+        for (std::size_t k = 0; k < strip.size(); ++k)
+            strips_out[k] = ref_mean > 0 ? static_cast<float>(static_cast<double>(strip[k]) / static_cast<double>(pie_index_.size()) / ref_mean)
+                                         : static_cast<float>(kNaN);
     return ref_mean > 0 ? dark_mean / ref_mean : kNaN;
 }
 
@@ -528,6 +539,66 @@ std::vector<FlashEvent> detect_flashes(std::span<const double> metric, double mi
         g0 = g1 + 1;
     }
     return events;
+}
+
+double flash_vertex(const FlashEvent& e, std::span<const float> strips) {
+    constexpr std::size_t S = kFlashStrips;
+    constexpr std::size_t kAround = 30;     // pictures each side that give a strip's own level
+    constexpr double kLeast = 0.05;         // of the deepest strip: less says nothing about when
+    constexpr double kStrayFrames = 0.02;   // strips of a clean flash agree to better than this; noise widens the limit
+    const std::size_t frames = strips.size() / S;
+    if (e.last >= frames || e.first >= e.last) return e.vertex_frame;
+    std::array<double, S> depth{}, at{};
+    const std::size_t from = e.first > kAround ? e.first - kAround : 0, to = std::min(frames, e.last + 1 + kAround);
+    std::vector<double> level;
+    for (std::size_t s = 0; s < S; ++s) {
+        level.clear();
+        for (std::size_t i = from; i < to; ++i)
+            if ((i < e.first || i > e.last) && std::isfinite(strips[i * S + s])) level.push_back(strips[i * S + s]);
+        if (level.empty()) return e.vertex_frame;
+        const double base = dsp::median(level);
+        for (std::size_t i = e.first; i <= e.last; ++i) {
+            const double d = base - strips[i * S + s];
+            depth[s] += d;
+            at[s] += d * static_cast<double>(i);
+        }
+    }
+    const double least = kLeast * *std::max_element(depth.begin(), depth.end());
+    if (!(least > 0)) return e.vertex_frame;
+    std::vector<double> times, dev;
+    for (std::size_t s = 0; s < S; ++s)
+        if (depth[s] > least) times.push_back(at[s] / depth[s]);
+    const double mid = dsp::median(times);
+    for (double t : times) dev.push_back(std::abs(t - mid));
+    const double limit = std::max(kStrayFrames, 5.0 * 1.4826 * dsp::median(dev));
+    std::array<bool, S> keep{};
+    double all = 0, kept = 0;
+    bool stray = false;
+    for (std::size_t s = 0; s < S; ++s) {
+        // A strip too faint to be timed can be damaged as well: it is judged by
+        // how far it pulls the whole, and once anything is damaged it is not used.
+        keep[s] = depth[s] > least && std::abs(at[s] / depth[s] - mid) <= limit;
+        stray = stray || std::abs(at[s] - mid * depth[s]) > limit * std::max(depth[s], least);
+        all += std::max(0.0, depth[s]);
+        if (keep[s]) kept += std::max(0.0, depth[s]);
+    }
+    if (!stray || kept < 0.5 * all) return e.vertex_frame;
+    // The centroid of the rest, as detect_flashes takes it.
+    std::vector<double> rest(frames);
+    level.clear();
+    for (std::size_t i = 0; i < frames; ++i) {
+        for (std::size_t s = 0; s < S; ++s)
+            if (keep[s]) rest[i] += strips[i * S + s];
+        if (std::isfinite(rest[i])) level.push_back(rest[i]);
+    }
+    const double base = dsp::median(level);
+    double sw = 0, swx = 0;
+    for (std::size_t i = e.first; i <= e.last; ++i) {
+        const double w = std::max(0.0, base - rest[i]);
+        sw += w;
+        swx += w * static_cast<double>(i);
+    }
+    return sw > 0 ? swx / sw : e.vertex_frame;
 }
 
 std::vector<char> picture_present(const Polar& polar) {

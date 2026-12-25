@@ -47,8 +47,9 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
   them: a repeated packet two to three times a second, sound put out of place
   by a short break, by a badly timed picture copy or from the launch, and
   once in a while a slip of about a second (6.16), which VALID is now built to
-  catch but has not met again on the card.
-  `docs/FINDINGS.md` 6.8 to 6.16 has what was measured, what VALID does about
+  catch but has not met again on the card. The picture can hold a few old rows
+  as well (6.20).
+  `docs/FINDINGS.md` 6.8 to 6.20 has what was measured, what VALID does about
   each, and what is still not explained.
 - **Two inputs leave the appliance PC little room** (Xeon E5-1650 v3). A
   heavy program beside VALID makes it withhold both readings until it stops.

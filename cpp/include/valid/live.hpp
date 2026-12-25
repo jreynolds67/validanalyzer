@@ -273,7 +273,7 @@ private:
     struct VideoSample {
         double t;
         double flash;
-        std::vector<float> polar;
+        std::vector<float> polar, strips;   // strips: of the flash, empty when only features are pushed
     };
 
     struct Channel {
@@ -366,7 +366,7 @@ private:
     // Forget the picture's timing (a moved clock); audio state is kept.
     void drop_video(double t_s);
     void video_clock(double t_s);
-    void video_feature(double flash, std::span<const float> polar, double t_s);
+    void video_feature(double flash, std::span<const float> polar, std::span<const float> strips, double t_s);
     void maybe_analyze(bool final);
     void analyze_video(bool final);
     struct ChannelOutput {

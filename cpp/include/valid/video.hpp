@@ -20,6 +20,7 @@ namespace valid::video {
 
 inline constexpr int kAngularBins = 720;   // polar samples per frame
 inline constexpr int kPolarRadii = 24;     // radii averaged per bin
+inline constexpr int kFlashStrips = 512;   // parts of the inner disc the flash is timed in: half a row each, up to 1080 lines
 inline constexpr int kAcquireFrames = 240; // one 4 s cycle at 59.94
 inline constexpr int kBandFrames = 120;
 
@@ -140,11 +141,14 @@ public:
     // Flash metric: mean luma of the inner disc / mean of the surround
     // annulus (a ratio, so plant gain/lift cancels). Polar: kAngularBins
     // samples, each the mean over kPolarRadii radii.
-    double extract(const Frame& f, std::span<float> polar_out) const;
+    // strips_out, when given: kFlashStrips values that add up to the metric,
+    // one for each row, left and right of the centre (packets carry less than half a row).
+    double extract(const Frame& f, std::span<float> polar_out, std::span<float> strips_out = {}) const;
 
 private:
     std::vector<std::int32_t> polar_index_;   // [radius][bin] -> y*width+x
     std::vector<std::int32_t> pie_index_, surround_index_;
+    std::vector<std::uint16_t> pie_strip_;    // the strip of each pie_index_
     int width_ = 0;
 };
 
@@ -161,6 +165,16 @@ constexpr double kMinFlashDepth = 0.01;
 // Symmetric darkening pulses; vertex by centroid of the whole dip.
 std::vector<FlashEvent> detect_flashes(std::span<const double> metric,
                                        double min_prominence = 0.25);
+
+// The vertex of a flash with damaged parts of the picture left out. An ST 2110
+// card can hand over a few rows from one or two pictures earlier (docs/
+// FINDINGS.md 6.19): invisible in a still picture, but during the flash they
+// pull the centroid of the whole disc up to 1.5 ms late. Each strip of the
+// disc is timed on its own; those that disagree with the rest are left out,
+// and the vertex is taken from what remains as detect_flashes takes it. With
+// none to leave out it is e.vertex_frame, unchanged. strips: frames x
+// kFlashStrips, from FeatureExtractor::extract.
+double flash_vertex(const FlashEvent& e, std::span<const float> strips);
 
 // Polar features as a frames x bins matrix (row-major float32, as in the
 // reference).

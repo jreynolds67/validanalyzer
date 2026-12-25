@@ -1177,6 +1177,46 @@ late without a loss of signal, sound that creeps by less than 0.5 ms per cycle,
 and half of the channels moving by a block while the others stand still. They
 look like changes of the source.
 
+## 6.20 DeckLink IP HD Optical: old rows in the picture (2026-12-25)
+
+**What was seen.** A plant source that read 1.1 ms dropped to 0.7 to 0.9 ms
+for 16 s now and then, LOCKED on all channels. The sound was exact in every
+turn. About 1 of 20 flashes was timed 0.2 to 1.5 ms late, and each stays in
+the reading for the four turns the window holds.
+
+**Cause.** Like the sound (6.12), the picture sometimes holds packets from
+before: parts of rows, bit for bit from one or two pictures earlier. A probe
+without VALID kept the clock's inner disc of every picture round 133 flashes,
+with the same source on both of the card's inputs. 51 flashes had odd half
+rows, 166 in all, the same on both inputs, and 147 were exact copies. They
+came at other places each time the source's clip repeated, so they are not in
+the clip. The card's own loop has none. Whether the card or something before it
+does this is not proven.
+
+In a still picture an old row cannot be seen. In the flash it is too bright
+while the disc darkens and too dark while it lights up again. Both make the
+flash late, and the average over the whole disc took that in.
+
+**Fix.** `video::flash_vertex`: every half row of the disc is timed on its
+own. In a clean flash they agree to under 0.001 pictures. Those that do not
+are left out, and the flash is timed as before from the rest. A flash with
+nothing to leave out keeps the value it had. `live_robust_old_rows` puts old
+rows into the generator's picture: with 20 % of the middle rows old in every
+seventh picture the readings stay within 0.014 ms.
+
+On the card, the same plant source on input 2: with the fix all 226 turns in
+15 minutes read 1.097 to 1.117 ms. In 14 undisturbed minutes without it,
+soon after, 54 of 210 turns read below 1.05 ms, down to 0.92. The loop reads
+0.77 ms with both.
+
+**Not covered.** Old rows elsewhere in the picture only touch the hand's angle,
+which is fitted over 16 s and does not show them. Over half of a flash's half
+rows damaged is not repaired.
+Heavy picture noise (a standard deviation of 8 of 255 levels) still pulls
+readings away from the clean value: by up to 0.18 ms, before by up to 0.29. They
+scatter less, but their mean is now about 0.1 ms low, which in 1080p and 1080i
+it was not. With 2 levels of noise the mean is within 0.03 ms.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
@@ -1195,7 +1235,7 @@ look like changes of the source.
   constant. No 50 Hz reference material is currently available to
   characterize against, so 25 and 50 Hz are not offered (2026-12-25).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
-  §6.16, under "not known" and "not covered".
+  §6.20, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
   tagged as interlaced reads 8.35 ms low (sound early): half a field pair,
