@@ -852,6 +852,26 @@ starts on the network at the QR's T, within 0.04 ms, in 1080p59.94,
 1080p29.97, 720p59.94 and 1080i59.94. VALID takes both off (`first_line_ns()`), so the loop reads
 about 0. The card stamps pictures on its own frame boundary, so Latency moves
 in whole frames there.
+
+**Sources off house timing (2026-12-25).** The loop was sent through a format
+converter whose vertical reference offset moves the picture within the frame,
+at 1080p59.94. Packet captures of the converter's output gave the real delay
+at offset 0 and 562 lines; at 281 and 843 it is calculated.
+
+| offset | picture delay | Latency | lip sync expected | lip sync read |
+|---|---|---|---|---|
+| 0 | 16.62 ms | 16.55 to 16.78 ms | -15.21 ms | -15.19 to -15.21 ms |
+| 281 lines | 4.15 ms | -0.06 ms | -2.69 ms | -2.69 ms |
+| 562 lines | 8.31 ms | -0.06 to 0.11 ms | -6.86 ms | -6.87 ms |
+| 843 lines | 12.5 ms | 0.06 ms | -11.03 ms | -11.04 to -11.11 ms |
+
+Lip sync is right everywhere. Latency is low by the time from the last frame
+boundary to the picture's start, up to one frame. The converter's 1080i59.94
+output read one field low even at offset 0, because its first field starts
+half a frame off the grid. The time from stamp to callback, the stream times
+and the sound sample counts are the same as for a source on house timing, so
+VALID can neither correct this nor warn.
+
 The step-by-step timing is in "DeckLink IP card: timing and latency reference"
 (https://claude.ai/artifact/1ZAMSiyc3Ryfxyhngi9vSW).
 
@@ -876,9 +896,6 @@ VALID reopens the input after each (spec §5.2).
 - At some openings one group of channels sat one sample (0.02 ms) from the
   others for the whole run, seen in a test program. That is within reach of
   the coherence column, which shows 0.01 samples.
-- Sources that are not on house timing: none was available. Latency is the
-  reading in doubt there, because the card stamps frames on its own frame
-  boundary.
 
 ## 6.12 DeckLink IP HD Optical: repeated and lost sound (2026-12-23)
 
