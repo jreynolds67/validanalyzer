@@ -69,6 +69,7 @@ void Monitor::reset() {
     sources_.clear();
     epochs_.clear();
     frames_ = 0;
+    latest_s_ = 0;
 }
 
 void Monitor::file_all(const std::vector<qr::Found>& found, double t_s) {
@@ -108,6 +109,7 @@ void Monitor::push(const video::Frame& f, double t_s) {
             cv_.notify_all();
         }
     }
+    latest_s_ = t_s;
     if (!due) return;
     if (!opt_.background) file_all(finder_->find(f.data, f.width, f.height, static_cast<int>(f.stride)), t_s);
     for (auto it = sources_.begin(); it != sources_.end();) {
@@ -262,7 +264,7 @@ Timing Monitor::timing(const Source& s, std::int64_t now_utc_ns) const {
 
 const Source* Monitor::primary() const {
     const Source* best = nullptr;
-    for (const auto* s : sources())   // most codes first
+    for (const auto* s : current())   // most codes first
         if (!best || (s->time_usable() && !best->time_usable())) best = s;
     return best;
 }
@@ -288,7 +290,7 @@ std::optional<double> content_ms(const std::vector<std::int64_t>& input, const s
 }
 
 std::optional<double> content_ms(const Monitor& input, const Monitor& ref) {
-    const auto a = input.sources(), b = ref.sources();
+    const auto a = input.current(), b = ref.current();
     if (!a.empty() || !b.empty()) {
         bool shared = false;
         for (const auto* x : a)
@@ -321,6 +323,13 @@ std::vector<const Source*> Monitor::sources() const {
     std::vector<const Source*> v;
     for (const auto& [id, s] : sources_) v.push_back(&s);
     std::sort(v.begin(), v.end(), [](const Source* a, const Source* b) { return a->codes > b->codes; });
+    return v;
+}
+
+std::vector<const Source*> Monitor::current() const {
+    auto v = sources();
+    const auto unread = [&](const Source* s) { return latest_s_ - s->last_seen_s > kReadS; };
+    if (!std::all_of(v.begin(), v.end(), unread)) std::erase_if(v, unread);
     return v;
 }
 

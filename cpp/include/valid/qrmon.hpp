@@ -64,6 +64,10 @@ struct Timing {
     std::optional<double> video_ms, audio_ms;
 };
 
+// A source counts as in the picture while its codes keep being read, at least
+// one in this long.
+inline constexpr double kReadS = 2.0;
+
 // Cycles a latency or a Content reading is taken over.
 inline constexpr int kTimingCycles = 5;
 
@@ -105,6 +109,9 @@ public:
     void reset();
     // Sources now in the picture, most codes first.
     std::vector<const Source*> sources() const;
+    // Those of them read within kReadS: after a switch, the new source and not
+    // the one it replaced. All of them when none is (codes covered or blurred).
+    std::vector<const Source*> current() const;
     // Human-readable changes since the last call ("Glass iPhone17,1 ... in
     // picture", "... tilted", "... gone").
     std::vector<std::pair<double, std::string>> take_events();
@@ -113,8 +120,8 @@ public:
     // The source's latency, now_utc_ns being the input's current time on
     // UTC: event times newer than about a cycle are not yet due.
     Timing timing(const Source& s, std::int64_t now_utc_ns) const;
-    // The source this input's latency is read from: the one with a usable
-    // time and the most codes, else the one with the most codes.
+    // The source this input's latency is read from, of the current() ones: the
+    // one with a usable time and the most codes, else the one with the most codes.
     const Source* primary() const;
     // This input's recent picture events on UTC, oldest first.
     std::vector<std::int64_t> picture_events() const;
@@ -141,6 +148,7 @@ private:
     std::vector<qr::Found> found_;
     std::thread thread_;
     long long frames_ = 0;
+    double latest_s_ = 0;                 // the last frame's time
     std::map<std::string, Source> sources_;
     std::deque<Epoch> epochs_;
     std::vector<std::pair<double, std::string>> events_;
@@ -152,8 +160,8 @@ private:
 // reference's nearest one within half a 4 s cycle (the manual's +-2 s
 // range); the median of the differences. The reference against itself is
 // 0. When either input carries QR sources, the two must share one (the
-// manual matches inputs by the code's source); nullopt otherwise, or with
-// nothing paired. Nothing to do with sound.
+// manual matches inputs by the code's source; only current() ones count);
+// nullopt otherwise, or with nothing paired. Nothing to do with sound.
 std::optional<double> content_ms(const Monitor& input, const Monitor& ref);
 // The pairing alone, on event times (ns, any order).
 std::optional<double> content_ms(const std::vector<std::int64_t>& input, const std::vector<std::int64_t>& ref);

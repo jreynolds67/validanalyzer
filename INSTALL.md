@@ -178,10 +178,12 @@ lines: a summary every 10 s, events, errors and channel changes. Copy it to
 (`shell:startup`) to open it at sign-in:
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\valid\live-log.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\valid\live-log.ps1 -Log C:\valid\logs\valid.jsonl
 ```
 
-Closing it does not stop VALID. `-Log <file>` names another log file.
+`-Log` must name the same file as `log.file` in the configuration; without it
+the script follows `C:\valid\logs\valid-loopback.jsonl`, the log of the
+loopback example. Closing the window does not stop VALID.
 
 `valid run` exits with code 0 only when asked to stop (or when a file input
 ends); any other exit is a failure. On a Mac or Linux bench, launchd

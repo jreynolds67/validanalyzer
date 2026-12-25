@@ -1069,8 +1069,10 @@ of the silence and half by its start, so the halves step one cycle apart. A step
 of some channels is now held against the next cycle once more
 (`valid/common_move.hpp`).
 
-The mock card can do both (`MockCard::misplace_restart`, `displace_sound`); on
-the card the new checks have not met the fault yet.
+The mock card can do both (`MockCard::misplace_restart`, `displace_sound`). On
+the card (four minutes with two inputs, changed offsets, and 20 switches of the
+sound stream with input 1 dark) none of 6,314 LOCKED values was near a second
+off, but the fault itself did not occur, so the new checks have not met it yet.
 
 ## 6.17 A clip that jumps (2026-12-25)
 

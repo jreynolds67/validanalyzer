@@ -46,7 +46,8 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 - **The card disturbs received sound in several ways** and reports none of
   them: a repeated packet two to three times a second, sound put out of place
   by a short break, by a badly timed picture copy or from the launch, and
-  once in a while a slip of about a second that VALID does not catch yet (6.16).
+  once in a while a slip of about a second (6.16), which VALID is now built to
+  catch but has not met again on the card.
   `docs/FINDINGS.md` 6.8 to 6.16 has what was measured, what VALID does about
   each, and what is still not explained.
 - **Two inputs leave the appliance PC little room** (Xeon E5-1650 v3). A
@@ -174,6 +175,32 @@ common settings. Settings it leaves out:
 - `web.ui_file` (where the page saves its default columns, default
   `config/web_ui.json`) and `web.columns.hidden` (the default hidden columns).
 
+The rest, with their defaults:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `mode` | `"AUTO"` | Read VALID and Glass and show whichever is there; `"VALID"` or `"GLASS"` reads only that one. |
+| `profile` or `profile_dir` | none | One profile file, or the folder to pick from by the input's format. Needed for VALID. |
+| `calibration` | none | The file with the `K_cal` values. |
+| `status_interval_s` | 10 | Seconds between `status` lines in the log. |
+| `log.stdout`, `log.file` | true, none | Where the log goes. |
+| `log.retention_days`, `log.max_file_mb` | 30, 256 | When old logs are deleted (0: never) and when a file is closed early. See INSTALL. |
+| `clock.ntp_server`, `clock.fallback_server` | `time.nist.gov`, `time.google.com` | Time servers for Latency and the QR code; `""` turns one off. Servers saved on the page win. |
+| `clock.interval_s`, `clock.max_delay_ms` | 64, 250 | How often they are asked, and the slowest answer that is used. |
+| `clock.settings_file` | `clock_settings.json` | Where the page saves the servers. |
+| `glass.distance_m` | 0 | Phone to microphone, up to 50 m: the sound's way is taken off the reading. 0 leaves it in. |
+| `glass.shutter_fraction` | 0.5 | The camera's shutter as a part of the frame time, 0 to 1. |
+| `glass.phone_model` | `""` | Picks the `K_cal` for that phone. |
+| `analyzer.filter_window` | 5 | Cycles in the rolling median. |
+| `analyzer.analysis_interval_s` | 1.0 | Seconds between analysis passes. |
+| `analyzer.video_window_cycles` | 4.0 | Cycles in the fit of the clock's hand. |
+| `level_dbfs` (generator) | -20 | Tone level, -30 to -12 dBFS. |
+| `offset_ms`, `channel_offsets_ms` (generator) | 0 | Delay for all channels and extra ones by channel (`{"3": 12.5}`), up to ±6000 ms together. |
+| `default_idents`, `show_qr` (generator) | true | The built-in text lines (they need `font`) and the QR code. |
+| `input.max_frames` (loopback) | 0 | Stop after so many frames; 0: never. For tests. |
+| `mock_delay_frames`, `mock_audio_delay_ms` | 0 | Second input on device `"mock"` only: its picture and sound this late. |
+| `mock_st2110` | false | Device `"mock"` only: it acts as an ST 2110 card. `true`, or an object with `ptp_locked`, `margin_ns`, `grandmaster`, `channel_order`, `ptime_ms` and `audio_sdp_files`. |
+
 ### DeckLink input and generator output (spec §5.2, §15.3)
 
 `"input": {"type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16}`
@@ -198,6 +225,26 @@ format first (docs/FINDINGS.md 6.10).
 card is given the new stream description, the input follows by itself. When it
 is not, the page says FORMAT_MISMATCH: route the source again
 (docs/FINDINGS.md 6.14).
+
+For two inputs, give `"inputs"`, a list, instead of `"input"`. Each is measured
+in full; Video Timing compares them (Content), and the log has one line per
+input. With an output on the same card as well:
+
+```json
+{
+  "inputs": [
+    { "type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16 },
+    { "type": "decklink", "device": "1", "mode": "1080p59.94", "channels": 16 }
+  ],
+  "output": { "type": "decklink", "device": "0", "format": "1080p59.94" },
+  "profile_dir": "../docs/profiles",
+  "log": { "file": "../logs/valid.jsonl" },
+  "web": { "enabled": true }
+}
+```
+
+The two can also be files or, on device `"mock"`, one generator seen over two
+paths. The in-app loopback (`"type": "generator"`) works alone only.
 
 Modes: 1080p59.94, 29.97, 24 and 23.98, 720p59.94 and 1080i59.94. The 25 and 50 Hz
 formats are refused in the config and by `valid generate` (`VideoFormat::offered`
@@ -232,7 +279,15 @@ new reading is shown at once with a CHECKING mark, and about 10 s after the
 last change the reader switches the input's sound stream off and on. The last
 reading stays on show for those few seconds. The log then says "the move is
 real" or "the move was the card's doing", and in that case the reading is
-corrected.
+corrected. When the sound comes back at neither value ("the sound came back out
+of place"), or when all channels move by a multiple of 1.33 ms, as the card's
+own slips do ("of the card's blocks of sound: the inputs are reopened"),
+nothing is LOCKED until the inputs have been reopened, about 20 s later. That
+is done once a minute at most; a second such move within the minute gets only
+the check above (docs/FINDINGS.md 6.16).
+
+When a clip jumps, a step of more than 100 ms right after it is shown at once
+but LOCKED only one cycle (4 s) later (docs/FINDINGS.md 6.17).
 
 Latency (QR T against the picture) times each captured frame from when its
 first line came in: the card calls back once the whole frame is in, so a
@@ -282,8 +337,8 @@ generate --help` lists every option. It needs no card.
   shrinks over the seven frames around the epoch, with a full-width line on
   the epoch frame and one frame either side. The ring's coloured blocks are
   drawn too, as the reference's 3-turn BLITS map (next bullet).
-- **Offsets:** `--offset-ms` and `--channel-offset CH=MS` (±2000 ms total,
-  + = audio late), applied as exact fractional delays. An `OFFSETS ACTIVE`
+- **Offsets:** `--offset-ms` and `--channel-offset CH=MS` (±6000 ms total,
+  + = audio late; VALID reads back within ±2000 ms, BLITS within ±6000), applied as exact fractional delays. An `OFFSETS ACTIVE`
   banner is drawn whenever any offset is non-zero, even over custom text.
 - **BLITS tones (experimental):** `--tones blits` puts the EBU Tech 3304
   BLITS 5.1 ident on channels 1-6 (L R C LFE Ls Rs: 880/880/1320/82.5/660/660
@@ -296,9 +351,10 @@ generate --help` lists every option. It needs no card.
   BLITS2, the MatchBox variant whose last section is 1.5 kHz instead of
   2 kHz so two 5.1 groups can be told apart; preset `--tones blits2` puts
   BLITS1 on 1-6 and BLITS2 on 7-12); loopback config keys
-  `tones` and `channel_tones`, live `set_tones`. BLITS is line-up, not
-  lip-sync: our reader reports those channels `FAMILY_MISMATCH` (web UI
-  "NOT VALID") and never a number. How a Hitomi analyser treats it is untested.
+  `tones` and `channel_tones`, live `set_tones`. The reader times BLITS
+  against the ring's BLITS map, so it needs the `blits` circle and the 12 s
+  variant; until the two are matched the channels show "BLITS, NO A/V YET"
+  (`FAMILY_MISMATCH` in the log). How a Hitomi analyser treats it is untested.
 - **Circle modes** (MatchBox manual 7.1.7), `--circle` / config `circle` /
   Settings → Generator → Circle:
   - `blits` (default): like the MatchBox references, the ring band under the
@@ -477,11 +533,13 @@ the line box, size = line height, all fractions of the picture), so the
 preview matches where the generator draws. Fonts are the `.ttf`/`.otf`
 files in `fonts_dir`; the browser picks one by name and never sends a path.
 *Save* validates the text on the server, writes it to `text_file` and
-updates every open page.
+updates every open page. A font file the generator cannot read is refused, and
+any other change it turns down is shown on the card and logged; it then keeps
+its old settings.
 
 The same card keys **audio offsets** into the generator for testing: one
 value for all channels plus one per channel (ms, + = audio late; each
-channel's total within ±2000 ms), with an OFFSETS ACTIVE badge. They are
+channel's total within ±6000 ms, of which VALID reads back ±2000), with an OFFSETS ACTIVE badge. They are
 not saved, so a restart always comes up at zero. With the loopback input
 (`"input": {"type": "generator"}`, see `config/valid.loopback.example.json`)
 saved text and applied offsets go to the running generator live (from the
@@ -499,13 +557,28 @@ network open it, set `"host": "0.0.0.0"` (anyone there can then change
 the settings outside the Generator tab); there is no TLS, so do that only on a
 trusted management network. `"static_dir": "cpp/web"` serves the page from
 disk instead of the compiled-in copy, so it can be edited with a browser
-reload. Endpoints: `GET /api/status`, `/api/events` (Server-Sent Events),
-`/api/preview.mjpg`, `/api/preview.stream`, `/api/preview.jpg`, `/api/controls`,
-`POST /api/controls/<id>` with `{"value": …}` (status, events and preview
-take `?input=2` for the second input), and with the generator
-enabled `GET`/`PUT /api/generator`, `PUT /api/generator/offsets`,
-`PUT /api/generator/tones` and
-`GET /api/generator/fonts/<name>`.
+reload.
+
+| Endpoint | What |
+|---|---|
+| `GET /api/status` | Everything the page shows, as JSON |
+| `GET /api/events` | Server-Sent Events: status, measurements, events, meters |
+| `GET /api/preview.mjpg`, `/api/preview.stream`, `/api/preview.jpg` | The picture: as a stream, the same as plain bytes, one frame |
+| `GET /api/listen.stream?l=1&r=2` | Sound of two channels (`r` left out: one on both sides), or of all with `mix=all` |
+| `GET /api/controls`, `POST /api/controls/<id>` | The controls; the body is `{"value": …}` |
+| `GET`/`PUT`/`DELETE /api/clock` | Time servers: read, save, back to the config's |
+| `GET`/`PUT /api/labels` | Channel names |
+| `GET`/`PUT`/`DELETE /api/ui` | Default columns: read, save, back to the config's |
+| `GET`/`PUT /api/generator` | Generator state; the `PUT` saves the text |
+| `PUT /api/generator/offsets`, `tones`, `voice`, `qr`, `picture` | The generator's other settings, one address each |
+| `POST /api/generator/layout` | Where draft text would be drawn |
+| `GET /api/generator/fonts/<name>` | A font file |
+| `POST /api/generator/unlock`, `lock`, `password`, `question`, `reset` | The password; `unlock` returns the token the changes need (`Authorization: Bearer …`) |
+
+Status, events, preview and sound take `?input=2` for the second input. The
+generator's own addresses answer only with a `"generator"` block in the config.
+A change it accepts is answered with 202; whether the generator took it shows in
+`warning` of `GET /api/generator`.
 
 ## Characterization toolkit
 

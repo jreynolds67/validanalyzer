@@ -888,9 +888,6 @@ double queued_bytes_per_s(const profile::InputFormat& f) {
     return double(f.width) * f.height * f.fps() + double(f.sample_rate) * f.audio_channels * sizeof(double);
 }
 
-// A QR source counts as locked while its codes keep being read.
-constexpr double kQrLockS = 2.0;
-
 // Slow picture copies to the card in a second that put the inputs in doubt:
 // single ones do no harm, the hold-ups that did had about ten.
 constexpr long long kSlowCopiesPerS = 5;
@@ -1470,7 +1467,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("closed_s", closed_s, 0)
                 .add("content_ms", fits && rl.other_raster.empty() && !gone && !ref_gone ? qrmon::content_ms(*l.qr, *rl.qr) : std::nullopt, 1);
             const auto* p = l.qr->primary();
-            const bool reading = p && !l.ended && !gone && t - p->last_seen_s <= kQrLockS;
+            const bool reading = p && !l.ended && !gone && t - p->last_seen_s <= qrmon::kReadS;
             in.add("qr", reading).add("qr_time", reading && p->time_usable());
             if (p) in.add("source", qrmon::describe(*p)).add("source_id", p->id).add("kind", p->is_glass() ? "GLASS" : "MATCHBOX");
             else in.add_null("source");

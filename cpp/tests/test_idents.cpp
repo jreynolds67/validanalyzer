@@ -13,6 +13,7 @@
 //   - no file can be rendered from the page; the panel works without a
 //     generator too
 
+#include "valid/gen/loopback.hpp"
 #include "valid/genbridge.hpp"
 #include "valid/genpanel.hpp"
 #include "valid/idents.hpp"
@@ -363,6 +364,45 @@ int main() {
     expect(wait_for([&] { return fs::exists(go.text_file) && bare.text().lines.size() == 2; }), "without a generator the text is saved");
     bare.stop();
     srv2.stop();
+
+    // A running generator that cannot use what it is given says so on the page
+    // and in the log; the text on air and the saved file stay.
+    std::printf("refused by the generator\n");
+    {
+        std::ofstream(dir / "fonts" / "Empty.ttf");
+        gen::GeneratorConfig gc;
+        gc.format = gen::find_format("720p59.94");
+        gen::LoopbackSource live(gc, {});
+        web::Server srv3(wo);
+        srv3.start();
+        go.text_file = (dir / "state" / "refused.json").string();
+        auto h = genbridge::hooks(gc, &live, wo.fonts_dir);
+        genpanel::Panel p(go, srv3, h);
+        p.start();
+        const std::string jh3 = "Host: 127.0.0.1:" + std::to_string(srv3.port()) + "\r\nContent-Type: application/json\r\n";
+        const auto warned = [&](const std::string& what) {
+            return wait_for([&] {
+                const auto s = json::parse(body_of(request(srv3.port(), "GET", "/api/generator")));
+                return what.empty() ? s.string("warning") == "" : s.string("warning").value_or("").find(what) != std::string::npos;
+            });
+        };
+        const auto before = p.text().lines.size();
+        request(srv3.port(), "PUT", "/api/generator", kGood, jh3);
+        expect(warned("cannot load font"), "a file that is no font: the page says so");
+        request(srv3.port(), "PUT", "/api/generator", R"({"font":"Empty.ttf","lines":[]})", jh3);
+        expect(warned("is empty"), "an empty font file: the page says so");
+        expect(!fs::exists(go.text_file) && p.text().lines.size() == before && live.settings().font_path.empty(),
+               "neither is saved nor reaches the generator");
+        // Found out only while the change is built.
+        live.set_text((dir / "fonts" / "Test.ttf").string(), {}, false);
+        expect(wait_for([&] { return !live.last_error().empty(); }) && live.settings().font_path.empty(), "the generator refuses a change");
+        request(srv3.port(), "PUT", "/api/generator", R"({"lines":[]})", jh3);   // clears the page's own warning
+        expect(warned(""), "a good change clears the warnings");
+        live.set_text((dir / "fonts" / "Test.ttf").string(), {}, false);
+        expect(warned("the generator refused the last change"), "what the generator refuses is shown on the page");
+        p.stop();
+        srv3.stop();
+    }
 
     // Generator off: the endpoints do not exist.
     web::Options off;

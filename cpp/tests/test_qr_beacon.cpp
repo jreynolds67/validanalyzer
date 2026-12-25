@@ -336,6 +336,45 @@ void test_clock() {
            "pairing: +1500 ms; 2.1 s early pairs with the previous event at +1904 ms; none without a reference");
 }
 
+// The picture is switched from one source to another without a break: the name,
+// the Latency and Content are the new one's as soon as the old one's codes have
+// not been read for two seconds.
+void test_switch() {
+    std::printf("switch to another source\n");
+    const auto fmt = gen::find_format("720p59.94");
+    gen::QrBeacon a(fmt, 60, {2, 1, 1, 1, 1, 1}), b(fmt, 60, {2, 2, 2, 2, 2, 2});
+    qrmon::Monitor mon, only_a;
+    std::vector<std::uint8_t> px(std::size_t(fmt.width) * fmt.height, 128);
+    const auto at = [](long k) { return double(k) * 1001 / 60000; };
+    constexpr long kSwitch = 3600, kCovered = kSwitch + 1200, kEnd = kCovered + 300;
+    double renamed = -1;
+    bool held = true;
+    for (long k = 0; k < kEnd; ++k) {
+        const bool second = k >= kSwitch;
+        if (k == kCovered) std::fill(px.begin(), px.end(), std::uint8_t(128));
+        if (k % 4 == 0 && k < kCovered)   // A's picture is 20 ms old when seen, B's 60 ms
+            (second ? b : a).draw_luma8(px.data(), fmt.width, (second ? b : a).symbol(k, kUtc0 - (second ? 60'000'000 : 20'000'000), {0xf6, 0x03}));
+        const video::Frame f{px.data(), fmt.width, fmt.height, fmt.width};
+        mon.push(f, at(k));
+        if (!second) only_a.push(f, at(k));
+        if (k >= 60 && (k - 60) % 240 == 0) {
+            mon.epoch(kUtc0 + std::llround(at(k) * 1e9), std::nullopt);
+            only_a.epoch(kUtc0 + std::llround(at(k) * 1e9), std::nullopt);
+        }
+        const auto* p = mon.primary();
+        if (second && k < kCovered && renamed < 0 && p && p->id == "02:02:02:02:02:02") renamed = at(k - kSwitch);
+        if (k == kSwitch + 150) expect(!qrmon::content_ms(mon, only_a), "content: none against the source that is gone");
+        // Codes covered: the source is kept, as long as it always was.
+        if (k >= kCovered) held = held && p && p->id == "02:02:02:02:02:02";
+    }
+    const auto* p = mon.primary();
+    const auto t = p ? mon.timing(*p, kUtc0 + std::llround(at(kEnd) * 1e9)).video_ms : std::nullopt;
+    char s[120];
+    std::snprintf(s, sizeof s, "new source shown %.2f s after the switch, latency %.1f ms (want 60)", renamed, t.value_or(-1));
+    expect(renamed > 0 && renamed < 2.2 && t && std::fabs(*t - 60) < 0.01, s);
+    expect(held, "a source whose codes are covered is kept");
+}
+
 // The code changes only on slot boundaries, whatever the anchor does.
 void test_hold() {
     std::printf("T and status held per event\n");
@@ -391,6 +430,7 @@ int main() {
     test_monitor();
     test_schedule();
     test_hold();
+    test_switch();
     test_loopback("1080p59.94");
     test_loopback("720p59.94");
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);

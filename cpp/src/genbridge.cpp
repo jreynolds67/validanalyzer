@@ -156,7 +156,9 @@ genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live
         return json::Object().add("width", fmt.width).add("height", fmt.height).add_raw("lines", lines)
             .add_raw("fixed", fixed).add_raw("qr", qr).str();
     };
+    h.check_font = [](const std::string& path) { gen::TextRenderer{path}; };
     if (live) {
+        h.live_error = [live] { return live->last_error(); };
         h.live_text = [live](const idents::Text& text, const std::string& font_path) {
             live->set_text(font_path, to_gen(text), false);
         };
