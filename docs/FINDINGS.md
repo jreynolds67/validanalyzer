@@ -1051,6 +1051,32 @@ until the input was reopened. The card reported nothing. Switching the sound
 stream (6.9) does not cure this one, and VALID does not recognize it yet: the
 value shows as a real change. What brings it about is not known.
 
+## 6.18 The clock search: something else in the picture moves more (2026-12-25)
+
+**What was seen.** Our output at 1080i59.94, read back on the card. In 3 of
+36 searches the clock was found at (957, 547) with radius 197 px instead of
+(959.5, 539.5) with 203. In one run of 20 minutes the hand then seemed to
+change phase on every third turn, and the picture fit started over every
+12 s, 100 times. The readings stayed right (one sample apart).
+
+**Cause.** The search adds up what moves for one turn and takes the largest
+moving area. When the title line above the clock changes once in that time,
+half of it (653 x 85 px) is a larger area than the narrow ring the hand
+moves on. It was turned down as a clock, and a square 1.4 times the circle
+fitted to it was left out before looking again. That square reached down over
+the top right of the ring, and the circle was fitted to what was left. Without
+the card, one 1080i picture without its title line gives the same wrong
+position: (956.7, 546.8), 196.6 px.
+
+**Fix.** Only the moving area itself is left out, 12 px wider all round, up to
+four such areas. The log names them when the clock is then found ("clock
+search: left out what else moved"). `live_robust_damaged_picture` holds it.
+
+**Not known:** why the title line changed on the card. 20 other picture faults
+were tried without the card (fields skipped, repeated or swapped, pictures
+shifted, black or grey). One black or half black picture still moves the
+circle by up to 6 px, which the hand band then takes up.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder

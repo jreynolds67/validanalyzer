@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -32,6 +33,11 @@ constexpr double kFlashCycleTolerance = 0.25;
 // The drawn-ring fit replaces the motion map's clock only when it moves the
 // centre or radius by more than this fraction of the radius.
 constexpr double kSnapMinFraction = 0.04;
+// Moving areas that are not the clock and are left out before giving up, and
+// how far round each: the reach of locate_clock's smoothing (4 sigma, 8 px)
+// and a little more.
+constexpr int kLocateTries = 4;
+constexpr int kLeaveOutMargin = 12;
 constexpr double kFrameTolerance = 0.5;   // fraction of a frame period
 constexpr double kAudioTolerance = 1e-3;  // s; packet time vs sample count
 // An f0 estimate reads the largest power of two of samples within this
@@ -504,6 +510,20 @@ video::ClockGeometry Analyzer::snap_to_ring(const video::Frame& f, const video::
     return *r;
 }
 
+// " 1200x130 px at (230, 122)": the size and top left corner of a set area.
+static std::string area_text(const std::vector<std::uint8_t>& area, int width) {
+    int x0 = width, y0 = INT_MAX, x1 = -1, y1 = -1;
+    for (std::size_t i = 0; i < area.size(); ++i) {
+        if (!area[i]) continue;
+        const int x = static_cast<int>(i % width), y = static_cast<int>(i / width);
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+    }
+    if (x1 < 0) return " nothing";
+    char buf[80];
+    std::snprintf(buf, sizeof buf, " %dx%d px at (%d, %d)", x1 - x0 + 1, y1 - y0 + 1, x0, y0);
+    return buf;
+}
+
 std::optional<video::ClockGeometry> Analyzer::locate_step(const video::Frame& f, double t_s, bool anywhere) {
     motion_.add(f);
     // A QR code changes every second: find it now and then (a code may be
@@ -530,21 +550,26 @@ std::optional<video::ClockGeometry> Analyzer::locate_step(const video::Frame& f,
     qr_boxes_.clear();
     std::optional<video::ClockGeometry> out;
     try {
-        auto g = video::locate_clock(motion_.activity(), f.width, f.height);
+        std::vector<std::uint8_t> area;
+        std::string left_out;
+        auto g = video::locate_clock(motion_.activity(), f.width, f.height, &area);
         // Something else moved more than the clock (a QR code the finder
-        // could not read, cut by the frame edge): leave that region out
-        // and look again, twice at most.
-        for (int tries = 0; tries < 2 && implausible_clock(g, anywhere); ++tries) {
-            const double r = g.ring_radius * 1.4 + 8;
-            motion_.clear(static_cast<int>(g.center_x - r), static_cast<int>(g.center_y - r),
-                          static_cast<int>(g.center_x + r) + 1, static_cast<int>(g.center_y + r) + 1);
+        // could not read, a damaged part of one picture): leave it out and look
+        // again, a few times at most. Only what moved is left out, not a
+        // square round the circle fitted to it: round a title line above the
+        // clock that square took the top of the ring with it, and the clock
+        // was found 8 px too low (1080i, 2026-12-25).
+        for (int tries = 0; tries < kLocateTries && implausible_clock(g, anywhere); ++tries) {
+            left_out += area_text(area, f.width);
+            motion_.clear(area, kLeaveOutMargin);
             try {
-                g = video::locate_clock(motion_.activity(), f.width, f.height);
+                g = video::locate_clock(motion_.activity(), f.width, f.height, &area);
             } catch (const std::exception&) {
                 break;
             }
         }
         if (const auto why = implausible_clock(g, anywhere)) throw std::runtime_error(*why);
+        if (!left_out.empty()) emit(t_s, "clock search: left out what else moved," + left_out);
         out = g;
         acquire_failed_ = false;
     } catch (const std::exception& ex) {
