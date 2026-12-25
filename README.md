@@ -233,10 +233,10 @@ less its own time stamp of the frame (`first_line_ns()`, `card.hpp`), about
 2.0 ms with one input on the DeckLink IP HD Optical at 1080p59.94, and 3.8 ms
 on the second input when both run. It is left in on a card that gives no such
 stamp. An ST 2110 card also holds each picture one frame longer before it
-stamps it, and that frame comes off too. Packet captures of its own output at
-1080p59.94 showed that the output leaves at the QR's T, so the frame is the
-input's; the loop read the same one frame in the other formats, where there is
-no capture. The generator's QR counts from the card's own stream clock, so a
+stamps it, and that frame comes off too. Packet captures of its own output in
+1080p59.94, 1080p29.97, 720p59.94 and 1080i59.94 showed that it leaves at the QR's
+T, so the frame is the input's; the loop read the same one frame in the other
+formats. The generator's QR counts from the card's own stream clock, so a
 loop reads about 0, and a source on house timing its real delay in whole
 frames. A few hundredths of a ms below 0 are normal. The card puts the stamp
 on its own frame boundary, so for a source that is not on house timing Latency

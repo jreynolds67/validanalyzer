@@ -98,9 +98,9 @@ struct CapturedFrame {
 //
 // `held_frames`: whole frames the card keeps a received picture before that
 // stamp. An ST 2110 card keeps one (kHeldFramesIp): packet captures of the
-// DeckLink IP HD Optical's own output at 1080p59.94 put the event picture's
-// frame on the network within 0.03 ms of its QR T, and the loop read T + one
-// frame. The loop read one frame in the other formats too.
+// DeckLink IP HD Optical's own output in 1080p59.94, 1080p29.97, 720p59.94
+// and 1080i59.94 put the event picture's frame on the network within 0.04 ms of its QR T, and
+// the loop read T + one frame. It read one frame in the other formats too.
 inline constexpr int kHeldFramesIp = 1;
 std::int64_t first_line_ns(std::int64_t host_ns, std::int64_t handover_ns, std::int64_t frame_ns, int held_frames = 0);
 
