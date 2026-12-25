@@ -15,7 +15,7 @@ namespace valid::gen {
 class LiveGenerator {
 public:
     virtual ~LiveGenerator() = default;
-    // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.
+    // Thread-safe. Offsets in ms, positive = audio late, |total| <= 6000.
     // A change is built off-air and applied at the next epoch frame.
     virtual void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms) = 0;
     // Same, plus per-channel polarity inversion.

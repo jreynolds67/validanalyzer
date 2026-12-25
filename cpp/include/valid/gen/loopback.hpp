@@ -60,7 +60,7 @@ public:
     }
     source::Unit next() override;
 
-    // Thread-safe. Offsets in ms, positive = audio late, |total| <= 2000.
+    // Thread-safe. Offsets in ms, positive = audio late, |total| <= 6000.
     void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms) override;
     // Thread-safe. Same, plus per-channel polarity inversion.
     void set_offsets(double global_ms, const std::array<double, kChannels>& channel_ms,
