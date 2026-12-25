@@ -14,7 +14,7 @@
 
 #include "valid/ingest.hpp"
 #include "valid/json.hpp"
-#include "valid/logfile.hpp"
+#include "valid/log_writer.hpp"
 #include "valid/profile.hpp"
 #include "valid/st2110.hpp"
 #include "valid/workpool.hpp"
@@ -752,33 +752,22 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
 
     // Recent events, for clients that connect later.
     std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
-    // A log stream that stops taking lines (a full disk, a removed drive)
-    // is reported once, on the other streams and the web UI, and in every
-    // status line until it takes lines again (audit 3 M3).
-    std::string log_error;
+    // A log stream that stops taking lines is reported once, on the other
+    // streams and the web UI, and in every status line until it takes lines
+    // again (audit 3 M3).
+    logfile::LogWriter log(
+        out,
+        [](const std::string& text) {
+            return json::Object().add("t", utc_now()).add("type", "event").add("text", text).str();
+        },
+        [web](const std::string& event_line, const std::string& text) {
+            if (web) web->publish("event", event_line);
+            std::fprintf(stderr, "valid run: %s\n", text.c_str());
+        });
     auto write = [&](const json::Object& o, const char* type) {
-        const std::string s = o.str();
-        std::string failed;
-        for (auto* os : out) {
-            *os << s << '\n';
-            os->flush();
-            if (!os->good()) {
-                failed = "log write failed";
-                if (auto* rl = dynamic_cast<logfile::RotatingLog*>(os); rl && !rl->error().empty()) failed = rl->error();
-                os->clear();  // retried with the next line
-            }
-        }
+        std::string s = o.str();
         if (web && std::string_view(type) != "status_log") web->publish(type, s);  // UI gets its own status
-        if (failed.empty() != log_error.empty()) {
-            const bool now_failing = !failed.empty();
-            log_error = failed;
-            json::Object e;
-            e.add("t", utc_now()).add("type", "event").add("text", now_failing ? failed : std::string("log writes resumed"));
-            const std::string es = e.str();
-            for (auto* os : out) { *os << es << '\n'; os->flush(); os->clear(); }
-            if (web) web->publish("event", es);
-            std::fprintf(stderr, "valid run: %s\n", now_failing ? failed.c_str() : "log writes resumed");
-        }
+        log.write(std::move(s));
     };
     auto line = [](const char* type) {
         json::Object o;
@@ -1381,7 +1370,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("channels", chans);
         if (is_card(l.src_class)) o.add("audio_repairs", l.repeats.repaired());
         else o.add_null("audio_repairs");
-        if (log_error.empty()) o.add_null("log_error");
+        if (const auto log_error = log.error(); log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
         if (with_events) {
             std::string ev = "[";

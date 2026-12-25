@@ -1,12 +1,18 @@
 // The rotating JSON-lines log (logfile.hpp): daily rotation, the size cap,
 // retention, and recovery from a write failure.
+#include "valid/log_writer.hpp"
 #include "valid/logfile.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace valid;
@@ -84,6 +90,70 @@ int main() {
         const std::string got = slurp(bad / "valid.jsonl");
         std::printf("after recovery the file holds: %s", got.c_str());
         CHECK(got.find("{\"ok\":1}\n") != std::string::npos);
+    }
+    {   // A slow disk holds up nobody who writes; every line is there in the
+        // end, in order.
+        struct Slow final : std::stringbuf {
+            int sync() override {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                return 0;
+            }
+        } buf;
+        std::ostream slow(&buf);
+        std::string want;
+        double held_ms = 0;
+        {
+            logfile::LogWriter w({&slow}, [](const std::string& t) { return t; }, [](const std::string&, const std::string&) {});
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 50; ++i) {
+                w.write(std::to_string(i));
+                want += std::to_string(i) + "\n";
+            }
+            held_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        }
+        std::printf("50 lines to a disk that takes 10 ms each: the writer's caller waited %.1f ms\n", held_ms);
+        CHECK(held_ms < 250);
+        CHECK(buf.str() == want);
+    }
+    {   // A stream that stops taking lines: said once on the other one and to
+        // the caller, and so is its recovery.
+        const fs::path bad = dir / "gone";
+        std::ofstream(bad) << "not a folder\n";
+        logfile::Options o;
+        o.path = (bad / "valid.jsonl").string();
+        logfile::RotatingLog file(o);
+        file.clear();
+        std::ostringstream other;
+        std::vector<std::string> said;
+        {
+            std::mutex m;
+            logfile::LogWriter w({&file, &other}, [](const std::string& t) { return "event " + t; },
+                                 [&](const std::string&, const std::string& text) {
+                                     std::lock_guard lk(m);
+                                     said.push_back(text);
+                                 });
+            auto until = [&](std::size_t n) {
+                for (int i = 0; i < 500; ++i) {
+                    {
+                        std::lock_guard lk(m);
+                        if (said.size() >= n) return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            };
+            w.write("one");
+            w.write("two");
+            until(1);
+            CHECK(!w.error().empty());
+            fs::remove(bad);
+            fs::create_directories(bad);
+            w.write("three");
+            until(2);
+            CHECK(w.error().empty());
+        }
+        CHECK(said.size() == 2 && said[1] == "log writes resumed");
+        CHECK(other.str() == "one\nevent " + said[0] + "\ntwo\nthree\nevent log writes resumed\n");
+        CHECK(slurp(bad / "valid.jsonl").find("three\n") != std::string::npos);
     }
     fs::remove_all(dir);
     if (failures) { std::printf("%d failures\n", failures); return 1; }
