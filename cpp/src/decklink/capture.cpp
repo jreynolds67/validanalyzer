@@ -3,6 +3,7 @@
 #include "valid/decklink/v210.hpp"
 #include "valid/utc.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,8 @@ namespace {
 constexpr int kSettleFrames = 30, kSettleFramesMax = 480;
 // After distrust(): two seconds, longer than its caller takes to repeat it.
 constexpr int kDistrustFrames = 120;
+// Sound this recently: its stream is switched off and on with a reopen.
+constexpr std::chrono::seconds kSoundLately{10};
 // An input the card has not called for this long is not waited for.
 constexpr std::chrono::seconds kNoCallback{1};
 // Good frames after a reopen that count as steady again.
@@ -103,10 +106,14 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     // The card layer's own time is better: it leaves out the handover too.
     const std::int64_t host_ns = f.host_ns != 0 ? f.host_ns
         : utc::system_ns() - (f.timescale > 0 && f.duration > 0 ? f.duration * 1'000'000'000LL / f.timescale : 0);
+    const std::size_t samples = f.audio ? std::size_t(f.audio_frames) * std::size_t(f.audio_channels) : 0;
+    const bool sound = std::any_of(f.audio, f.audio + samples, [](std::int32_t s) { return s != 0; });
+    bool sound_counts = true;
     Item it;
     {
         std::unique_lock<std::mutex> lk(m_);
         last_callback_ = std::chrono::steady_clock::now();
+        if (sound) last_sound_ = last_callback_;
         if (f.timescale > 0) end_s_ = double(f.time + f.duration) / double(f.timescale);
         // Transport timing: every frame the card stamps, before any frame is
         // dropped for the reader's sake (it does not depend on the picture).
@@ -155,7 +162,17 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
         // times). It moves no audio clock: the next packet is checked
         // against the last one that came, so a lost packet is one gap,
         // reported once, and a late-delivered one is no gap at all.
-        const bool has_audio = f.audio && f.audio_frames > 0;
+        // While its sound stream comes back (restart_sound) an input
+        // delivers pictures only: what sound there is can be the old.
+        if (sound_from_s_ > 0) {
+            sound_counts = f.timescale > 0 && double(f.time) / double(f.timescale) >= sound_from_s_;
+            if (sound_counts) {
+                sound_from_s_ = 0;
+                have_audio_prev_ = false;
+                push_discontinuity("the input's sound counts again, its stream was switched off and on", f.time, f.timescale);
+            }
+        }
+        const bool has_audio = sound_counts && f.audio && f.audio_frames > 0;
         if (!have_prev_) have_audio_prev_ = false;
         if (have_prev_) {
             if (f.time != next_time_ && f.duration > 0) {
@@ -209,7 +226,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
     it.timescale = f.timescale;
     it.row_bytes = f.row_bytes;
     it.v210.assign(f.v210, f.v210 + std::size_t(f.row_bytes) * f.height);
-    it.audio_frames = f.audio ? f.audio_frames : 0;
+    it.audio_frames = f.audio && sound_counts ? f.audio_frames : 0;
     it.audio_time = f.audio_time;
     it.sample_rate = f.sample_rate;
     it.audio.assign(f.audio, f.audio + std::size_t(it.audio_frames) * f.audio_channels);
@@ -273,6 +290,7 @@ bool InputGroup::reopen(DeckLinkSource& first) {
     // Not under a source's m_: stop() waits for a callback in progress. No
     // callback runs between stop() and start().
     for (auto* s : now) s->input_->stop();
+    for (auto* s : now) s->restart_sound();
     for (auto* s : now) s->reset_clock();
     for (auto* s : now) s->restart();
     return true;
@@ -309,6 +327,46 @@ void DeckLinkSource::reset_clock() {
     q_.back().clock_restarted = true;
     starting_ = distrusted_ = false;
     last_callback_ = std::chrono::steady_clock::now();
+}
+
+void DeckLinkSource::restart_sound() {
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        sound_from_s_ = 0;
+        if (!last_sound_ || std::chrono::steady_clock::now() - *last_sound_ > kSoundLately) return;
+    }
+    std::string error;
+    bool done = false;
+    try {
+        std::lock_guard<std::mutex> one(sound_m_);
+        done = input_->restart_sound();
+    } catch (const CardError& e) {
+        error = e.what();
+    }
+    std::lock_guard<std::mutex> lk(m_);
+    if (done) {
+        sound_from_s_ = kSoundBackS;
+        ++stats_.sound_restarts;
+    }
+    if (!error.empty()) push_discontinuity("switching the input's sound stream off and on failed: " + error, next_time_, mode_.fps_num);
+}
+
+std::optional<double> DeckLinkSource::restart_sound_running(std::string& why) {
+    why.clear();
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (realign_ || in_no_signal_ || sound_from_s_ > 0) return std::nullopt;   // a reopen does it
+    }
+    try {
+        std::lock_guard<std::mutex> one(sound_m_);
+        if (!input_->restart_sound()) return std::nullopt;
+    } catch (const CardError& e) {
+        why = e.what();
+        return std::nullopt;
+    }
+    std::lock_guard<std::mutex> lk(m_);
+    ++stats_.sound_restarts;
+    return base_s_ + end_s_;
 }
 
 void DeckLinkSource::restart() {

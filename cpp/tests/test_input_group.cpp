@@ -1,10 +1,13 @@
 // Two inputs of a card that also sends (InputGroup): when one input's
 // signal comes back, both are held and reopened together, all stopped before
 // any starts; an input without a signal is neither touched nor waited for.
+// Each one's sound stream is switched off and on with it, if it carried
+// sound, and no sound is delivered until the old, displaced one has ended.
 // The card is a script here: frames from one thread, as fast as they are read.
 #include "valid/decklink/capture.hpp"
 #include "valid/decklink/v210.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -22,17 +25,22 @@ static int failures = 0;
 
 namespace {
 
+constexpr std::int32_t kRight = 1 << 20, kWrong = 1 << 24;   // the sound's sample values
+
 struct Wire {
     std::mutex m;
     CaptureHandler* handler = nullptr;   // open inputs only
     std::int64_t k = 0;
     std::atomic<bool> signal{true};
+    std::atomic<bool> sound{true};
+    std::atomic<bool> displaced{false};  // as the card leaves it after a short break
+    bool switched = false;               // the sound stream, before this start
 };
 
 struct Script {
     Wire wire[2];
     std::mutex log_m;
-    std::string log;                     // "a": input 1 stops, "A": it starts; "b", "B"
+    std::string log;                     // "a": input 1 stops, "A": it starts, "1": its sound is switched; "b", "B", "2"
     std::atomic<bool> quit{false};
     void note(char c) { std::lock_guard lk(log_m); log += c; }
     std::string take() { std::lock_guard lk(log_m); return std::exchange(log, {}); }
@@ -40,7 +48,7 @@ struct Script {
         const auto& mode = find_mode("720p50");
         const long row = v210_row_bytes(mode.width);
         std::vector<std::uint8_t> pic(std::size_t(row) * mode.height, 0);
-        std::vector<std::int32_t> sound(960 * 16, 0);
+        std::vector<std::int32_t> sound(960 * 16);
         for (int round = 0; !quit; ++round) {
             for (auto& w : wire) {
                 std::lock_guard lk(w.m);
@@ -54,6 +62,8 @@ struct Script {
                 f.duration = mode.fps_den;
                 f.timescale = mode.fps_num;
                 f.no_signal = !w.signal;
+                if (w.switched && w.k >= 105) w.displaced = w.switched = false;   // 2.1 s later
+                std::fill(sound.begin(), sound.end(), !w.sound ? 0 : w.displaced ? kWrong : kRight);
                 f.audio = sound.data();
                 f.audio_frames = 960;
                 f.audio_channels = 16;
@@ -79,6 +89,14 @@ public:
         std::lock_guard lk(s_.wire[i_].m);
         if (s_.wire[i_].handler) s_.note(char('a' + i_));
         s_.wire[i_].handler = nullptr;
+    }
+    bool can_restart_sound() const override { return true; }
+    bool restart_sound() override {
+        s_.note(char('1' + i_));
+        std::lock_guard lk(s_.wire[i_].m);
+        CHECK(!s_.wire[i_].handler);
+        s_.wire[i_].switched = true;
+        return true;
     }
 
 private:
@@ -110,7 +128,7 @@ struct Reader {
     DeckLinkSource src;
     std::mutex m;
     std::vector<std::string> notes;
-    std::atomic<long long> frames{0};
+    std::atomic<long long> frames{0}, right{0}, wrong{0};
     std::atomic<bool> forward{true};
     std::atomic<bool> stop{false};
     std::thread t;
@@ -136,6 +154,8 @@ struct Reader {
                     std::lock_guard lk(m);
                     notes.push_back(u.text);
                 }
+                if (u.kind == source::Unit::Kind::Audio && !u.audio.empty())
+                    ++(u.audio[0] * 2147483648.0 > double(kRight) * 2 ? wrong : right);
                 if (u.kind != source::Unit::Kind::Frame) continue;
                 if (u.t_s <= last) forward = false;
                 last = u.t_s;
@@ -179,7 +199,7 @@ int main() {
 
         // The start: both opened, then reopened together.
         CHECK(more(a) && more(b));
-        CHECK(s.take() == "ABabAB");
+        CHECK(s.take() == "ABab12AB");
         a.take();
         b.take();
 
@@ -194,9 +214,9 @@ int main() {
         CHECK(more(a));
         const std::string log = s.take();
         std::printf("  input 2 came back: %s\n", log.c_str());
-        CHECK(log == "abAB");
+        CHECK(log == "ab12AB");
         const auto na = a.take(), nb = b.take();
-        CHECK(na.size() == 2 && na.back() == "input reopened to put its sound back in place");
+        CHECK(na.size() >= 2 && na[1] == "input reopened to put its sound back in place");
         CHECK(has(nb, "input signal restored") && has(nb, "input reopened after the signal came back"));
 
         // Input 1 comes back while input 2 has none: input 2 is left alone.
@@ -206,18 +226,43 @@ int main() {
         CHECK(wait([&] { return a.src.stats().no_signal_frames > 0; }));
         s.wire[0].signal = true;
         CHECK(more(a));
-        CHECK(s.take() == "aA");
+        CHECK(s.take() == "a1A");
         s.wire[1].signal = true;
         CHECK(more(b) && more(a));
-        CHECK(s.take() == "abAB");
+        CHECK(s.take() == "ab12AB");
 
         // Both in doubt at once: one joint reopen, not one each.
         a.src.distrust("x");
         b.src.distrust("x");
         CHECK(wait([&] { return a.src.stats().reopens == 5 && b.src.stats().reopens == 4; }));
         CHECK(more(a) && more(b));
-        CHECK(s.take() == "abAB");
+        CHECK(s.take() == "ab12AB");
+
+        // Displaced sound: gone after a reopen, and none of it delivered in
+        // the two seconds it still goes on. Pictures are.
+        CHECK(more(a, 300) && more(b, 300));   // past the wait after the reopen before
+        a.take();
+        CHECK(a.wrong == 0 && b.wrong == 0 && a.right > 0 && b.right > 0);
+        s.wire[0].displaced = true;
+        CHECK(wait([&] { return a.wrong > 0; }));   // nothing told the source
+        a.src.distrust("x");
+        CHECK(wait([&] { return a.src.stats().reopens == 6; }));
+        const long long wrong = a.wrong, frames = a.frames, right = a.right;
+        CHECK(wait([&] { return a.frames >= frames + 100; }) && a.right == right);
+        CHECK(wait([&] { return a.right >= right + 100; }));
+        CHECK(a.wrong == wrong);
+        CHECK(has(a.take(), "the input's sound counts again, its stream was switched off and on"));
         CHECK(a.forward && b.forward);
+    }
+
+    // An input without sound: its stream may be off for a reason, and stays so.
+    s.take();
+    s.wire[0].sound = false;
+    {
+        Reader a(s, 0, nullptr);
+        CHECK(more(a));
+        CHECK(s.take() == "AaA" && a.src.stats().sound_restarts == 0);
+        s.wire[0].sound = true;
     }
 
     // Without a shared group each input is on its own.
@@ -231,7 +276,7 @@ int main() {
         CHECK(more(a));
         s.wire[1].signal = true;
         CHECK(more(b) && more(a));
-        CHECK(s.take() == "bB" && a.take().empty());
+        CHECK(s.take() == "b2B" && !has(a.take(), "input reopened to put its sound back in place"));
     }
     s.quit = true;
     feeder.join();

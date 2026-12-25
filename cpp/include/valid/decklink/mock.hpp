@@ -97,6 +97,13 @@ public:
     // Test hooks. pull_cable(true): capture reports no input source until
     // pull_cable(false). ticks(): card ticks elapsed.
     void pull_cable(bool pulled);
+    // All received sound is later by `samples` from now on. By the card, as an
+    // ST 2110 one after a short break in the sound: without a word, through
+    // reopened inputs, until 2.1 s after Input::restart_sound() (set_ip()
+    // first), silent until then if the input runs. Not by the card: the
+    // signal itself is so, for good.
+    void displace_sound(long samples, bool by_card = true);
+    long long sound_restarts() const;
     // nullopt (the default): an SDI card. Otherwise an ST 2110 card.
     void set_ip(std::optional<MockIp> ip);
     long long ticks() const;
