@@ -899,7 +899,7 @@ int main() {
         is.start();
         const int ip = is.port();
         std::vector<sock_t> idle;
-        for (int i = 0; i < io.max_clients + io.max_preview_clients + 8; ++i) idle.push_back(connect_to(ip));
+        for (int i = 0; i < io.max_clients + io.max_preview_clients + io.max_listeners + 8; ++i) idle.push_back(connect_to(ip));
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         expect(get(ip, "/api/status").empty(), "idle: all connection slots held by idle sockets");
         std::this_thread::sleep_for(std::chrono::milliseconds(1000));

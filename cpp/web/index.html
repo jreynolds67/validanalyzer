@@ -2956,8 +2956,13 @@ colBuild();
 // browser gives up by itself (an HTTP error, e.g. from a proxy whose
 // server is still booting).
 const LINK_DEAD_MS = 5000;
-let link = null, linkHeard = 0;
+let link = null, linkHeard = 0, linkChecked = 0;
 function checkLink() {
+  // This page itself was held up (a busy or sleeping computer, a throttled
+  // tab): what arrived meanwhile has not been read yet, so start counting now.
+  const now = Date.now(), held = now - linkChecked > 3000;
+  linkChecked = now;
+  if (held) linkHeard = now;
   if (!link || Date.now() - linkHeard < LINK_DEAD_MS) return;
   const was = connected;
   connected = false;

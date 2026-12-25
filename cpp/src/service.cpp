@@ -603,7 +603,10 @@ struct Lane {
     utc::Timeline input_utc;
     std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
     std::unique_ptr<ingest::Ingest> capture;
+    // The capture thread's: levels, and when they are due on the page (wall
+    // clock: a file read faster than real time does not flood the browser).
     meter::Meter meters;
+    std::chrono::steady_clock::time_point next_meter;
     repair::RepeatRepair repeats;     // a card's repeated audio packets, measurement audio only
     st2110::Status ip_now;
     std::string ip_why;
@@ -612,11 +615,10 @@ struct Lane {
     std::deque<double> analysis_errors;
     double stream_t = 0;
     bool stalled = false, ended = false;
-    // When its status is due in the log and on the page (stream time), the
-    // same while it is stalled, and its meters (wall clock: a file read
-    // faster than real time does not flood the browser).
+    // When its status is due in the log and on the page (stream time), and
+    // the same while it is stalled (wall clock).
     double next_status = 0, next_web = 0;
-    std::chrono::steady_clock::time_point stall_log_at, stall_web_at, next_meter;
+    std::chrono::steady_clock::time_point stall_log_at, stall_web_at;
     long long frames = 0;
     // Built-in generator self-calibration (loopback input only).
     gen::LoopbackSource* loopback = nullptr;
@@ -1776,11 +1778,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     if (done.first_repair) {
                         lane_event(l, u.t_s, "the card repeated an audio packet from 64 ms earlier; such packets are repaired for the measurement and counted");
                     }
-                    // The meters and Listen keep the audio as it came in.
-                    if (web) {
-                        l.meters.push(u.audio, u.channels);
-                        web->offer_audio(u.audio, u.channels, l.fmt.sample_rate, l.index);
-                    }
                     break;
                 case source::Unit::Kind::Discontinuity:
                     // The earliest arrival of the 10 s before would put
@@ -1805,14 +1802,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         check_ip(l, l.stream_t);
         apply_controls();
         self_calibrate(l);
-        if (web && !l.meters.empty()) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now >= l.next_meter) {
-                web->publish("meters", l.meters.take_json(), l.index);
-                l.next_meter = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                       std::chrono::duration<double>(kMeterIntervalS));
-            }
-        }
         timers(l, drain(l, done));
         l.capture->recycle(std::move(owned));
         return true;
@@ -1820,7 +1809,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     for (auto& l : lanes) publish_status(*l);
     try {
         // Capture threads (spec 5.3), one per input: each reads its source
-        // and feeds that input's preview; this thread only measures.
+        // and feeds what only shows it (preview, meters, Listen); this thread
+        // only measures.
         for (auto& lp : lanes) {
             Lane* l = lp.get();
             const bool card = is_card(l->src_class);
@@ -1833,9 +1823,20 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                               double(buffer) / (1 << 20));
                 lane_event(*l, 0.0, b);
             }
-            l->capture = std::make_unique<ingest::Ingest>(*l->src, buffer, [web, l](const video::Frame& f, double t) {
+            l->capture = std::make_unique<ingest::Ingest>(*l->src, buffer, [web, l, rate = l->fmt.sample_rate](const source::Unit& u) {
                 if (!web) return;
-                web->offer_frame(f, t, l->index);
+                if (u.kind == source::Unit::Kind::Audio) {
+                    // The sound as it came in, before any repair.
+                    web->offer_audio(u.audio, u.channels, rate, l->index);
+                    l->meters.push(u.audio, u.channels);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now < l->next_meter || l->meters.empty()) return;
+                    web->publish("meters", l->meters.take_json(), l->index);
+                    l->next_meter = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                              std::chrono::duration<double>(kMeterIntervalS));
+                    return;
+                }
+                web->offer_frame(u.frame, u.t_s, l->index);
                 // Chroma only for frames the colour preview will take (display
                 // only; the analysis queue gets luma either way).
                 l->src->set_want_color(web->preview_wants_color(l->index));

@@ -638,6 +638,29 @@ void test_slow_card_status(const fs::path& root) {
 
 // test_service <repo-root>          configuration, calibration, loopback end to end
 // test_service <repo-root> --media  the 720p reference end to end (exit 77 if absent)
+// Preview, meters and Listen are fed as the input comes in, not when the
+// analysis gets to it: Listen used to go silent for seconds during a burst.
+void test_shown_while_busy() {
+    std::printf("what shows the input does not wait for the analysis\n");
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions lo;
+    lo.realtime = false;
+    lo.max_frames = 60;
+    gen::LoopbackSource src(g, lo);
+    std::atomic<int> frames{0};
+    std::atomic<long long> samples{0};
+    ingest::Ingest in(src, std::size_t(256) << 20, [&](const source::Unit& u) {
+        if (u.kind == source::Unit::Kind::Frame) ++frames;
+        else samples += static_cast<long long>(u.audio.size()) / u.channels;
+    });
+    // Nothing is taken out of the queue: the analysis is busy.
+    for (int i = 0; i < 100 && (frames < 60 || samples < 48000 * 9 / 10); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    expect(frames == 60 && samples >= 48000 * 9 / 10,
+           std::to_string(frames.load()) + " frames and " + std::to_string(samples.load()) + " samples shown with none analysed");
+}
+
 // Two inputs at once (dual-input analysis, MatchBox manual 8.3.8): every
 // input is measured in full, each line says which input, Video Timing has
 // a row per input with Content against the reference (input 1), and the
@@ -1005,6 +1028,7 @@ int main(int argc, char** argv) {
         test_loopback_end_to_end(root);
         test_input_stall(root);
         test_slow_card_status(root);
+        test_shown_while_busy();
         test_two_inputs(root);
         test_moved_sound(root);
         test_startup_reopen(root);

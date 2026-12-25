@@ -380,7 +380,9 @@ times the encoding of the default.
 **Two inputs, several operators.** Every page looks at the input picked with
 Video Timing's Ref (or the keys **1** and **2**), and that choice is the
 browser's own: one operator can look at input 1 while another looks at
-input 2. Tables, meters, picture and Listen follow it. Both inputs are
+input 2. Tables, meters, picture and Listen follow it. Up to 16 pages can listen at
+once. A browser allows six connections to one address and a visible, listening
+page uses three, so two such windows of one browser leave none for buttons. Both inputs are
 measured and encoded either way.
 
 The full-screen button on

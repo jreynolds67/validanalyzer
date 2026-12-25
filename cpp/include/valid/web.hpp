@@ -120,7 +120,8 @@ struct Options {
     double preview_fps = 30.0;  // 0: no preview
     int preview_width = 1280;   // downscaled to at most this width
     int preview_quality = 70;   // JPEG quality 1..100
-    int max_preview_clients = 8;
+    int max_preview_clients = 16;
+    int max_listeners = 16;
 
     bool controls = true;  // false: nothing can be changed from a browser
 

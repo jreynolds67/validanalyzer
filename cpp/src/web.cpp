@@ -481,7 +481,6 @@ void Server::send_previews(std::vector<Client>& clients, double now) {
 // ---- listen -----------------------------------------------------------------
 
 namespace {
-constexpr int kMaxListeners = 4;
 constexpr double kListenHoldS = 1.0;      // audio held for the server thread at most
 constexpr double kListenBacklogS = 0.5;   // a listener this far behind skips audio rather than lag
 }  // namespace
@@ -1592,7 +1591,7 @@ void Server::handle_request(Client& c) {
         const int l = all ? 1 : arg("l"), r = all ? 0 : arg("r");
         if (l < 1 || l > 64 || r < 0 || r > 64) {
             c.out = response(400, "Bad Request", "text/plain", "l must be a channel 1-64, r a channel or 0\n");
-        } else if (n_listen_.load() >= kMaxListeners) {
+        } else if (n_listen_.load() >= opt_.max_listeners) {
             c.out = response(503, "Service Unavailable", "text/plain", "too many listeners\n", "Retry-After: 5\r\n");
         } else {
             c.kind = Client::Kind::Listen;
@@ -1685,7 +1684,7 @@ void Server::loop() {
                 socklen_t plen = sizeof peer;
                 sock_t fd = ::accept(lsock, reinterpret_cast<sockaddr*>(&peer), &plen);
                 if (fd == kBad) break;
-                if (static_cast<int>(clients.size()) >= opt_.max_clients + opt_.max_preview_clients + 8) {
+                if (static_cast<int>(clients.size()) >= opt_.max_clients + opt_.max_preview_clients + opt_.max_listeners + 8) {
                     close_sock(fd);
                     continue;
                 }
