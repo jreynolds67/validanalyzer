@@ -177,6 +177,7 @@ private:
     void drop_before(std::int64_t k);
     void fail(const std::string& why);
     std::int64_t sample_of(std::int64_t k) const { return k * 48000 * den_ / num_; }
+    void note_time(std::int64_t k, double leaves_us);   // picture k starts leaving then, on the card's clock
     bool wait_for(double at_us, Clock& c);
 
     Port& port_;

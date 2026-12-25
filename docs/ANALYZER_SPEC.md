@@ -495,7 +495,7 @@ K_cal must exist per (mode, video format). Ship a calibration wizard in the app.
 
 1. Feed the Generator (or the known-good file played out through the plant's normal playout device) **directly** into the DeckLink — shortest possible path.
 2. Run 10+ minutes. The reading is by definition 0.0 ms; whatever the system reports is `K_cal(VALID, format)`. Store per format.
-   *Measured 2026-12-23, not stored as K_cal:* the DeckLink IP HD Optical, output looped to input, reads 0.73–0.79 ms in every format with timed sending, steady from start to start but for rare exceptions (scheduled sending read about −0.2 ms at 1080p29.97). About 0.65 ms of the 0.8 comes from the input side and 0.1 ms from the output, all of it in the sound. A loop alone cannot tell the two apart (§15.4), and only the input's part belongs in `K_cal` for a plant source (FINDINGS 6.13).
+   *Measured 2026-12-23, not stored as K_cal:* the DeckLink IP HD Optical, output looped to input, reads 0.73–0.79 ms in every format with timed sending, steady from start to start but for rare exceptions (scheduled sending read about −0.2 ms at 1080p29.97). About 0.65 ms of the 0.8 comes from the input side and 0.1 ms from the output, all of it in the sound. A loop alone cannot tell the two apart (§15.4), and only the input's part belongs in `K_cal` for a plant source (FINDINGS 6.11).
 3. Repeat after any DeckLink driver update (timestamp semantics have historically shifted between drivers) and for every video format in use (1080i50, 1080p59.94, 720p59.94, …). K_cal values are format-specific.
 
 ### 8.2 Linearity verification

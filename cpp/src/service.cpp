@@ -565,7 +565,7 @@ struct Lane {
     std::optional<calibration::Entry> kcal_valid, kcal_glass;
     std::string glass_cfg_mode, glass_cal_mode;
     std::unique_ptr<live::AutoReader> an;
-    utc::Timeline input_utc;
+    utc::Timeline input_utc;          // stream time on this machine's clock, see utc_of()
     std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
     std::unique_ptr<ingest::Ingest> capture;
     meter::Meter meters;
@@ -651,6 +651,8 @@ constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
 
 // All channels moved together: by this much, and by the same within this
 // (check_moved). A steady source varies by under 0.1 ms.
+// Latency this far below 0 is not measuring noise.
+constexpr double kLatencySlackMs = 2.0;
 constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 // The move is checked once no other came for this long: someone may be
 // adjusting. The last reading stays on show until the channels are LOCKED
@@ -959,6 +961,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     // timeline on UTC, for absolute latency against a QR code's T and for
     // Content between inputs.
     utc::Clock& clock = utc::process_clock();
+    // The correction goes on here, not on the arrivals: one that changes holds
+    // at once, not when the arrivals from before it are forgotten.
+    const auto utc_of = [&clock](const Lane& l, double stream_s) -> std::optional<std::int64_t> {
+        const auto pc = l.input_utc.to_utc(stream_s);
+        if (!pc) return std::nullopt;
+        return *pc + clock.offset_ns();
+    };
     // Auto K_cal key: GLASS:<model> from the Glass phone's QR code. A
     // model with no entry falls back to the configured key's entry.
     auto glass_model_from_qr = [&](Lane& l, double t) {
@@ -1074,8 +1083,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (l.moved) o.add("checking", true);
             write(o, "measurement");
             // Absolute latency against QR event times (QR Notes part 7).
-            if (const auto v = l.input_utc.to_utc(m.video_epoch_s))
-                l.qr->epoch(*v, l.input_utc.to_utc(m.audio_epoch_s));
+            if (const auto v = utc_of(l, m.video_epoch_s))
+                l.qr->epoch(*v, utc_of(l, m.audio_epoch_s));
             if (l.self_cal && l.self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && std::string_view(m.family) == "VALID" &&
                 m.status == analysis::Status::Locked && m.audio_epoch_s > l.self_cal_from) {
                 l.self_cal_deltas.push_back(m.delta_ms);
@@ -1095,7 +1104,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         k.add("primary", c.primary).add("fallback", c.fallback).add("on_fallback", c.on_fallback);
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
-            .add("stratum", c.stratum).add("input_on_utc", l.input_utc.to_utc(0).has_value());
+            .add("stratum", c.stratum).add("input_on_utc", utc_of(l, 0).has_value());
         if (c.error.empty()) k.add_null("error");
         else k.add("error", c.error);
         return k.str();
@@ -1152,7 +1161,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         for (auto& lp : lanes) {
             Lane& l = *lp;
             const double t = l.stream_t;
-            const auto now_utc = l.input_utc.to_utc(t);
+            const auto now_utc = utc_of(l, t);
             json::Object in;
             const bool is_ref = &l == &rl;
             in.add("input", l.index + 1).add("ref", is_ref).add("format", l.format_short)
@@ -1166,13 +1175,21 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             std::optional<double> latency;
             std::optional<int> quality;
             int n = 0;
+            bool clocks_disagree = false;
             if (p && p->time_usable() && now_utc) {
                 const auto tm = l.qr->timing(*p, *now_utc);
                 latency = tm.video_ms;
                 n = tm.n;
                 quality = qrmon::clock_score(*p, ours);
+                // Seen before it was sent: the clocks are further apart than
+                // they say.
+                if (latency && *latency < -kLatencySlackMs) {
+                    quality = 0;
+                    clocks_disagree = true;
+                }
             }
-            in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours));
+            in.add("latency_ms", latency, 2).add("n", n).add("our_score", utc::score(ours))
+                .add("clocks_disagree", clocks_disagree);
             if (quality) in.add("quality", *quality);
             else in.add_null("quality");
             if (p) in.add("source_score", utc::score(qrmon::source_quality(*p, ours)));
@@ -1375,7 +1392,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("transport", transport_json(l))
             .add_raw("st2110", st2110::to_json(l.ip_now))
             .add_raw("output", output_json())
-            .add_raw("qr", l.qr->json(t, l.input_utc.to_utc(t), ours))
+            .add_raw("qr", l.qr->json(t, utc_of(l, t), ours))
             .add_raw("video_timing", video_timing(ours))
             .add_raw("channels", chans);
         if (is_card(l.src_class)) o.add("audio_repairs", l.repeats.repaired());
@@ -1687,7 +1704,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 case source::Unit::Kind::Frame:
                     ++sum.frames;
                     ++l.frames;
-                    l.input_utc.observe(u.t_s, owned.arrived_ns + clock.offset_ns());
+                    l.input_utc.observe(u.t_s, owned.arrived_ns);
                     for (const auto& [et, text] : l.qr->take_events()) lane_event(l, et, text);
                     if (l.use_glass) glass_model_from_qr(l, u.t_s);
                     break;

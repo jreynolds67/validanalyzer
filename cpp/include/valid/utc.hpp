@@ -58,6 +58,7 @@ struct Status {
     double delay_ms = 0;         // round trip of the reply it came from
     int stratum = 0;
     std::int64_t checked_ns = 0; // last reply, 0 = none yet
+    double age_error_ms = 0;     // what the PC's clock can have drifted since the reply in use
     std::string error;           // last failure, empty if the last query worked
 };
 
@@ -101,8 +102,11 @@ private:
     std::condition_variable cv_;
     bool stop_ = false;
     // Last 8 good samples of each server, kept across switches so a dropped
-    // reply doesn't throw away the best round trip found so far.
+    // reply doesn't throw away the best round trip found so far. Without
+    // those from before a step of this machine's clock.
     std::map<std::string, std::deque<Sample>> history_;
+    std::map<std::string, int> replies_;   // good ones since set_servers()
+    std::optional<Sample> used_;           // the reply the correction is from
     int primary_fails_ = 0;       // in a row
     Status status_;
     std::atomic<std::int64_t> offset_ns_{0};
@@ -132,9 +136,10 @@ struct PtpLock {
     std::optional<double> margin_ns;
 };
 // Our own clock's quality: PTP when the card is locked, else NTP while
-// synced (error = half the round trip of the reply in use), else None. The
-// service passes NTP only: the DeckLink IP HD Optical locks to PTP but gives
-// no PTP time stamps, so nothing here is timed by it (docs/FINDINGS.md 6.13).
+// synced (error = half the round trip of the reply in use, and the drift since
+// it came), else None. The service passes NTP only: the DeckLink IP HD Optical
+// locks to PTP but gives no PTP time stamps, so nothing here is timed by it
+// (docs/FINDINGS.md 6.11).
 Quality quality(const Status& ntp, const std::optional<PtpLock>& ptp = std::nullopt);
 
 // ST 2110 RTP timestamps (SMPTE 2059-1): a 32-bit count of 90 kHz ticks of

@@ -187,6 +187,21 @@ void TimedSender::top_up() {
     }
 }
 
+// The card's clock and this machine's, read together: held between the two,
+// the QR codes' time would be late by as much. Better the last one than that.
+void TimedSender::note_time(std::int64_t k, double leaves_us) {
+    Clock c;
+    for (int i = 0; i < 4; ++i) {
+        const auto before = Host::now();
+        if (!port_.clock(c)) return;
+        const auto took = Host::now() - before;
+        if (took > std::chrono::microseconds(200) && (i < 3 || picture0_ns_ != 0)) continue;
+        picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>((before + took / 2).time_since_epoch()).count() +
+                       std::llround(1e3 * (leaves_us - c.now_us) - 1e9 * double(k) * den_ / num_);
+        return;
+    }
+}
+
 bool TimedSender::wait_for(double at_us, Clock& c) {
     // Sleep to within 1.6 ms, then watch the clock. The host clock ends the
     // wait if the card's clock is stepped back meanwhile. No yielding: it
@@ -309,9 +324,7 @@ void TimedSender::run() {
         const auto t0 = Host::now();
         const bool ok = port_.send(p.frame);
         const double copy_ms = std::chrono::duration<double, std::milli>(Host::now() - t0).count();
-        const double to_go_us = leaves_ * period_us_ - at_us_ - (c.now_us - at);
-        picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count() +
-                       std::llround(1e3 * to_go_us - 1e9 * double(k) * den_ / num_);
+        note_time(k, at - at_us_ + leaves_ * period_us_);
         if (first && ok) {
             first_copy_ms_ = copy_ms;
             early_start_ = leaves_ > 1 && c.now_us + 1000 * copy_ms < at - at_us_ + period_us_ - kEdgeUs;
