@@ -621,7 +621,7 @@ int main() {
         close_sock(e2);
 
         // Both previews at once, watched by nobody, then one snapshot of each.
-        TestFrame small(1280, 720);
+        TestFrame reduced(1280, 720);
         std::atomic<bool> run{true};
         auto feed = [&](const video::Frame& f, int input) {
             for (int i = 0; run.load(); ++i) {
@@ -629,7 +629,7 @@ int main() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
             }
         };
-        std::thread f1([&] { feed(fr.f, 0); }), f2([&] { feed(small.f, 1); });
+        std::thread f1([&] { feed(fr.f, 0); }), f2([&] { feed(reduced.f, 1); });
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         const auto j1 = get(p2, "/api/preview.jpg?input=1"), j2 = get(p2, "/api/preview.jpg?input=2");
         const auto n1 = s2.preview_frames_encoded(0), n2 = s2.preview_frames_encoded(1);
