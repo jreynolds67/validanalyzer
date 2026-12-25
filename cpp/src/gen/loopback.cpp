@@ -1,4 +1,5 @@
 #include "valid/gen/loopback.hpp"
+#include "valid/low_priority.hpp"
 #include "valid/utc.hpp"
 
 #include <algorithm>
@@ -134,11 +135,14 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
 
     // Phases are independent and Generator::video_frame is const: render
     // them in parallel so a 1080p sequence builds in a few seconds.
-    const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+    // A change while on air is in no hurry: it must not take the machine
+    // from the analysis.
+    const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, prev ? kLiveBuildThreads : 8u);
     std::vector<std::thread> pool;
     std::atomic<int> next{0};
     for (unsigned t = 0; t < n_threads; ++t)
         pool.emplace_back([&] {
+            if (prev) this_thread_can_wait();
             for (int p; (p = next.fetch_add(1)) < S;) {
                 // Stream frame whose ring phase is p.
                 const Frame f = g.video_frame(cfg.lead_in_frames + p);
@@ -203,7 +207,10 @@ LoopbackSource::LoopbackSource(const GeneratorConfig& cfg, LoopbackOptions opt)
     utc_frame0_ = opt_.utc_now();
     const auto qb = qr_->box();
     qr_box_ = {qb.x0, qb.x0 + qb.size, qb.y0, qb.y0 + qb.size};
-    worker_ = std::thread([this] { worker(); });
+    worker_ = std::thread([this] {
+        this_thread_can_wait();
+        worker();
+    });
 }
 
 LoopbackSource::~LoopbackSource() {
