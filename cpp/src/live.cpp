@@ -467,9 +467,9 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
             }
             break;
         case State::Running: {
-            std::vector<float> polar(video::kAngularBins);
-            const double flash = extractor_->extract(f, polar);
-            video_feature(flash, polar, t_s);
+            std::vector<float> polar(video::kAngularBins), strips(video::kFlashStrips);
+            const double flash = extractor_->extract(f, polar, strips);
+            video_feature(flash, polar, strips, t_s);
             // No hand where the clock was for a while: the picture may have
             // moved (a DVE, another source's framing). Look for the clock
             // again in the background; move only if it is somewhere else.
@@ -618,12 +618,12 @@ void Analyzer::push_features(double flash_metric, std::span<const float> polar, 
     }
     last_frame_t_ = t_s;
     video_clock(t_s);
-    video_feature(flash_metric, polar, t_s);
+    video_feature(flash_metric, polar, {}, t_s);
 }
 
-void Analyzer::video_feature(double flash, std::span<const float> polar, double t_s) {
+void Analyzer::video_feature(double flash, std::span<const float> polar, std::span<const float> strips, double t_s) {
     if (std::isnan(hand_good_t_)) hand_good_t_ = t_s;
-    video_.push_back({t_s, flash, std::vector<float>(polar.begin(), polar.end())});
+    video_.push_back({t_s, flash, std::vector<float>(polar.begin(), polar.end()), std::vector<float>(strips.begin(), strips.end())});
     const double keep = cfg_.video_window_cycles * period();
     while (!video_.empty() && video_.front().t < t_s - keep) video_.pop_front();
 }
@@ -926,7 +926,11 @@ void Analyzer::analyze_video(bool final) {
     // A flash the picture was missing from for even one frame (a black, a
     // fade) has lost part of its dip, and its middle is somewhere else.
     const auto present = video::picture_present(polar);
-    for (const auto& e : video::detect_flashes(flash)) {
+    std::vector<float> strips;
+    for (const auto& v : video_) strips.insert(strips.end(), v.strips.begin(), v.strips.end());
+    if (strips.size() != n * video::kFlashStrips) strips.clear();
+    for (auto& e : video::detect_flashes(flash)) {
+        if (!strips.empty()) e.vertex_frame = video::flash_vertex(e, strips);
         if (e.vertex_frame < kFlashEdgeFrames || e.vertex_frame > static_cast<double>(n) - 1 - kFlashEdgeFrames) continue;
         if (std::find(present.begin() + static_cast<std::ptrdiff_t>(e.first),
                       present.begin() + static_cast<std::ptrdiff_t>(e.last) + 1, char{0}) !=
