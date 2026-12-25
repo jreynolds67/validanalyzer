@@ -363,7 +363,9 @@ private:
 };
 
 void whole_service(const std::string& profiles, bool two) {
-    Changing src({{"1080p59.94", true, 5}, {"720p59.94", true, 5}, {"1080p59.94", false, 5}, {"720p59.94", false, 5}});
+    // Read faster than real time, while the tones are searched for in the
+    // background: on a busy machine that alone can take cycles of a part.
+    Changing src({{"1080p59.94", true, 9}, {"720p59.94", true, 8}, {"1080p59.94", false, 5}, {"720p59.94", false, 5}});
     Changing other({{"720p59.94", true, 4}});
     service::Config cfg;
     cfg.profile_dir = profiles;
