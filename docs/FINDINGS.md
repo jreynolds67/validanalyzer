@@ -1056,9 +1056,10 @@ before it (6.9), and the check believed what it read. So now:
 
 - After the switch only the value from before the move or the one after it
   counts (within 0.5 ms). At any other nothing is LOCKED and the inputs are
-  reopened, once a minute at most. What is read after that is believed.
-- A move of all channels by whole blocks of 64 samples (1.33 ms, to within one
-  sample) is not LOCKED either, and the inputs are reopened at once, unless
+  reopened, once a minute at most. What is read after that is believed, unless
+  it is whole blocks away (6.19).
+- A move of all channels by whole blocks of 64 samples (1.33 ms, to within 1.5
+  samples, see 6.19) is not LOCKED either, and the inputs are reopened at once, unless
   that was done in the last minute; then it is checked as in 6.9. About one
   real change in 20 looks like that, 4 ms among them, and is LOCKED some 15 s
   later than others.
@@ -1133,6 +1134,48 @@ a test without one does not show the fault.
 **Other picture faults** were tried without the card (20 kinds: fields skipped,
 repeated or swapped, pictures shifted, black or grey). One black or half black
 picture still moves the circle by up to 6 px, which the hand band then takes up.
+
+## 6.19 DeckLink IP HD Optical: slips that 6.16 missed (2026-12-25)
+
+An audit of the logs from the card found three ways in which displaced sound was
+still LOCKED.
+
+**A slip of one block, called real.** The sound had moved by exactly 64 samples,
+but the picture's reading moved by 6 samples in the same cycle, so the
+difference between the two was no whole block. On that source the picture's
+reading wobbled by more than a sample in one cycle of four. The sound is now
+held against its own mark from the cycle before, less the test signal's cycle,
+unless picture and sound jumped together. Two slips in the logs that went to
+the slow check are found this way, and so is one in which some channels moved
+by another amount than the rest: three channels of four must agree, and none may
+have stood still. The tolerance is 1.5 samples, as the 981 ms jump was a sample
+more than whole blocks.
+
+**Sound in pieces.** For two minutes the channels stepped again and again, each
+by another amount (-3 to +4.3 ms), LOCKED all along. No rule looked at that, as
+the channels did not move together. Now, when two channels or pairs step again
+within four cycles, at the same time but by different amounts, nothing is LOCKED
+until they are steady. With three such, or two that go on, the inputs are
+reopened as well, once in ten minutes at most: a source that is itself so would
+otherwise have them reopened for ever. Someone who adjusts one channel or pair
+after the other, or all of them once, is not affected.
+
+**A reopen that comes back a block out.** Seen once in 11 launches (-0.55 ms
+instead of +0.77). The values from before a reopen are now kept and the first
+LOCKED ones after it are held against them. When all are away by the same whole
+number of blocks, the inputs are reopened once more at once, and what is read
+then is believed. There is no second reopen when the value is the one that led
+to the first (a real change by whole blocks) or when the QR code is another
+source's.
+
+The rules were tried on the logs from the card: every slip in them is found, and
+nothing is reported in the clean stretches. The faults have not come back on the
+card since, so its cure is proven on the mock card only.
+
+Not covered, as they have never been seen: pictures that arrive a frame or two
+late without a loss of signal, sound that creeps by less than 0.5 ms per cycle,
+and half of the channels moving by a block while the others stand still. They
+look like changes of the source.
 
 ## 7. Not yet verified
 
