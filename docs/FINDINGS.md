@@ -1199,8 +1199,10 @@ flash late, and the average over the whole disc took that in.
 
 **Fix.** `video::flash_vertex`: every half row of the disc is timed on its
 own. In a clean flash they agree to under 0.001 pictures. Those that do not
-are left out, and the flash is timed as before from the rest. A flash with
-nothing to leave out keeps the value it had. `live_robust_old_rows` puts old
+are left out, and the flash is timed as before from the rest. Picture noise
+pulls all half rows by about as much, so one counts as damaged only when it
+pulls eight times as far as is usual in that flash. A flash with nothing to
+leave out keeps the value it had. `live_robust_old_rows` puts old
 rows into the generator's picture: with 20 % of the middle rows old in every
 seventh picture the readings stay within 0.014 ms.
 
@@ -1212,10 +1214,10 @@ soon after, 54 of 210 turns read below 1.05 ms, down to 0.92. The loop reads
 **Not covered.** Old rows elsewhere in the picture only touch the hand's angle,
 which is fitted over 16 s and does not show them. Over half of a flash's half
 rows damaged is not repaired.
-Heavy picture noise (a standard deviation of 8 of 255 levels) still pulls
-readings away from the clean value: by up to 0.18 ms, before by up to 0.29. They
-scatter less, but their mean is now about 0.1 ms low, which in 1080p and 1080i
-it was not. With 2 levels of noise the mean is within 0.03 ms.
+With noise in the picture old rows are only found when they stand out from it:
+with a standard deviation of 2 of 255 levels the readings of the damaged
+pictures lie within 0.11 ms (0.32 before), with 4 levels within 0.25 (0.39).
+Noise alone changes nothing: the readings are the same as without this step.
 
 ## 7. Not yet verified
 

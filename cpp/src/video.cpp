@@ -546,6 +546,7 @@ double flash_vertex(const FlashEvent& e, std::span<const float> strips) {
     constexpr std::size_t kAround = 30;     // pictures each side that give a strip's own level
     constexpr double kLeast = 0.05;         // of the deepest strip: less says nothing about when
     constexpr double kStrayFrames = 0.02;   // strips of a clean flash agree to better than this; noise widens the limit
+    constexpr double kClear = 8.0;          // times the usual pull: noise pulls every strip by about as much, damage a few
     const std::size_t frames = strips.size() / S;
     if (e.last >= frames || e.first >= e.last) return e.vertex_frame;
     std::array<double, S> depth{}, at{};
@@ -565,20 +566,24 @@ double flash_vertex(const FlashEvent& e, std::span<const float> strips) {
     }
     const double least = kLeast * *std::max_element(depth.begin(), depth.end());
     if (!(least > 0)) return e.vertex_frame;
-    std::vector<double> times, dev;
+    std::vector<double> times, dev, pulls;
     for (std::size_t s = 0; s < S; ++s)
         if (depth[s] > least) times.push_back(at[s] / depth[s]);
     const double mid = dsp::median(times);
     for (double t : times) dev.push_back(std::abs(t - mid));
     const double limit = std::max(kStrayFrames, 5.0 * 1.4826 * dsp::median(dev));
+    const auto pull = [&](std::size_t s) { return std::abs(at[s] - mid * depth[s]); };
+    for (std::size_t s = 0; s < S; ++s)
+        if (depth[s] > least) pulls.push_back(pull(s));
+    const double clear = kClear * 1.4826 * dsp::median(pulls);
     std::array<bool, S> keep{};
     double all = 0, kept = 0;
     bool stray = false;
     for (std::size_t s = 0; s < S; ++s) {
         // A strip too faint to be timed can be damaged as well: it is judged by
         // how far it pulls the whole, and once anything is damaged it is not used.
-        keep[s] = depth[s] > least && std::abs(at[s] / depth[s] - mid) <= limit;
-        stray = stray || std::abs(at[s] - mid * depth[s]) > limit * std::max(depth[s], least);
+        keep[s] = depth[s] > least && pull(s) <= std::max(limit * depth[s], clear);
+        stray = stray || pull(s) > std::max(limit * std::max(depth[s], least), clear);
         all += std::max(0.0, depth[s]);
         if (keep[s]) kept += std::max(0.0, depth[s]);
     }
