@@ -15,7 +15,9 @@
 //     when the signal returns. The input is then reopened once the signal has
 //     been steady for half a second, and nothing is delivered until it is: the
 //     card's audio and video stream times can come back frames apart. The
-//     source's own times carry on across the reopen. The same is done once
+//     source's own times carry on across the reopen. On an ST 2110 card the
+//     input's sound stream is switched off and on with it, and the sound is
+//     left out for the kSoundBackS that takes. The same is done once
 //     after the start (CaptureOptions::reopen_after_start_frames);
 //   - the card detects a different input format (the source keeps the
 //     configured mode: the profile was chosen for it);
@@ -111,10 +113,17 @@ public:
     // steady for two seconds after the last call and has been reopened.
     // Any thread.
     void distrust(const std::string& why);
+    // The card can put displaced sound right (Input::restart_sound).
+    bool can_restart_sound() const { return input_->can_restart_sound(); }
+    // Does so while the input runs: the picture goes on, the sound is silent
+    // and back in its place within kSoundBackS. The stream time (as in
+    // Unit::t_s) at which it was switched; nullopt: it was not, `why` says so
+    // if that is a failure. Any thread.
+    std::optional<double> restart_sound_running(std::string& why);
 
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
-        long long audio_gaps = 0, reopens = 0;
+        long long audio_gaps = 0, reopens = 0, sound_restarts = 0;
     };
     Stats stats() const;
 
@@ -142,6 +151,7 @@ private:
     friend class InputGroup;
     enum class Ready { Yes, No, Running, Dark };
     Ready ready() const;
+    void restart_sound(); // between stop() and start() of the input
     void reset_clock();   // between stop() and start() of the input
     void restart();       // on failure reopen_error_ says why
     int fields() const { return mode_.progressive ? 1 : 2; }
@@ -176,6 +186,11 @@ private:
     double base_s_ = 0;       // stream time of the inputs closed so far
     double end_s_ = 0;        // end of the last frame on the card's stream clock
     std::string reopen_error_;
+    // The sound stream is switched off and on only if it carried sound lately:
+    // one the router has switched off stays off.
+    std::optional<std::chrono::steady_clock::time_point> last_sound_;
+    std::mutex sound_m_;       // one Input::restart_sound() at a time
+    double sound_from_s_ = 0;  // stream time from which the sound counts, after such a switch (0: all)
     std::chrono::steady_clock::time_point last_callback_ = std::chrono::steady_clock::now();
     Stats stats_;
     transport::Timer timer_;

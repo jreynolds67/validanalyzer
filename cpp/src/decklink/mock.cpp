@@ -59,7 +59,11 @@ struct MockCard::State {
         int delay_frames = 0;
         long audio_delay_samples = 0;
         std::optional<MockHandover> handover;
+        long long silent_until = -1;   // its sound stream was switched while it ran
     };
+    // displace_sound(): at first the card's, ending at a tick; then the signal's.
+    long displaced = 0, displaced_signal = 0;
+    long long displaced_until = -1, sound_restarts = 0;
     static constexpr int kMaxCaptures = 4;
     Cap caps[kMaxCaptures];
     std::vector<std::uint8_t> last_frame;  // what the wire carried last
@@ -259,8 +263,9 @@ struct MockCard::State {
                 f.audio_time = S(a0) - S(k.c0);
                 f.audio_frames = long(S(c + 1) - S(a0));
                 k.audio.resize(std::size_t(f.audio_frames) * k.channels);
-                if (sig && !cable_pulled && !mismatch) {
-                    const long long d = opt.audio_skew_samples + delay_samples(k);
+                if (sig && !cable_pulled && !mismatch && c >= k.silent_until) {
+                    const long long d = opt.audio_skew_samples + delay_samples(k) + displaced_signal +
+                                        (displaced_until < 0 || c < displaced_until ? displaced : 0);
                     read_audio(S(a0) - S(i0) - d, S(c + 1) - S(i0) - d, k.channels, k.audio.data());
                 } else {
                     std::fill(k.audio.begin(), k.audio.end(), 0);
@@ -345,6 +350,7 @@ public:
         k.handler = &handler;
         k.c0 = s_->align_up(s_->tick + 1);
         k.audio_from = -1;
+        k.silent_until = -1;
         k.format_reported = false;
         k.delay_frames = delay_frames_;
         k.audio_delay_samples = audio_delay_samples_;
@@ -365,6 +371,19 @@ public:
         k.handler = nullptr;
         slot_ = -1;
         s_->cv.notify_all();
+    }
+
+    bool can_restart_sound() const override {
+        std::lock_guard<std::mutex> lk(s_->m);
+        return s_->ip.has_value();
+    }
+    bool restart_sound() override {
+        std::lock_guard<std::mutex> lk(s_->m);
+        if (!s_->ip) return false;
+        ++s_->sound_restarts;
+        s_->displaced_until = s_->tick + std::llround(2.1 * s_->mode.fps());
+        if (slot_ >= 0) s_->caps[slot_].silent_until = s_->displaced_until;
+        return true;
     }
 
 private:
@@ -545,6 +564,22 @@ std::unique_ptr<Output> MockCard::open_output() { return std::make_unique<MockOu
 void MockCard::pull_cable(bool pulled) {
     std::lock_guard<std::mutex> lk(s_->m);
     s_->cable_pulled = pulled;
+}
+
+void MockCard::displace_sound(long samples, bool by_card) {
+    std::lock_guard<std::mutex> lk(s_->m);
+    s_->max_delay_samples = std::max<long long>(s_->max_delay_samples, std::abs(samples));
+    if (!by_card) {
+        s_->displaced_signal = samples;
+        return;
+    }
+    s_->displaced = samples;
+    s_->displaced_until = -1;
+}
+
+long long MockCard::sound_restarts() const {
+    std::lock_guard<std::mutex> lk(s_->m);
+    return s_->sound_restarts;
 }
 
 void MockCard::set_ptp(bool on, long long offset_ns) {

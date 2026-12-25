@@ -353,6 +353,8 @@ add_test(NAME transport COMMAND test_transport)
 add_executable(test_service tests/test_service.cpp)
 target_link_libraries(test_service PRIVATE valid_core valid_gen)
 add_test(NAME service COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/..")
+# Its mock cards run in real time.
+set_tests_properties(service PROPERTIES RUN_SERIAL TRUE)
 add_test(NAME service_media COMMAND test_service "${CMAKE_CURRENT_SOURCE_DIR}/.." --media)
 set_tests_properties(service_media PROPERTIES SKIP_RETURN_CODE 77)
 

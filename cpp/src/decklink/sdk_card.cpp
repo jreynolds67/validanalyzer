@@ -191,8 +191,8 @@ void prioritize_callback_thread() {
 
 class SdkInput final : public Input, public IDeckLinkInputCallback {
 public:
-    SdkInput(Ref<IDeckLinkInput> in, Ref<IDeckLinkStatistics> stats)
-        : in_(std::move(in)), stats_(std::move(stats)) {}
+    SdkInput(Ref<IDeckLinkInput> in, Ref<IDeckLinkStatistics> stats, Ref<IDeckLinkIPExtensions> ip)
+        : in_(std::move(in)), stats_(std::move(stats)), ip_(std::move(ip)) {}
     ~SdkInput() override { stop(); }
 
     void start(const Mode& mode, int channels, CaptureHandler& handler) override {
@@ -230,6 +230,29 @@ public:
         in_->DisableAudioInput();
         in_->DisableVideoInput();
         in_->SetCallback(nullptr);
+    }
+
+    // Sound only: the picture comes back in place by itself when the input is
+    // reopened, and is gone for seconds when its stream is switched.
+    bool can_restart_sound() const override { return bool(ip_); }
+    bool restart_sound() override {
+        Ref<IDeckLinkIPFlowIterator> it;
+        if (!ip_) return false;
+        ensure_com();
+        check(ip_->GetDeckLinkIPFlowIterator(it.out()), "GetDeckLinkIPFlowIterator");
+        bool any = false;
+        for (Ref<IDeckLinkIPFlow> f; it && it->Next(f.out()) == S_OK && f;) {
+            DLInt dir = 0, type = 0;
+            auto attrs = query<IDeckLinkIPFlowAttributes>(f.p, IID_IDeckLinkIPFlowAttributes);
+            if (!attrs || attrs->GetInt(bmdDeckLinkIPFlowDirection, &dir) != S_OK ||
+                attrs->GetInt(bmdDeckLinkIPFlowType, &type) != S_OK || dir != DLInt(bmdDeckLinkIPFlowDirectionInput) ||
+                type != DLInt(bmdDeckLinkIPFlowTypeAudio))
+                continue;
+            f->Disable();
+            check(f->Enable(), "IDeckLinkIPFlow::Enable (sound)");
+            any = true;
+        }
+        return any;
     }
 
     // IUnknown: owned by this object, not reference counted by the SDK's calls.
@@ -328,6 +351,7 @@ public:
 private:
     Ref<IDeckLinkInput> in_;
     Ref<IDeckLinkStatistics> stats_;
+    Ref<IDeckLinkIPExtensions> ip_;   // null: an SDI card
     Mode mode_;
     int channels_ = 0;
     CaptureHandler* handler_ = nullptr;
@@ -700,7 +724,8 @@ public:
         auto in = query<IDeckLinkInput>(dl_.p, IID_IDeckLinkInput);
         if (!in) throw CardError(info_.describe() + " has no capture interface");
         auto stats = query<IDeckLinkStatistics>(dl_.p, IID_IDeckLinkStatistics);
-        return std::make_unique<SdkInput>(std::move(in), std::move(stats));
+        return std::make_unique<SdkInput>(std::move(in), std::move(stats),
+                                          query<IDeckLinkIPExtensions>(dl_.p, IID_IDeckLinkIPExtensions));
     }
 
     std::unique_ptr<Output> open_output() override {
