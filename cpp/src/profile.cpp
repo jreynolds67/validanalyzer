@@ -82,7 +82,7 @@ FormatCheck check(const SourceProfile& p, const InputFormat& f) {
         }
     }
     if (!f.progressive && !f.by_field)
-        c.problems.push_back("interlaced input: only a DeckLink input is measured field by field (spec 6.6 step 6)");
+        c.problems.push_back("interlaced input: this source does not hand out its fields (spec 6.6 step 6)");
     if (p.sample_rate && *p.sample_rate != f.sample_rate) {
         std::snprintf(buf, sizeof buf, "sample rate: input %d Hz, profile %d Hz", f.sample_rate, *p.sample_rate);
         c.problems.push_back(buf);

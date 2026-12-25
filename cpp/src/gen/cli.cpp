@@ -31,8 +31,7 @@ void usage() {
         "Signal:\n"
         "  --format NAME          output format (default 1080p59.94); one of:\n"
         "                        ");
-    for (const auto& f : supported_formats())
-        if (!f.interlaced) std::printf(" %s", f.name.c_str());   // files are progressive only
+    for (const auto& f : supported_formats()) std::printf(" %s", f.name.c_str());
     std::printf(
         "\n"
         "  --background NAME      pathological (SMPTE RP 198 checkfield, default),\n"

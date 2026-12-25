@@ -42,6 +42,19 @@ struct Frame {
     std::uint8_t at(int x, int y) const { return data[y * stride + x]; }
 };
 
+// Makes one field of an interlaced picture (0: the upper lines, 1: the
+// lower) a whole one, in place: each line of the other field becomes the
+// mean of the two around it, so nothing in the picture moves up or down.
+inline void fill_other_field(std::uint8_t* luma, int width, int height, int field) {
+    const std::size_t w = static_cast<std::size_t>(width);
+    for (int y = 1 - field; y < height; y += 2) {
+        std::uint8_t* o = luma + static_cast<std::size_t>(y) * w;
+        const std::uint8_t* above = y > 0 ? o - w : o + w;
+        const std::uint8_t* below = y + 1 < height ? o + w : o - w;
+        for (std::size_t x = 0; x < w; ++x) o[x] = static_cast<std::uint8_t>((above[x] + below[x] + 1) / 2);
+    }
+}
+
 struct ClockGeometry {
     double center_x = 0, center_y = 0, ring_radius = 0;
     int width = 0, height = 0;

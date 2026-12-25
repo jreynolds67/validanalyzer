@@ -38,7 +38,6 @@ std::string quote(const std::string& s) {
 void write_file(Generator& gen, const FileOutputOptions& opt) {
     namespace fs = std::filesystem;
     const auto& f = gen.format();
-    if (f.interlaced) throw std::invalid_argument(f.name + " files are not supported; only a DeckLink output sends it");
     const int64_t n_samples = gen.samples_before_frame(opt.frames);
 
     // Audio first, to a temp file beside the output: 16 ch x 4 B x 48 kHz
@@ -73,6 +72,8 @@ void write_file(Generator& gen, const FileOutputOptions& opt) {
         " -map 0:v:0 -map 1:a:0" +
         // Tag BT.709 narrow range so decoders apply the right matrix.
         " -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709";
+    // Upper field first, on the frames and in the file.
+    if (f.interlaced) cmd += " -vf setfield=tff -field_order tt -flags +ildct";
     switch (opt.codec) {
         case Codec::Ffv1: cmd += " -c:v ffv1 -level 3 -pix_fmt yuv422p10le"; break;
         case Codec::V210: cmd += " -c:v v210"; break;

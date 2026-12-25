@@ -1,4 +1,5 @@
 #include "valid/decklink/v210.hpp"
+#include "valid/video.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -75,14 +76,7 @@ void unpack_luma8(const std::uint8_t* v210, long row_bytes, int width, int heigh
             for (int i = 0; i < n; ++i) o[x0 + i] = lut.v[Y[i]];
         }
     }
-    if (field < 0) return;
-    // The other field's lines.
-    for (int y = 1 - field; y < height; y += 2) {
-        std::uint8_t* o = out + std::size_t(y) * std::size_t(width);
-        const std::uint8_t* above = y > 0 ? o - width : o + width;
-        const std::uint8_t* below = y + 1 < height ? o + width : o - width;
-        for (int x = 0; x < width; ++x) o[x] = std::uint8_t((above[x] + below[x] + 1) / 2);
-    }
+    if (field >= 0) video::fill_other_field(out, width, height, field);
 }
 
 void unpack_chroma420_8(const std::uint8_t* v210, long row_bytes, int width, int height, std::uint8_t* cb,

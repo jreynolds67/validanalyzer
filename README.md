@@ -174,7 +174,9 @@ its own, so it measures 1080i59.94 as finely as 1080p59.94 and shows it as
 59.94. Reading needs a profile for the format: there are profiles for 59.94 (720p,
 1080p, 1080i) and for 1080 at 50 Hz (`valid8_1080p50.json`, 1080p50 and 1080i50),
 the last one a prediction checked only against our own generator. The other modes
-can be sent, not read. Files and the in-app loopback are progressive only.
+can be sent, not read. Files work in 1080i too, written
+upper field first and read by their field order tag. The in-app loopback is
+progressive only.
 
 The SDK binding (`cpp/src/decklink/sdk_card.cpp`, the only file that includes
 Blackmagic headers) is built with `-DVALID_DECKLINK=ON`, the default on

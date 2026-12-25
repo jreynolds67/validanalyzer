@@ -9,7 +9,9 @@
 //  4. Generator -> mock card -> reader: two pictures a frame, half a frame
 //     apart, and the offsets that the same generator reads in 1080p.
 //  5. The default pre-roll fits the card's sound buffer.
-//  6. What cannot do interlaced says so.
+//  6. An interlaced file, written and read back: the generator's fields, in
+//     order (skipped without ffmpeg).
+//  7. The in-app loopback, which cannot do interlaced, says so.
 //
 //   test_interlaced <docs/profiles dir>
 #include "valid/decklink/capture.hpp"
@@ -20,11 +22,14 @@
 #include "valid/gen/loopback.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
+#include "valid/source.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <random>
 #include <string>
 #include <thread>
@@ -202,6 +207,59 @@ static void test_preroll(const std::string& fmt) {
     }
 }
 
+static void test_file(const std::string& i, const std::string& p) {
+#ifdef _WIN32
+    const char* probe = "ffmpeg -version > NUL 2>&1 && ffprobe -version > NUL 2>&1";
+#else
+    const char* probe = "ffmpeg -version > /dev/null 2>&1 && ffprobe -version > /dev/null 2>&1";
+#endif
+    if (std::system(probe) != 0) {
+        std::printf("  %s file: skipped, no ffmpeg\n", i.c_str());
+        return;
+    }
+    const int frames = 34;   // the crosshair is around frame 30
+    const auto path = std::filesystem::temp_directory_path() / ("valid_test_interlaced_" + i + ".mov");
+    gen::Generator gi(config(i));
+    const gen::Generator gp(config(p));
+    gen::FileOutputOptions o;
+    o.path = path.string();
+    o.frames = frames;
+    o.progress = false;
+    gen::write_file(gi, o);
+
+    source::FileOptions fo;
+    fo.path = path.string();
+    int pictures = 0, bad_lines = 0, bad_times = 0, bad_order = 0, run = 0;
+    {
+        source::FileSource src(fo);
+        const auto fmt = src.format();
+        CHECK(!fmt.progressive && fmt.by_field && std::abs(fmt.fps() - gp.format().fps()) < 1e-9);
+        for (;;) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind == source::Unit::Kind::Audio) {
+                bad_order += run != 2;
+                run = 0;
+            }
+            if (u.kind != source::Unit::Kind::Frame) continue;
+            ++run;
+            bad_times += std::abs(u.t_s - pictures / fmt.fps()) > 1e-6;
+            if (pictures >= 2 * frames) { ++pictures; continue; }
+            const gen::Frame want = gp.video_frame(pictures);
+            for (int y = pictures % 2; y < fmt.height; y += 2)
+                for (int x = 0; x < fmt.width; ++x) {
+                    const double v = (want.y[size_t(y) * fmt.width + x] - 64) * 255.0 / 876.0;
+                    if (std::abs(u.frame.at(x, y) - std::clamp(v, 0.0, 255.0)) > 1.5) { ++bad_lines; break; }
+                }
+            ++pictures;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    std::printf("  %s file: %d fields, %d line(s) differ\n", i.c_str(), pictures, bad_lines);
+    CHECK(pictures == 2 * frames && bad_lines == 0 && bad_times == 0 && bad_order == 0);
+}
+
 template <class F>
 static bool refuses(F f) {
     try {
@@ -229,6 +287,9 @@ int main(int argc, char** argv) {
 
     for (const char* f : {"1080i59.94", "1080i50", "1080p59.94", "1080p29.97", "1080p23.98"}) test_preroll(f);
 
+    test_file("1080i59.94", "1080p59.94");
+    test_file("1080i50", "1080p50");
+
     // Read side by side: they share nothing. Both rates, against the same
     // generator as whole pictures; one with other sound timing.
     struct Case { const char* fmt; double ms; const std::string& profile; Reading r; };
@@ -252,13 +313,6 @@ int main(int argc, char** argv) {
     }
 
     CHECK(refuses([] { gen::LoopbackSource s(config("1080i59.94"), {}); }));
-    CHECK(refuses([] {
-        gen::Generator g(config("1080i59.94"));
-        gen::FileOutputOptions o;
-        o.path = "never-written.mov";
-        o.frames = 1;
-        gen::write_file(g, o);
-    }));
 
     std::printf(failures ? "%d FAILED\n" : "all ok\n", failures);
     return failures ? 1 : 0;

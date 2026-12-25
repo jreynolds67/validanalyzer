@@ -105,7 +105,9 @@ struct FileOptions {
 // undone), audio as f64. Audio may be one multichannel track or several
 // (e.g. 16 mono tracks), concatenated in track order into one channel list
 // as a 2110-30 flow delivers them. Frame k is stamped k/fps; each frame's
-// audio follows it, stamped by its first sample's index.
+// audio follows it, stamped by its first sample's index. An interlaced file
+// (as its field order tag says) gives each field as a picture, the second
+// half a frame after the first, both before the frame's audio.
 //
 // Throws SourceError if the file cannot be probed or decoded.
 class FileSource final : public Source {
@@ -142,6 +144,15 @@ private:
     double frame_time(long long k) const;
     int pass_ = 0;
     double pass_t0_ = 0;             // stream time of this pass's frame 0
+    // Interlaced: pictures are fields, k_ still counts frames.
+    int fields_ = 1;
+    int first_field_ = 0;            // the field shown first: 0 upper, 1 lower
+    bool field_pending_ = false;     // the frame's second field, before its audio
+    std::vector<std::uint8_t> picture_;  // one field as a whole picture
+    double frame_fps() const { return fmt_.fps() / fields_; }
+    double frame_t_ = 0;             // stream time of the frame in frame_
+    Unit picture(int nth);           // of frame_
+    void pace(double t);             // realtime: wait for t
     bool audio_pending_ = false;
     bool pending_discontinuity_ = false;
     double wall_t0_ = -1;            // realtime pacing origin
