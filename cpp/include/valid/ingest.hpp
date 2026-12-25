@@ -48,6 +48,7 @@ struct OwnedUnit {
     std::size_t missing = 0;           // see source::Unit
     std::string text;
     bool clock_restarted = false;      // see source::Unit
+    bool signal_lost = false;          // see source::Unit
     bool caught_up = false;            // see source::Unit
     std::optional<profile::InputFormat> format;   // see source::Unit
     std::string error;                 // End: the source threw this

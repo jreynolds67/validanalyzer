@@ -306,7 +306,9 @@ frames. A few hundredths of a ms below 0 are normal. The card puts the stamp
 on its own frame boundary, so a source that is not on house timing reads low
 by the time its pictures start after that boundary, up to one frame. Nothing
 the card passes on shows this, so VALID can neither correct it nor warn
-(`FINDINGS.md` 6.11). Lip sync is not affected.
+(`FINDINGS.md` 6.11). Lip sync is not affected. When an input loses its signal, the
+source's name, Latency and Content are forgotten, since another source can come
+back; they return once the new one has been timed.
 
 **Transport timing** (`cpp/include/valid/transport.hpp`): on an ST 2110
 card each captured frame's 90 kHz RTP timestamp (locked to PTP) is compared

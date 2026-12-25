@@ -370,6 +370,12 @@ add_test(NAME format_change_card COMMAND test_format_change "${CMAKE_CURRENT_SOU
 add_test(NAME format_change_service COMMAND test_format_change "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" service)
 add_test(NAME format_change_two_inputs COMMAND test_format_change "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" service two)
 
+add_executable(test_source_switch tests/test_source_switch.cpp)
+target_link_libraries(test_source_switch PRIVATE valid_core valid_decklink)
+add_test(NAME source_switch COMMAND test_source_switch "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+# Latency and Content need generators that run in real time.
+set_tests_properties(source_switch PROPERTIES RUN_SERIAL TRUE)
+
 add_executable(test_missing_sound tests/test_missing_sound.cpp)
 target_link_libraries(test_missing_sound PRIVATE valid_core valid_decklink)
 add_test(NAME missing_sound COMMAND test_missing_sound "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
