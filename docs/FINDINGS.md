@@ -903,7 +903,27 @@ callback can run late. The next one follows about 1 ms later with a picture
 and no sound, and that sound (800 or 801 samples) never comes. A small
 program without VALID shows it too. The callback thread now runs at the
 highest priority on Windows: 7 losses in 60 s of heavy load became none on a
-plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it.
+plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it; 6.13 says
+what VALID does then.
+
+## 6.13 DeckLink IP HD Optical: a picture without its sound (2026-12-25)
+
+With two 1080p59.94 inputs and the output running, the card now and then
+hands over a picture without a sound packet, and that sound never comes: 10
+times in 21 minutes, nine of them one picture's 800 or 801 samples, once two pictures'
+1602. The next packet is in its right place. The driver's callback was on
+time in each case, and only one input was affected at a time.
+
+A gap in the packet times restarted the measurement, so an input lost its
+readings for about ten seconds each time. VALID now puts silence in the gap
+(two pictures at most, three times a minute) and goes on. Nothing is timed
+on an edge within 50 ms of it. With pieces taken out at random places in the
+signal, every remaining VALID and BLITS reading was the same as with the
+sound whole, to 0.0001 ms, and all channels stayed LOCKED. A change of the
+source or the card's own displacement (6.9) at the same moment still shows.
+
+The count is on the page (Settings, Status: Missing audio filled) and in the
+log (`audio_filled`).
 
 ## 7. Not yet verified
 
@@ -925,6 +945,11 @@ plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it.
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
   §6.12, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
+- **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
+  tagged as interlaced reads 8.35 ms low (sound early): half a field pair,
+  because both fields show the same instant while the reader takes the second
+  one as half a frame later. Seen with a file (2026-12-25), no such plant
+  signal tried. A true 1080i59.94 source is right.
 - **Gap depth / mono-sum diagnostic (§6.3).** The gap floor is not
   perfectly silent — low-level carrier leakage around −60 dBFS is present
   near the end of some gaps, far below the −20 dB full-break threshold, so

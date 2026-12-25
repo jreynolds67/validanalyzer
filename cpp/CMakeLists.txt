@@ -358,6 +358,10 @@ add_executable(test_input_group tests/test_input_group.cpp)
 target_link_libraries(test_input_group PRIVATE valid_decklink)
 add_test(NAME input_group COMMAND test_input_group)
 
+add_executable(test_missing_sound tests/test_missing_sound.cpp)
+target_link_libraries(test_missing_sound PRIVATE valid_core valid_decklink)
+add_test(NAME missing_sound COMMAND test_missing_sound "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+
 add_executable(test_interlaced tests/test_interlaced.cpp)
 target_link_libraries(test_interlaced PRIVATE valid_core valid_decklink)
 add_test(NAME interlaced COMMAND test_interlaced "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
