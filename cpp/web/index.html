@@ -1077,8 +1077,11 @@ function draw(s) {
   last = s;
   // Boot screen until the analyzer is ready (an ERROR/REFUSED state shows
   // the page, so its banner can be read).
-  $("boot").hidden = !s.calibrating;
-  if (s.calibrating) $("boot-sub").textContent = "Calibrating the built-in generator's path at 0 offsets";
+  $("boot").hidden = stopped || (!s.calibrating && !s.booting);
+  if (s.booting) $("boot-sub").textContent = s.booting;
+  else if (s.calibrating) $("boot-sub").textContent = "Calibrating the built-in generator's path at 0 offsets";
+  $("b-refused").textContent = s.error || "";   // why there is no input, or why it stopped
+  $("b-refused").classList.toggle("show", !!s.error);
   const st = stopped ? "STOPPED" : s.state || "–";
   const pill = $("state");
   pill.textContent = st.replace(/_/g, " ");
@@ -3001,7 +3004,8 @@ function connect() {
   es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); loadGenerator(); loadColumns(); };
   es.onerror = () => { const was = connected; connected = false; tick(); if (was) startPreview(); };
   es.addEventListener("controls", (m) => renderControls(JSON.parse(m.data).controls || []));
-  es.addEventListener("status", (m) => render(JSON.parse(m.data)));
+  // A status after a stop: the input was opened again, and the analyzer runs.
+  es.addEventListener("status", (m) => { stopped = null; render(JSON.parse(m.data)); });
   es.addEventListener("meters", (m) => mtUpdate(JSON.parse(m.data)));
   es.addEventListener("ui", (m) => colFromServer(JSON.parse(m.data)));
   es.addEventListener("generator", (m) => {

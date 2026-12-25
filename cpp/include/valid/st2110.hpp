@@ -89,6 +89,10 @@ struct FlowInfo {
 // a malformed line is skipped and noted in that section's warnings.
 std::vector<FlowInfo> parse_sdp(std::string_view sdp);
 
+// Two SDPs of one stream: the same sender, multicast address, port and kind
+// of media, whatever else they say (its format, its RTP source number).
+bool same_stream(std::string_view a, std::string_view b);
+
 // Splits a channel-order value ("SMPTE2110.(51,ST,U02)") into groups.
 // Returns an empty vector if the value has no SMPTE2110 convention.
 std::vector<ChannelGroup> parse_channel_order(std::string_view value);

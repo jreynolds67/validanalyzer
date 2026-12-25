@@ -20,6 +20,8 @@ constexpr int kDistrustFrames = 120;
 constexpr std::chrono::seconds kSoundLately{10};
 // An input the card has not called for this long is not waited for.
 constexpr std::chrono::seconds kNoCallback{1};
+// resetting() at most.
+constexpr std::chrono::seconds kLongestReset{15};
 // Good frames after a reopen that count as steady again.
 constexpr int kSteadyFrames = 120;
 }  // namespace
@@ -48,7 +50,8 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
         luma_.resize(std::size_t(mode_.width) * mode_.height);
         timer_ = transport::Timer(mode_.width, mode_.height, mode_.fps_num, mode_.fps_den);
         if (opt_.reopen_after_start_frames > 0) {
-            realign_ = starting_ = true;
+            realign_ = starting_ = resetting_ = true;
+            resetting_from_ = std::chrono::steady_clock::now();
             settle_need_ = opt_.reopen_after_start_frames;
         }
         input_ = card_->open_input();
@@ -173,6 +176,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
                 push_discontinuity("the input's sound counts again, its stream was switched off and on", f.time, f.timescale);
             }
         }
+        if (steady_ > kSettleFrames && sound_counts) resetting_ = false;
         const bool has_audio = sound_counts && f.audio && f.audio_frames > 0;
         if (!have_prev_) have_audio_prev_ = false;
         if (have_prev_) {
@@ -253,8 +257,12 @@ void DeckLinkSource::on_status(const std::string& what) {
     push_discontinuity(what, next_time_, mode_.fps_num);
 }
 
-void DeckLinkSource::distrust(const std::string& why) {
+void DeckLinkSource::distrust(const std::string& why, bool launch) {
     std::lock_guard<std::mutex> lk(m_);
+    if (launch) {
+        resetting_ = true;
+        resetting_from_ = std::chrono::steady_clock::now();
+    }
     if (!realign_) {
         push_discontinuity(why, next_time_, mode_.fps_num);
         settle_need_ = kDistrustFrames;
@@ -262,6 +270,11 @@ void DeckLinkSource::distrust(const std::string& why) {
         distrusted_ = true;
     }
     settled_ = 0;
+}
+
+bool DeckLinkSource::resetting() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return resetting_ && std::chrono::steady_clock::now() - resetting_from_ < kLongestReset;
 }
 
 void InputGroup::add(DeckLinkSource& s) {

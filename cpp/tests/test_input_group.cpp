@@ -255,6 +255,25 @@ int main() {
         CHECK(a.forward && b.forward);
     }
 
+    // The launch: resetting() from the start until the sound counts again,
+    // and once more when asked for; not for any other reopen.
+    s.take();
+    {
+        Reader a(s, 0, nullptr);
+        CHECK(a.src.resetting());
+        CHECK(more(a) && a.src.resetting());   // pictures, but no sound yet
+        CHECK(wait([&] { return a.right > 0; }) && !a.src.resetting());
+        a.src.distrust("x");
+        CHECK(!a.src.resetting());
+        CHECK(wait([&] { return a.src.stats().reopens == 2; }) && more(a, 300));
+        a.src.distrust("launch", true);
+        CHECK(a.src.resetting());
+        const long long right = a.right;
+        CHECK(wait([&] { return a.src.stats().reopens == 3 && a.right > right; }));
+        CHECK(wait([&] { return !a.src.resetting(); }));
+        CHECK(a.src.stats().sound_restarts == 3 && a.wrong == 0);
+    }
+
     // An input without sound: its stream may be off for a reason, and stays so.
     s.take();
     s.wire[0].sound = false;

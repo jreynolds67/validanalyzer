@@ -127,6 +127,41 @@ int cmd_run(int argc, char** argv) {
         }
         std::fprintf(stderr, "valid run: web UI at %s\n", web->url().c_str());
     }
+    // Until the service runs: for pages opened from now on, and for those
+    // already open.
+    auto show = [&](const char* key, const std::string& text) {
+        if (!web) return;
+        json::Object st;
+        st.add("type", "status").add("state", "NO_INPUT").add(key, text).add("source", "decklink");
+        web->set_status(st.str());
+        web->publish("status", st.str());
+    };
+    // steady_clock counts from the PC start on Windows and Linux.
+    for (int last = 0; !g_stop;) {
+        const double up_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (up_s >= cfg.startup_boot_wait_s) break;
+        const int left = static_cast<int>(std::ceil(cfg.startup_boot_wait_s - up_s));
+        if (left != last) {
+            const std::string msg = "The PC has just started: opening the card in " + std::to_string(left) + " s";
+            if (last == 0) {
+                json::Object o;
+                o.add("t", service::utc_now()).add("type", "event").add("text", msg);
+                for (auto* os : out) { *os << o.str() << '\n'; os->flush(); }
+                std::fprintf(stderr, "valid run: %s\n", msg.c_str());
+            }
+            show("booting", msg);
+            last = left;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (g_stop) return service::kOk;
+    // A DeckLink input that is missing or busy (a card not yet up after
+    // boot, another app holding it) is retried every few seconds rather
+    // than ending the service; the web UI shows NO_INPUT with the reason.
+    // Any other input that cannot open is a configuration error.
+    bool retry_input = false;
+    for (const auto& in : cfg.inputs) retry_input = retry_input || in.type == "decklink";
+    if (retry_input || cfg.output_enabled) show("booting", "Opening the card");
     // Generator out (spec 15.3) first, so a loop through the card (or the
     // mock) has signal on the wire when capture starts. Declared before
     // the inputs, so capture stops first.
@@ -141,12 +176,6 @@ int cmd_run(int argc, char** argv) {
         return service::kError;
     }
     if (output) std::fprintf(stderr, "valid run: generator out on %s\n", output->describe().c_str());
-    // A DeckLink input that is missing or busy (a card not yet up after
-    // boot, another app holding it) is retried every few seconds rather
-    // than ending the service; the web UI shows NO_INPUT with the reason.
-    // Any other input that cannot open is a configuration error.
-    bool retry_input = false;
-    for (const auto& in : cfg.inputs) retry_input = retry_input || in.type == "decklink";
     // Every configured input (dual-input analysis: two at once).
     std::vector<std::unique_ptr<source::Source>> srcs;
     auto open_input = [&]() -> bool {
@@ -178,12 +207,10 @@ int cmd_run(int argc, char** argv) {
                     last = msg;
                 }
                 if (!retry_input) return false;
-                if (web) {
-                    json::Object st;
-                    st.add("type", "status").add("state", "NO_INPUT").add("error", msg).add("source", "decklink");
-                    web->set_status(st.str());
+                for (int i = 0; i < 50 && !g_stop; ++i) {
+                    if (i % 10 == 0) show("error", msg);   // the page calls 5 s without one stale
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
-                for (int i = 0; i < 50 && !g_stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
         return false;
