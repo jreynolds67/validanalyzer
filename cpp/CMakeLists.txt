@@ -189,6 +189,10 @@ endif()
 
 enable_testing()
 
+add_executable(test_dsp tests/test_dsp.cpp)
+target_link_libraries(test_dsp PRIVATE valid_core)
+add_test(NAME dsp COMMAND test_dsp)
+
 add_executable(test_gap_edge tests/test_gap_edge.cpp)
 target_link_libraries(test_gap_edge PRIVATE valid_core)
 add_test(NAME gap_edge COMMAND test_gap_edge)

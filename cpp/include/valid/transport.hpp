@@ -1,6 +1,6 @@
 // Transport timing against the PTP frame grid (build plan item 15).
 //
-// On an ST 2110 card every captured frame carries a 32-bit RTP timestamp:
+// An ST 2110 card can give every captured frame a 32-bit RTP timestamp:
 // a 90 kHz counter locked to PTP, sampled at the start of the frame
 // (DeckLink bmdDeckLinkFrameMetadataInputRTPTimestamp). SMPTE ST 2059-1
 // puts the frame grid ("house timing") at whole frame periods counted from
@@ -14,10 +14,12 @@
 // to be locked. Inputs with no PTP clock (a file, the in-app loopback, a
 // card with no RTP stamps) report NoPtp with the reason.
 //
-// Not yet checked on the DeckLink IP card: whether its input stamp is the
-// sender's RTP timestamp or the card's own sampling at arrival. Either way
-// the reading is "frame start against the grid"; on hardware, confirm with
-// a source known to be on the grid (it should read 0 lines 0 px).
+// The DeckLink IP HD Optical gives no such stamps (E_NOTIMPL on every frame,
+// Desktop Video 16.6, 2026-12-23), so on it this always reports NoPtp and has
+// only been tested with the mock card. If a driver or another card does give
+// them, first find out whether the stamp is the sender's or the card's own at
+// arrival, with a source known to be on the grid (it should read 0 lines
+// 0 px).
 #pragma once
 
 #include <cstdint>

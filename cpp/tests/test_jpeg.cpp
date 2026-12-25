@@ -9,6 +9,7 @@
 
 #include "valid/jpeg.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -166,6 +167,53 @@ int main() {
         const std::uint8_t src[4] = {10, 20, 30, 40};
         const auto up = jpeg::resize_area(src, 2, 2, 2, 4, 3);
         expect(up.size() == 12 && up[0] == 10 && up[3] == 20 && up[11] == 40, "resize_area upsamples by repeating pixels");
+    }
+
+    std::printf("fast paths against the plain sums\n");
+    {
+        std::uint32_t seed = 1;
+        auto rnd = [&] { return static_cast<std::uint8_t>((seed = seed * 1664525u + 1013904223u) >> 24); };
+        auto noise = [&](int n) {
+            std::vector<std::uint8_t> v(static_cast<std::size_t>(n));
+            for (auto& b : v) b = rnd();
+            return v;
+        };
+
+        // Every output pixel is the rounded mean of its box.
+        struct S { int w, h, ow, oh; };
+        bool ok = true;
+        for (const S s : {S{1920, 1080, 1280, 720}, S{960, 540, 640, 360}, S{960, 1080, 640, 360}, S{33, 21, 22, 14},
+                          S{1920, 1080, 640, 360}, S{721, 487, 500, 337}, S{40, 30, 60, 45}}) {
+            const int stride = s.w + 5;
+            const auto src = noise(stride * s.h);
+            const auto got = jpeg::resize_area(src.data(), s.w, s.h, stride, s.ow, s.oh);
+            for (int y = 0; ok && y < s.oh; ++y)
+                for (int x = 0; ok && x < s.ow; ++x) {
+                    const int x0 = x * s.w / s.ow, x1 = std::max(x0 + 1, (x + 1) * s.w / s.ow);
+                    const int y0 = y * s.h / s.oh, y1 = std::max(y0 + 1, (y + 1) * s.h / s.oh);
+                    int sum = 0;
+                    for (int j = y0; j < y1; ++j)
+                        for (int i = x0; i < x1; ++i) sum += src[static_cast<std::size_t>(j) * stride + i];
+                    const int n = (x1 - x0) * (y1 - y0);
+                    ok = got[static_cast<std::size_t>(y) * s.ow + x] == (sum + n / 2) / n;
+                }
+        }
+        expect(ok, "resize_area: each output the mean of its box, 7 sizes of noise");
+
+        // One wide picture converts exactly as its 2x2 blocks do one at a time.
+        const int w = 1278, h = 6, cw = w / 2;
+        auto y = noise(w * h), cb = noise(cw * h / 2), cr = noise(cw * h / 2);
+        const auto y_in = y, cb_in = cb, cr_in = cr;
+        jpeg::bt709_to_jfif(y.data(), w, h, cb.data(), cr.data());
+        ok = true;
+        for (int r = 0; r < h / 2; ++r)
+            for (int c = 0; c < cw; ++c) {
+                const std::size_t ci = static_cast<std::size_t>(r) * cw + c, yi = static_cast<std::size_t>(2 * r) * w + 2 * c;
+                std::uint8_t q[4] = {y_in[yi], y_in[yi + 1], y_in[yi + w], y_in[yi + w + 1]}, b = cb_in[ci], v = cr_in[ci];
+                jpeg::bt709_to_jfif(q, 2, 2, &b, &v);
+                ok = ok && y[yi] == q[0] && y[yi + 1] == q[1] && y[yi + w] == q[2] && y[yi + w + 1] == q[3] && cb[ci] == b && cr[ci] == v;
+            }
+        expect(ok, "bt709_to_jfif: a wide picture equals its 2x2 blocks");
     }
 
     std::printf("downscale\n");

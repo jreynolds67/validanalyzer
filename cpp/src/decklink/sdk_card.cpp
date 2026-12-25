@@ -3,8 +3,12 @@
 // hardware on Windows (MIDL-generated headers, COM), macOS (CFStringRef) and
 // Linux (const char*). Built when VALID_DECKLINK is on.
 //
-// Written against SDK 16.6 (third_party/decklink). Not yet run on hardware:
-// everything above this file is exercised through MockCard instead.
+// Written against SDK 16.6 (third_party/decklink) and in use on a DeckLink
+// IP HD Optical with Desktop Video 16.6 on Windows since 2026-12-23. What
+// that card does that the SDK manual does not say is in docs/FINDINGS.md 6.8
+// to 6.12. The automatic tests have no card: they use MockCard, so a change
+// here needs a run on the real one. An SDI card, macOS and Linux have not
+// been tried with hardware.
 #include "valid/decklink/card.hpp"
 #include "valid/utc.hpp"
 
@@ -333,7 +337,8 @@ public:
         f.time = t;
         f.duration = d;
         // ST 2110: the frame's 90 kHz RTP stamp, locked to PTP (transport
-        // timing). SDI cards and frames with no flow return no value.
+        // timing). The DeckLink IP HD Optical refuses it on every frame
+        // (E_NOTIMPL, Desktop Video 16.6); kept for a driver that gives it.
         if (auto md = query<IDeckLinkVideoFrameMetadataExtensions>(vf, IID_IDeckLinkVideoFrameMetadataExtensions)) {
             DLInt rtp = 0;
             if (md->GetInt(bmdDeckLinkFrameMetadataInputRTPTimestamp, &rtp) == S_OK) {
@@ -367,6 +372,7 @@ public:
         if (access) buf->EndAccess(bmdBufferAccessRead);
 
         // PTP lock (ST 2110): poll the loss-of-lock counter about once a second.
+        // The DeckLink IP HD Optical does not implement it (st2110.hpp).
         if (ptp_ok_ && ++frames_since_poll_ >= 60) {
             frames_since_poll_ = 0;
             DLInt v = 0;
@@ -628,7 +634,8 @@ public:
         if (r == bmdOutputFrameDisplayedLate) c = Completion::Late;
         else if (r == bmdOutputFrameDropped) c = Completion::Dropped;
         else if (r == bmdOutputFrameFlushed) c = Completion::Flushed;
-        // ST 2110: the PTP time the frame started leaving (SDK 15.3+).
+        // ST 2110: the PTP time the frame started leaving (SDK 15.3+). The
+        // DeckLink IP HD Optical refuses it too (E_FAIL, Desktop Video 16.6).
         std::optional<std::uint32_t> rtp;
         if (frame && c != Completion::Flushed && c != Completion::Dropped) {
             if (auto md = query<IDeckLinkVideoFrameMetadataExtensions>(frame, IID_IDeckLinkVideoFrameMetadataExtensions)) {
@@ -801,7 +808,8 @@ public:
     // ST 2110 diagnostics (SDK manual 2.4.15, 3.86): IDeckLinkIPExtensions
     // lists the flows, IDeckLinkStatus gives the PTP grandmaster (none = no
     // lock) and the input channel order, IDeckLinkStatistics the DPLL margin
-    // of error and the loss-of-lock count. Not yet run on a card.
+    // of error and the loss-of-lock count. The lock and the flows have been
+    // checked on the DeckLink IP HD Optical; it does not implement the last two.
     st2110::CardReport ip_report() override {
         st2110::CardReport r;
         ensure_com();

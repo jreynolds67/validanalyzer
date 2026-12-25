@@ -828,13 +828,88 @@ signal and once more a minute after the launch, each time with their sound
 stream switched off and on (6.9), which would also have cured the first of
 the two. Nothing is LOCKED during a reopen.
 
+## 6.11 DeckLink IP HD Optical: what it reads by itself (2026-12-23)
+
+Desktop Video 16.6, the generator looped from the card's output to its input
+as an ST 2110 stream, unless it says otherwise.
+
+**Lip sync.** The loop does not read zero. With timed sending it reads 0.73
+to 0.79 ms in every format (6.8). With scheduled sending it read the same but
+for 1080p29.97, about -0.2 ms.
+
+All of it is in the sound; the picture has none. About 0.65 ms comes from
+the card's input and 0.1 ms from its output. The input's share was taken
+from sources that do not come from the card: a sync generator's flash and
+tone, and a VALID clip, which reads 0.47 ms from the file and about 1.1 ms
+through the card. No correction is applied, and `K_cal` has not been stored.
+
+**Latency.** The picture comes back one whole frame and about 2.4 ms after
+it left, in every format tried. The card's low-latency setting does not
+change it. The 2.4 ms is mostly the handover to the PC, which VALID now takes
+off, so the loop reads one frame: about 16.5 ms at 1080p59.94. Whether the extra frame sits on the output or the input is not known, so the
+absolute Latency of another generator can be one frame off. The card stamps
+pictures on its own frame boundary, so Latency moves in whole frames there.
+The step-by-step timing is in "DeckLink IP card: timing and latency reference"
+(https://claude.ai/artifact/1ZAMSiyc3Ryfxyhngi9vSW).
+
+**No RTP timestamps.** The SDK offers them for each frame, but the card
+refuses: `E_NOTIMPL` on the input and `E_FAIL` on the output, on every
+frame, in a small program without VALID too. The counter of dropped network
+packets, the PTP margin of error and the count of lost PTP locks are not
+implemented either; the card reports only that PTP is locked. So transport
+timing cannot be measured on this card, the QR code's time comes from NTP, and
+VALID cannot see a packet lost on the way in. The code uses the timestamps if a driver ever gives them.
+
+**A start is not always clean.** An input opened while its signal is still
+settling keeps picture and sound a wrong distance apart until it is opened
+again: 17.5 to 58 ms seen. A picture interrupted while the input runs does
+the same in whole frames (16.7, 33.4 and 50.4 ms). Neither gives a sign.
+VALID reopens the input after each (spec §5.2).
+
+**Not known.**
+- Loop readings of 5.4, 7.1 and -10.6 ms after quick source changes on
+  2026-12-23. Turning the card's outputs off and on cured it. They were seen
+  before the displaced sound of 6.9 was understood, and could not be repeated.
+- At some openings one group of channels sat one sample (0.02 ms) from the
+  others for the whole run, seen in a test program. That is within reach of
+  the coherence column, which shows 0.01 samples.
+- Sources that are not on house timing: none was available. Latency is the
+  reading in doubt there, because the card stamps frames on its own frame
+  boundary.
+
+## 6.12 DeckLink IP HD Optical: repeated and lost sound (2026-12-23)
+
+**One packet in about 3000 is an old one.** Two to three times a second the
+card delivers, on all channels, the 6 samples (0.125 ms) from exactly 3072
+samples (64 ms) before in place of the right ones. The samples on both sides
+are right. It happened with every ST 2110-30 sender that carried usable
+sound, replay servers and a sync generator among them, idle PC or busy, and
+with 2, 8 or 16 channels captured. It does not happen on the card's own
+loop. The switch port counted no errors or drops. The card is the likely
+cause, but that is not proven.
+
+It upset the tone and gap fits: on one source 4 channels never locked. The
+packets are now found and redrawn before the measurement
+(`repeat_repair.hpp`), after which all 16 did, with 216 repairs in 80 s.
+The Status tab shows the count, and a steadily rising one is normal. Sound
+that itself repeats every 64 ms, such as a steady 1 kHz tone, hides the
+fault, so it is left alone there.
+
+**A late callback loses a frame of sound.** When the PC is busy the SDK's
+callback can run late. The next one follows about 1 ms later with a picture
+and no sound, and that sound (800 or 801 samples) never comes. A small
+program without VALID shows it too. The callback thread now runs at the
+highest priority on Windows: 7 losses in 60 s of heavy load became none on a
+plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
   is shown working at 1080 geometry on editor re-renders of the 720p
   reference (§6.3), but not on the generator's own 1080p output (stroke
-  widths, anti-aliasing). Requires a native 1080p capture once the DeckLink
-  arrives. Audio findings above are raster-independent and do carry over.
+  widths, anti-aliasing). Requires a native 1080p capture. The 1080p source
+  read on the card so far is the 720p clip, converted. Audio findings above
+  are raster-independent and do carry over.
 - **Non-59.94 formats.** Per §1.1 the analyzer must tolerate 720p and
   50 Hz sources. All audio findings here are raster-independent, but the
   *cycle period is not frame-rate-independent*: this source measures
@@ -844,6 +919,8 @@ the two. Nothing is LOCKED during a reopen.
   therefore load-bearing and must never be short-circuited with a
   constant. No 50 Hz reference material is currently available to
   characterize against.
+- **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
+  §6.12, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Gap depth / mono-sum diagnostic (§6.3).** The gap floor is not
   perfectly silent — low-level carrier leakage around −60 dBFS is present
