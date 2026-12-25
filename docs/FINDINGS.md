@@ -672,7 +672,9 @@ every start put every sample within one or two of the same place (35 to 38
 samples, 0.73 to 0.79 ms). In 1080i59.94 and 1080i50 scheduled sending left two
 inputs without a usable reading, as in 1080p59.94; timed, both lock 16 of 16.
 With two inputs both read 0.74 to 0.81 ms in 1080i59.94, 1080i50, 1080p50,
-1080p59.94 and 720p59.94, with a latency of one frame in each.
+1080p59.94 and 720p59.94, with a latency of one frame in each. (That frame is
+the card's input's, shown by packet captures at 1080p59.94, and is taken off
+since: `first_line_ns()`. The loop reads about 0.)
 
 **A late picture.** A copy that ends after the boundary makes its picture leave
 a frame later, and the card stays that way: the following pictures leave late
