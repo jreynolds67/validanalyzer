@@ -379,6 +379,10 @@ add_executable(test_single_instance tests/test_single_instance.cpp)
 target_link_libraries(test_single_instance PRIVATE valid_core)
 add_test(NAME single_instance COMMAND test_single_instance)
 
+add_executable(test_flash tests/test_flash.cpp)
+target_link_libraries(test_flash PRIVATE valid_core)
+add_test(NAME flash COMMAND test_flash)
+
 add_executable(test_meter tests/test_meter.cpp)
 target_link_libraries(test_meter PRIVATE valid_core)
 add_test(NAME meter COMMAND test_meter)

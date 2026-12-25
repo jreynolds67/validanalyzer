@@ -481,6 +481,10 @@ std::vector<FlashEvent> detect_flashes(std::span<const double> metric, double mi
     const double dmax = *std::max_element(depth.begin(), depth.end());
     const double threshold = std::max(min_prominence * dmax, 6.0 * noise);
     if (dmax <= 0 || threshold <= 0) return {};
+    // A window without a flash: its deepest dip is compression ripple, and
+    // the threshold above only scales with it. One of 0.0001 of the baseline
+    // was taken for a flash and put the first cycle 1138 ms off (2026-12-25).
+    if (dmax < kMinFlashDepth * std::abs(baseline)) return {};
 
     std::vector<std::size_t> cand;
     for (std::size_t i = 0; i < depth.size(); ++i) if (depth[i] > threshold) cand.push_back(i);
