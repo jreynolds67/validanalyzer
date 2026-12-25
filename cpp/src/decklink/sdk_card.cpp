@@ -6,7 +6,7 @@
 // Written against SDK 16.6 (third_party/decklink) and in use on a DeckLink
 // IP HD Optical with Desktop Video 16.6 on Windows since 2026-12-23. What
 // that card does that the SDK manual does not say is in docs/FINDINGS.md 6.8
-// to 6.12. The automatic tests have no card: they use MockCard, so a change
+// to 6.16. The automatic tests have no card: they use MockCard, so a change
 // here needs a run on the real one. An SDI card, macOS and Linux have not
 // been tried with hardware.
 #include "valid/decklink/card.hpp"

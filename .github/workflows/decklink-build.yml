@@ -4,7 +4,7 @@
 # a fault in VALID; run it again by hand. Windows, the appliance target, is
 # covered on every pull request by ctest.yml.
 # No machine there has a card: what the card itself does needs a run on the
-# appliance (docs/FINDINGS.md 6.8 to 6.12).
+# appliance (docs/FINDINGS.md 6.8 to 6.16).
 name: decklink-build
 
 on:

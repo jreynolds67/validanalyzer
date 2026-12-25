@@ -201,7 +201,7 @@ Offsets are taken from the card's hardware timestamps, never from the PC
 clock (spec §5.4), so an ordinary delay in Windows does not move a reading. A
 long one can still do harm on the DeckLink IP HD Optical: a late callback
 loses a frame of sound, and a slow picture copy can put received sound out of
-place (`docs/FINDINGS.md` 6.8 and 6.12). VALID guards against both, but the
+place (`docs/FINDINGS.md` 6.8, 6.12 and 6.13). VALID guards against both, but the
 settings above are what keeps them rare.
 
 ## Status of live capture
@@ -215,7 +215,8 @@ frames queued ahead at 1080p59.94 and 30 in 1080i, so `valid` queues at most
 half a second whatever `preroll_frames` says. Calibration (`K_cal`) has
 not been measured yet, so the UI shows readings as UNCAL: each row shows its
 channel's raw reading, which includes the card's own offset (0.73 to 0.79 ms
-from output to input, `docs/FINDINGS.md` 6.11).
+from output to input, about 0.64 ms of it on the input; `docs/FINDINGS.md`
+6.11).
 
 ## Retired Python tools (optional)
 

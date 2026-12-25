@@ -45,11 +45,16 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
   6.11).
 - **The card disturbs received sound in several ways** and reports none of
   them: a repeated packet two to three times a second, sound put out of place
-  by a short break, by a badly timed picture copy or from the launch.
-  `docs/FINDINGS.md` 6.8 to 6.12 has what was measured, what VALID does about
+  by a short break, by a badly timed picture copy or from the launch, and
+  once in a while a slip of about a second that VALID does not catch yet (6.16).
+  `docs/FINDINGS.md` 6.8 to 6.16 has what was measured, what VALID does about
   each, and what is still not explained.
 - **Two inputs leave the appliance PC little room** (Xeon E5-1650 v3). A
   heavy program beside VALID makes it withhold both readings until it stops.
+- **Latency on the card is low for a source off house timing,** by up to one
+  frame and without a warning; lip sync is right (`docs/FINDINGS.md` 6.11).
+- **The card's own output carries RTP timestamps about 4 s old** (6.11). VALID
+  does not use them; a receiver that goes by them may have trouble.
 - **No long run on the card yet.** The 24 h soak (spec §11 item 1) is still
   to do.
 - **Brief NO TONE on channels 13 and 15 after a file loop.** Seen once.
@@ -211,18 +216,15 @@ Windows; the headers are vendored in `cpp/third_party/decklink` (see its
 README for the licence). It also builds on macOS and Linux, where it loads
 Desktop Video at run time and reports "no DeckLink driver" without it.
 Capture is v210 + 16 × 32-bit audio at 48 kHz, stamped only with the card's
-stream clock. A full queue drops frames and marks a discontinuity rather
-than stalling the card; no-signal, format change, card frame drops, audio
-gaps and PTP loss of lock are also discontinuities. Up to 10 s of input can
+stream clock. A full queue is emptied at once and counts as one discontinuity,
+rather than stalling the card; no-signal, format change, card frame drops,
+longer audio gaps and PTP loss of lock are also discontinuities. The sound of
+one or two pictures that the card leaves out is filled with silence instead
+(docs/FINDINGS.md 6.13). Up to 10 s of input can
 wait while the analysis is busy (acquiring 16 channels takes it several
 seconds), within an eighth of the machine's memory; `"analyzer":
 {"buffer_s": 20}` sets another length, within half of it. Readings run late
 by whatever is waiting until the analysis has caught up; the preview does not.
-
-The input stays in the format the configuration names. If the signal
-changes to another format (a router take, a switcher reconfigured), the
-reader logs the change and shows no input until the configured format comes
-back; to measure the new format, change `input.format` and restart.
 
 On an ST 2110 card the received sound can shift by itself after a break of a
 few milliseconds. So when every channel moves by the same 0.5 ms or more, the
@@ -394,9 +396,11 @@ measured and encoded either way.
 
 The full-screen button on
 the picture (or **F**, or a double-click) shows the picture and overlay
-together full screen; **Esc** leaves. **O** toggles the overlay at any time. The keys do nothing while a field is being typed in.
+together full screen; **Esc** leaves. **O** toggles the overlay at any time. The
+keys do nothing while a field is being typed in.
 
-The input is read on its own capture thread (spec §5.3) into a ~1 s queue,
+The input is read on its own capture thread (spec §5.3) into a queue (about
+1 s for a file, up to 10 s for a card),
 and the 16 channels are analysed in parallel, so the per-second analysis
 bursts never hold up the input or the preview.
 
@@ -446,11 +450,12 @@ BLITS, the ident burst frequency picks the family, L vs R comes from the
 order within a set. The BLITS reader does not assume the cycle length
 (Tech 3304's 13.40 s and Hitomi's 12 s both read); it reports the
 measured period in the header and a set number (blue) per channel. BLITS
-channels show "BLITS · NO A/V": they are identified but not measured.
+channels are timed once their 12 s sequence is matched to the clock ring in
+the picture (range ±6 s), and show "BLITS, NO A/V YET" until then.
 From video alone, the header also shows where the clock ring's BLITS map
 is ("ring BLITS 6.0 s (turn 2/3)"), read from the ring's colour blocks.
 
-**Audio levels.** Under the video preview, 16 meters show the level of
+**Audio levels.** At the top right of the picture, 16 meters show the level of
 the audio the analyzer is reading: sample peak in dBFS on a −60…0 scale,
 a peak hold (held 2 s, then falling at 20 dB/s, value printed under
 each bar) and a clip light at full scale that clears 5 s after the last
