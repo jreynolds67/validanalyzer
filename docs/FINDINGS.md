@@ -1048,8 +1048,50 @@ Seen twice, on input 2, while input 1 had no signal and the inputs' sound
 streams were switched off and on often. All 16 channels moved by whole blocks
 of 64 samples, then jumped by about 981 ms and read that, LOCKED, for some 40 s,
 until the input was reopened. The card reported nothing. Switching the sound
-stream (6.9) does not cure this one, and VALID does not recognize it yet: the
-value shows as a real change. What brings it about is not known.
+stream (6.9) does not cure this one. What brings it about is not known: later
+runs with the other input dark were clean.
+
+The first time, the 981 ms came with the switch that was to check the move
+before it (6.9), and the check believed what it read. So now:
+
+- After the switch only the value from before the move or the one after it
+  counts (within 0.5 ms). At any other nothing is LOCKED and the inputs are
+  reopened, once a minute at most. What is read after that is believed.
+- A move of all channels by whole blocks of 64 samples (1.33 ms, to within one
+  sample) is not LOCKED either, and the inputs are reopened at once, unless
+  that was done in the last minute; then it is checked as in 6.9. About one
+  real change in 20 looks like that, 4 ms among them, and is LOCKED some 15 s
+  later than others.
+
+A move that falls inside the short silence that marks the event was not noticed
+at all until now, in 6.9's check either: half the channels are timed by the end
+of the silence and half by its start, so the halves step one cycle apart. A step
+of some channels is now held against the next cycle once more
+(`valid/common_move.hpp`).
+
+The mock card can do both (`MockCard::misplace_restart`, `displace_sound`); on
+the card the new checks have not met the fault yet.
+
+## 6.17 A clip that jumps (2026-12-25)
+
+A server that loops a clip jumps in picture and sound at once, to any point of
+the 4 s cycle. The picture side starts again there (the hand's phase breaks), but
+two kinds of jump gave a wrong value, LOCKED on its first cycle:
+
+- **A dip in brightness before the first flash after the jump**, of 2 to 13 % of
+  the picture's middle in the test, was taken for the flash. All 16 channels were
+  wrong by the same amount, up to 1.3 s, for one or two cycles. The clock's
+  event angle is now kept over the jump: one flash is enough if it finds the
+  hand where the flashes before did (within 2 degrees), and any other angle needs
+  two flashes that agree. Before the very first two flashes there is nothing to
+  compare with, and one dip can still mislead.
+- **A jump inside the gap that marks the event in the sound.** The gap's start is
+  worked out from its end and lies before the jump, so the mark was paired with
+  the old picture: the left legs were up to 670 ms off for one cycle. Marks from
+  0.8 s before to 0.1 s after a jump are left out.
+
+In the 12 s after a jump a step of more than 100 ms is shown at once but LOCKED
+only when a second cycle agrees.
 
 ## 7. Not yet verified
 

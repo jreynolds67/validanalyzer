@@ -19,6 +19,16 @@ namespace {
 constexpr double kNominalPeriod = 4.004;
 // Event angle learned from the flash (analyze_video).
 constexpr std::size_t kFlashAngleHistory = 5;  // ~20 s of flashes
+// Flashes of the same clock find the hand at the same angle, to 0.001 deg on
+// the generator; a dip in brightness that is not its flash, anywhere. 2 deg
+// are 22 ms.
+constexpr double kSameFlashDeg = 2.0;
+// A jump in a playing clip can fall inside a gap in the tone, whose start is
+// then worked out to lie before the jump: up to a right leg's R1 to R2 and a
+// bit. Such a mark belongs to neither picture.
+constexpr double kCutMarkBeforeS = 0.8, kCutMarkAfterS = 0.1;
+// So long after a cut a step this big needs a second cycle to be LOCKED.
+constexpr double kCutDoubtS = 12.0, kCutDoubtMs = 100.0;
 // Until a flash has taught the angle no video epochs are taken (one taken
 // on the profile's angle would differ by the profile-vs-flash bias, ~0.1 ms
 // on the loopback, and step when the learned angle arrives). A picture
@@ -382,6 +392,7 @@ void Analyzer::restart(const std::string& why, double t_s) {
     hand_rms_.reset();
     video_method_.clear();
     flash_intervals_.clear();  // the period is re-measured with the clock
+    flash_angle_known_.reset();
     acquire_failed_ = false;
     state_ = State::Acquiring;
 }
@@ -559,6 +570,7 @@ std::optional<video::ClockGeometry> Analyzer::locate_step(const video::Frame& f,
 
 void Analyzer::drop_video(double t_s) {
     // Everything learned from the picture before t_s; audio state is kept.
+    flash_angle_known_.reset();
     video_.clear();
     video_epochs_.clear();
     paired_video_.erase(std::remove_if(paired_video_.begin(), paired_video_.end(),
@@ -800,6 +812,41 @@ void Analyzer::analyze_blits(bool final) {
     }
 }
 
+std::vector<double> Analyzer::clock_flashes(const video::Polar& polar, const std::vector<double>& flash_rel, double per) {
+    if (flash_rel.empty()) return flash_rel;
+    const auto apart = [](double a, double b) { return std::abs(std::remainder(a - b, 360.0)); };
+    // All of them as they should be: nothing to sort out.
+    if (flash_angle_known_ && flash_rel.size() > 2)
+        if (const auto all = video::calibrate_event_angle(polar, fps_, flash_rel, per); all && apart(*all, *flash_angle_known_) < 0.01) return flash_rel;
+    std::vector<double> angle;
+    for (double t : flash_rel) {
+        const auto a = video::calibrate_event_angle(polar, fps_, std::vector<double>{t}, per);
+        if (!a) return flash_rel;   // no hand to go by
+        angle.push_back(*a);
+    }
+    const auto near = [&](double a) {
+        std::vector<double> out;
+        for (std::size_t i = 0; i < angle.size(); ++i)
+            if (apart(angle[i], a) <= kSameFlashDeg) out.push_back(flash_rel[i]);
+        return out;
+    };
+    if (flash_angle_known_)
+        if (auto same = near(*flash_angle_known_); !same.empty()) return same;
+    // Not the clock known from before, or none is: two that agree are one.
+    std::vector<double> most;
+    double at = 0;
+    for (double a : angle)
+        if (auto s = near(a); s.size() > most.size()) { most = std::move(s); at = a; }
+    if (most.size() >= 2) {
+        flash_angle_known_ = at;
+        std::erase_if(flash_angles_, [&](double a) { return apart(a, at) > kSameFlashDeg; });
+        return most;
+    }
+    // One alone teaches the angle only where nothing is known yet.
+    if (!flash_angle_known_ && flash_rel.size() == 1) return flash_rel;
+    return {};
+}
+
 void Analyzer::analyze_video(bool final) {
     if (video_.size() < 60) { video_epochs_.clear(); return; }
     auto polar_of = [&] {
@@ -880,7 +927,12 @@ void Analyzer::analyze_video(bool final) {
 
     const double per = period();
     std::optional<double> from_flash;
-    if (!flash_rel.empty()) from_flash = video::calibrate_event_angle(polar, fps_, flash_rel, per);
+    if (const auto ours = clock_flashes(polar, flash_rel, per); !ours.empty()) {
+        from_flash = video::calibrate_event_angle(polar, fps_, ours, per);
+        if (from_flash && flash_angle_known_) flash_angle_known_ = from_flash;
+    } else if (!flash_rel.empty() && video::hand_epochs_from_polar(polar, fps_, -90.0, per, video::HandModel::Eccentric, kHandSupportS).rejected) {
+        from_flash = video::calibrate_event_angle(polar, fps_, flash_rel, per);   // no hand: they are not sorted by its angle
+    }
     if (from_flash && new_flash) {
         flash_angles_.push_back(*from_flash);
         if (flash_angles_.size() > kFlashAngleHistory) flash_angles_.pop_front();
@@ -1532,6 +1584,8 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
                                        [&](double e) { return usable(e) && std::abs(a - e) < kEarlyPairFraction * per; });
         if (!final && !early && video_latest < a + half + kVideoSettleS) break;
         c.last_reported = a;
+        // Its gap was cut into: neither picture's (see kCutMarkBeforeS).
+        if (a > video_cut_ - kCutMarkBeforeS && a < video_cut_ + kCutMarkAfterS) continue;
         // An audio epoch with no video epoch to pair: the picture has lost
         // its clock (or not found it yet). Shown as NO_VIDEO_EVENT until a
         // cycle pairs again, so an old reading is not shown as LOCKED.
@@ -1545,7 +1599,9 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         c.last_measured = now_;
         const double delta = (a - v) * 1000.0;
 
+        const std::optional<double> before = c.window.empty() ? std::nullopt : std::optional(dsp::median(std::vector<double>(c.window.begin(), c.window.end())));
         filter_push(c.window, c.stepped, delta, ci, a, out.events);
+        if (c.window.size() == 1) c.doubted = before && std::abs(delta - *before) > kCutDoubtMs && a - video_cut_ < kCutDoubtS;
         if (c.window.size() >= 3) c.stepped = false;
         c.tone_since = now_;  // a VALID measurement: restart the no-VALID timer
         c.instant = delta;
@@ -1557,7 +1613,7 @@ void Analyzer::analyze_channel(int ci, bool final, bool allow_f0, ChannelOutput&
         m.video_epoch_s = v;
         m.delta_ms = delta;
         m.headline_ms = dsp::median(std::vector<double>(c.window.begin(), c.window.end()));
-        m.status = locked(c.window, c.stepped) ? analysis::Status::Locked : analysis::Status::Acquiring;
+        m.status = locked(c.window, c.stepped && !(c.doubted && c.window.size() < 2)) ? analysis::Status::Locked : analysis::Status::Acquiring;
         if (std::abs(m.headline_ms) > 0.8 * half * 1000.0) m.status = analysis::Status::RangeWarning;
         out.measurements.push_back(m);
     }
@@ -1619,7 +1675,7 @@ Snapshot Analyzer::snapshot() const {
             v.status = analysis::Status::NoVideoEvent;
         else if (!c.window.empty() && now_ - c.last_measured > kStaleCycles * period())
             v.status = analysis::Status::Acquiring;  // no new cycle for a while: the window is old
-        else if (locked(c.window, c.stepped)) v.status = analysis::Status::Locked;
+        else if (locked(c.window, c.stepped && !(c.doubted && c.window.size() < 2))) v.status = analysis::Status::Locked;
         else v.status = analysis::Status::Acquiring;
         if (v.headline_ms && std::abs(*v.headline_ms) > 0.8 * half * 1000.0) v.status = analysis::Status::RangeWarning;
         if (v.status == analysis::Status::FamilyMismatch && !c.leg && c.noise_share > kNoisyShare)

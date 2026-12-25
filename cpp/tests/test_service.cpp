@@ -951,6 +951,43 @@ void test_moved_sound(const fs::path& root) {
     card->lose_sound(0);
     cut();
     expect(until(locked), "LOCKED again with the sound");
+
+    // The switch itself puts the sound a second away: neither the value from
+    // before the move nor the one after it, so it is never LOCKED.
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    const auto right = [&](const char* what) {
+        const auto v = cut();
+        expect(near(v, raw0 - 5), what);
+        if (!near(v, raw0 - 5)) for (const double x : v) std::printf("    %.3f\n", x);
+    };
+    cut();
+    card->displace_sound(100);
+    card->misplace_restart(47104);
+    expect(until(told("the sound came back out of place")), "a check that ends somewhere else is noticed");
+    const auto wrong_at = std::chrono::steady_clock::now();
+    cut();
+    expect(until(told("put its sound back in place")), "and the input reopened");
+    expect(cut().empty(), "nothing LOCKED in between");
+    expect(until(locked), "LOCKED again");
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    right("on the right value");
+    {
+        std::lock_guard lk(lines.m);
+        expect(std::none_of(lines.seen.begin(), lines.seen.end(), [&](const Seen& e) { return e.locked && e.raw > raw0 + 900; }),
+               "the value a second away was never LOCKED");
+    }
+
+    // The card moves the sound by one of its blocks: no waiting for a check.
+    std::this_thread::sleep_until(wrong_at + std::chrono::seconds(61));
+    cut();
+    card->displace_sound(-64);
+    expect(until(told("of the card's blocks of sound")), "a move by a whole block is the card's");
+    cut();
+    expect(until(told("put its sound back in place")), "and the input reopened at once");
+    expect(cut().empty(), "nothing LOCKED in between");
+    expect(until(locked), "LOCKED again");
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    right("on the right value");
     stop = true;
     t.join();
     for (const auto& e : lines.seen)
@@ -1052,6 +1089,10 @@ void test_startup_reopen(const fs::path& root) {
 
 int main(int argc, char** argv) {
     const fs::path root = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("..")).lexically_normal();
+    if (argc > 2 && std::string(argv[2]) == "--moved") {   // this one alone
+        test_moved_sound(root);
+        return failures ? 1 : 0;
+    }
     if (argc > 2 && std::string(argv[2]) == "--media") {
         if (!test_end_to_end(root)) return 77;
     } else {

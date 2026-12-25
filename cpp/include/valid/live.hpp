@@ -326,6 +326,7 @@ private:
         double noise_share = 0;         // broadband share of the last 2 s of power (see kNoisyShare)
         int f0_unclassified = 0;        // passes in a row an unclassified f0 held little of the energy
         bool stepped = false;           // window restarted by a step
+        bool doubted = false;           // ...a big one after a picture cut: LOCKED from the second cycle on
         bool mono_sum = false;          // dips, not breaks: legs mixed (spec 6.3)
         int dip_run = 0;                // gaps in a row that were dips, not breaks
         double mono_checked = -1e300;   // stream time of the last mono-sum check
@@ -440,6 +441,11 @@ private:
     // Event angles calibrated from the flash, one per window that saw a new
     // flash (newest last; see analyze_video).
     std::deque<double> flash_angles_;
+    // The event angle two flashes agreed on. Kept over a cut and a reset of
+    // the measurement, but not when the clock is looked for again.
+    std::optional<double> flash_angle_known_;
+    // Those of the window's flashes (window-relative, s) that are the clock's.
+    std::vector<double> clock_flashes(const video::Polar& polar, const std::vector<double>& flash_rel, double per);
     std::optional<double> learn_since_;  // stream time learning began
     std::string event_angle_source_ = "none";
     std::string video_method_;
