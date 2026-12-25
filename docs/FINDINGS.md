@@ -672,7 +672,7 @@ loop read one frame out; started a frame apart, five starts of each format
 put every sample within one of the same place (36 to 38 samples, 0.75 to
 0.79 ms). In 1080i59.94 and 1080i50 scheduled sending left two inputs without
 a usable reading, as in 1080p59.94; timed, both lock 16 of 16. With two inputs
-the loop read 0.740 to 0.769 ms in 1080i59.94, 1080i50, 1080p50, 1080p59.94 and
+both inputs read 0.74 to 0.78 ms in 1080i59.94, 1080i50, 1080p50, 1080p59.94 and
 720p59.94, with a latency of one frame in each.
 
 **The start.** Picture and sound start together, and the loop reads 0.75 to
