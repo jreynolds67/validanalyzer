@@ -77,7 +77,10 @@ Stats edge_errors_us(double f0, int n, double noise_dbfs, bool noisy, unsigned s
 int main() {
     const double freqs[] = {432.5674, 1013.986};
     struct Cond { const char* label; bool noisy; double dbfs; double limit_us; };
-    const Cond conds[] = {{"clean", false, 0, 0.05}, {"-100 dBFS", true, -100, 1.0}, {"-80 dBFS", true, -80, 2.0}};
+    const Cond conds[] = {{"clean", false, 0, 0.05}, {"-100 dBFS", true, -100, 1.0}, {"-80 dBFS", true, -80, 2.0},
+                          // The tone is -23 dBFS rms: noise 17, 12 and 9 dB below it. The
+                          // coarse start alone is up to 1 ms off there.
+                          {"-40 dBFS", true, -40, 300}, {"-35 dBFS", true, -35, 500}, {"-32 dBFS", true, -32, 700}};
     bool ok = true;
     unsigned seed = 1;
     for (const auto& c : conds) {

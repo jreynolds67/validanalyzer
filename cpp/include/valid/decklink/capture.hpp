@@ -56,6 +56,11 @@ public:
     // of them is not ready (it is held from now on, see distrust()); ask
     // again. From next() of `first`, not under its m_.
     bool reopen(DeckLinkSource& first);
+    // `s` loses its signal again and again, and every return costs the others
+    // their reading: closes it for a while. False: there is no other one with
+    // a signal to protect. From next() of `s`.
+    bool rest(DeckLinkSource& s);
+    void wake(DeckLinkSource& s);   // opens it again
     void add(DeckLinkSource& s);
     void remove(DeckLinkSource& s);
 
@@ -81,6 +86,7 @@ struct CaptureOptions {
     // to show for it: 58 ms once on the DeckLink IP HD Optical.
     int reopen_after_start_frames = 0;
     std::shared_ptr<InputGroup> group;  // null: reopened alone
+    double rest_s = 30;                 // the first rest of an input that comes and goes (InputGroup::rest)
     const std::atomic<bool>* stop = nullptr;
     std::shared_ptr<Card> card;       // use this card instead of opening `device`
 };
@@ -130,6 +136,7 @@ public:
     struct Stats {
         long long frames = 0, no_signal_frames = 0, dropped_overflow = 0, dropped_card = 0;
         long long audio_gaps = 0, reopens = 0, sound_restarts = 0;
+        long long sound_filled = 0;   // gaps in the sound filled with silence
     };
     Stats stats() const;
 
@@ -142,9 +149,12 @@ private:
         std::vector<std::int32_t> audio;
         long audio_frames = 0;
         std::int64_t audio_time = 0;
+        long audio_missing = 0;        // see source::Unit::missing
         int sample_rate = 48000;
         std::string text;
         bool clock_restarted = false;  // see source::Unit
+        bool caught_up = false;        // see source::Unit
+        long long dropped = 0;         // caught_up: frames
         std::int64_t host_ns = 0;  // see source::Unit::host_ns
         double base_s = 0;         // added to the card's stream time, see base_s_
     };
@@ -153,12 +163,17 @@ private:
     void on_format_change(const Mode* detected, const std::string& what) override;
     void on_status(const std::string& what) override;
     void push_discontinuity(const std::string& why, std::int64_t time, std::int64_t timescale);  // holds m_
+    void catch_up(std::int64_t time, std::int64_t timescale);   // holds m_: the queue is full
+    // Holds m_. The sound of a picture or two did not come and the rest is in
+    // its place: how many samples of silence stand in for it, 0: do not.
+    long fill_for(const CapturedFrame& f);
     // For InputGroup, without m_. Dark: no signal, or no word from the card.
     friend class InputGroup;
     enum class Ready { Yes, No, Running, Dark };
     Ready ready() const;
     void restart_sound(); // between stop() and start() of the input
-    void reset_clock();   // between stop() and start() of the input
+    void reset_clock(const std::string& why = {});   // between stop() and start() of the input
+    void switch_on();     // streams the card refused to switch on, from next()
     void restart();       // on failure reopen_error_ says why
     int fields() const { return mode_.progressive ? 1 : 2; }
     source::Unit picture(int field);   // of current_
@@ -181,7 +196,8 @@ private:
     bool have_prev_ = false;
     bool have_audio_prev_ = false;  // next_audio_ is from a packet since the last reset
     std::int64_t next_time_ = 0, next_audio_ = 0;
-    long long pending_overflow_ = 0;
+    int no_sound_ = 0;               // pictures in a row, up to the last, that came without sound
+    std::deque<std::chrono::steady_clock::time_point> fills_;   // the last ones, see fill_for()
     // Reopening after a signal loss.
     bool realign_ = false;    // the signal is back; drop frames until next() reopens
     bool starting_ = false;   // realign_ is the reopen after the start
@@ -194,6 +210,16 @@ private:
     double base_s_ = 0;       // stream time of the inputs closed so far
     double end_s_ = 0;        // end of the last frame on the card's stream clock
     std::string reopen_error_;
+    // An input that keeps losing its signal is closed for a while, see
+    // InputGroup::rest().
+    std::deque<std::chrono::steady_clock::time_point> returns_;   // of the signal, lately
+    bool want_rest_ = false, resting_ = false;
+    bool had_signal_ = false;            // since it was opened (after a rest: again)
+    bool on_trial_ = false;   // opened again after a rest, at trial_from_
+    std::chrono::steady_clock::time_point trial_from_;
+    double rest_for_s_ = 0;   // the last rest
+    std::chrono::steady_clock::time_point rest_until_;
+    std::chrono::steady_clock::time_point switch_on_at_{};   // next()'s own: the next try
     // The sound stream is switched off and on only if it carried sound lately:
     // one the router has switched off stays off.
     std::optional<std::chrono::steady_clock::time_point> last_sound_;

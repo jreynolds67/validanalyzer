@@ -17,7 +17,9 @@
 // thread waits -- right for files, which have no deadline. A capture card
 // cannot wait: its own short queue then drops frames and marks a
 // discontinuity (spec 5.4 rule 5), so its queue here is sized to ride out
-// the longest analysis burst (live_buffer_bytes).
+// the longest analysis burst (live_buffer_bytes). That discontinuity empties
+// this queue too (Unit::caught_up): the reader starts again once, on the
+// present, instead of staying behind a full queue and losing frames again.
 #pragma once
 
 #include "valid/source.hpp"
@@ -44,8 +46,10 @@ struct OwnedUnit {
     int width = 0, height = 0;
     std::vector<double> audio;         // Audio: interleaved
     int channels = 0;
+    std::size_t missing = 0;           // see source::Unit
     std::string text;
     bool clock_restarted = false;      // see source::Unit
+    bool caught_up = false;            // see source::Unit
     std::string error;                 // End: the source threw this
 
     source::Unit view() const;
@@ -89,6 +93,7 @@ public:
 private:
     void run(source::Source& src, FrameHook on_frame);
     bool push(OwnedUnit&& u);
+    void drop_waiting();   // holds mu_
 
     source::Source& src_;
     const std::size_t max_bytes_;

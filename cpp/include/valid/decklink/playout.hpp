@@ -83,7 +83,10 @@ public:
 
     struct Stats {
         long long scheduled = 0, displayed = 0, late = 0, dropped = 0;
-        std::string error;  // the feeder stopped on this card error
+        std::string error;       // the output has stopped on this; it is started again until it runs
+        long long refused = 0;   // pictures the card did not take, one here and there: its last one stays on
+        long long reopens = 0;   // times it was started again
+        std::string reopen_reason;   // the last time's
         // The QR beacon's T: from the card's output RTP timestamps (PTP),
         // or the process clock; and frame 0's UTC either way.
         bool qr_time_ptp = false;
@@ -106,13 +109,22 @@ private:
     void request(const gen::GeneratorConfig& cfg);
     void worker();
     void feeder();
+    std::unique_ptr<Output> open();  // enabled, not playing
+    void play(Output& out);          // pre-roll and start, from frame 0
+    void close();                    // feeder thread: the output, its counts are kept
+    bool open_again();               // feeder thread: the same from the start; false: ends
     void schedule(std::int64_t k);  // feeder thread only
 
     PlayoutOptions opt_;
     Mode mode_;
     DeviceInfo dev_;
     std::shared_ptr<Card> card_;
+    // The feeder thread's once it runs; it changes it under out_m_.
     std::unique_ptr<Output> out_;
+    mutable std::mutex out_m_;
+    SendStats closed_;                     // counts of the outputs closed so far (out_m_)
+    int refused_in_a_row_ = 0;
+    bool playing_ = false;                 // feeder thread, once it runs
 
     // Feeder thread only.
     std::shared_ptr<Program> active_;
@@ -180,6 +192,7 @@ private:
     std::vector<std::string> on_air_warnings_;
     std::string last_error_;
     Stats stats_;
+    long long lost_ = 0;                   // scheduled on an output that is closed, never done
     std::thread worker_, feeder_;
 };
 

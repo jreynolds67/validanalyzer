@@ -511,6 +511,9 @@ void Analyzer::scan_audio(int ci, bool final) {
                     spread_s = std::max(spread_s, std::abs(x - med));
                 }
             const double tr = sum / kept;
+            // Sound the card left out can hide the first click or a part of
+            // the train: not timed.
+            if (missing_.touches(tr - 0.1, tr + kClicks * kClickSpacingS)) continue;
             Train t;
             t.channel = ci + 1;
             t.first_click_s = tr;
@@ -607,6 +610,7 @@ void Analyzer::reset(const std::string& why, double t_s) {
     for (auto& c : ch_) c = Channel{};
     audio_t0_.reset();
     audio_next_ = 0;
+    missing_.clear();
     // Stream time may restart lower after a discontinuity (a card's
     // streams restarted): nothing may wait for the old timeline.
     video_now_ = audio_now_ = t_s;

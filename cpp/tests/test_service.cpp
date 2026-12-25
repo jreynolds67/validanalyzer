@@ -824,9 +824,12 @@ void test_moved_sound(const fs::path& root) {
         const long long reopens = src.stats().reopens, switches = card->sound_restarts();
 
         // Someone adjusts the source: every step is on the page within two cycles.
+        // The sound of two pictures is lost at the same moment: no new start,
+        // and it hides nothing. It can cost a cycle.
+        card->lose_sound(2);
         card->displace_sound(-240, false);   // 5 ms
         double after = shown_after(raw0 - 5);
-        want(after >= 0 && after < 9, "a real change is shown at once");
+        want(after >= 0 && after < 13, "a real change is shown at once");
         card->displace_sound(-480, false);
         after = shown_after(raw0 - 10);
         want(after >= 0 && after < 9 && card->sound_restarts() == switches, "and the next one, before any check");
@@ -837,6 +840,7 @@ void test_moved_sound(const fs::path& root) {
         std::this_thread::sleep_for(std::chrono::seconds(12));
         want(near(cut(), raw0 - 10), "and after it");
 
+        card->lose_sound(1);
         card->displace_sound(480);           // the card's fault, 10 ms
         want(until(told("the move was the card's doing")), "the card's fault is noticed");
         want(steady_page("the move was the card's doing", raw0), "the page keeps the reading until then");
@@ -879,6 +883,17 @@ void test_moved_sound(const fs::path& root) {
     expect(cut().empty(), "nothing LOCKED without a signal");
     card->pull_cable(false);
     expect(until(locked), "LOCKED again with it");
+
+    // The sound goes for good during a check: the check ends without an answer.
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    cut();
+    card->displace_sound(-240, false);
+    expect(until(told("checking the move")), "one more check");
+    card->lose_sound(1000000);
+    expect(until(told("the move is not checked: no reading came back")), "it ends when no sound comes back");
+    card->lose_sound(0);
+    cut();
+    expect(until(locked), "LOCKED again with the sound");
     stop = true;
     t.join();
     for (const auto& e : lines.seen)

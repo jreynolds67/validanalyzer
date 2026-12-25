@@ -106,6 +106,9 @@ public:
     // signal itself is so, for good.
     void displace_sound(long samples, bool by_card = true);
     long long sound_restarts() const;
+    // The next pictures come without their sound, on every input, and it does
+    // not come later either; what follows is in its place.
+    void lose_sound(int pictures);
     // nullopt (the default): an SDI card. Otherwise an ST 2110 card.
     void set_ip(std::optional<MockIp> ip);
     long long ticks() const;
