@@ -1031,6 +1031,17 @@ PC that takes 31 % of the processor without a page open and 35 % with two pages
 listening, their browsers on that PC too, against 40 % and about 50 % (one
 page) the day before. Nothing was lost. Only this PC has been measured.
 
+Those figures are for the default preview, 720p at 30 pictures a second. The
+1080p60 preview, same test:
+
+| preview | VALID, no page | VALID, two pages | whole PC, no page | whole PC, two pages |
+|---|---|---|---|---|
+| 720p30 | 31.3 % | 35.3 % | 32.6 % | 47.2 % |
+| 1080p60 | 37.8 % | 51.9 % | 39.1 % | 76.4 % |
+
+1080p60 reached 57 to 60 pictures a second and nothing was lost either, but it
+leaves little room, so 720p30 stays the default.
+
 ## 6.16 DeckLink IP HD Optical: sound that slips by about a second (2026-12-25)
 
 Seen twice, on input 2, while input 1 had no signal and the inputs' sound
