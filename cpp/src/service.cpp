@@ -664,6 +664,20 @@ struct Lane : Reading {
     // LOCKED until the inputs have been reopened, which is asked for once.
     bool sound_wrong = false, reopen_asked = false;
     std::optional<std::chrono::steady_clock::time_point> wrong_at;   // last asked for
+    // The sound is in pieces: nothing is LOCKED while it is, and one reopen is
+    // tried (check_torn).
+    CommonMove::Torn torn = CommonMove::Torn::No;
+    std::optional<std::chrono::steady_clock::time_point> torn_at;    // last tried
+    // From before the input was reopened, until the first LOCKED values after
+    // it have been held against it (check_reopened).
+    struct Before {
+        CommonMove::Values right;        // each channel's value while it was steady
+        CommonMove::Values moved;        // the one that led to the reopen: as good, if it is still there
+        std::string source;              // the QR code's
+        bool again = false;              // the input was reopened a second time for it
+    };
+    std::optional<Before> before;
+    std::string qr_source;               // the QR code's, at the last LOCKED values
     // What is shown while the sound is switched off and on, and until when.
     std::optional<live::Snapshot> held;
     double held_until_s = 0;
@@ -673,7 +687,7 @@ struct Lane : Reading {
                                               [](const auto& c) { return c.status == analysis::Status::Locked; }));
     }
     analysis::Status shown(analysis::Status s) const {
-        return sound_wrong && s == analysis::Status::Locked ? analysis::Status::Acquiring : s;
+        return (sound_wrong || torn != CommonMove::Torn::No) && s == analysis::Status::Locked ? analysis::Status::Acquiring : s;
     }
     // The reopen after the launch: channels LOCKED when it was asked for, and
     // whether the reader has got to it.
@@ -681,10 +695,26 @@ struct Lane : Reading {
     bool launch_reopened = false;
 
     void forget_move() {
-        common_move.clear();
+        common_move = CommonMove(prof.cycle_period_s.value_or(4.004));
         moved.reset();
         held.reset();
         sound_wrong = reopen_asked = false;
+        torn = CommonMove::Torn::No;
+    }
+    // What the values after a reopen are held against. move: the one that
+    // leads to it. What was remembered for a reopen still to come stays, and
+    // so it does when the input is reopened again before anything was LOCKED.
+    void remember(const CommonMove::Move* move = nullptr) {
+        if (common_move.settled().empty() || (before && (before->again || sound_wrong))) return;
+        Before b;
+        b.right = common_move.settled();
+        if (moved) for (const auto& [key, ms] : moved->from) b.right[key] = ms;
+        for (const auto& [key, ms] : b.right)
+            if (const auto to = common_move.last(key)) b.moved[key] = *to;
+        if (move)
+            for (const auto& [key, ms] : move->from) b.right[key] = ms, b.moved[key] = ms + move->by_ms;
+        b.source = qr_source;
+        before = std::move(b);
     }
 
     std::optional<calibration::Entry> kcal_for(std::string_view mode) const {
@@ -899,10 +929,8 @@ constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
 
 // Latency this far below 0 is not measuring noise.
 constexpr double kLatencySlackMs = 2.0;
-// The card keeps received sound in blocks of 64 samples, and has moved it by
-// whole ones (docs/FINDINGS.md 6.16). Two frames at 59.94 are 1.6 samples off
-// whole blocks.
-constexpr double kCardBlock = 64, kCardBlockTol = 1.0;
+// Sound that is still in pieces after a reopen: this long to the next one.
+constexpr std::chrono::minutes kTornAgain{10};
 // The move is checked once no other came for this long: someone may be
 // adjusting. The last reading stays on show until the channels are LOCKED
 // again, but not longer than kHeldS after the sound is back.
@@ -1192,6 +1220,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         say_uncal(l, 0.0);
         l.an = make_reader(l, l);
+        l.forget_move();
         l.repairs = is_card(l.src_class) && l.fmt.sample_rate == 48000;
         l.read_as = [&l, choose, make_reader](const profile::InputFormat& fmt) {
             std::string why;   // the reader says the same: PROFILE_MISMATCH
@@ -1256,6 +1285,65 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         lane_event(l, t, text);
     };
+    // A reopen can itself come back out of place, by whole blocks of the card
+    // (docs/FINDINGS.md 6.19). The first LOCKED values after it are held
+    // against the ones from before, and a second reopen decides. True: they are
+    // not to be shown.
+    auto check_reopened = [&](Lane& l, const std::vector<CommonMove::Mark>& marks) {
+        if (!l.before) return false;
+        std::optional<double> by, stayed;
+        bool alike = true;
+        std::size_t known = 0;
+        for (const auto& m : marks) {
+            const auto it = l.before->right.find(m.key);
+            if (it == l.before->right.end()) continue;
+            ++known;
+            const double d = m.ms - it->second;
+            if (!by) by = d;
+            alike = alike && std::abs(d - *by) <= kMovedAlikeMs;
+            if (const auto to = l.before->moved.find(m.key); to != l.before->moved.end()) stayed = m.ms - to->second;
+        }
+        if (known < std::min<std::size_t>(2, l.before->right.size())) return false;
+        const double at_s = marks.front().at_s;
+        const auto* p = l.qr->primary();
+        const bool other = p && !l.before->source.empty() && p->id != l.before->source;
+        char b[200];
+        if (!alike || other || std::abs(*by) < kMovedMs) {
+            l.before.reset();
+            return false;
+        }
+        if (l.before->again || (stayed && std::abs(*stayed) < kMovedMs) || !card_blocks(*by)) {
+            std::snprintf(b, sizeof b, "after the reopen every channel reads %+.2f ms from before%s", *by,
+                          l.before->again ? ", and after a second one: believed" : stayed && std::abs(*stayed) < kMovedMs ? ", as just before it: the move is real" : "");
+            lane_event(l, at_s, b);
+            l.before.reset();
+            return false;
+        }
+        std::snprintf(b, sizeof b, "after the reopen every channel is off by %+.2f ms, %ld of the card's blocks of sound: the inputs are reopened once more",
+                      *by, std::labs(*card_blocks(*by)));
+        lane_event(l, at_s, b);
+        l.before->again = true;
+        l.sound_wrong = true;
+        l.wrong_at.reset();   // it is only this one more: no waiting
+        return true;
+    };
+    // The channels step by different amounts, again and again: the card has the
+    // sound in pieces. A sound that is still so after a reopen comes that way,
+    // and is not reopened for again soon; it is not LOCKED either.
+    auto check_torn = [&](Lane& l) {
+        const auto was = std::exchange(l.torn, l.common_move.torn());
+        const auto now = std::chrono::steady_clock::now();
+        if (l.torn == CommonMove::Torn::Yes && (!l.torn_at || now - *l.torn_at >= kTornAgain) &&
+            (!l.wrong_at || now - *l.wrong_at >= kReopenWait)) {
+            l.torn_at = now;
+            l.sound_wrong = true;
+            lane_event(l, l.stream_t, "the channels keep moving by different amounts, the card's sound is in pieces: the inputs are reopened");
+        } else if (was == CommonMove::Torn::No && l.torn != was) {
+            lane_event(l, l.stream_t, "channels keep moving by different amounts: nothing is LOCKED until they are steady");
+        } else if (l.torn == CommonMove::Torn::No && l.torn != was) {
+            lane_event(l, l.stream_t, "the channels are steady again");
+        }
+    };
     // A short break in the sound alone leaves an ST 2110 card's received sound
     // out of place, without a word from the card (docs/FINDINGS.md 6.9): every
     // channel moves by the same amount from one cycle to the next. A real
@@ -1273,12 +1361,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         // The sound is silent at once and then right: no reading in between.
         if (l.moved && l.moved->switched_s) {
             // One channel is enough here: the first ones LOCKED come alone.
-            const auto& last = l.common_move.last();
             const auto now = std::find_if(marks.begin(), marks.end(), [&](const auto& m) {
-                return m.at_s > *l.moved->switched_s + 0.1 && last.contains(m.key);
+                return m.at_s > *l.moved->switched_s + 0.1 && l.common_move.last(m.key);
             });
             if (now != marks.end()) {
-                const double to = last.at(now->key);
+                const double to = *l.common_move.last(now->key);
                 const auto it = l.moved->from.find(now->key);
                 const double from = it == l.moved->from.end() ? to : it->second;
                 if (std::abs(now->ms - to) < kMovedMs) std::snprintf(b, sizeof b, "the move is real: it is still there after switching the sound stream");
@@ -1286,22 +1373,26 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 else {
                     // Neither: the switch itself has put the sound somewhere.
                     std::snprintf(b, sizeof b, "the sound came back out of place, at %+.2f ms after %+.2f and %+.2f ms: the inputs are reopened", now->ms, from, to);
+                    l.remember();
                     l.sound_wrong = true;
                 }
                 lane_event(l, now->at_s, b);
                 // The other channels of this cycle may still come.
                 l.moved.reset();
                 l.common_move.clear();
+                if (l.sound_wrong) return;
             }
         }
+        if (check_reopened(l, marks)) return;
+        if (const auto* p = l.qr->primary(); p && !marks.empty()) l.qr_source = p->id;
         const auto move = l.common_move.add(marks);
-        if (!move) return;
-        const double blocks = move->by_ms * l.fmt.sample_rate / 1000 / kCardBlock;
-        if (std::abs(blocks - std::round(blocks)) * kCardBlock <= kCardBlockTol &&
-            (!l.wrong_at || std::chrono::steady_clock::now() - *l.wrong_at >= kReopenWait)) {
+        if (!move) return check_torn(l);
+        if (move->blocks && (!l.wrong_at || std::chrono::steady_clock::now() - *l.wrong_at >= kReopenWait)) {
             // Within kReopenWait the check below has to do.
-            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once, %.0f of the card's blocks of sound: the inputs are reopened", move->by_ms, std::abs(blocks));
+            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once, %ld of the card's blocks of sound: the inputs are reopened", move->by_ms, std::labs(*move->blocks));
             lane_event(l, move->at_s, b);
+            l.before.reset();
+            l.remember(&*move);
             l.sound_wrong = true;
             return;
         }
@@ -1370,7 +1461,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("cycle_raw_ms", m.delta_ms, 4).add("audio_epoch_s", m.audio_epoch_s, 6)
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (l.overridden) o.add("profile_overridden", true);
-            if (l.moved || l.sound_wrong) o.add("checking", true);
+            if (l.moved || l.sound_wrong || l.torn != CommonMove::Torn::No) o.add("checking", true);
             write(o, "measurement", l.index);
             // Absolute latency against QR event times (QR Notes part 7).
             if (const auto v = utc_of(l, m.video_epoch_s))
@@ -1688,7 +1779,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add("format", l.fmt.describe()).add("picture_format", l.other_raster).add("profile", glass_shown ? std::string() : l.prof.name)
             .add("profile_verified", l.prof.verified)
             .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal).add("booting", booting())
-            .add("checking", l.moved || l.held || l.sound_wrong)
+            .add("checking", l.moved || l.held || l.sound_wrong || l.torn != CommonMove::Torn::No)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
             .add("k_cal_key", glass_shown ? l.glass_cal_mode : std::string("VALID"))
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
@@ -1984,6 +2075,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     // input was closed.
                     if (u.clock_restarted) {
                         l.input_utc.reset();
+                        l.remember();
                         l.forget_move();
                         l.launch_reopened = true;
                     }
@@ -1995,6 +2087,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                                                  (timed ? "read with profile '" + l.prof.name + "'" : std::string("which no VALID profile covers")));
                         say_uncal(l, u.t_s);
                         l.forget_move();
+                        l.before.reset();
                         // Another picture altogether: its codes are looked for anew.
                         qrmon::Options q;
                         q.background = is_card(l.src_class);

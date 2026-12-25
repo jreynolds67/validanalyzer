@@ -988,10 +988,39 @@ void test_moved_sound(const fs::path& root) {
     expect(until(locked), "LOCKED again");
     std::this_thread::sleep_for(std::chrono::seconds(9));
     right("on the right value");
+
+    // The reopen itself comes back a block out: a second one puts it right.
+    // On a machine that is slow the reopen can also come from lost input.
+    const auto reopens0 = src.stats().reopens;
+    card->misplace_restart(64);
+    card->pull_cable(true);
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    card->pull_cable(false);
+    expect(until(told("the inputs are reopened once more")), "a reopen that comes back a block out is noticed");
+    cut();
+    expect(until(told("put its sound back in place")), "and the input reopened again, without waiting");
+    expect(cut().empty(), "nothing LOCKED in between");
+    expect(until(locked), "LOCKED again");
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    right("on the right value");
+    std::printf("  %lld reopens\n", static_cast<long long>(src.stats().reopens - reopens0));
+
+    // Someone changes the source by exactly a block: one reopen, then believed.
+    std::this_thread::sleep_for(std::chrono::seconds(52));
+    const auto reopens1 = src.stats().reopens;
+    cut();
+    card->displace_sound(-240 - 64, false);
+    expect(until(told("as just before it: the move is real")), "a real change by a block is believed after the reopen");
+    cut();
+    std::this_thread::sleep_for(std::chrono::seconds(12));
+    const auto real = cut();
+    expect(near(real, raw0 - 5 - 4.0 / 3), "and LOCKED on its own value");
+    expect(src.stats().reopens == reopens1 + 1, "after a single reopen");
     stop = true;
     t.join();
+    expect(std::count_if(lines.seen.begin(), lines.seen.end(), told("the inputs are reopened once more")) == 1, "one second reopen in all");
     for (const auto& e : lines.seen)
-        if (e.text.find("mov") != std::string::npos || e.text.find("changed") != std::string::npos) std::printf("    event: %s\n", e.text.c_str());
+        if (e.text.find("reopen") != std::string::npos || e.text.find("mov") != std::string::npos || e.text.find("changed") != std::string::npos) std::printf("    event: %s\n", e.text.c_str());
 }
 
 // "startup": the card's input is reopened once, a while after the launch;
