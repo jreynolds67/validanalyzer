@@ -34,6 +34,7 @@ struct Wire {
     std::atomic<bool> signal{true};
     std::atomic<bool> sound{true};
     std::atomic<bool> displaced{false};  // as the card leaves it after a short break
+    std::atomic<bool> joined{false};     // by the other input joining its stream: only a switch while the input runs cures it
     std::atomic<int> refuse{0};          // times the card will not switch the sound stream on
     std::atomic<bool> off{false};        // so it is off
     bool switched = false;               // the sound stream, before this start
@@ -96,8 +97,8 @@ public:
     bool restart_sound() override {
         s_.note(char('1' + i_));
         std::lock_guard lk(s_.wire[i_].m);
-        CHECK(!s_.wire[i_].handler);
-        s_.wire[i_].switched = true;
+        if (s_.wire[i_].handler) s_.wire[i_].joined = false;
+        s_.wire[i_].switched = !s_.wire[i_].joined;
         s_.wire[i_].off = s_.wire[i_].refuse > 0;
         if (!s_.wire[i_].off) return true;
         --s_.wire[i_].refuse;
@@ -221,13 +222,14 @@ int main() {
         CHECK(more(a, 200));
         CHECK(s.take().empty() && a.take().empty());
 
-        // It comes back: both reopened, input 1 told why.
+        // It comes back: both reopened, input 1 told why. Its sound is switched
+        // once more when it runs, that of input 2 is not.
         s.wire[1].signal = true;
         CHECK(more(b));
-        CHECK(more(a));
+        CHECK(more(a, 300));
         const std::string log = s.take();
         std::printf("  input 2 came back: %s\n", log.c_str());
-        CHECK(log == "ab12AB");
+        CHECK(log == "ab12AB1");
         const auto na = a.take(), nb = b.take();
         CHECK(na.size() >= 2 && na[1] == "input reopened to put its sound back in place");
         CHECK(has(nb, "input signal restored") && has(nb, "input reopened after the signal came back"));
@@ -241,8 +243,8 @@ int main() {
         CHECK(more(a));
         CHECK(s.take() == "a1A");
         s.wire[1].signal = true;
-        CHECK(more(b) && more(a));
-        CHECK(s.take() == "ab12AB");
+        CHECK(more(b) && more(a, 300));
+        CHECK(s.take() == "ab12AB1");
 
         // Both in doubt at once: one joint reopen, not one each.
         a.src.distrust("x");
@@ -265,6 +267,16 @@ int main() {
         CHECK(wait([&] { return a.right >= right + 100; }));
         CHECK(a.wrong == wrong);
         CHECK(has(a.take(), "the input's sound counts again, its stream was switched off and on"));
+
+        // Input 2 joins the stream of input 1, which displaces the sound there:
+        // the switch during the reopen does not help, the one after it does.
+        s.wire[1].signal = false;
+        CHECK(more(a));
+        s.wire[0].joined = s.wire[0].displaced = true;
+        s.wire[1].signal = true;
+        CHECK(wait([&] { return a.src.stats().reopens == 7; }));
+        const long long wrong2 = a.wrong, right2 = a.right;
+        CHECK(wait([&] { return a.right >= right2 + 100; }) && a.wrong == wrong2 && !s.wire[0].joined);
         CHECK(a.forward && b.forward);
     }
 

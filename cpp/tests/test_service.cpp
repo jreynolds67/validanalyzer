@@ -1005,6 +1005,20 @@ void test_moved_sound(const fs::path& root) {
     right("on the right value");
     std::printf("  %lld reopens\n", static_cast<long long>(src.stats().reopens - reopens0));
 
+    // Another input was interrupted, so this one is reopened, and comes back
+    // out by no whole block: its sound is switched once more, without a reopen.
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    const auto reopens2 = src.stats().reopens;
+    const auto switches2 = card->sound_restarts();
+    card->misplace_restart(1000);
+    src.distrust("another input was interrupted");
+    expect(until(told("the input's sound stream is switched off and on once more")), "a reopen that comes back out by no whole block is noticed");
+    expect(until(told("the move was the card's doing")), "one more switch puts it right");
+    expect(until(locked), "LOCKED again");
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    right("on the right value, and on no other");
+    expect(src.stats().reopens == reopens2 + 1 && card->sound_restarts() == switches2 + 2, "without another reopen");
+
     // Someone changes the source by exactly a block: one reopen, then believed.
     std::this_thread::sleep_for(std::chrono::seconds(52));
     const auto reopens1 = src.stats().reopens;
