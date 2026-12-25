@@ -556,6 +556,56 @@ void test_input_stall(const fs::path& root) {
     expect(no_input_lines >= 3, std::to_string(no_input_lines) + " NO_INPUT status lines in the log (status every 1 s)");
 }
 
+// The card is asked for its ST 2110 state about once a second, and slow
+// answers must not hold up the measuring: only the first is waited for, at
+// the start. What it says still reaches the log.
+void test_slow_card_status(const fs::path& root) {
+    std::printf("card slow to report its 2110 state\n");
+    struct Slow : source::Source {
+        gen::LoopbackSource in;
+        std::thread::id run_thread;
+        mutable std::atomic<int> asked{0}, asked_by_run{0};
+        explicit Slow(const gen::GeneratorConfig& g) : in(g, [] { gen::LoopbackOptions o; o.realtime = true; return o; }()) {}
+        profile::InputFormat format() const override { return in.format(); }
+        std::string describe() const override { return "slow card"; }
+        const char* source_class() const override { return "generator"; }
+        source::Unit next() override {
+            if (!interrupted()) return in.next();
+            source::Unit u;
+            u.text = "stopped";
+            return u;
+        }
+        std::optional<st2110::CardReport> ip_report() const override {
+            if (std::this_thread::get_id() == run_thread) ++asked_by_run;
+            st2110::CardReport r;
+            r.ip = r.ptp.available = true;
+            r.ptp.locked = asked++ < 2;
+            r.ptp.grandmaster = r.ptp.locked ? "00-11" : "";
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            return r;
+        }
+    };
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    Slow src(g);
+    service::Config cfg;
+    cfg.mode = "VALID";
+    cfg.profile_dir = (root / "docs" / "profiles").string();
+    std::atomic<bool> stop{false};
+    std::ostringstream out;
+    std::thread t([&] {
+        src.run_thread = std::this_thread::get_id();
+        service::run(cfg, src, {&out}, stop);
+    });
+    for (int i = 0; i < 200 && src.asked < 5; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    stop = true;
+    src.interrupt();
+    t.join();
+    expect(src.asked >= 5 && src.asked_by_run == 1,
+           "asked " + std::to_string(src.asked) + " times, " + std::to_string(src.asked_by_run) + " of them by the measuring thread (want 1)");
+    expect(out.str().find("PTP lock LOST") != std::string::npos, "lost PTP lock logged");
+}
+
 }  // namespace
 
 // test_service <repo-root>          configuration, calibration, loopback end to end
@@ -818,6 +868,7 @@ int main(int argc, char** argv) {
         test_calibration();
         test_loopback_end_to_end(root);
         test_input_stall(root);
+        test_slow_card_status(root);
         test_two_inputs(root);
         test_moved_sound(root);
     }
