@@ -686,7 +686,7 @@ void test_moved_sound(const fs::path& root) {
     std::size_t from = 0;
     auto until = [&](auto pred) {     // of the lines since the last call
         const auto t0 = std::chrono::steady_clock::now();
-        while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(120)) {
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             std::lock_guard lk(lines.m);
             if (std::any_of(lines.seen.begin() + long(from), lines.seen.end(), pred)) return true;
@@ -733,32 +733,62 @@ void test_moved_sound(const fs::path& root) {
         }
         return n >= 10 && good;
     };
-    const long long reopens = src.stats().reopens, switches = card->sound_restarts();
+    // A machine too slow for real time loses input, and the reader starts
+    // over: such a run says nothing, and is made again.
+    for (int run = 1;; ++run) {
+        std::vector<std::pair<bool, std::string>> got;
+        const auto want = [&](bool ok, const char* what) { got.emplace_back(ok, what); };
+        std::size_t first = 0;
+        {
+            std::lock_guard lk(lines.m);
+            first = lines.seen.size();
+        }
+        const long long reopens = src.stats().reopens, switches = card->sound_restarts();
 
-    // Someone adjusts the source: every step is on the page within two cycles.
-    card->displace_sound(-240, false);   // 5 ms
-    double after = shown_after(raw0 - 5);
-    expect(after >= 0 && after < 9, "a real change is shown at once");
-    card->displace_sound(-480, false);
-    after = shown_after(raw0 - 10);
-    expect(after >= 0 && after < 9 && card->sound_restarts() == switches, "and the next one, before any check");
-    expect(until(told("checking the move")), "then the move is checked");
-    expect(until(told("the move is real")), "and believed");
-    expect(steady_page("the move is real", raw0 - 10), "the page keeps the reading during the check");
-    cut();
-    std::this_thread::sleep_for(std::chrono::seconds(12));
-    expect(near(cut(), raw0 - 10), "and after it");
+        // Someone adjusts the source: every step is on the page within two cycles.
+        card->displace_sound(-240, false);   // 5 ms
+        double after = shown_after(raw0 - 5);
+        want(after >= 0 && after < 9, "a real change is shown at once");
+        card->displace_sound(-480, false);
+        after = shown_after(raw0 - 10);
+        want(after >= 0 && after < 9 && card->sound_restarts() == switches, "and the next one, before any check");
+        want(until(told("checking the move")), "then the move is checked");
+        want(until(told("the move is real")), "and believed");
+        want(steady_page("the move is real", raw0 - 10), "the page keeps the reading during the check");
+        cut();
+        std::this_thread::sleep_for(std::chrono::seconds(12));
+        want(near(cut(), raw0 - 10), "and after it");
 
-    card->displace_sound(480);           // the card's fault, 10 ms
-    expect(until(told("the move was the card's doing")), "the card's fault is noticed");
-    expect(steady_page("the move was the card's doing", raw0), "the page keeps the reading until then");
-    cut();
-    after = shown_after(raw0 - 10);
-    expect(after >= 0 && after < 9, "and corrected");
-    cut();
-    std::this_thread::sleep_for(std::chrono::seconds(12));
-    expect(near(cut(), raw0 - 10), "for good");
-    expect(card->sound_restarts() == switches + 2 && src.stats().reopens == reopens, "one switch each, no reopen");
+        card->displace_sound(480);           // the card's fault, 10 ms
+        want(until(told("the move was the card's doing")), "the card's fault is noticed");
+        want(steady_page("the move was the card's doing", raw0), "the page keeps the reading until then");
+        cut();
+        after = shown_after(raw0 - 10);
+        want(after >= 0 && after < 9, "and corrected");
+        cut();
+        std::this_thread::sleep_for(std::chrono::seconds(12));
+        want(near(cut(), raw0 - 10), "for good");
+        want(card->sound_restarts() == switches + 2 && src.stats().reopens == reopens, "one switch each, no reopen");
+
+        const bool good = std::all_of(got.begin(), got.end(), [](const auto& g) { return g.first; });
+        std::string lost;
+        {
+            std::lock_guard lk(lines.m);
+            for (std::size_t i = first; i < lines.seen.size(); ++i)
+                if (lines.seen[i].text.starts_with("discontinuity")) lost = lines.seen[i].text;
+        }
+        if (good || lost.empty() || run == 4) {
+            for (const auto& [ok, what] : got) expect(ok, what.c_str());
+            break;
+        }
+        std::printf("  run %d not counted: %s\n", run, lost.c_str());
+        cut();
+        card->displace_sound(0, false);
+        until(told("the move is real"));
+        until(locked);
+        std::this_thread::sleep_for(std::chrono::seconds(9));
+        cut();
+    }
 
     // The signal goes while the page holds a reading: it does not outlive it.
     card->displace_sound(0, false);
