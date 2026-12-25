@@ -608,6 +608,11 @@ struct Lane {
         return static_cast<int>(std::count_if(s.channels.begin(), s.channels.end(),
                                               [](const auto& c) { return c.status == analysis::Status::Locked; }));
     }
+    // The reopen after the launch: channels LOCKED when it was asked for, and
+    // whether the reader has got to it.
+    int launch_locked = 0;
+    bool launch_reopened = false;
+
     void forget_move() {
         locked_ms.clear();
         moved.reset();
@@ -655,6 +660,10 @@ constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 // adjusting. The last reading stays on show until the channels are LOCKED
 // again, but not longer than kHeldS after the sound is back.
 constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0;
+
+// From the reopen after the launch until its readings are back: usually, and at
+// most for the booting screen (what was LOCKED before may be gone).
+constexpr double kLaunchReadingsS = 17.0, kLaunchReadingsMaxS = 45.0;
 
 // Two inputs: units of each measured before the rest of the service has its
 // turn, at most (a frame and its sound are two: 1 s of input at 59.94). Each
@@ -1238,12 +1247,42 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (was.input == st2110::InputKind::Ip && ip_layout(was) != ip_layout(l.ip_now))
             lane_event(l, t, "2110 audio layout changed: " + l.ip_now.text);
     };
-    // While the launch reset is under way the page shows its booting screen.
+    // The inputs are reopened once, a while after the launch: by then the PC
+    // and the signals are settled, whatever happened to the inputs while they
+    // were not. The page shows its booting screen until that is done and its
+    // readings are back; the readings before it are in the status and the log.
+    bool reopen_due = cfg.startup_reopen_s > 0 && std::any_of(lanes.begin(), lanes.end(), [](const auto& l) {
+        return dynamic_cast<const decklink::DeckLinkSource*>(l->src) != nullptr;
+    });
+    bool launching = reopen_due;
+    const auto reopen_at = std::chrono::steady_clock::now() + std::chrono::duration<double>(cfg.startup_reopen_s);
+    auto check_startup = [&] {
+        if (!reopen_due || std::chrono::steady_clock::now() < reopen_at) return;
+        reopen_due = false;
+        for (auto& l : lanes)
+            if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src)) {
+                l->launch_locked = l->locked(l->an->snapshot());
+                l->launch_reopened = false;
+                card->distrust("the launch is over: reopening the input once more", true);
+            }
+    };
     auto booting = [&]() -> std::string {
-        for (const auto& lp : lanes)
-            if (const auto* card = dynamic_cast<const decklink::DeckLinkSource*>(lp->src); card && card->resetting())
-                return "Resetting the inputs";
-        return {};
+        const bool resetting = std::any_of(lanes.begin(), lanes.end(), [](const auto& l) {
+            const auto* card = dynamic_cast<const decklink::DeckLinkSource*>(l->src);
+            return card && card->resetting();
+        });
+        if (launching) {
+            const double left = std::chrono::duration<double>(reopen_at - std::chrono::steady_clock::now()).count();
+            // The reader can be seconds behind the card: what was LOCKED must
+            // be so again on this side of the reopen.
+            const bool back = !reopen_due && !resetting && std::all_of(lanes.begin(), lanes.end(), [](const auto& l) {
+                return l->launch_locked == 0 || (l->launch_reopened && l->locked(l->an->snapshot()) >= l->launch_locked);
+            });
+            launching = !back && left > -kLaunchReadingsMaxS;
+            const int n = static_cast<int>(std::ceil(left + kLaunchReadingsS));
+            if (launching) return n > 0 ? "Settling the inputs: readings in about " + std::to_string(n) + " s" : "Waiting for the readings";
+        }
+        return resetting ? "Resetting the inputs" : "";
     };
     auto status = [&](bool with_events) {
         Lane& l = ref_lane();
@@ -1525,16 +1564,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         out_seen = st;
     };
-    // Once, a while after the launch: by then the PC and the signals are
-    // settled, whatever happened to the inputs while they were not.
-    bool reopen_due = cfg.startup_reopen_s > 0;
-    const auto reopen_at = std::chrono::steady_clock::now() + std::chrono::duration<double>(cfg.startup_reopen_s);
-    auto check_startup = [&] {
-        if (!reopen_due || std::chrono::steady_clock::now() < reopen_at) return;
-        reopen_due = false;
-        for (auto& l : lanes)
-            if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src)) card->distrust("the launch is over: reopening the input once more", true);
-    };
     // An exception inside the analysis restarts the measurement instead of
     // ending the service (an appliance must keep running). Repeated
     // failures within a minute of stream time still end it.
@@ -1686,6 +1715,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     if (u.clock_restarted) {
                         l.input_utc.reset();
                         l.forget_move();
+                        l.launch_reopened = true;
                     }
                     l.held.reset();   // not the switch's doing: show what there is
                     break;

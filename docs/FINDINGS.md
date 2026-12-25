@@ -824,7 +824,9 @@ two minutes. On an ST 2110 card the output first sends a second of black and
 silence in another format. The inputs are reopened after two seconds of
 signal and once more a minute after the launch, each time with their sound
 stream switched off and on (6.9), which would also have cured the first of
-the two. Nothing is LOCKED during a reopen.
+the two. Nothing is LOCKED during a reopen. The page keeps its booting screen
+until the readings are back after the second one: once in 11 launches with two
+inputs both read -0.55 ms LOCKED until then (2026-12-25).
 
 ## 6.11 DeckLink IP HD Optical: what it reads by itself (2026-12-23)
 

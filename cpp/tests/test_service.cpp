@@ -914,7 +914,7 @@ void test_startup_reopen(const fs::path& root) {
         try {
             const auto m = json::parse(sh(url));
             const auto& ch = m.find("channels")->as_array();
-            again = src.stats().reopens > 1 && !ch.empty() && ch[0].string("status") == "LOCKED";
+            again = src.stats().reopens > 1 && !ch.empty() && ch[0].string("status") == "LOCKED" && m.string("booting") == "";
         } catch (const std::exception&) {
         }
     }
@@ -922,7 +922,8 @@ void test_startup_reopen(const fs::path& root) {
     stop = true;
     t.join();
     ws.stop();
-    int reopened = 0, before = 0, held = 0, after = 0, boot_launch = 0, boot_reopen = 0, boot_locked = 0;
+    int reopened = 0, before = 0, held = 0, after = 0, boot_launch = 0, boot_reopen = 0, boot_locked = 0, uncovered = 0;
+    int shown = 0;
     double raw_before = 0, raw_after = 1e9;
     std::istringstream is(out.str());
     for (std::string l; std::getline(is, l);) {
@@ -935,25 +936,27 @@ void test_startup_reopen(const fs::path& root) {
         if (v.string("type") != "status" || !ch || ch->as_array().empty()) continue;
         const auto& c = ch->as_array()[0];
         const bool locked = c.string("status") == "LOCKED";
-        if (!v.string("booting").value_or("").empty()) {   // the page covers itself with the boot screen
-            ++(reopened ? boot_reopen : boot_launch);
-            // On a busy PC what came before the reopen is still being read when
-            // the screen goes up: LOCKED, and right, until the event.
-            boot_locked += locked && (reopened || !before);
-        }
         if (!reopened && locked) { ++before; raw_before = c.number("raw_ms").value_or(0); }
         if (reopened && !after && !locked) ++held;
         if (reopened && locked && held) { ++after; raw_after = c.number("raw_ms").value_or(1e9); }
+        if (after && v.string("booting").value_or("").empty()) ++shown;
         if (reopened && locked && !held) expect(false, "a channel stayed LOCKED through the reopen");
+        if (!v.string("booting").value_or("").empty()) {   // the page covers itself with the boot screen
+            ++(reopened ? boot_reopen : boot_launch);
+            boot_locked += locked && !reopened;
+        } else if (!after || !locked) {
+            ++uncovered;
+        }
     }
     expect(reopened == 1 && src.stats().reopens == 2 && card->sound_restarts() == 2,
            "reopened once after the start and once more, each time with the sound stream switched");
     expect(before > 0 && held > 0 && after > 0, "LOCKED (" + std::to_string(before) + " status lines), then not (" +
                                                     std::to_string(held) + "), then LOCKED again (" + std::to_string(after) + ")");
     expect(std::fabs(raw_before - raw_after) < 0.05, "the same reading before and after");
-    expect(boot_launch > 0 && boot_reopen > 0 && boot_locked == 0 && boot_launch + boot_reopen < before,
-           "booting shown at the launch (" + std::to_string(boot_launch) + " status lines) and the reopen (" +
-               std::to_string(boot_reopen) + "), and at no other time");
+    expect(boot_launch > 0 && boot_reopen > 0 && boot_locked > 0 && uncovered == 0 && shown > 0,
+           "booting from the launch (" + std::to_string(boot_launch) + " status lines, " + std::to_string(boot_locked) +
+               " with readings) until the readings are back after the reopen (" + std::to_string(boot_reopen) + "), " +
+               std::to_string(uncovered) + " gaps");
 }
 
 int main(int argc, char** argv) {
