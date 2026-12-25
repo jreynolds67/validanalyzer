@@ -551,7 +551,7 @@
           display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .8em;
           font: 600 28px system-ui, -apple-system, sans-serif; letter-spacing: .02em; }
   #boot[hidden] { display: none; }
-  #boot .sub { font-size: 15px; font-weight: 400; color: #8b949e; }
+  #boot .sub { font-size: 15px; font-weight: 400; font-variant-numeric: tabular-nums; color: #8b949e; }
   #boot .dots::after { content: ""; animation: boot-dots 1.5s steps(4) infinite; }
   @keyframes boot-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
   /* ==== One look for the whole page (Jack, Dec 17) ====
@@ -620,7 +620,7 @@
 </style>
 </head>
 <body>
-<div id="boot"><div>VALID system is booting<span class="dots"></span></div><div class="sub" id="boot-sub">Connecting to the analyzer</div></div>
+<div id="boot"><div>VALID system is booting<span class="dots"></span></div><div class="sub" id="boot-sub">Connecting</div></div>
 <main class="stage-wrap">
   <!-- Full-picture layout: the picture fills the stage and the readings
        sit over its lower edge, like a broadcast test-signal monitor. Full
@@ -1074,6 +1074,23 @@ function render(s) {
   draw(s);
 }
 
+// The booting screen's line. A countdown ("Ready in 1:20") runs on by itself
+// while the analyzer is busy opening the card and sends nothing.
+let bootEnd = null;
+function bootLine(text) {
+  const m = /^Ready in (\d+):(\d\d)$/.exec(text);
+  const end = m ? Date.now() + (60 * m[1] + +m[2]) * 1000 : null;
+  if (end === null || bootEnd === null || Math.abs(end - bootEnd) > 1500) {
+    bootEnd = end;
+    $("boot-sub").textContent = text;
+  }
+}
+setInterval(() => {
+  if (bootEnd === null || $("boot").hidden) return;
+  const left = Math.ceil((bootEnd - Date.now()) / 1000);
+  $("boot-sub").textContent = left > 0 ? `Ready in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Almost ready";
+}, 250);
+
 // One status on screen. Anything it lacks (all of it, before the analyzer's
 // first status or after clearReadings()) shows as a placeholder.
 function draw(s) {
@@ -1081,8 +1098,8 @@ function draw(s) {
   // Boot screen until the analyzer is ready (an ERROR/REFUSED state shows
   // the page, so its banner can be read).
   $("boot").hidden = stopped || (!s.calibrating && !s.booting);
-  if (s.booting) $("boot-sub").textContent = s.booting;
-  else if (s.calibrating) $("boot-sub").textContent = "Calibrating the built-in generator's path at 0 offsets";
+  if (s.booting) bootLine(s.booting);
+  else if (s.calibrating) $("boot-sub").textContent = "Calibrating";
   $("b-refused").textContent = s.error || "";   // why there is no input, or why it stopped
   $("b-refused").classList.toggle("show", !!s.error);
   const out = s.output || {};
