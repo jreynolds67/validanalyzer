@@ -976,12 +976,22 @@ height; at row 360, ending at column 1280, it is 720p in a 1080 frame, at row
 FORMAT_MISMATCH and what to do, the measurement starts again, and Latency and
 Content are withheld.
 
-**Not covered.** Tested with a mock card and simulated pictures only, not yet
-on the card. A source at half the picture rate in the same raster, such as
-1080p29.97 into a 1080p59.94 input, does not show in the picture: with every
-picture repeated the reader locks 8.3 ms away. Whether the card delivers it
-like that is not known. Nor is it known how it lays another format into a
-1080i input. A signal without the flash line is not judged.
+**On the card** (about 20 changes, 6 starts). A new description is followed in
+3 to 4 s, and 16 channels are LOCKED again after 30 to 32 s at the usual
+value; the other input is interrupted once and returns to its value. An input
+that starts on a source already in another format follows it in about 3 s.
+With a wrong description FORMAT_MISMATCH names the right format 8 to 10 s
+after the input is opened, nothing is LOCKED, and it goes 3 to 4 s after the
+right description. A 1080i input given a progressive picture gets none from
+the card: no input.
+
+**Not covered.** A source at half the picture rate in the same raster does not
+show in the picture. Simulated with every picture repeated, 1080p29.97 in a
+1080p59.94 input locks 8.3 ms away. On the card nothing was LOCKED in 55 s
+(34 s the longest stretch without a reset), but there is no warning either.
+A signal without the flash line is not judged. Two inputs on one multicast
+with different descriptions disturb each other: the rightly described one said
+FORMAT_MISMATCH too. Give both the same description.
 
 ## 7. Not yet verified
 

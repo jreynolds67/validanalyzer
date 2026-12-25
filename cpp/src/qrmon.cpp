@@ -217,6 +217,10 @@ void Monitor::epoch(std::int64_t video_ns, std::optional<std::int64_t> audio_ns)
     for (auto& x : epochs_)
         if (std::llabs(x.video_ns - video_ns) < kSameEpochNs) e = &x;
     if (!e) {
+        // Older than all of a full list: the clock was set back, or stream
+        // time was put on it anew. The events kept lie ahead of the present
+        // ones, which would find no room.
+        if (epochs_.size() >= 2 * kTimingCycles && video_ns < epochs_.front().video_ns) epochs_.clear();
         epochs_.push_back({video_ns, {}});
         std::sort(epochs_.begin(), epochs_.end(), [](const Epoch& a, const Epoch& b) { return a.video_ns < b.video_ns; });
         while (epochs_.size() > 2 * kTimingCycles) epochs_.pop_front();
