@@ -2,8 +2,8 @@
 //
 //   valid generate [options] OUTPUT
 //
-// File output stands in for the DeckLink output stream until hardware is
-// available; `valid analyze OUTPUT` measures the result.
+// Needs no card; `valid analyze OUTPUT` measures the result. The generator
+// goes out of a DeckLink with "output" in the config of `valid run`.
 #include "valid/gen/cli.hpp"
 
 #include <cmath>

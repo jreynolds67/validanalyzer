@@ -32,15 +32,25 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 | User interface | Web UI served by `valid run` (spec §9.1–9.2): live channel view, events, UNCAL handling, live preview with geometry overlay, and a controls framework (restart, log marker, preview rate, colour and size). The Python desktop GUI (`python_deprecated/filemode/gui`) is retired. |
 | File input mode | Done in C++ (`valid run` with a file input, `valid analyze`). The Python file tools are kept, frozen, in `python_deprecated/filemode/`. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
-| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), DeckLink input (mock-tested), embedded web UI. Next: run on a real card, `valid calibrate`. |
-| M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Also done: DeckLink playout (mock-tested), loopback self-calibration at start, BLITS roles, voice idents and a MatchBox-style QR beacon. Next: genlock (needs the card). |
+| M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), DeckLink input (in use on a DeckLink IP HD Optical since 2026-12-23), embedded web UI. Next: `valid calibrate`. |
+| M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Also done: DeckLink playout (in use on the card since 2026-12-23), loopback self-calibration at start, BLITS roles, voice idents and a MatchBox-style QR beacon. Next: show whether the output is locked to house reference. |
 | M5–M7 | Not started |
 
 ### Known issues and next steps
 
-- **Never run on Windows hardware.** CI compiles everything on
-  windows-latest and runs the whole test suite there (`ctest.yml`), but no
-  Windows PC or DeckLink card has run it yet.
+- **Not calibrated on the card.** Looped from output to input, the DeckLink
+  IP HD Optical reads 0.73 to 0.79 ms in every format. That is the card's own
+  and stays in every reading until `K_cal` is measured (`docs/FINDINGS.md`
+  6.11).
+- **The card disturbs received sound in several ways** and reports none of
+  them: a repeated packet two to three times a second, sound put out of place
+  by a short break, by a badly timed picture copy or from the launch.
+  `docs/FINDINGS.md` 6.8 to 6.12 has what was measured, what VALID does about
+  each, and what is still not explained.
+- **Two inputs leave the appliance PC little room** (Xeon E5-1650 v3). A
+  heavy program beside VALID makes it withhold both readings until it stops.
+- **No long run on the card yet.** The 24 h soak (spec §11 item 1) is still
+  to do.
 - **Brief NO TONE on channels 13 and 15 after a file loop.** Seen once.
   Likely cause (fixed Dec 2026): silence was decided on the first audio
   packet after a reset, which can fall inside a gap. Not reproduced since.
@@ -55,11 +65,11 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 
 Next steps (not yet prioritized):
 
-1. **Run on the DeckLink IP card** (critical path, M4 exit: a live generator
-   reads stable numbers). Capture and playout are written and mock-tested.
-2. **Windows appliance**: first run on a Windows PC, then a service wrapper.
-3. **`valid calibrate`**: measure and store K_cal per format and input type,
+1. **`valid calibrate`**: measure and store K_cal per format and input type,
    with a web UI page, so the UI shows real offsets instead of UNCAL.
+2. **A long run on the card**, a day or more, one and two inputs.
+3. **Reference status**: show whether the card's output is locked to house
+   reference (spec §15.3).
 
 ## Setup
 
@@ -161,7 +171,8 @@ common settings. Settings it leaves out:
 ### DeckLink input and generator output (spec §5.2, §15.3)
 
 `"input": {"type": "decklink", "device": "0", "mode": "1080p59.94", "channels": 16}`
-captures from a card; a top-level `"output": {"type": "decklink", "device": "0", ...}`
+captures from a card (the DeckLink IP HD Optical took 2, 8 and 16 channels
+and refused 4, 32 and 64); a top-level `"output": {"type": "decklink", "device": "0", ...}`
 plays the generator out (same generator settings as the loopback input).
 `valid devices` lists the devices and their ids. The device `"mock"` is a
 software card whose output is wired to its own input, so
@@ -244,8 +255,7 @@ says why, even while the card is locked to PTP.
 
 `valid generate [options] OUTPUT` renders the VALID signal to a file
 (default 1080p59.94, FFV1 10-bit 4:2:2 with 16 × 24-bit PCM); `valid
-generate --help` lists every option. It stands in for the DeckLink output
-until hardware arrives.
+generate --help` lists every option. It needs no card.
 
 - **Background:** SMPTE RP 198 check field ("pathological") by default —
   equalizer field Y 198h / C 300h over the top half, PLL field Y 110h /

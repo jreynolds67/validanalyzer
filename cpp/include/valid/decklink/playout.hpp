@@ -44,10 +44,11 @@ struct PlayoutOptions {
     int preroll_frames = 60;            // at most kMaxPrerollS of them are used (spec 15.3)
     SendMode send = SendMode::Auto;     // how pictures reach the card (card.hpp)
     // UTC for the QR beacon (gen/qr_beacon.hpp): now, and the clock's
-    // quality. Frame k is taken to leave at playback start + k frames,
-    // corrected from when the card reports frames done (its clock against
-    // UTC, and NTP corrections), unless the card gives output RTP
-    // timestamps (ST 2110): then from those, on PTP.
+    // quality. Frame k is taken to leave k frames into the card's own stream
+    // clock (Output::stream_time_s), read against UTC once a second. A card
+    // that does not give it: playback start + k frames, corrected from when
+    // it reports frames done. One that gives output RTP timestamps: from
+    // those, on PTP (the DeckLink IP HD Optical does not).
     std::function<std::int64_t()> utc_now;
     std::function<utc::Quality()> utc_quality;
 };

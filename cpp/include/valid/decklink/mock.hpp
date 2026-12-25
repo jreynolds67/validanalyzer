@@ -41,12 +41,14 @@ struct MockOptions {
     int late_audio_every = 0;
     std::string name = "Mock DeckLink (loopback)";
     // ST 2110 model: stamp every captured frame with the 90 kHz RTP
-    // timestamp a PTP-locked card would give (valid/transport.hpp). Card
+    // timestamp the SDK describes for a PTP-locked card (valid/transport.hpp;
+    // the DeckLink IP HD Optical does not give it). Card
     // tick 0 is put on the PTP frame grid from the host clock; the source's
     // frames sit ptp_offset_ns after the grid (+ = late against house timing).
     bool ptp = false;
     long long ptp_offset_ns = 0;
-    // Act as an ST 2110 card: each output completion carries an RTP
+    // An ST 2110 card as the SDK describes it (the DeckLink IP HD Optical
+    // gives no output timestamps): each output completion carries an RTP
     // timestamp, PTP being the system clock plus st2110_clock_offset_ns, and each
     // frame leaving output_latency_ns after its tick.
     bool st2110 = false;
