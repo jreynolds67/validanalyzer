@@ -25,6 +25,7 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <thread>
 #include <utility>
@@ -306,15 +307,17 @@ public:
     struct Part {
         const char* sent;
         bool told;          // the card was told: the input follows
-        int cycles;
+        int cycles;         // at least
+        std::function<bool()> done = {};   // goes on by whole cycles until then, to kMaxCycles
     };
+    static constexpr int kMaxCycles = 60;
     explicit Changing(std::vector<Part> parts) : parts_(std::move(parts)) { fmt_ = open(parts_.front()); }
     profile::InputFormat format() const override { return fmt_; }
     std::string describe() const override { return "changing card"; }
     const char* source_class() const override { return "mock"; }
     source::Unit next() override {
         for (;;) {
-            source::Unit u = interrupted() ? source::Unit{} : gen_->next();
+            source::Unit u = interrupted() || over() ? source::Unit{} : gen_->next();
             if (u.kind == source::Unit::Kind::End) {
                 if (interrupted() || ++at_ == parts_.size()) return {};
                 base_ = end_ + 1.001;
@@ -331,6 +334,7 @@ public:
             }
             u.t_s += base_;
             end_ = std::max(end_, u.t_s);
+            frames_ += u.kind == source::Unit::Kind::Frame;
             if (u.kind == source::Unit::Kind::Frame && (u.frame.width != fmt_.width || u.frame.height != fmt_.height)) {
                 // Line by line into the frame there is; the rest stays.
                 frame_.resize(std::size_t(fmt_.width) * fmt_.height, 90);
@@ -344,13 +348,19 @@ public:
     }
 
 private:
+    bool over() const {
+        const auto& p = parts_[at_];
+        const long long n = frames_ - 60;
+        return p.done && n >= 240LL * p.cycles && n % 240 == 0 && p.done();
+    }
     profile::InputFormat open(const Part& p) {
         gen::GeneratorConfig g;
         g.format = gen::find_format(p.sent);
         g.audio.global_offset_ms = 7.0;
         gen::LoopbackOptions o;
         o.realtime = false;
-        o.max_frames = 60 + 240LL * p.cycles;
+        o.max_frames = 60 + 240LL * (p.done ? kMaxCycles : p.cycles);
+        frames_ = 0;
         gen_ = std::make_unique<gen::LoopbackSource>(g, o);
         return gen_->format();
     }
@@ -360,18 +370,48 @@ private:
     profile::InputFormat fmt_;
     std::vector<std::uint8_t> frame_;
     double base_ = 0, end_ = 0;
+    long long frames_ = 0;
+};
+
+// The service's lines, and how many LOCKED readings input 1 has by format.
+class Lines final : public std::streambuf {
+public:
+    std::string text() const { return all_; }          // once the service has ended
+    int locked(const std::string& format) {
+        std::lock_guard lk(m_);
+        return locked_[format];
+    }
+
+private:
+    int overflow(int c) override {
+        all_ += char(c);
+        if (c != '\n') { line_ += char(c); return c; }
+        const auto l = json::parse(line_);
+        line_.clear();
+        if (l.string("type") == "measurement" && l.string("status") == "LOCKED" && l.number("input").value_or(1) == 1) {
+            std::lock_guard lk(m_);
+            ++locked_[l.string("format").value_or("")];
+        }
+        return c;
+    }
+    std::mutex m_;
+    std::string all_, line_;
+    std::map<std::string, int> locked_;
 };
 
 void whole_service(const std::string& profiles, bool two) {
     // Read faster than real time, while the tones are searched for in the
-    // background: on a busy machine that alone can take cycles of a part.
-    Changing src({{"1080p59.94", true, 9}, {"720p59.94", true, 8}, {"1080p59.94", false, 5}, {"720p59.94", false, 5}});
+    // background: on a busy machine that alone can take most of a part, so a
+    // part goes on until every channel has been LOCKED for two cycles.
+    Lines lines;
+    const auto read = [&](const char* format) { return [&lines, format] { return lines.locked(format) >= 32; }; };
+    Changing src({{"1080p59.94", true, 9, read("1920x1080p59.94")}, {"720p59.94", true, 8, read("1280x720p59.94")}, {"1080p59.94", false, 5}, {"720p59.94", false, 5}});
     Changing other({{"720p59.94", true, 4}});
     service::Config cfg;
     cfg.profile_dir = profiles;
     cfg.status_interval_s = 0.5;
     std::atomic<bool> stop{false};
-    std::ostringstream out;
+    std::ostream out(&lines);
     std::vector<source::Source*> in{&src};
     if (two) in.push_back(&other);
     const auto sum = service::run(cfg, in, {&out}, stop);
@@ -380,7 +420,7 @@ void whole_service(const std::string& profiles, bool two) {
     std::map<std::string, int> locked;                    // by format
     double off_by = 0, cropped_from = -1, cropped_to = -1;
     int mismatched = 0, locked_while_cropped = 0;
-    std::istringstream is(out.str());
+    std::istringstream is(lines.text());
     for (std::string text; std::getline(is, text);) {
         const auto l = json::parse(text);
         const auto type = l.string("type").value_or(""), what = l.string("text").value_or("");
