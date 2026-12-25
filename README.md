@@ -189,6 +189,11 @@ shut down and switched on again with Fast Startup, only with Restart. On an
 ST 2110 card every launch also sends about a second of black in another
 format first (docs/FINDINGS.md 6.10).
 
+`mode` is the format to start with. When the source changes its format and the
+card is given the new stream description, the input follows by itself. When it
+is not, the page says FORMAT_MISMATCH: route the source again
+(docs/FINDINGS.md 6.14).
+
 Modes: 1080p59.94, 29.97, 24 and 23.98, 720p59.94 and 1080i59.94. The 25 and 50 Hz
 formats are refused in the config and by `valid generate` (`VideoFormat::offered`
 says how to bring them back). In 1080i the generator draws each field for its own moment, half a

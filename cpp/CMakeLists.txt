@@ -68,6 +68,7 @@ add_library(valid_core
   src/genbridge.cpp
   src/png.cpp
   src/meter.cpp
+  src/raster_check.cpp
   src/repeat_repair.cpp
   src/blits.cpp
   src/glass.cpp
@@ -357,6 +358,12 @@ set_tests_properties(timed_send PROPERTIES RUN_SERIAL TRUE)
 add_executable(test_input_group tests/test_input_group.cpp)
 target_link_libraries(test_input_group PRIVATE valid_decklink)
 add_test(NAME input_group COMMAND test_input_group)
+
+add_executable(test_format_change tests/test_format_change.cpp)
+target_link_libraries(test_format_change PRIVATE valid_core valid_decklink)
+add_test(NAME format_change_card COMMAND test_format_change "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" card)
+add_test(NAME format_change_service COMMAND test_format_change "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" service)
+add_test(NAME format_change_two_inputs COMMAND test_format_change "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" service two)
 
 add_executable(test_missing_sound tests/test_missing_sound.cpp)
 target_link_libraries(test_missing_sound PRIVATE valid_core valid_decklink)

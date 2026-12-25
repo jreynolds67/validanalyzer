@@ -16,6 +16,7 @@
 #include "valid/json.hpp"
 #include "valid/log_writer.hpp"
 #include "valid/profile.hpp"
+#include "valid/raster_check.hpp"
 #include "valid/st2110.hpp"
 #include "valid/dsp.hpp"
 #include <set>
@@ -571,6 +572,22 @@ struct Measured {
     std::vector<live::Event> events;
     std::vector<live::Measurement> readings;
     std::shared_ptr<const live::Snapshot> snapshot;   // when it may have changed
+    std::shared_ptr<const struct Reading> now;        // from this unit on: the input has another format
+    std::string other_raster;         // raster::Check::other()
+};
+
+// How an input of one format is read: chosen at the start, and again when a
+// card's input follows its source to another format.
+struct Reading {
+    profile::InputFormat fmt;
+    std::string format_short;         // "1080p59.94"
+    profile::SourceProfile prof;
+    bool use_valid = true, use_glass = true;
+    std::string no_valid_why;
+    profile::FormatCheck check;
+    bool overridden = false;
+    std::optional<calibration::Entry> kcal_valid, kcal_glass;
+    std::string glass_cfg_mode, glass_cal_mode;
 };
 
 // Rings when any input has something for the service thread.
@@ -596,20 +613,18 @@ constexpr double kSnapshotIntervalS = 0.1;
 // commands (on_reader) and reads what comes back (take_measured, snapshot).
 // Everything else is the service thread's. With one input the service thread
 // does both, one unit at a time.
-struct Lane {
+struct Lane : Reading {
     int index = 0;                    // 0-based
     source::Source* src = nullptr;
-    profile::InputFormat fmt;
     std::string src_class;
-    std::string format_short;         // "1080p59.94"
-    profile::SourceProfile prof;
-    bool use_valid = true, use_glass = true;
-    std::string no_valid_why;
-    profile::FormatCheck check;
-    bool overridden = false;
-    std::optional<calibration::Entry> kcal_valid, kcal_glass;
-    std::string glass_cfg_mode, glass_cal_mode;
+    // The measuring thread's, like `an`: a reader for an input that has
+    // changed its format, and how that one is read.
+    std::function<std::pair<std::shared_ptr<const Reading>, std::unique_ptr<live::AutoReader>>(const profile::InputFormat&)> read_as;
+    std::optional<int> coherence_ref; // the operator's, for the next reader too
+    raster::Check raster;
+    bool repairs = false;             // a card's 48 kHz sound
     std::unique_ptr<live::AutoReader> an;
+    std::string other_raster;         // the picture is in this format, not in fmt; empty: it fits
     utc::Timeline input_utc;          // stream time on this machine's clock, see utc_of()
     std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
     std::unique_ptr<ingest::Ingest> capture;
@@ -677,15 +692,24 @@ struct Lane {
         read_t = u.t_s < read_t - 1.0 ? u.t_s : std::max(read_t, u.t_s);
         try {
             switch (u.kind) {
-                case source::Unit::Kind::Frame: an->push_frame(u.frame, u.t_s); break;
+                case source::Unit::Kind::Frame: 
+                    an->push_frame(u.frame, u.t_s);
+                    if (!is_card(src_class)) break;
+                    raster.push(u.frame, u.t_s);
+                    if (raster.other() != other_seen) {
+                        other_seen = raster.other();
+                        // Nothing read from the picture before counts.
+                        if (!other_seen.empty()) an->restart("the picture is " + other_seen + ", not the input's format", u.t_s);
+                    }
+                    break;
                 case source::Unit::Kind::Audio: {
-                    if (u.missing) an->sound_missing(u.t_s, u.t_s + double(u.missing) / fmt.sample_rate);
-                    if (!is_card(src_class) || fmt.sample_rate != 48000) {
+                    if (u.missing) an->sound_missing(u.t_s, u.t_s + double(u.missing) / 48000);   // cards only
+                    if (!repairs) {
                         an->push_audio(u.audio, u.channels, u.t_s);
                         break;
                     }
                     const bool none = repeats.repaired() == 0;
-                    repeats.push(u.audio, u.channels, u.t_s, fmt.sample_rate, audio_to_reader());
+                    repeats.push(u.audio, u.channels, u.t_s, 48000, audio_to_reader());
                     out.first_repair = none && repeats.repaired() > 0;
                     repaired = repeats.repaired();
                     break;
@@ -693,6 +717,17 @@ struct Lane {
                 case source::Unit::Kind::Discontinuity:
                     flush_audio();
                     an->discontinuity(u.text, u.t_s);
+                    if (u.clock_restarted || u.format) {
+                        raster.reset();
+                        other_seen.clear();
+                    }
+                    if (u.format && read_as) {
+                        collect(out);   // the old reader's last words
+                        auto [now, reader] = read_as(*u.format);
+                        an = std::move(reader);
+                        if (coherence_ref) an->set_coherence_ref(coherence_ref);
+                        out.now = std::move(now);
+                    }
                     break;
                 case source::Unit::Kind::End: break;
             }
@@ -706,8 +741,9 @@ struct Lane {
         return out;
     }
     void collect(Measured& out) {
-        out.events = an->take_events();
-        out.readings = an->take_measurements();
+        for (auto& e : an->take_events()) out.events.push_back(std::move(e));
+        for (auto& m : an->take_measurements()) out.readings.push_back(std::move(m));
+        out.other_raster = other_seen;
     }
 
     // --- on the service thread ---
@@ -800,7 +836,7 @@ private:
                 }
                 out = measure(std::move(u));
             }
-            if (!todo.empty() || !out.error.empty() || !out.events.empty() || !out.readings.empty() ||
+            if (!todo.empty() || out.now || !out.error.empty() || !out.events.empty() || !out.readings.empty() ||
                 std::abs(read_t - snapshot_t) >= kSnapshotIntervalS) {
                 out.snapshot = std::make_shared<const live::Snapshot>(an->snapshot());
                 snapshot_t = read_t;
@@ -814,6 +850,7 @@ private:
     }
 
     double read_t = 0;                    // stream time measured so far
+    std::string other_seen;               // raster.other(), as last looked at
     std::shared_ptr<const live::Snapshot> latest;
     // Under bell->m:
     Bell* bell = nullptr;
@@ -935,7 +972,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         l->src = srcs[i];
         l->fmt = srcs[i]->format();
         l->src_class = srcs[i]->source_class();
-        l->format_short = short_format(l->fmt);
+        l->format_short = short_format(l->fmt);   // for fail()
         if (is_card(l->src_class)) {
             qrmon::Options q;
             q.background = true;
@@ -1010,45 +1047,109 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         return fail(kError, std::string("calibration: ") + e.what());
     }
 
-    for (auto& lp : lanes) {
-        Lane& l = *lp;
+    // How an input in this format is read. `refused`: why it cannot be; what
+    // is returned then shows the mismatch and times nothing. Uses only what
+    // does not change after the start: any thread. Throws on a bad profile.
+    const std::size_t inputs = srcs.size();
+    const auto choose = [&cfg, &cal, input_name](const Lane& l, const profile::InputFormat& fmt, std::string& refused) {
+        Reading r;
+        r.fmt = fmt;
+        r.format_short = short_format(fmt);
         // Profile: explicit, or selected from a directory by the input format.
         // Readers: AUTO runs both and shows whichever signal is present;
         // VALID or GLASS pins one. The VALID reader needs a source profile;
         // in AUTO, an input no profile covers (a 720p30 camera) reads Glass only.
-        l.use_valid = cfg.mode != "GLASS";
-        l.use_glass = cfg.mode != "VALID";
-        try {
-            if (!l.use_valid) {
-                // Glass only: no clock to profile.
-            } else if (!cfg.profile_path.empty()) {
-                l.prof = profile::load(cfg.profile_path);
-            } else if (!cfg.profile_dir.empty()) {
-                std::vector<std::string> report;
-                auto sel = profile::select(cfg.profile_dir, l.fmt, &report);
-                if (!sel) {
-                    std::string why = "no profile in '" + cfg.profile_dir + "' matches " + input_name(l) + "input " + l.fmt.describe();
-                    for (const auto& r : report) why += "; " + r;
-                    if (!l.use_glass) return fail(kRefused, why);
-                    l.use_valid = false;
-                    l.no_valid_why = why;
+        r.use_valid = cfg.mode != "GLASS";
+        r.use_glass = cfg.mode != "VALID";
+        if (!r.use_valid) {
+            // Glass only: no clock to profile.
+        } else if (!cfg.profile_path.empty()) {
+            r.prof = profile::load(cfg.profile_path);
+        } else if (!cfg.profile_dir.empty()) {
+            std::vector<std::string> report;
+            auto sel = profile::select(cfg.profile_dir, fmt, &report);
+            if (!sel) {
+                std::string why = "no profile in '" + cfg.profile_dir + "' matches " + input_name(l) + "input " + fmt.describe();
+                for (const auto& p : report) why += "; " + p;
+                if (r.use_glass) {
+                    r.use_valid = false;
+                    r.no_valid_why = why;
                 } else {
-                    l.prof = *sel;
+                    refused = why;
                 }
             } else {
-                l.use_valid = false;
-                l.no_valid_why = "no profile configured";
+                r.prof = *sel;
             }
-        } catch (const std::exception& e) {
-            return fail(kError, std::string("profile: ") + e.what());
+        } else {
+            r.use_valid = false;
+            r.no_valid_why = "no profile configured";
         }
         // K_cal keys: Glass calibrates per phone model (spec 8.3). The model
         // comes from the phone's own QR code (field 03) once one is read; until
         // then from the config's glass.phone_model, if any.
-        l.glass_cfg_mode = cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
-        l.glass_cal_mode = l.glass_cfg_mode;
-        if (l.use_valid) l.kcal_valid = cal.find("VALID", l.fmt.video_key(), l.src_class);
-        if (l.use_glass) l.kcal_glass = cal.find(l.glass_cal_mode, l.fmt.video_key(), l.src_class);
+        r.glass_cfg_mode = cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
+        r.glass_cal_mode = r.glass_cfg_mode;
+        if (r.use_valid) r.kcal_valid = cal.find("VALID", fmt.video_key(), l.src_class);
+        if (r.use_glass) r.kcal_glass = cal.find(r.glass_cal_mode, fmt.video_key(), l.src_class);
+        r.check = r.use_valid ? profile::check(r.prof, fmt) : profile::FormatCheck{};
+        if (!r.use_valid) r.check.ok = true;
+        if (!r.check.ok && !cfg.allow_profile_mismatch && refused.empty()) {
+            refused = "profile '" + r.prof.name + "' does not match " + input_name(l) + "input " + fmt.describe();
+            for (const auto& p : r.check.problems) refused += "; " + p;
+        }
+        r.overridden = !r.check.ok && cfg.allow_profile_mismatch;
+        return r;
+    };
+    const auto make_reader = [&cfg, inputs](const Lane& l, const Reading& r) {
+        live::Config lc;
+        lc.profile = r.prof;
+        lc.format = r.fmt;
+        lc.allow_profile_mismatch = cfg.allow_profile_mismatch;
+        lc.filter_window = cfg.filter_window;
+        lc.analysis_interval_s = cfg.analysis_interval_s;
+        lc.video_window_cycles = cfg.video_window_cycles;
+        lc.background_estimates = is_card(l.src_class);
+        // Several inputs: a small fixed set each, together half the machine's
+        // threads for the passes and one more each for the tone estimates.
+        // With a full set each (8 + 3) their bursts filled every core of the
+        // appliance PC (12 threads), and in 10 minutes with both inputs
+        // searching again and again 9 pictures came in without sound and 17
+        // went out late; with 3 + 1, none.
+        if (inputs > 1) {
+            lc.analysis_threads = std::clamp(int(std::thread::hardware_concurrency() / 2 / inputs), 1, 8);
+            lc.estimate_threads = 1;
+        }
+        std::unique_ptr<live::Analyzer> valid_reader;
+        std::unique_ptr<glass::Analyzer> glass_reader;
+        if (r.use_glass) {
+            glass::Config gc;
+            gc.format = r.fmt;
+            gc.distance_m = cfg.glass_distance_m;
+            gc.shutter_fraction = cfg.glass_shutter_fraction;
+            gc.roi = cfg.glass_roi;
+            gc.filter_window = std::min(cfg.filter_window, 3);  // Glass sessions are short: 3 cycles = 12 s
+            glass_reader = std::make_unique<glass::Analyzer>(gc);
+        }
+        if (r.use_valid) valid_reader = std::make_unique<live::Analyzer>(lc);
+        return std::make_unique<live::AutoReader>(std::move(valid_reader), std::move(glass_reader));
+    };
+    auto say_uncal = [&](const Lane& l, double t) {
+        if (!l.no_valid_why.empty()) lane_event(l, t, "VALID reader off (" + l.no_valid_why + "); reading MatchBox Glass only");
+        if (l.use_valid && !l.kcal_valid && !l.self_cal)
+            lane_event(l, t, "no K_cal for VALID " + l.fmt.video_key() + " from a " + l.src_class + " source: readings are UNCAL");
+        if (l.use_glass && !l.kcal_glass)
+            lane_event(l, t, "no K_cal for " + l.glass_cal_mode + " " + l.fmt.video_key() + " from a " + l.src_class +
+                                 " source: Glass readings are UNCAL");
+    };
+
+    for (auto& lp : lanes) {
+        Lane& l = *lp;
+        std::string refused;
+        try {
+            static_cast<Reading&>(l) = choose(l, l.src->format(), refused);
+        } catch (const std::exception& e) {
+            return fail(kError, std::string("profile: ") + e.what());
+        }
         const auto& kcal = l.use_valid ? l.kcal_valid : l.kcal_glass;  // the start line's
 
         {
@@ -1063,15 +1164,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             else s.add_null("k_cal_ms").add("calibration", cal.path.empty() ? "none" : cal.path);
             write(s, "start");
         }
-        l.check = l.use_valid ? profile::check(l.prof, l.fmt) : profile::FormatCheck{};
-        if (!l.use_valid) l.check.ok = true;
-        if (!l.check.ok && !cfg.allow_profile_mismatch) {
-            std::string why = "profile '" + l.prof.name + "' does not match " + input_name(l) + "input " + l.fmt.describe();
-            for (const auto& p : l.check.problems) why += "; " + p;
-            return fail(kRefused, why);
-        }
-        l.overridden = !l.check.ok;
-        if (!l.no_valid_why.empty()) lane_event(l, 0.0, "VALID reader off (" + l.no_valid_why + "); reading MatchBox Glass only");
+        if (!refused.empty()) return fail(kRefused, refused);
         // The built-in generator calibrates itself (Jack, Dec 14) from the
         // live stream: every offset, inversion and phase shift goes to 0 and
         // offset/tone changes are refused until the reader has measured
@@ -1084,44 +1177,15 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             l.loopback->begin_hold();
             if (web) web->set_generator_lock(kSelfCalLock);
             lane_event(l, 0.0, "built-in generator: calibrating its path bias from the live stream, all offsets at 0; offset changes are locked until done");
-        } else if (l.use_valid && !l.kcal_valid) {
-            lane_event(l, 0.0, "no K_cal for VALID " + l.fmt.video_key() + " from a " + l.src_class + " source: readings are UNCAL");
         }
-        if (l.use_glass && !l.kcal_glass)
-            lane_event(l, 0.0, "no K_cal for " + l.glass_cal_mode + " " + l.fmt.video_key() + " from a " + l.src_class +
-                                   " source: Glass readings are UNCAL");
-
-        live::Config lc;
-        lc.profile = l.prof;
-        lc.format = l.fmt;
-        lc.allow_profile_mismatch = cfg.allow_profile_mismatch;
-        lc.filter_window = cfg.filter_window;
-        lc.analysis_interval_s = cfg.analysis_interval_s;
-        lc.video_window_cycles = cfg.video_window_cycles;
-        lc.background_estimates = is_card(l.src_class);
-        // Several inputs: a small fixed set each, together half the machine's
-        // threads for the passes and one more each for the tone estimates.
-        // With a full set each (8 + 3) their bursts filled every core of the
-        // appliance PC (12 threads), and in 10 minutes with both inputs
-        // searching again and again 9 pictures came in without sound and 17
-        // went out late; with 3 + 1, none.
-        if (lanes.size() > 1) {
-            lc.analysis_threads = std::clamp(int(std::thread::hardware_concurrency() / 2 / lanes.size()), 1, 8);
-            lc.estimate_threads = 1;
-        }
-        std::unique_ptr<live::Analyzer> valid_reader;
-        std::unique_ptr<glass::Analyzer> glass_reader;
-        if (l.use_glass) {
-            glass::Config gc;
-            gc.format = l.fmt;
-            gc.distance_m = cfg.glass_distance_m;
-            gc.shutter_fraction = cfg.glass_shutter_fraction;
-            gc.roi = cfg.glass_roi;
-            gc.filter_window = std::min(cfg.filter_window, 3);  // Glass sessions are short: 3 cycles = 12 s
-            glass_reader = std::make_unique<glass::Analyzer>(gc);
-        }
-        if (l.use_valid) valid_reader = std::make_unique<live::Analyzer>(lc);
-        l.an = std::make_unique<live::AutoReader>(std::move(valid_reader), std::move(glass_reader));
+        say_uncal(l, 0.0);
+        l.an = make_reader(l, l);
+        l.repairs = is_card(l.src_class) && l.fmt.sample_rate == 48000;
+        l.read_as = [&l, choose, make_reader](const profile::InputFormat& fmt) {
+            std::string why;   // the reader says the same: PROFILE_MISMATCH
+            auto r = std::make_shared<const Reading>(choose(l, fmt, why));
+            return std::pair(r, make_reader(l, *r));
+        };
     }
     struct ReleaseOnExit {
         std::vector<std::unique_ptr<Lane>>* lanes;
@@ -1360,9 +1424,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             const auto now_utc = utc_of(l, t);
             json::Object in;
             const bool is_ref = &l == &rl;
+            // A QR code can be read in a picture that lies in the wrong frame,
+            // but nothing is known of when that picture came in.
+            const bool fits = l.other_raster.empty();
             in.add("input", l.index + 1).add("ref", is_ref).add("format", l.format_short)
-                .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(l.snapshot()->state))
-                .add("content_ms", qrmon::content_ms(*l.qr, *rl.qr), 1);
+                .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : !l.other_raster.empty() ? "FORMAT_MISMATCH" : live::state_name(l.snapshot()->state))
+                .add("picture_format", l.other_raster)
+                .add("content_ms", fits && rl.other_raster.empty() ? qrmon::content_ms(*l.qr, *rl.qr) : std::nullopt, 1);
             const auto* p = l.qr->primary();
             const bool reading = p && !l.ended && !l.stalled && t - p->last_seen_s <= kQrLockS;
             in.add("qr", reading).add("qr_time", reading && p->time_usable());
@@ -1372,7 +1440,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             std::optional<int> quality;
             int n = 0;
             bool clocks_disagree = false;
-            if (p && p->time_usable() && now_utc) {
+            if (fits && p && p->time_usable() && now_utc) {
                 const auto tm = l.qr->timing(*p, *now_utc);
                 latency = tm.video_ms;
                 n = tm.n;
@@ -1579,9 +1647,9 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         auto o = line("status");
         o.add_raw("coherence_ref", cref.str());
         o.add("input", l.index + 1).add("inputs", static_cast<int>(lanes.size()));
-        o.add("stream_t", t).add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(s.state)).add("mode", s.mode)
+        o.add("stream_t", t).add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : !l.other_raster.empty() ? "FORMAT_MISMATCH" : live::state_name(s.state)).add("mode", s.mode)
             .add("source", l.src_class)
-            .add("format", l.fmt.describe()).add("profile", glass_shown ? std::string() : l.prof.name)
+            .add("format", l.fmt.describe()).add("picture_format", l.other_raster).add("profile", glass_shown ? std::string() : l.prof.name)
             .add("profile_verified", l.prof.verified)
             .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal).add("booting", booting())
             .add("checking", l.moved || l.held)
@@ -1692,7 +1760,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             write(o, "control");
             if (a.id == "restart") {
                 for (auto& l : lanes)
-                    l->on_reader([an = l->an.get(), why = "operator restart (" + a.peer + ")", t = l->stream_t] { an->restart(why, t); });
+                    l->on_reader([l = l.get(), why = "operator restart (" + a.peer + ")", t = l->stream_t] { l->an->restart(why, t); });
             } else if (a.id == "marker") {
                 event(stream_t, "operator marker (" + a.peer + ")");
             } else if (a.id == "coherence_ref") {
@@ -1701,7 +1769,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     for (const auto& l : lanes)
                         if (ch && l->use_valid && (*ch < 1 || *ch > l->fmt.audio_channels))
                             throw std::invalid_argument("coherence reference channel out of range");
-                    for (auto& l : lanes) l->on_reader([an = l->an.get(), ch] { an->set_coherence_ref(ch); });
+                    for (auto& l : lanes) l->on_reader([l = l.get(), ch] {
+                        l->coherence_ref = ch;
+                        l->an->set_coherence_ref(ch);
+                    });
                 } catch (const std::exception& e) {
                     event(stream_t, std::string("coherence reference not changed: ") + e.what());
                 }
@@ -1872,6 +1943,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             return false;
         }
         const bool shown_now = &l == &ref_lane();
+        if (l.other_raster != done.other_raster) {
+            l.other_raster = done.other_raster;
+            lane_event(l, u.t_s, l.other_raster.empty()
+                                     ? "the picture fits the input's format, " + l.format_short
+                                     : "the picture is " + l.other_raster + ", but the card takes it for " + l.format_short +
+                                           ": the source changed its format and the card was not sent the new stream description. Route the source to this input again");
+        }
         if (u.t_s < l.stream_t - 1.0) {
             // Stream time restarted lower (a card's streams restarted):
             // the status timers follow it.
@@ -1919,12 +1997,24 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                         l.launch_reopened = true;
                     }
                     l.held.reset();   // not the switch's doing: show what there is
+                    if (done.now) {
+                        static_cast<Reading&>(l) = *done.now;
+                        const bool timed = l.use_valid && (l.check.ok || l.overridden);
+                        lane_event(l, u.t_s, "input format is now " + l.format_short + ", " +
+                                                 (timed ? "read with profile '" + l.prof.name + "'" : std::string("which no VALID profile covers")));
+                        say_uncal(l, u.t_s);
+                        l.forget_move();
+                        // Another picture altogether: its codes are looked for anew.
+                        qrmon::Options q;
+                        q.background = is_card(l.src_class);
+                        l.qr = std::make_unique<qrmon::Monitor>(q);
+                    }
                     break;
                 case source::Unit::Kind::End: break;
             }
         } catch (const std::exception& e) {
             analysis_failed(l, e.what());
-            l.on_reader([an = l.an.get(), t = l.stream_t] { an->restart("analysis error", t); });
+            l.on_reader([&l, t = l.stream_t] { l.an->restart("analysis error", t); });
         }
         if (!done.error.empty()) analysis_failed(l, done.error.c_str());
         check_startup();
@@ -1953,12 +2043,19 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         for (auto& lp : lanes) {
             Lane* l = lp.get();
             const bool card = is_card(l->src_class);
-            const std::size_t buffer = card ? ingest::live_buffer_bytes(cfg.buffer_s, queued_bytes_per_s(l->fmt), lanes.size(),
+            // A card's input can turn to a larger format while it runs.
+            double bytes_per_s = queued_bytes_per_s(l->fmt);
+            if (card) {
+                auto most = l->fmt;
+                most.width = 1920, most.height = 1080, most.fps_num = 60000, most.fps_den = 1001;
+                bytes_per_s = std::max(bytes_per_s, queued_bytes_per_s(most));
+            }
+            const std::size_t buffer = card ? ingest::live_buffer_bytes(cfg.buffer_s, bytes_per_s, lanes.size(),
                                                                         ingest::physical_memory_bytes())
                                             : kIngestBufferBytes;
             if (card) {
                 char b[96];
-                std::snprintf(b, sizeof b, "capture buffer: up to %.1f s (%.0f MB)", double(buffer) / queued_bytes_per_s(l->fmt),
+                std::snprintf(b, sizeof b, "capture buffer: up to %.1f s (%.0f MB)", double(buffer) / bytes_per_s,
                               double(buffer) / (1 << 20));
                 lane_event(*l, 0.0, b);
             }

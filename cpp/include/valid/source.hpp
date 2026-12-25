@@ -52,6 +52,9 @@ struct Unit {
     // present. Pictures and sound from before it still waiting to be measured
     // are not worth measuring: whoever holds some drops them.
     bool caught_up = false;
+    // Discontinuity: what follows is in this format (a card's input followed
+    // its source to another one). format() says the same from here on.
+    std::optional<profile::InputFormat> format;
 };
 
 class Source {

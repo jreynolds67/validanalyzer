@@ -13,6 +13,7 @@
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +21,7 @@
 #include <optional>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace valid;
@@ -249,9 +251,12 @@ int main(int argc, char** argv) {
     {
         gen::LoopbackSource p(config(0.0), opt);
         p.set_picture(gen::CircleMode::Bounce, false);
-        // The new frames build off-air; it goes on air at the next swap after that.
-        for (int n = 0; n < 40 * 240 && (p.change_pending() || p.settings().clock.circle != gen::CircleMode::Bounce);)
-            n += p.next().kind == source::Unit::Kind::Frame;
+        // The new frames build off-air, on low-priority threads; it goes on air
+        // at the next swap after that. So it is waited for by the clock: on a
+        // busy machine many cycles pulled at full speed go by before.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+        while ((p.change_pending() || p.settings().clock.circle != gen::CircleMode::Bounce) && std::chrono::steady_clock::now() < until)
+            if (p.next().kind == source::Unit::Kind::Frame) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         CHECK(p.settings().clock.circle == gen::CircleMode::Bounce && !p.settings().edge_markers);
         CHECK(!p.change_pending());
     }

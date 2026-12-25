@@ -19,8 +19,10 @@
 //     input's sound stream is switched off and on with it, and the sound is
 //     left out for the kSoundBackS that takes. The same is done once
 //     after the start (CaptureOptions::reopen_after_start_frames);
-//   - the card detects a different input format (the source keeps the
-//     configured mode: the profile was chosen for it);
+//   - the card detects a different input format: the input is closed and
+//     opened in that one (InputGroup::follow), and the unit says which it is.
+//     A format the card table does not have, or the card refuses, is reported
+//     and the input stays as it was;
 //   - a gap in frame stream time (the card dropped frames) or in audio
 //     packet time (audio no longer contiguous with the samples counted);
 //   - the queue overflowed because the reader fell behind: frames are
@@ -61,6 +63,9 @@ public:
     // a signal to protect. From next() of `s`.
     bool rest(DeckLinkSource& s);
     void wake(DeckLinkSource& s);   // opens it again
+    // The card says the source of `s` has another format: opens it in that
+    // one. All inputs are reopened together once it is steady. From next() of `s`.
+    void follow(DeckLinkSource& s);
     void add(DeckLinkSource& s);
     void remove(DeckLinkSource& s);
 
@@ -71,7 +76,7 @@ private:
 
 struct CaptureOptions {
     std::string device = "0";         // see open_card()
-    std::string mode = "1080p59.94";
+    std::string mode = "1080p59.94";  // to start with; the input follows its source
     int audio_channels = 16;
     // Frames buffered between the card callback and next(). The ingest
     // queue behind next() holds seconds more (ingest::live_buffer_bytes), at
@@ -100,7 +105,7 @@ public:
     DeckLinkSource(const DeckLinkSource&) = delete;
     DeckLinkSource& operator=(const DeckLinkSource&) = delete;
 
-    profile::InputFormat format() const override { return fmt_; }
+    profile::InputFormat format() const override;   // the present one
     std::string describe() const override;
     // "decklink" for hardware; "mock" for the software card, so a K_cal
     // measured through the mock is never applied to a real card (5.2a).
@@ -155,6 +160,7 @@ private:
         bool clock_restarted = false;  // see source::Unit
         bool caught_up = false;        // see source::Unit
         long long dropped = 0;         // caught_up: frames
+        std::optional<profile::InputFormat> format;  // see source::Unit
         std::int64_t host_ns = 0;  // see source::Unit::host_ns
         double base_s = 0;         // added to the card's stream time, see base_s_
     };
@@ -176,6 +182,7 @@ private:
     void switch_on();     // streams the card refused to switch on, from next()
     void restart();       // on failure reopen_error_ says why
     int fields() const { return mode_.progressive ? 1 : 2; }
+    void use_mode(const Mode& m);      // holds m_, or before the start: mode_ and what follows from it
     source::Unit picture(int field);   // of current_
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
@@ -210,6 +217,10 @@ private:
     double base_s_ = 0;       // stream time of the inputs closed so far
     double end_s_ = 0;        // end of the last frame on the card's stream clock
     std::string reopen_error_;
+    // The format the card detected, when it is not mode_, and since when.
+    std::optional<Mode> detected_;
+    std::chrono::steady_clock::time_point detected_from_;
+    std::string refused_;     // the format the card would not open
     // An input that keeps losing its signal is closed for a while, see
     // InputGroup::rest().
     std::deque<std::chrono::steady_clock::time_point> returns_;   // of the signal, lately

@@ -944,6 +944,55 @@ source or the card's own displacement (6.9) at the same moment still shows.
 The count is on the page (Settings, Status: Missing audio filled) and in the
 log (`audio_filled`).
 
+## 6.14 DeckLink IP HD Optical: the source changes its format (2026-12-25)
+
+A format converter feeding input 2 was switched by hand between 1080p59.94,
+1080i59.94 and 720p59.94.
+
+**The card is not told.** The card takes a stream for what its description
+(SDP) says. When the sender changes its format and the receiver is not given
+the new description, the card reports nothing and writes each line where the
+old description puts it. In a 1080p input, 720p lies in the top left corner
+and 1080i in the top half (its packets number the lines of a field 0 to 539);
+the rest of the frame keeps old pictures. No channel was LOCKED in the 4.5
+minutes this lasted. The QR code could still be read, so Latency showed a
+number. Back in 1080p59.94 the input read right again by itself.
+
+**The card is told.** It reports the new format and delivers no picture until
+the input is opened in it. VALID used to log that and wait.
+
+**What VALID does now.** A reported format is followed: after half a second
+the input is opened in it, a reader with that format's profile and `K_cal`
+takes over, and once the picture is steady all inputs are reopened together,
+for the reason in 6.8. So the other input loses its reading too, once. A
+format the card refuses, or VALID does not know, is logged and the input
+stays as it was. A format without a VALID profile (the 24 to 30 Hz ones) is
+shown but not timed.
+
+A picture in the wrong frame is found from the test signal itself
+(`raster_check.hpp`). The flash draws a line across the whole picture at half
+height; at row 360, ending at column 1280, it is 720p in a 1080 frame, at row
+270 it is 1080i. After two flashes that agree, the page says
+FORMAT_MISMATCH and what to do, the measurement starts again, and Latency and
+Content are withheld.
+
+**On the card** (about 20 changes, 6 starts). A new description is followed in
+3 to 4 s, and 16 channels are LOCKED again after 30 to 32 s at the usual
+value; the other input is interrupted once and returns to its value. An input
+that starts on a source already in another format follows it in about 3 s.
+With a wrong description FORMAT_MISMATCH names the right format 8 to 10 s
+after the input is opened, nothing is LOCKED, and it goes 3 to 4 s after the
+right description. A 1080i input given a progressive picture gets none from
+the card: no input.
+
+**Not covered.** A source at half the picture rate in the same raster does not
+show in the picture. Simulated with every picture repeated, 1080p29.97 in a
+1080p59.94 input locks 8.3 ms away. On the card nothing was LOCKED in 55 s
+(34 s the longest stretch without a reset), but there is no warning either.
+A signal without the flash line is not judged. Two inputs on one multicast
+with different descriptions disturb each other: the rightly described one said
+FORMAT_MISMATCH too. Give both the same description.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder

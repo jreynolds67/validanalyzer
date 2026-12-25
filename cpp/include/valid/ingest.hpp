@@ -50,6 +50,7 @@ struct OwnedUnit {
     std::string text;
     bool clock_restarted = false;      // see source::Unit
     bool caught_up = false;            // see source::Unit
+    std::optional<profile::InputFormat> format;   // see source::Unit
     std::string error;                 // End: the source threw this
 
     source::Unit view() const;

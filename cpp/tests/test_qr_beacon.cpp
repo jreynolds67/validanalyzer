@@ -229,6 +229,18 @@ void test_monitor() {
         expect(!qrmon::content_ms(no_qr, mon), "content: no reading for an input without the reference's QR source");
     }
 
+    {
+        // The clock steps back by more than the events kept reach: those
+        // from before the step go, and the present ones are kept.
+        qrmon::Monitor back;
+        constexpr std::int64_t kCycle = 4'004'000'000, kFrom = 1'700'000'000'000'000'000;
+        for (int k = 0; k < 12; ++k) back.epoch(kFrom + k * kCycle, kFrom + k * kCycle);
+        expect(back.picture_events().size() == 10 && back.picture_events().front() == kFrom + 2 * kCycle, "the last ten events are kept");
+        for (int k = 0; k < 2; ++k) back.epoch(kFrom - 100 * kCycle + k * kCycle, kFrom - 100 * kCycle + k * kCycle);
+        expect(back.picture_events() == std::vector<std::int64_t>{kFrom - 100 * kCycle, kFrom - 99 * kCycle},
+               "after a step back only the events since");
+    }
+
     // Glass: a synced timestamp code, a device code, an NTP-off code and
     // the tilt warning, from the notes, one after another at one place.
     const char* hexes[] = {
