@@ -334,7 +334,11 @@ set_tests_properties(generator_roundtrip PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_decklink tests/test_decklink.cpp)
 target_link_libraries(test_decklink PRIVATE valid_core valid_decklink)
-add_test(NAME decklink COMMAND test_decklink "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+foreach(part stepped realtime)
+  add_test(NAME decklink_${part} COMMAND test_decklink "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" ${part})
+endforeach()
+# Its mock cards run in real time, as service below.
+set_tests_properties(decklink_realtime PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(test_timed_send tests/test_timed_send.cpp)
 target_link_libraries(test_timed_send PRIVATE valid_decklink)

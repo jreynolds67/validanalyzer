@@ -11,17 +11,16 @@ import re
 import sys
 
 SECONDS = {
-    "decklink": 265, "generator_roundtrip": 230, "coherence": 210, "live_cuts": 200, "interlaced": 160,
-    "live_early_left": 160, "blits_live": 155, "glass": 140, "loopback": 140, "live_dropouts_mute": 72,
-    "live_dropouts_black": 55, "background": 48, "live_dropouts_swap": 47, "live_replay": 35, "transport": 33,
-    "qr_beacon": 31, "reference_vectors": 30, "live_dropouts_start": 28, "reference_analysis": 25,
-    "live_stability": 25, "live_dropouts_shift": 20, "blits": 16, "voice": 13, "gap_edge": 7, "input_group": 6,
-    "rotation_gamma": 400, "rotation_large": 260, "rotation_small": 255, "live_robust_noisy_picture": 360,
-    "live_robust_stream_stops": 78, "live_robust_tone_switch": 66, "live_robust_dropout_recovery": 60,
-    "live_robust_lost_picture": 37, "live_robust_voice_idents": 25, "live_robust_odd_channels": 23,
-    "live_robust_noisy_audio": 17,
+    "rotation_gamma": 345, "live_robust_noisy_picture": 300, "generator_roundtrip": 230, "live_cuts": 220,
+    "coherence": 205, "decklink_stepped": 200, "interlaced": 175, "glass": 170, "rotation_large": 170,
+    "loopback": 165, "rotation_small": 165, "blits_live": 160, "live_early_left": 150, "live_dropouts_mute": 110,
+    "live_robust_stream_stops": 95, "live_robust_dropout_recovery": 65, "live_robust_tone_switch": 60,
+    "live_dropouts_black": 60, "background": 57, "live_dropouts_swap": 54, "live_dropouts_start": 50,
+    "reference_vectors": 38, "reference_analysis": 36, "live_replay": 33, "transport": 28, "qr_beacon": 27,
+    "live_robust_lost_picture": 27, "live_stability": 26, "live_robust_voice_idents": 23, "live_dropouts_shift": 21,
+    "live_robust_noisy_audio": 18, "live_robust_odd_channels": 18, "voice": 18, "blits": 14,
     # Alone on the machine (RUN_SERIAL), so they count twice.
-    "service": 160, "web": 28, "timed_send": 16,
+    "service": 350, "decklink_realtime": 170, "web": 28, "timed_send": 17,
 }
 OTHER = 5
 
