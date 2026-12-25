@@ -164,7 +164,9 @@ static void capture() {
     for (const auto m : missing) std::printf("  filled %zu samples\n", m);
     for (const auto& s : notes) std::printf("  %s\n", s.c_str());
     CHECK(contiguous && silent);
-    CHECK(missing.size() == 3 && missing[0] / 2 == 400 && missing[1] / 2 == 801 && missing[2] / 2 == 400);
+    // A picture has 800 or 801 samples, two have 1601 or 1602: 800.8 on average.
+    const auto pictures = [](std::size_t m, int n) { return std::abs(double(m) - 800.8 * n) < 1; };
+    CHECK(missing.size() == 3 && pictures(missing[0], 1) && pictures(missing[1], 2) && pictures(missing[2], 1));
     CHECK(notes.size() == 2 && std::all_of(notes.begin(), notes.end(), [](const std::string& s) { return s.starts_with("audio packet time not contiguous"); }));
     CHECK(src.stats().sound_filled == 3 && src.stats().audio_gaps == 2);
 }
