@@ -1072,10 +1072,23 @@ position: (956.7, 546.8), 196.6 px.
 four such areas. The log names them when the clock is then found ("clock
 search: left out what else moved"). `live_robust_damaged_picture` holds it.
 
-**Not known:** why the title line changed on the card. 20 other picture faults
-were tried without the card (fields skipped, repeated or swapped, pictures
-shifted, black or grey). One black or half black picture still moves the
-circle by up to 6 px, which the hand band then takes up.
+**On the card,** with a saved title line, 1080i59.94, a new start each time:
+without the fix the position was wrong in 4 of 4 starts ((957, 546), radius
+197 px), with the fix it was right in 6 of 6 ((959.5, 539.5), 203 px), and the
+log named both halves of the title line.
+
+**Why the title line changed.** It is the start, not a fault in the output. The
+output begins with the generator's own settings. The saved text
+(`generator_text.json`) is applied after that as a change (`Panel::start` in
+`genpanel.cpp`), and the new pictures go out when they are ready. Pictures
+saved from the input show the clock without any text first, then the title and
+the two labels appear once, during the clock search. In 106 pictures saved
+later the title did not change at all. Without a saved text nothing changes, so
+a test without one does not show the fault.
+
+**Other picture faults** were tried without the card (20 kinds: fields skipped,
+repeated or swapped, pictures shifted, black or grey). One black or half black
+picture still moves the circle by up to 6 px, which the hand band then takes up.
 
 ## 7. Not yet verified
 
