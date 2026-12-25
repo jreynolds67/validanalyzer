@@ -37,7 +37,8 @@ struct Wire {
     std::atomic<bool> joined{false};     // by the other input joining its stream: only a switch while the input runs cures it
     std::atomic<int> refuse{0};          // times the card will not switch the sound stream on
     std::atomic<bool> off{false};        // so it is off
-    bool switched = false;               // the sound stream, before this start
+    std::atomic<bool> switched{false};   // the sound stream, before this start or while it runs
+    std::atomic<bool> runs{false};
 };
 
 struct Script {
@@ -86,18 +87,20 @@ public:
         s_.note(char('A' + i_));
         std::lock_guard lk(s_.wire[i_].m);
         s_.wire[i_].handler = &h;
+        s_.wire[i_].runs = true;
         s_.wire[i_].k = 0;
     }
     void stop() override {
         std::lock_guard lk(s_.wire[i_].m);
         if (s_.wire[i_].handler) s_.note(char('a' + i_));
         s_.wire[i_].handler = nullptr;
+        s_.wire[i_].runs = false;
     }
     bool can_restart_sound() const override { return true; }
     bool restart_sound() override {
         s_.note(char('1' + i_));
-        std::lock_guard lk(s_.wire[i_].m);
-        if (s_.wire[i_].handler) s_.wire[i_].joined = false;
+        // Not under the wire's m: the feeder holds it while it waits for the reader, who may be here.
+        if (s_.wire[i_].runs) s_.wire[i_].joined = false;
         s_.wire[i_].switched = !s_.wire[i_].joined;
         s_.wire[i_].off = s_.wire[i_].refuse > 0;
         if (!s_.wire[i_].off) return true;
