@@ -13,7 +13,7 @@
 //     order (skipped without ffmpeg).
 //  7. The in-app loopback, which cannot do interlaced, says so.
 //
-//   test_interlaced <docs/profiles dir>
+//   test_interlaced <docs/profiles dir> <tests/profiles dir>
 #include "valid/decklink/capture.hpp"
 #include "valid/decklink/mock.hpp"
 #include "valid/decklink/playout.hpp"
@@ -230,7 +230,6 @@ static void test_file(const std::string& i, const std::string& p) {
     source::FileOptions fo;
     fo.path = path.string();
     int pictures = 0, bad_lines = 0, bad_times = 0, bad_order = 0, run = 0;
-    long long compared = 0;
     {
         source::FileSource src(fo);
         const auto fmt = src.format();
@@ -249,11 +248,6 @@ static void test_file(const std::string& i, const std::string& p) {
             const gen::Frame want = gp.video_frame(pictures);
             for (int y = pictures % 2; y < fmt.height; y += 2)
                 for (int x = 0; x < fmt.width; ++x) {
-                    // Grey only: ffmpeg 8 reads the luma of coloured areas
-                    // differently, in progressive files as well.
-                    const size_t c = size_t(y) * fmt.width / 2 + x / 2;
-                    if (want.cb[c] != 512 || want.cr[c] != 512) continue;
-                    ++compared;
                     const double v = (want.y[size_t(y) * fmt.width + x] - 64) * 255.0 / 876.0;
                     if (std::abs(u.frame.at(x, y) - std::clamp(v, 0.0, 255.0)) > 2.1) { ++bad_lines; break; }
                 }
@@ -263,7 +257,6 @@ static void test_file(const std::string& i, const std::string& p) {
     std::error_code ec;
     std::filesystem::remove(path, ec);
     std::printf("  %s file: %d fields, %d line(s) differ\n", i.c_str(), pictures, bad_lines);
-    CHECK(compared > 1'000'000);
     CHECK(pictures == 2 * frames && bad_lines == 0 && bad_times == 0 && bad_order == 0);
 }
 
@@ -279,9 +272,9 @@ static bool refuses(F f) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "usage: test_interlaced <profiles dir>\n"); return 2; }
+    if (argc < 3) { std::fprintf(stderr, "usage: test_interlaced <profiles dir> <test profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_1080p5994.json";
-    const std::string prof50 = std::string(argv[1]) + "/valid8_1080p50.json";
+    const std::string prof50 = std::string(argv[2]) + "/valid8_1080p50.json";   // not offered, but the code stays
 
     test_fields("1080i59.94", "1080p59.94");
     test_fields("1080i50", "1080p50");

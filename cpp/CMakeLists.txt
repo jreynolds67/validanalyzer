@@ -362,7 +362,7 @@ add_test(NAME missing_sound COMMAND test_missing_sound "${CMAKE_CURRENT_SOURCE_D
 
 add_executable(test_interlaced tests/test_interlaced.cpp)
 target_link_libraries(test_interlaced PRIVATE valid_core valid_decklink)
-add_test(NAME interlaced COMMAND test_interlaced "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+add_test(NAME interlaced COMMAND test_interlaced "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles")
 
 add_executable(test_transport tests/test_transport.cpp)
 target_link_libraries(test_transport PRIVATE valid_core valid_decklink)
@@ -386,6 +386,10 @@ set_tests_properties(web PROPERTIES RUN_SERIAL TRUE)
 add_executable(test_single_instance tests/test_single_instance.cpp)
 target_link_libraries(test_single_instance PRIVATE valid_core)
 add_test(NAME single_instance COMMAND test_single_instance)
+
+add_executable(test_flash tests/test_flash.cpp)
+target_link_libraries(test_flash PRIVATE valid_core)
+add_test(NAME flash COMMAND test_flash)
 
 add_executable(test_meter tests/test_meter.cpp)
 target_link_libraries(test_meter PRIVATE valid_core)

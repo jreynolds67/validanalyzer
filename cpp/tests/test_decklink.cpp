@@ -420,6 +420,9 @@ static void test_handover() {
     CHECK(decklink::first_line_ns(kHost, 0, kFrame) == kHost - kFrame);
     CHECK(decklink::first_line_ns(kHost, 16'000'000, kFrame) == kHost - 16'000'000 - kFrame);
     CHECK(decklink::first_line_ns(kHost, 26'000'000, kFrame) == 0);
+    // An ST 2110 card holds a picture one frame more before it stamps it.
+    CHECK(decklink::first_line_ns(kHost, 2'000'000, kFrame, decklink::kHeldFramesIp) == kHost - 2'000'000 - 2 * kFrame);
+    CHECK(decklink::first_line_ns(kHost, 26'000'000, kFrame, decklink::kHeldFramesIp) == 0);
     CHECK(decklink::first_line_ns(kHost, -1'000, kFrame) == 0);
 
     // When frame 0's first line came in, from the raw frames of an input.
