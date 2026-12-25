@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <numeric>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -64,6 +65,7 @@ struct MockCard::State {
     };
     // displace_sound(): at first the card's, ending at a tick; then the signal's.
     long displaced = 0, displaced_signal = 0;
+    long after_restart = 0, after_next_restart = 0;   // misplace_restart()
     long long displaced_until = -1, sound_restarts = 0;
     static constexpr int kMaxCaptures = 4;
     Cap caps[kMaxCaptures];
@@ -266,7 +268,7 @@ struct MockCard::State {
                 k.audio.resize(std::size_t(f.audio_frames) * k.channels);
                 if (sig && !cable_pulled && !mismatch && c >= k.silent_until) {
                     const long long d = opt.audio_skew_samples + delay_samples(k) + displaced_signal +
-                                        (displaced_until < 0 || c < displaced_until ? displaced : 0);
+                                        (displaced_until < 0 || c < displaced_until ? displaced : after_restart);
                     read_audio(S(a0) - S(i0) - d, S(c + 1) - S(i0) - d, k.channels, k.audio.data());
                 } else {
                     std::fill(k.audio.begin(), k.audio.end(), 0);
@@ -387,6 +389,7 @@ public:
         std::lock_guard<std::mutex> lk(s_->m);
         if (!s_->ip) return false;
         ++s_->sound_restarts;
+        s_->after_restart = std::exchange(s_->after_next_restart, 0);
         s_->displaced_until = s_->tick + std::llround(2.1 * s_->mode.fps());
         if (slot_ >= 0) s_->caps[slot_].silent_until = s_->displaced_until;
         return true;
@@ -586,6 +589,12 @@ void MockCard::displace_sound(long samples, bool by_card) {
     }
     s_->displaced = samples;
     s_->displaced_until = -1;
+}
+
+void MockCard::misplace_restart(long samples) {
+    std::lock_guard<std::mutex> lk(s_->m);
+    s_->max_delay_samples = std::max<long long>(s_->max_delay_samples, std::abs(samples));
+    s_->after_next_restart = samples;
 }
 
 long long MockCard::sound_restarts() const {

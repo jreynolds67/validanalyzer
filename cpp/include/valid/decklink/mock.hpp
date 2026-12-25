@@ -105,6 +105,9 @@ public:
     // first), silent until then if the input runs. Not by the card: the
     // signal itself is so, for good.
     void displace_sound(long samples, bool by_card = true);
+    // The next Input::restart_sound() leaves the sound this much later, until
+    // the one after it.
+    void misplace_restart(long samples);
     long long sound_restarts() const;
     // The next pictures come without their sound, on every input, and it does
     // not come later either; what follows is in its place.

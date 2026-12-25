@@ -4,6 +4,7 @@
 #include "valid/decklink/capture.hpp"
 #include "valid/decklink/mock.hpp"
 #include "valid/blits.hpp"
+#include "valid/common_move.hpp"
 #include "valid/auto_reader.hpp"
 #include "valid/glass.hpp"
 #include "valid/qrmon.hpp"
@@ -659,6 +660,10 @@ struct Lane : Reading {
         std::optional<double> switched_s;   // the check is under way since
     };
     std::optional<Moved> moved;
+    // The card has put the sound somewhere else (check_moved): nothing is
+    // LOCKED until the inputs have been reopened, which is asked for once.
+    bool sound_wrong = false, reopen_asked = false;
+    std::optional<std::chrono::steady_clock::time_point> wrong_at;   // last asked for
     // What is shown while the sound is switched off and on, and until when.
     std::optional<live::Snapshot> held;
     double held_until_s = 0;
@@ -666,6 +671,9 @@ struct Lane : Reading {
     int locked(const live::Snapshot& s) const {
         return static_cast<int>(std::count_if(s.channels.begin(), s.channels.end(),
                                               [](const auto& c) { return c.status == analysis::Status::Locked; }));
+    }
+    analysis::Status shown(analysis::Status s) const {
+        return sound_wrong && s == analysis::Status::Locked ? analysis::Status::Acquiring : s;
     }
     // The reopen after the launch: channels LOCKED when it was asked for, and
     // whether the reader has got to it.
@@ -676,6 +684,7 @@ struct Lane : Reading {
         locked_ms.clear();
         moved.reset();
         held.reset();
+        sound_wrong = reopen_asked = false;
     }
 
     std::optional<calibration::Entry> kcal_for(std::string_view mode) const {
@@ -891,11 +900,12 @@ constexpr long long kSlowCopiesPerS = 5;
 // work can itself slow the copies, which must not go round in a circle.
 constexpr std::chrono::seconds kCopiesCalm{3}, kReopenWait{60};
 
-// All channels moved together: by this much, and by the same within this
-// (check_moved). A steady source varies by under 0.1 ms.
 // Latency this far below 0 is not measuring noise.
 constexpr double kLatencySlackMs = 2.0;
-constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
+// The card keeps received sound in blocks of 64 samples, and has moved it by
+// whole ones (docs/FINDINGS.md 6.16). Two frames at 59.94 are 1.6 samples off
+// whole blocks.
+constexpr double kCardBlock = 64, kCardBlockTol = 1.0;
 // The move is checked once no other came for this long: someone may be
 // adjusting. The last reading stays on show until the channels are LOCKED
 // again, but not longer than kHeldS after the sound is back.
@@ -1258,46 +1268,61 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     // change as it is; the picture and the reading go on meanwhile.
     auto check_moved = [&](Lane& l, const std::vector<live::Measurement>& ms) {
         auto* card = dynamic_cast<decklink::DeckLinkSource*>(l.src);
-        if (!card || !card->can_restart_sound()) return;
+        if (!card || !card->can_restart_sound() || l.sound_wrong) return;
         std::vector<const live::Measurement*> now;
-        std::vector<double> by;
-        double from = 0;
+        std::vector<ChannelStep> steps;
         for (const auto& m : ms) {
             if (m.status != analysis::Status::Locked) continue;
             now.push_back(&m);
             const auto it = l.locked_ms.find({m.family, m.channel});
-            if (it == l.locked_ms.end()) continue;
-            if (by.empty()) from = it->second;
-            by.push_back(m.delta_ms - it->second);
+            if (it != l.locked_ms.end()) steps.push_back({m.audio_epoch_s, it->second, m.delta_ms - it->second});
         }
-        const bool moved = !by.empty() && by.size() >= std::min<std::size_t>(2, l.locked_ms.size()) &&
-                           std::all_of(by.begin(), by.end(), [&](double b) {
-                               return std::abs(b) >= kMovedMs && std::abs(b - by.front()) <= kMovedAlikeMs;
-                           });
+        const ChannelStep* const moved = common_move(steps, l.locked_ms.size());
         char b[200];
         // The sound is silent at once and then right: no reading in between.
-        if (l.moved && l.moved->switched_s && !by.empty() && now.front()->audio_epoch_s > *l.moved->switched_s + 0.1) {
-            const double to = from + by.front();
-            const bool back = std::abs(to - l.moved->from_ms) < std::abs(l.moved->to_ms - l.moved->from_ms) / 2;
+        if (l.moved && l.moved->switched_s && !steps.empty() && steps.back().at_s > *l.moved->switched_s + 0.1) {
+            const double to = steps.back().from_ms + steps.back().by_ms;
             // One channel is enough here: the first ones LOCKED come alone.
-            if (std::abs(by.front()) < kMovedMs) std::snprintf(b, sizeof b, "the move is real: it is still there after switching the sound stream");
-            else std::snprintf(b, sizeof b, "%s: %+.2f ms corrected to %+.2f ms", back ? "the move was the card's doing" : "the reading changed with the sound stream switched", from, to);
-            lane_event(l, now.front()->audio_epoch_s, b);
+            if (std::abs(to - l.moved->to_ms) < kMovedMs) std::snprintf(b, sizeof b, "the move is real: it is still there after switching the sound stream");
+            else if (std::abs(to - l.moved->from_ms) < kMovedMs) std::snprintf(b, sizeof b, "the move was the card's doing: %+.2f ms corrected to %+.2f ms", l.moved->to_ms, to);
+            else {
+                // Neither: the switch itself has put the sound somewhere.
+                std::snprintf(b, sizeof b, "the sound came back out of place, at %+.2f ms after %+.2f and %+.2f ms: the inputs are reopened", to, l.moved->from_ms, l.moved->to_ms);
+                l.sound_wrong = true;
+            }
+            lane_event(l, steps.back().at_s, b);
             // The other channels of this cycle may still come.
             l.moved.reset();
             l.locked_ms.clear();
+        } else if (const double blocks = moved ? moved->by_ms * l.fmt.sample_rate / 1000 / kCardBlock : 0;
+                   moved && std::abs(blocks - std::round(blocks)) * kCardBlock <= kCardBlockTol &&
+                   (!l.wrong_at || std::chrono::steady_clock::now() - *l.wrong_at >= kReopenWait)) {
+            // Within kReopenWait the check below has to do.
+            std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once, %.0f of the card's blocks of sound: the inputs are reopened", moved->by_ms, std::abs(blocks));
+            lane_event(l, moved->at_s, b);
+            l.sound_wrong = true;
         } else if (moved) {
             if (!l.moved) {
-                std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once: to be checked once it is steady", by.front());
-                lane_event(l, now.front()->audio_epoch_s, b);
-                l.moved = Lane::Moved{from};
+                std::snprintf(b, sizeof b, "every channel moved by %+.2f ms at once: to be checked once it is steady", moved->by_ms);
+                lane_event(l, moved->at_s, b);
+                l.moved.emplace().from_ms = moved->from_ms;
             }
-            l.moved->to_ms = from + by.front();
-            l.moved->at_s = now.front()->audio_epoch_s;
+            l.moved->to_ms = moved->from_ms + moved->by_ms;
+            l.moved->at_s = moved->at_s;
         }
         for (const auto* m : now) l.locked_ms[{m->family, m->channel}] = m->delta_ms;
     };
     auto check_sound = [&](Lane& l) {
+        if (l.sound_wrong) {
+            l.moved.reset();
+            l.held.reset();
+            const auto now = std::chrono::steady_clock::now();
+            if (l.reopen_asked || (l.wrong_at && now - *l.wrong_at < kReopenWait)) return;
+            l.reopen_asked = true;
+            l.wrong_at = now;
+            dynamic_cast<decklink::DeckLinkSource*>(l.src)->distrust("the card has put the input's sound out of place");
+            return;
+        }
         if (l.held && (l.stream_t >= l.held_until_s || (!l.moved && l.locked(*l.snapshot()) >= l.locked(*l.held)))) l.held.reset();
         if (!l.moved) return;
         if (!l.moved->switched_s) {
@@ -1340,12 +1365,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             o.add("stream_t", m.audio_epoch_s).add("mode", m.mode).add("family", m.family).add("source", l.src_class)
                 .add("format", l.fmt.video_key()).add("channel", m.channel);
             if (const auto lb = label(m.channel); !lb.empty()) o.add("label", lb);
-            o.add("status", analysis::status_name(m.status)).add("calibrated", l.kcal_for(m.mode).has_value())
+            o.add("status", analysis::status_name(l.shown(m.status))).add("calibrated", l.kcal_for(m.mode).has_value())
                 .add("offset_ms", corrected(l, m.headline_ms, m.mode), 4).add("raw_ms", m.headline_ms, 4)
                 .add("cycle_raw_ms", m.delta_ms, 4).add("audio_epoch_s", m.audio_epoch_s, 6)
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (l.overridden) o.add("profile_overridden", true);
-            if (l.moved) o.add("checking", true);
+            if (l.moved || l.sound_wrong) o.add("checking", true);
             write(o, "measurement", l.index);
             // Absolute latency against QR event times (QR Notes part 7).
             if (const auto v = utc_of(l, m.video_epoch_s))
@@ -1574,7 +1599,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     auto status = [&](Lane& l, bool with_events) {
         const double t = l.stream_t;
         const auto ours = utc::quality(clock.status());
-        const auto s = l.held && !l.stalled ? *l.held : *l.snapshot();
+        auto s = l.held && !l.stalled ? *l.held : *l.snapshot();
+        for (auto& c : s.channels) c.status = l.shown(c.status);
         const auto& broles = s.blits;  // BLITS roles, groups and downmixes (live reader)
         std::optional<double> blits_period;
         const bool glass_shown = s.mode == "GLASS";
@@ -1662,7 +1688,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add("format", l.fmt.describe()).add("picture_format", l.other_raster).add("profile", glass_shown ? std::string() : l.prof.name)
             .add("profile_verified", l.prof.verified)
             .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal).add("booting", booting())
-            .add("checking", l.moved || l.held)
+            .add("checking", l.moved || l.held || l.sound_wrong)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
             .add("k_cal_key", glass_shown ? l.glass_cal_mode : std::string("VALID"))
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);

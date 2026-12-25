@@ -11,6 +11,9 @@
 //   camera   15 s of a moving picture with no clock (audio still VALID),
 //            then the programme back 80 frames late: no reading during
 //            the camera, the right one after
+//   av 40    ...with the jump inside the gap that marks the event in the sound
+//   dip N    av, and 0.6 s after the cut, before the first flash, the middle of
+//            the picture is 7 % darker for a few frames: not the clock's flash
 //   move     the picture moved 60 px right and down (a DVE): the clock must
 //            be found again where it now is
 // After every cut, a LOCKED reading must be the truth (within 0.05 ms),
@@ -44,7 +47,7 @@ static int failures = 0;
 
 struct Case {
     const char* name;
-    std::string mode;     // av | video | audio | camera | move
+    std::string mode;     // av | dip | video | audio | camera | move
     int frames;           // delay from the cut
     double deadline_s;    // all 16 LOCKED on the truth by cut + this
 };
@@ -102,6 +105,16 @@ static void run(const std::string& dir, const Case& k) {
                     for (int y = 60; y < H; ++y) std::memcpy(shown.data() + static_cast<std::size_t>(y) * W + 60, p + static_cast<std::size_t>(y - 60) * W, W - 60);
                     p = shown.data();
                 }
+            }
+            if (const double q = (u.t_s - cut - 0.6) * fps; k.mode == "dip" && std::abs(q) < 4) {
+                std::memcpy(shown.data(), p, shown.size());
+                for (int y = -100; y <= 100; ++y)
+                    for (int x = -100; x <= 100; ++x)
+                        if (x * x + y * y <= 10000) {
+                            auto& b = shown[static_cast<std::size_t>(H / 2 + y) * W + W / 2 + x];
+                            b = static_cast<std::uint8_t>(b * (1 - 0.07 * (1 - std::abs(q) / 4)));
+                        }
+                p = shown.data();
             }
             an.push_frame(video::Frame{p, W, H, W}, u.t_s);
             if (u.t_s >= end) break;
@@ -167,6 +180,8 @@ int main(int argc, char** argv) {
         {"av 1", "av", 1, 10},
         {"av 5", "av", 5, 10},
         {"av 80", "av", 80, 14},
+        {"av 40", "av", 40, 14},
+        {"dip 150", "dip", 150, 14},
         {"video 20", "video", 20, 10},
         {"audio 20", "audio", 20, 10},
         {"camera", "camera", 80, 10},
