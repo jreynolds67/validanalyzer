@@ -47,6 +47,7 @@ source::Unit OwnedUnit::view() const {
     u.t_s = t_s;
     u.text = text;
     u.clock_restarted = clock_restarted;
+    u.signal_lost = signal_lost;
     u.caught_up = caught_up;
     u.format = format;
     if (kind == source::Unit::Kind::Frame) {
@@ -146,6 +147,7 @@ void Ingest::run(source::Source& src, const UnitHook& on_unit) {
             o.t_s = u.t_s;
             o.text = u.text;
             o.clock_restarted = u.clock_restarted;
+            o.signal_lost = u.signal_lost;
             o.caught_up = u.caught_up;
             o.format = u.format;
             if (on_unit && (u.kind == source::Unit::Kind::Frame || u.kind == source::Unit::Kind::Audio)) on_unit(u);

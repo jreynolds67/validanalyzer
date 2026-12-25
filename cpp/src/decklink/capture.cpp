@@ -199,6 +199,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
             if (!in_no_signal_) {
                 in_no_signal_ = true;
                 push_discontinuity("no input signal", f.time, f.timescale);
+                q_.back().signal_lost = true;
             }
             have_prev_ = false;
             settled_ = 0;
@@ -686,6 +687,7 @@ source::Unit DeckLinkSource::next() {
         u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
         u.text = current_.text;
         u.clock_restarted = current_.clock_restarted;
+        u.signal_lost = current_.signal_lost;
         u.caught_up = current_.caught_up;
         u.format = current_.format;
         return u;

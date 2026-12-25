@@ -48,6 +48,9 @@ struct Unit {
     // input was closed and opened again), so what tied it to UTC before does
     // not hold after. Whoever keeps a utc::Timeline resets it.
     bool clock_restarted = false;
+    // Discontinuity: the input lost its signal. What comes after can be another
+    // source, so nothing read from the one before says anything about it.
+    bool signal_lost = false;
     // Discontinuity: the reader fell behind and the source skipped to the
     // present. Pictures and sound from before it still waiting to be measured
     // are not worth measuring: whoever holds some drops them.

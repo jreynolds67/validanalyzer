@@ -626,6 +626,13 @@ struct Lane : Reading {
     std::string other_raster;         // the picture is in this format, not in fmt; empty: it fits
     utc::Timeline input_utc;          // stream time on this machine's clock, see utc_of()
     std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
+    double qr_from_s = -1e18;         // cycles from before this are another source's
+    // The signal is gone, and what comes back can be another source: its
+    // name, Latency and Content start anew.
+    void forget_source(double t_s) {
+        qr->reset();
+        qr_from_s = t_s;
+    }
     std::unique_ptr<ingest::Ingest> capture;
     // The capture thread's: levels, and when they are due on the page (wall
     // clock: a file read faster than real time does not flood the browser).
@@ -1464,7 +1471,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (l.moved || l.sound_wrong || l.torn != CommonMove::Torn::No) o.add("checking", true);
             write(o, "measurement", l.index);
             // Absolute latency against QR event times (QR Notes part 7).
-            if (const auto v = utc_of(l, m.video_epoch_s))
+            if (const auto v = utc_of(l, m.video_epoch_s); v && m.video_epoch_s >= l.qr_from_s)
                 l.qr->epoch(*v, utc_of(l, m.audio_epoch_s));
             if (l.self_cal && l.self_cal_from >= 0 && std::string_view(m.mode) == "VALID" && std::string_view(m.family) == "VALID" &&
                 m.status == analysis::Status::Locked && m.audio_epoch_s > l.self_cal_from) {
@@ -2073,6 +2080,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     // The earliest arrival of the 10 s before would put
                     // events too early, and Latency too low, by the time the
                     // input was closed.
+                    if (u.signal_lost) l.forget_source(u.t_s);
                     if (u.clock_restarted) {
                         l.input_utc.reset();
                         l.remember();
@@ -2209,6 +2217,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 const double idle = std::chrono::duration<double>(now - l.last_unit).count();
                 if (!l.stalled && idle >= kInputStallS) {
                     l.stalled = true;
+                    l.forget_source(l.stream_t);
                     l.on_reader([&l, t = l.stream_t] {
                         l.flush_audio();
                         l.an->discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", t);

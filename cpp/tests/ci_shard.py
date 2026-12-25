@@ -21,7 +21,7 @@ SECONDS = {
     "live_robust_lost_picture": 27, "live_stability": 26, "live_robust_voice_idents": 23, "live_dropouts_shift": 21,
     "live_robust_noisy_audio": 18, "live_robust_damaged_picture": 18, "live_robust_odd_channels": 18, "voice": 18, "blits": 14,
     # Alone on the machine (RUN_SERIAL), so they count twice.
-    "service": 350, "decklink_realtime": 170, "web": 28, "timed_send": 17,
+    "service": 350, "decklink_realtime": 170, "web": 28, "timed_send": 17, "source_switch": 160,
 }
 OTHER = 5
 

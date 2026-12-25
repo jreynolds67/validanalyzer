@@ -161,6 +161,7 @@ private:
         int sample_rate = 48000;
         std::string text;
         bool clock_restarted = false;  // see source::Unit
+        bool signal_lost = false;      // see source::Unit
         bool caught_up = false;        // see source::Unit
         long long dropped = 0;         // caught_up: frames
         std::optional<profile::InputFormat> format;  // see source::Unit
