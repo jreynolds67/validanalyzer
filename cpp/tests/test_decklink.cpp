@@ -141,6 +141,30 @@ static void test_program(const std::string& fmt, int step) {
     CHECK(bad == 0);
 }
 
+// A change while on air, built from the program before it, plays the same
+// frames as one built from nothing, with the clock's pictures kept (an
+// offset) or drawn again (another clock; another picture under it).
+static void test_live_build() {
+    const gen::GeneratorConfig cfg = config(0);
+    const auto before = decklink::GeneratorOutput::build(cfg);
+    gen::GeneratorConfig offset = cfg, clock = cfg, edges = cfg;
+    offset.audio.channel_offset_ms[2] = 4.0;
+    clock.clock.circle = gen::CircleMode::Blank;
+    edges.edge_markers = !cfg.edge_markers;   // the epoch's line reaches the edges
+    for (const auto* c : {&offset, &clock, &edges}) {
+        const auto fresh = decklink::GeneratorOutput::build(*c), changed = decklink::GeneratorOutput::build(*c, before);
+        CHECK(decklink::GeneratorOutput::share_pictures(*before, *changed) == (c == &offset));
+        int differ = 0;
+        std::vector<uint8_t> a, b;
+        for (int k = 0; k < 3 * cfg.format.frames_per_cycle; k += k % 240 > 50 && k % 240 < 70 ? 1 : 11) {
+            decklink::GeneratorOutput::frame_bytes(*fresh, k, a);
+            decklink::GeneratorOutput::frame_bytes(*changed, k, b);
+            if (a != b) ++differ;
+        }
+        CHECK(differ == 0);
+    }
+}
+
 // Generator config -> mock card (lockstep) -> DeckLinkSource -> reader.
 static Run card_run(const gen::GeneratorConfig& cfg, const std::string& prof, long long frames, long skew = 0,
                     int late_audio_every = 0) {
@@ -603,6 +627,7 @@ static void stepped_cases(const std::string& prof) {
     test_v210();
     test_program("720p59.94", 1);
     test_program("1080p59.94", 7);
+    test_live_build();
     test_qr_out();
     test_qr_ptp();
     test_tap();
