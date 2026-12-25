@@ -251,6 +251,8 @@ const char* state_name(State s) {
 
 Analyzer::Analyzer(Config cfg) : cfg_(std::move(cfg)), blits_(cfg_.format.sample_rate > 0 ? cfg_.format.sample_rate : 48000) {
     fps_ = cfg_.format.fps();
+    if (cfg_.format.by_field) lag_ = video::kFieldLag;
+    motion_ = video::MotionAccumulator(lag_);
     fs_ = cfg_.format.sample_rate;
     bt_.resize(static_cast<std::size_t>(std::max(0, cfg_.format.audio_channels)));
     workers_ = cfg_.analysis_threads > 0 ? static_cast<std::size_t>(cfg_.analysis_threads)
@@ -356,7 +358,7 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
     now_ = t_s;
     last_frame_t_.reset();
     hand_good_t_ = NAN;
-    motion_ = video::MotionAccumulator{};  // and any background re-locate
+    motion_ = video::MotionAccumulator(lag_);  // and any background re-locate
     qr_boxes_.clear();
     if (state_ == State::Acquiring || state_ == State::MeasuringBand) {
         band_meter_.reset();
@@ -368,7 +370,7 @@ void Analyzer::reset_measurement(const std::string& why, double t_s) {
 void Analyzer::restart(const std::string& why, double t_s) {
     reset_measurement(why, t_s);
     if (state_ == State::ProfileMismatch) return;
-    motion_ = video::MotionAccumulator{};
+    motion_ = video::MotionAccumulator(lag_);
     band_meter_.reset();
     geom_.reset();
     band_.reset();
@@ -425,7 +427,7 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
         case State::Acquiring:
             if (const auto g = locate_step(f, t_s, false)) {
                 geom_ = snap_to_ring(f, *g, t_s);
-                band_meter_.emplace(*geom_);
+                band_meter_.emplace(*geom_, lag_);
                 state_ = State::MeasuringBand;
                 emit(t_s, fmt("clock located at (%.1f, %.1f), radius %.1f px", geom_->center_x,
                               geom_->center_y, geom_->ring_radius));
@@ -466,7 +468,7 @@ void Analyzer::push_frame(const video::Frame& f, double t_s) {
                         emit(t_s, fmt("clock moved to (%.1f, %.1f), radius %.1f px; measuring the hand band", g->center_x,
                                       g->center_y, g->ring_radius));
                         geom_ = *g;
-                        band_meter_.emplace(*geom_);
+                        band_meter_.emplace(*geom_, lag_);
                         extractor_.reset();
                         drop_video(t_s);
                         state_ = State::MeasuringBand;
@@ -545,7 +547,7 @@ std::optional<video::ClockGeometry> Analyzer::locate_step(const video::Frame& f,
         if (!acquire_failed_) emit(t_s, std::string("clock not found (") + ex.what() + "); retrying");
         acquire_failed_ = true;
     }
-    motion_ = video::MotionAccumulator{};
+    motion_ = video::MotionAccumulator(lag_);
     return out;
 }
 
@@ -795,6 +797,7 @@ void Analyzer::analyze_video(bool final) {
         video::Polar p;
         p.frames = video_.size();
         p.bins = video::kAngularBins;
+        p.lag = lag_;
         p.data.reserve(p.frames * video::kAngularBins);
         for (const auto& v : video_) p.data.insert(p.data.end(), v.polar.begin(), v.polar.end());
         return p;
@@ -821,7 +824,7 @@ void Analyzer::analyze_video(bool final) {
         // A new picture: give it time to show its hand before looking for
         // the clock elsewhere, and look only at it when that starts.
         hand_good_t_ = tb;
-        motion_ = video::MotionAccumulator{};
+        motion_ = video::MotionAccumulator(lag_);
         qr_boxes_.clear();
         if (video_.size() < 60) { video_epochs_.clear(); video_method_ = "none"; return; }
         polar = polar_of();
@@ -922,7 +925,7 @@ void Analyzer::analyze_video(bool final) {
         hand_good_t_ = video_.back().t;
         hand_seen_here_ = true;
         if (motion_.frames() > 0) {  // the clock is back where it was: stop looking
-            motion_ = video::MotionAccumulator{};
+            motion_ = video::MotionAccumulator(lag_);
             qr_boxes_.clear();
         }
     } else if (hand.rejected && !flash_train_on_cycle()) {
