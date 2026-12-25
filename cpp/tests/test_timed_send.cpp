@@ -2,12 +2,14 @@
 // buffer that plays out at 48 kHz, and a record of which picture and which
 // samples left in every frame.
 //   - pictures go out in order, one a frame, at the chosen moment;
-//   - picture k leaves with sample S(k), at the start and after a restart;
+//   - picture k leaves with sample S(k), at the start and after a restart,
+//     whether it leaves at the first or the second frame boundary;
 //   - a slot missed drops its picture, and the rest stay in place;
 //   - a feeder that falls behind loses pictures, not the place;
 //   - sound running out, or a long stall, starts both again together;
 //   - every picture handed over comes back exactly once;
 //   - stop() while waiting returns, a refused card reports an error.
+#include "valid/decklink/card.hpp"
 #include "valid/decklink/timed_send.hpp"
 
 #include <algorithm>
@@ -40,24 +42,35 @@ static int failures = 0;
 
 namespace {
 
-constexpr int kNum = 60000, kDen = 1001, kCh = 2;
-const double kPeriod = 1e6 * kDen / kNum;
-std::int64_t S(std::int64_t k) { return k * 48000 * kDen / kNum; }
+constexpr int kCh = 2;
+struct Fmt {
+    int num = 60000, den = 1001;
+    decklink::SendTiming timing{12.65, 2};
+    double period_us() const { return 1e6 * den / num; }
+    std::int64_t S(std::int64_t k) const { return k * 48000 * den / num; }
+};
+const Fmt k1080p59, k25{25, 1, {3.0, 1, 2.0}}, k23{24000, 1001, {3.0, 1, 2.0}}, k29{30000, 1001, {3.0, 1, 2.0}},
+    k720p59{60000, 1001, {3.0, 1, 2.0}};
 
 struct FakeCard final : TimedSender::Port {
+    explicit FakeCard(Fmt f = {}) : fmt(f), kPeriod(f.period_us()) {}
+    const Fmt fmt;
+    const double kPeriod;
     const Host::time_point t0 = Host::now();
     struct Shown {
         std::int64_t slot, k;      // slot: frame of the card's clock it was sent in
         double at_ms;              // into that frame
-        std::int64_t sample;       // sample playing when it was sent (first one: about to start)
+        double sample;             // sample leaving as it starts to leave
         int opened;
     };
     std::mutex m;
     std::vector<Shown> shown;
-    // Sound: the stream starts with the first write and plays in real time.
+    // Sound: the buffer drains in real time from the first write, whose
+    // first sample leaves at the second frame boundary after it.
     std::int64_t first_sample = -1, next_sample = -1, written = 0;
     bool broken_order = false;
     double play_from_us = 0;
+    std::int64_t sound_slot = 0;       // frame of the first write
     int opened = 0;
     std::atomic<int> stall_ms{0};      // the next send takes this long
     std::atomic<bool> refuse{false}, no_clock{false};
@@ -83,9 +96,9 @@ struct FakeCard final : TimedSender::Port {
             std::lock_guard<std::mutex> lk(m);
             const double t = now_us();
             const std::int64_t slot = std::int64_t(std::floor(t / kPeriod));
-            const std::int64_t played = std::llround((t - play_from_us) * 0.048);
+            const double played = double(slot + fmt.timing.leaves - sound_slot - 2) * kPeriod * 0.048;
             shown.push_back({slot, std::int64_t(reinterpret_cast<std::intptr_t>(f)) - 1, (t - slot * kPeriod) / 1000,
-                             first_sample + played, opened});
+                             double(first_sample) + played, opened});
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1 + stall_ms.exchange(0)));
         return !refuse;
@@ -95,7 +108,11 @@ struct FakeCard final : TimedSender::Port {
         std::lock_guard<std::mutex> lk(m);
         for (std::uint32_t i = 0; i < n; ++i) {
             if (next_sample >= 0 && s[i * kCh] != next_sample) broken_order = true;
-            if (next_sample < 0) { first_sample = s[i * kCh]; play_from_us = now_us(); }
+            if (next_sample < 0) {
+                first_sample = s[i * kCh];
+                play_from_us = now_us();
+                sound_slot = std::int64_t(std::floor(play_from_us / kPeriod));
+            }
             next_sample = s[i * kCh] + 1;
         }
         written += n;
@@ -112,6 +129,7 @@ struct FakeCard final : TimedSender::Port {
 
 // Feeds as GeneratorOutput does: `ahead` pictures handed over and not back.
 struct Rig {
+    const Fmt fmt;
     FakeCard card;
     std::mutex m;
     std::multiset<std::int64_t> back;
@@ -123,8 +141,8 @@ struct Rig {
     TimedSender snd;
     std::thread feeder;
 
-    explicit Rig(int ahead = 30)
-        : snd(card, kNum, kDen, kCh, 12.65, [this](std::int64_t k, void* f, TimedSender::Result r) {
+    explicit Rig(int ahead = 30, Fmt f = {})
+        : fmt(f), card(f), snd(card, f.num, f.den, kCh, f.timing, [this](std::int64_t k, void* f, TimedSender::Result r) {
               CHECK(std::int64_t(reinterpret_cast<std::intptr_t>(f)) == k + 1);
               std::lock_guard<std::mutex> lk(m);
               back.insert(k);
@@ -145,8 +163,8 @@ struct Rig {
     void feed() {
         const std::int64_t k = fed;
         std::vector<std::int32_t> a;
-        for (std::int64_t s = S(k); s < S(k + 1); ++s) a.insert(a.end(), {std::int32_t(s), std::int32_t(-s)});
-        snd.push_audio(a.data(), long(a.size() / kCh), S(k));
+        for (std::int64_t s = fmt.S(k); s < fmt.S(k + 1); ++s) a.insert(a.end(), {std::int32_t(s), std::int32_t(-s)});
+        snd.push_audio(a.data(), long(a.size() / kCh), fmt.S(k));
         snd.push_frame(reinterpret_cast<void*>(std::intptr_t(k + 1)), k);
         ++fed;
     }
@@ -161,8 +179,7 @@ struct Rig {
 void run_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 // Between restarts, pictures sit on the card's frame clock and the sound on
-// the pictures. The fake plays sound from its first write, so the sample
-// playing as picture k is sent is S(k), give or take the host's jitter.
+// the pictures: sample S(k) leaves as picture k starts to.
 void check_place(Rig& r, const char* what) {
     std::lock_guard<std::mutex> lk(r.card.m);
     const auto& v = r.card.shown;
@@ -173,7 +190,7 @@ void check_place(Rig& r, const char* what) {
         std::size_t j = i;
         while (j > 0 && v[j - 1].opened == v[i].opened) --j;   // first of this opening
         if (v[i].slot - v[j].slot != v[i].k - v[j].k) ++off;
-        worst = std::max(worst, std::abs(double(v[i].sample - S(v[i].k))) / 48.0);
+        worst = std::max(worst, std::abs(v[i].sample - double(r.fmt.S(v[i].k))) / 48.0);
     }
     std::vector<double> at;
     for (const auto& s : v) at.push_back(s.at_ms);
@@ -181,9 +198,8 @@ void check_place(Rig& r, const char* what) {
     std::printf("  %-22s %4zu pictures, %ld out of place, sound within %.2f ms, sent %.2f ms into the frame (middle)\n",
                 what, v.size(), off, worst, at.empty() ? 0.0 : at[at.size() / 2]);
     CHECK(!v.empty() && off == 0);
-    CHECK(at.empty() || std::abs(at[at.size() / 2] - 12.65) < 1.0);
-    // Sends the host woke too late for are not made (kLateMs).
-    CHECK(worst < 5.0);
+    CHECK(at.empty() || std::abs(at[at.size() / 2] - r.fmt.timing.at_ms) < 1.0);
+    CHECK(worst < 0.05);           // a slot out would be 16 ms or more
 }
 
 void check_all_back(Rig& r) {
@@ -194,11 +210,11 @@ void check_all_back(Rig& r) {
     CHECK(r.sent == r.snd.stats().sent);
 }
 
-void test_plain() {
+void test_plain(const Fmt& f, const char* what) {
     // A busy host (CI) can hold the sender past what the sound buffer lasts,
     // which is a restart: one run of four must go through without.
     for (int i = 0; i < 4; ++i) {
-        Rig r;
+        Rig r(30, f);
         run_ms(1500);
         const auto t = r.snd.stream_time_s();
         if (r.snd.stats().restarts > 0 || !t) {
@@ -206,31 +222,37 @@ void test_plain() {
             continue;
         }
         {
-            // Stream time: picture k starts leaving at the second frame
-            // boundary after it was sent.
+            // Stream time: when picture k starts leaving.
             std::lock_guard<std::mutex> lk(r.card.m);
             const auto& s = r.card.shown.back();
-            const double left_us = double(s.slot + 2) * kPeriod;
-            const double want = double(s.k) * kDen / kNum + (r.card.now_us() - left_us) / 1e6;
+            const double left_us = double(s.slot + f.timing.leaves) * f.period_us();
+            const double want = double(s.k) * f.den / f.num + (r.card.now_us() - left_us) / 1e6;
             std::printf("  stream time %.4f s, from the last picture %.4f s\n", *t, want);
             CHECK(std::abs(*t - want) < 0.015);   // measured moments apart on a busy host
         }
-        check_place(r, "plain run");
-        CHECK(r.snd.stats().timed && r.snd.stats().at_ms == 12.65);
+        check_place(r, what);
+        CHECK(r.snd.stats().timed && r.snd.stats().at_ms == f.timing.at_ms);
+        {
+            // The frame boundary of the first picture, whose sound may have
+            // been started a frame before.
+            std::lock_guard<std::mutex> lk(r.card.m);
+            const auto& s = r.card.shown.front();
+            CHECK(std::abs(r.snd.stats().start_us - double(s.slot - s.k) * f.period_us()) < 1.0);
+        }
         check_all_back(r);
         CHECK(!r.snd.stream_time_s());
         break;
     }
 }
 
-void test_missed_slot() {
-    Rig r;
+void test_missed_slot(const Fmt& f) {
+    Rig r(30, f);
     run_ms(400);
-    r.card.stall_ms = 30;          // one or two slots gone; the sound lasts
+    r.card.stall_ms = int(1.8 * f.period_us() / 1000);   // one or two slots gone; the sound lasts
     run_ms(500);
     const auto st = r.snd.stats();
     CHECK(st.missed_slots >= 1 && st.restarts == 0 && st.slow_copies >= 1 && st.worst_copy_ms > 25);
-    check_place(r, "a send held 30 ms");
+    check_place(r, "a send held 1.8 frames");
     check_all_back(r);
     CHECK(r.dropped >= st.missed_slots);
 }
@@ -257,12 +279,12 @@ void test_starved() {
     }
 }
 
-void test_long_stall() {
+void test_long_stall(const Fmt& f) {
     for (int ahead : {30, TimedSender::kMinPreroll}) {   // the fewest it must work with too
-        Rig r(ahead);
+        Rig r(ahead, f);
         run_ms(300);
-        r.card.stall_ms = 250;
-        run_ms(900);
+        r.card.stall_ms = int(15 * f.period_us() / 1000);
+        run_ms(int(55 * f.period_us() / 1000));
         const auto st = r.snd.stats();
         CHECK(st.restarts >= 1);
         {
@@ -271,9 +293,9 @@ void test_long_stall() {
             // Started again on a picture that begins exactly on a sample.
             for (std::size_t i = 1; i < r.card.shown.size(); ++i)
                 if (r.card.shown[i].opened != r.card.shown[i - 1].opened)
-                    CHECK(r.card.shown[i].k * 48000 * kDen % kNum == 0 && r.card.shown[i].k > r.card.shown[i - 1].k);
+                    CHECK(r.card.shown[i].k * 48000 * f.den % f.num == 0 && r.card.shown[i].k > r.card.shown[i - 1].k);
         }
-        check_place(r, ahead == 30 ? "a send held 250 ms" : "the same, 8 ahead");
+        check_place(r, ahead == 30 ? "a send held 15 frames" : "the same, 8 ahead");
         check_all_back(r);
     }
 }
@@ -281,7 +303,7 @@ void test_long_stall() {
 void test_stop_and_failure() {
     {   // stop with nothing to send
         FakeCard card;
-        TimedSender s(card, kNum, kDen, kCh, 12.65, nullptr);
+        TimedSender s(card, 60000, 1001, kCh, {12.65, 2}, nullptr);
         s.start();
         run_ms(50);
         const auto t0 = Host::now();
@@ -290,7 +312,7 @@ void test_stop_and_failure() {
     }
     {   // a gap in the sound is a bug above, not silence
         FakeCard card;
-        TimedSender s(card, kNum, kDen, kCh, 12.65, nullptr);
+        TimedSender s(card, 60000, 1001, kCh, {12.65, 2}, nullptr);
         std::vector<std::int32_t> a(1600);
         s.push_audio(a.data(), 800, 0);
         bool threw = false;
@@ -311,17 +333,28 @@ void test_stop_and_failure() {
         CHECK(r.error.find("refused") != std::string::npos);
         check_all_back(r);
     }
-    CHECK(decklink::timed_send_ms("1080p59.94").has_value());
-    CHECK(!decklink::timed_send_ms("720p59.94") && !decklink::timed_send_ms("1080p50"));
+    // Every format the card is offered in has its moment.
+    for (const auto& m : decklink::modes()) {
+        const auto t = decklink::send_timing(m.name);
+        CHECK(t && (t->leaves == 1 || t->leaves == 2) && t->at_ms > 0 &&
+              t->at_ms + t->late_ms < (t->leaves == 1 ? 500.0 : 1000.0) * m.fps_den / m.fps_num);
+    }
+    CHECK(!decklink::send_timing("2160p50"));
 }
 
 }  // namespace
 
 int main() {
-    test_plain();
-    test_missed_slot();
+    test_plain(k1080p59, "1080p59.94");
+    test_plain(k720p59, "720p59.94");
+    test_plain(k25, "1080p25");
+    test_plain(k29, "1080p29.97");
+    test_plain(k23, "1080p23.98");
+    test_missed_slot(k1080p59);
+    test_missed_slot(k25);
     test_starved();
-    test_long_stall();
+    test_long_stall(k1080p59);
+    test_long_stall(k25);
     test_stop_and_failure();
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all timed sending tests passed\n");

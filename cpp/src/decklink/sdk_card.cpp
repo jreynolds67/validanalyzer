@@ -486,14 +486,14 @@ public:
               "DoesSupportVideoMode");
         if (!supported) throw CardError("card cannot play " + mode.name + " as 10-bit YUV");
         if (ip_) run_other_format(dm);
-        const auto at_ms = timed_send_ms(mode.name);
-        if (send_mode_ == SendMode::Timed && !at_ms)
+        const auto timing = send_timing(mode.name);
+        if (send_mode_ == SendMode::Timed && !timing)
             throw CardError("timed sending is not set up for " + mode.name);
-        if (at_ms && (send_mode_ == SendMode::Timed || (send_mode_ == SendMode::Auto && ip_))) {
+        if (timing && (send_mode_ == SendMode::Timed || (send_mode_ == SendMode::Auto && ip_))) {
             open_timed();
             enabled_ = true;
             sender_ = std::make_unique<TimedSender>(
-                static_cast<TimedSender::Port&>(*this), mode.fps_num, mode.fps_den, channels, *at_ms,
+                static_cast<TimedSender::Port&>(*this), mode.fps_num, mode.fps_den, channels, *timing,
                 [this](std::int64_t k, void* f, TimedSender::Result r) { sent(k, f, r); });
             return;
         }
