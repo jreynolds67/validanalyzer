@@ -38,8 +38,8 @@ struct CardError : std::runtime_error {
 struct Mode {
     std::string name;      // "1080p59.94"
     int width = 0, height = 0;
-    int fps_num = 0, fps_den = 1;
-    bool progressive = true;
+    int fps_num = 0, fps_den = 1;   // frames, also when interlaced
+    bool progressive = true;        // false: two fields a frame, upper first
     double fps() const { return double(fps_num) / fps_den; }
 };
 

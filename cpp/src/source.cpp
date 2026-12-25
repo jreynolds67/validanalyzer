@@ -84,6 +84,23 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     fmt_.audio_channels = total;
     const std::string field = value(v, "field_order");
     fmt_.progressive = field.empty() || field == "progressive" || field == "unknown";
+    if (!fmt_.progressive) {
+        // "tt" and "tb": upper field first; "bb" and "bt": lower. The second
+        // letter is no field order: ffmpeg 8 writes "tb" for interleaved
+        // upper-first pictures, as Matroska's 9 and QuickTime's "spatial
+        // first line early" are. Some decoders give the field rate as
+        // r_frame_rate.
+        int an = 0, ad = 0;
+        if (std::sscanf(value(v, "avg_frame_rate").c_str(), "%d/%d", &an, &ad) == 2 && an > 0 && ad > 0 &&
+            std::abs(fmt_.fps() * ad / an - 2.0) < 0.02) {
+            // fmt_ already counts fields
+        } else {
+            fmt_.fps_num *= 2;   // pictures, see profile::InputFormat
+        }
+        fields_ = 2;
+        first_field_ = field[0] == 'b' ? 1 : 0;
+        fmt_.by_field = true;
+    }
     // An untagged file is decoded as the broadcast convention for its size
     // (BT.709 from 720 lines, BT.601 below) rather than whatever this
     // ffmpeg build assumes: an untagged copy of the reference read
@@ -138,7 +155,7 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     {
         int an = 0, ad = 0;
         const bool avg_ok = std::sscanf(value(v, "avg_frame_rate").c_str(), "%d/%d", &an, &ad) == 2 && an > 0 && ad > 0;
-        if (avg_ok && std::abs(static_cast<double>(an) / ad - fmt_.fps()) > 0.01 * fmt_.fps()) {
+        if (avg_ok && std::abs(static_cast<double>(an) / ad - frame_fps()) > 0.01 * frame_fps()) {
             double vs = 0;
             std::sscanf(value(v, "start_time").c_str(), "%lf", &vs);
             const std::string t = run("ffprobe -v error -select_streams v:0 -show_entries frame=best_effort_timestamp_time "
@@ -150,7 +167,7 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
                 if (eol == std::string::npos) break;
                 pos = eol + 1;
             }
-            if (!pts_.empty()) pass_len_ = pts_.back() + 1.0 / fmt_.fps();
+            if (!pts_.empty()) pass_len_ = pts_.back() + 1.0 / frame_fps();
         }
     }
     if (n_samples_ == 0) throw SourceError("audio of '" + opt_.audio_path + "' decoded to nothing");
@@ -164,9 +181,9 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
 FileSource::~FileSource() { close_video(); }
 
 double FileSource::frame_time(long long k) const {
-    if (pts_.empty() || k < 0) return static_cast<double>(k) / fmt_.fps();
+    if (pts_.empty() || k < 0) return static_cast<double>(k) / frame_fps();
     if (k < static_cast<long long>(pts_.size())) return pts_[static_cast<std::size_t>(k)];
-    return pass_len_ + static_cast<double>(k - static_cast<long long>(pts_.size())) / fmt_.fps();
+    return pass_len_ + static_cast<double>(k - static_cast<long long>(pts_.size())) / frame_fps();
 }
 
 void FileSource::open_video() {
@@ -194,7 +211,7 @@ void FileSource::open_video() {
     // track) makes ffmpeg report a broken pipe, which is expected. A file
     // that fails to decode simply ends the stream.
     video_ = proc::open("ffmpeg -nostdin -v fatal -noautorotate -i " + shell_quote(opt_.path) + " " + graph +
-                        (pts_.empty() ? "" : " -fps_mode passthrough") + " -pix_fmt gray -f rawvideo -", false);
+                        (pts_.empty() && fields_ == 1 ? "" : " -fps_mode passthrough") + " -pix_fmt gray -f rawvideo -", false);
     if (!video_) throw SourceError("cannot start ffmpeg (is it on PATH?)");
 }
 
@@ -220,14 +237,19 @@ std::string FileSource::describe() const {
 Unit FileSource::next() {
     Unit u;
     if (stopped()) { u.text = "stopped"; return u; }
-    const double fps = fmt_.fps();
-
     if (pending_discontinuity_) {
         pending_discontinuity_ = false;
         u.kind = Unit::Kind::Discontinuity;
         u.t_s = pass_t0_;
         u.text = "file looped (pass " + std::to_string(pass_ + 1) + ")";
         return u;
+    }
+
+    if (field_pending_) {
+        field_pending_ = false;
+        pace(frame_t_ + 0.5 / frame_fps());
+        if (stopped()) { u.text = "stopped"; return u; }
+        return picture(1);
     }
 
     if (audio_pending_) {
@@ -250,7 +272,7 @@ Unit FileSource::next() {
         if (!opt_.loop || k_ == 0) { u.text = "end of file"; return u; }
         // Next pass: a new stream as far as measurement is concerned. Its
         // timestamps continue so the stream clock stays monotonic.
-        pass_t0_ += pts_.empty() ? static_cast<double>(k_) / fps : pass_len_;
+        pass_t0_ += pts_.empty() ? static_cast<double>(k_) / frame_fps() : pass_len_;
         k_ = 0;
         ++pass_;
         open_video();
@@ -258,7 +280,16 @@ Unit FileSource::next() {
         return next();
     }
 
-    const double t = pass_t0_ + frame_time(k_);
+    frame_t_ = pass_t0_ + frame_time(k_);
+    pace(frame_t_);
+    if (stopped()) { u.text = "stopped"; return u; }
+    ++k_;
+    audio_pending_ = true;
+    field_pending_ = fields_ == 2;
+    return picture(0);
+}
+
+void FileSource::pace(double t) {
     if (opt_.realtime) {
         if (wall_t0_ < 0) wall_t0_ = wall_now() - t;
         // Far behind the wall clock (the computer slept, the process was
@@ -266,15 +297,23 @@ Unit FileSource::next() {
         // which played the preview at ~3x until it caught up (Jack, Dec 13).
         if (wall_now() - (wall_t0_ + t) > kMaxLagS) wall_t0_ = wall_now() - t;
         for (double wait; (wait = wall_t0_ + t - wall_now()) > 0;) {
-            if (stopped()) { u.text = "stopped"; return u; }
+            if (stopped()) return;
             std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.05)));
         }
     }
-    ++k_;
-    audio_pending_ = true;
+}
+
+Unit FileSource::picture(int nth) {
+    Unit u;
     u.kind = Unit::Kind::Frame;
-    u.t_s = t;
+    u.t_s = frame_t_;
     u.frame = {frame_.data(), fmt_.width, fmt_.height, fmt_.width};
+    if (fields_ == 2) {
+        if (nth == 1) u.t_s += 0.5 / frame_fps();
+        picture_.assign(frame_.begin(), frame_.begin() + static_cast<std::ptrdiff_t>(fmt_.width) * fmt_.height);
+        video::fill_other_field(picture_.data(), fmt_.width, fmt_.height, nth == 0 ? first_field_ : 1 - first_field_);
+        u.frame.data = picture_.data();
+    }
     if (want_color() && chroma_rows_ > 0) {
         // Each chroma row is Cb (width/2) then Cr (width/2).
         u.frame.cb = frame_.data() + static_cast<std::size_t>(fmt_.width) * fmt_.height;

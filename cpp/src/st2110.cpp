@@ -236,6 +236,21 @@ std::string channel_map(const std::vector<ChannelGroup>& groups, int first_chann
     return out;
 }
 
+bool same_stream(std::string_view a, std::string_view b) {
+    const auto key = [](std::string_view sdp) {
+        std::string k;
+        for (std::size_t at = 0; at < sdp.size();) {
+            const std::size_t end = std::min(sdp.find_first_of("\r\n", at), sdp.size());
+            const auto l = sdp.substr(at, end - at);
+            if (l.starts_with("m=") || l.starts_with("c=") || l.starts_with("a=source-filter")) k.append(l).append("\n");
+            at = end + 1;
+        }
+        return k;
+    };
+    const auto k = key(a);
+    return k.find("m=") != std::string::npos && k.find("c=") != std::string::npos && k == key(b);
+}
+
 std::vector<FlowInfo> parse_sdp(std::string_view sdp) {
     std::vector<FlowInfo> flows;
     std::string session_name, session_info, session_conn, session_refclk, session_mediaclk;

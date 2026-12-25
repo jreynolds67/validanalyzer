@@ -187,8 +187,9 @@ DeckLink capture and playout are tested end to end through the software
 mock card, and CI compiles the SDK binding on Windows and macOS. They have
 run on a DeckLink IP HD Optical (Desktop Video 16.6, 1080p59.94) since
 2026-12-23: a plant ST 2110 source in, and the generator looped from the
-card's output to its input. That card accepts `preroll_frames` 30 but
-refused 40 and 60. Calibration (`K_cal`) has
+card's output to its input. That card refused 40 and 60
+frames queued ahead at 1080p59.94 and 30 in 1080i, so `valid` queues at most
+half a second whatever `preroll_frames` says. Calibration (`K_cal`) has
 not been measured yet, so the UI shows readings as UNCAL: the header shows
 the median raw A/V reading, and each row shows its channel relative to that.
 

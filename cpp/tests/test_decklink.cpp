@@ -477,7 +477,9 @@ struct SlowOpenCard final : decklink::Card {
     struct In final : decklink::Input {
         std::unique_ptr<decklink::Input> in;
         void start(const decklink::Mode& m, int ch, decklink::CaptureHandler& h) override {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            // The source's time goes on in steps of 5 frames (83 ms). At 100 ms
+            // a mock clock 20 ms behind on a busy machine lost no step at all.
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
             in->start(m, ch, h);
         }
         void stop() override { in->stop(); }

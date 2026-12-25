@@ -110,9 +110,15 @@ public:
     // Something happened that can leave this input's sound out of place for
     // good without the card saying so (service.cpp: pictures copied slowly
     // to the card's output). Nothing more is delivered until the input was
-    // steady for two seconds after the last call and has been reopened.
+    // steady for two seconds after the last call and has been reopened. `launch`:
+    // this is the launch's second reset (resetting()). Any thread.
+    void distrust(const std::string& why, bool launch = false);
+
+    // The launch reset is under way: the reopen after the start, or one asked
+    // for with `launch`. True until pictures come steadily and the sound counts
+    // again, for 15 s at most (an input with nothing on it is not resetting).
     // Any thread.
-    void distrust(const std::string& why);
+    bool resetting() const;
     // The card can put displaced sound right (Input::restart_sound).
     bool can_restart_sound() const { return input_->can_restart_sound(); }
     // Does so while the input runs: the picture goes on, the sound is silent
@@ -154,6 +160,8 @@ private:
     void restart_sound(); // between stop() and start() of the input
     void reset_clock();   // between stop() and start() of the input
     void restart();       // on failure reopen_error_ says why
+    int fields() const { return mode_.progressive ? 1 : 2; }
+    source::Unit picture(int field);   // of current_
     bool stopped() const { return (opt_.stop && opt_.stop->load()) || interrupted(); }
 
     CaptureOptions opt_;
@@ -178,6 +186,8 @@ private:
     bool realign_ = false;    // the signal is back; drop frames until next() reopens
     bool starting_ = false;   // realign_ is the reopen after the start
     bool distrusted_ = false; // realign_ is from distrust()
+    bool resetting_ = false;  // see resetting(); since resetting_from_
+    std::chrono::steady_clock::time_point resetting_from_;
     bool reopened_ = false;
     int settled_ = 0, settle_need_ = 0;  // good frames since it came back, and how many to wait for
     int steady_ = 0;          // good frames delivered since the last reopen (capped)
@@ -195,6 +205,7 @@ private:
 
     // next() state: the frame handed out is valid until the following call.
     Item current_;
+    bool field_pending_ = false;        // interlaced: its second field, before the audio
     bool audio_pending_ = false;
     std::vector<std::uint8_t> luma_;
     std::vector<std::uint8_t> chroma_;  // preview colour, only while wanted (Cb then Cr)

@@ -181,6 +181,8 @@ std::shared_ptr<LoopbackSource::Engine> LoopbackSource::build(const GeneratorCon
 
 LoopbackSource::LoopbackSource(const GeneratorConfig& cfg, LoopbackOptions opt)
     : opt_(opt), requested_(cfg), on_air_(cfg) {
+    if (cfg.format.interlaced)
+        throw std::invalid_argument(cfg.format.name + " needs a DeckLink card: the in-app loopback is progressive only");
     active_ = build(cfg);
     const auto& f = active_->gen.format();
     fmt_.width = f.width;

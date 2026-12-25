@@ -20,6 +20,8 @@ constexpr int kDistrustFrames = 120;
 constexpr std::chrono::seconds kSoundLately{10};
 // An input the card has not called for this long is not waited for.
 constexpr std::chrono::seconds kNoCallback{1};
+// resetting() at most.
+constexpr std::chrono::seconds kLongestReset{15};
 // Good frames after a reopen that count as steady again.
 constexpr int kSteadyFrames = 120;
 }  // namespace
@@ -39,15 +41,17 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
         class_ = dev_.id == "mock" ? "mock" : "decklink";
         fmt_.width = mode_.width;
         fmt_.height = mode_.height;
-        fmt_.fps_num = mode_.fps_num;
+        fmt_.fps_num = mode_.fps_num * fields();
         fmt_.fps_den = mode_.fps_den;
         fmt_.progressive = mode_.progressive;
+        fmt_.by_field = !mode_.progressive;
         fmt_.sample_rate = 48000;
         fmt_.audio_channels = opt_.audio_channels;
         luma_.resize(std::size_t(mode_.width) * mode_.height);
         timer_ = transport::Timer(mode_.width, mode_.height, mode_.fps_num, mode_.fps_den);
         if (opt_.reopen_after_start_frames > 0) {
-            realign_ = starting_ = true;
+            realign_ = starting_ = resetting_ = true;
+            resetting_from_ = std::chrono::steady_clock::now();
             settle_need_ = opt_.reopen_after_start_frames;
         }
         input_ = card_->open_input();
@@ -172,6 +176,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
                 push_discontinuity("the input's sound counts again, its stream was switched off and on", f.time, f.timescale);
             }
         }
+        if (steady_ > kSettleFrames && sound_counts) resetting_ = false;
         const bool has_audio = sound_counts && f.audio && f.audio_frames > 0;
         if (!have_prev_) have_audio_prev_ = false;
         if (have_prev_) {
@@ -252,8 +257,12 @@ void DeckLinkSource::on_status(const std::string& what) {
     push_discontinuity(what, next_time_, mode_.fps_num);
 }
 
-void DeckLinkSource::distrust(const std::string& why) {
+void DeckLinkSource::distrust(const std::string& why, bool launch) {
     std::lock_guard<std::mutex> lk(m_);
+    if (launch) {
+        resetting_ = true;
+        resetting_from_ = std::chrono::steady_clock::now();
+    }
     if (!realign_) {
         push_discontinuity(why, next_time_, mode_.fps_num);
         settle_need_ = kDistrustFrames;
@@ -261,6 +270,11 @@ void DeckLinkSource::distrust(const std::string& why) {
         distrusted_ = true;
     }
     settled_ = 0;
+}
+
+bool DeckLinkSource::resetting() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return resetting_ && std::chrono::steady_clock::now() - resetting_from_ < kLongestReset;
 }
 
 void InputGroup::add(DeckLinkSource& s) {
@@ -378,8 +392,39 @@ void DeckLinkSource::restart() {
     }
 }
 
+source::Unit DeckLinkSource::picture(int field) {
+    source::Unit u;
+    const int only = mode_.progressive ? -1 : field;
+    unpack_luma8(current_.v210.data(), current_.row_bytes, mode_.width, mode_.height, luma_.data(), only);
+    u.kind = source::Unit::Kind::Frame;
+    u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
+    u.host_ns = current_.host_ns;
+    if (field > 0) {   // half a frame after the first
+        const double half_s = 0.5 * mode_.fps_den / mode_.fps_num;
+        u.t_s += half_s;
+        u.host_ns += std::llround(1e9 * half_s);
+    }
+    u.frame = {luma_.data(), mode_.width, mode_.height, mode_.width};
+    if (want_color()) {
+        const int cw = mode_.width / 2, ch = (mode_.height + 1) / 2;
+        chroma_.resize(2 * std::size_t(cw) * std::size_t(ch));
+        unpack_chroma420_8(current_.v210.data(), current_.row_bytes, mode_.width, mode_.height, chroma_.data(),
+                           chroma_.data() + std::size_t(cw) * std::size_t(ch), only);
+        u.frame.cb = chroma_.data();
+        u.frame.cr = chroma_.data() + std::size_t(cw) * std::size_t(ch);
+        u.frame.chroma_width = cw;
+        u.frame.chroma_height = ch;
+        u.frame.chroma_stride = cw;
+    }
+    return u;
+}
+
 source::Unit DeckLinkSource::next() {
     source::Unit u;
+    if (field_pending_) {
+        field_pending_ = false;
+        return picture(1);
+    }
     if (audio_pending_) {
         audio_pending_ = false;
         if (current_.audio_frames > 0) {
@@ -430,24 +475,9 @@ source::Unit DeckLinkSource::next() {
     lk.unlock();
     cv_.notify_all();  // room for a blocked lockstep callback
 
-    unpack_luma8(current_.v210.data(), current_.row_bytes, mode_.width, mode_.height, luma_.data());
     audio_pending_ = true;
-    u.kind = source::Unit::Kind::Frame;
-    u.t_s = current_.base_s + double(current_.time) / double(current_.timescale);
-    u.host_ns = current_.host_ns;
-    u.frame = {luma_.data(), mode_.width, mode_.height, mode_.width};
-    if (want_color()) {
-        const int cw = mode_.width / 2, ch = (mode_.height + 1) / 2;
-        chroma_.resize(2 * std::size_t(cw) * std::size_t(ch));
-        unpack_chroma420_8(current_.v210.data(), current_.row_bytes, mode_.width, mode_.height, chroma_.data(),
-                           chroma_.data() + std::size_t(cw) * std::size_t(ch));
-        u.frame.cb = chroma_.data();
-        u.frame.cr = chroma_.data() + std::size_t(cw) * std::size_t(ch);
-        u.frame.chroma_width = cw;
-        u.frame.chroma_height = ch;
-        u.frame.chroma_stride = cw;
-    }
-    return u;
+    field_pending_ = !mode_.progressive;
+    return picture(0);
 }
 
 }  // namespace valid::decklink

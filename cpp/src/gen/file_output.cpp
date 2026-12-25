@@ -64,14 +64,17 @@ void write_file(Generator& gen, const FileOutputOptions& opt) {
         std::fclose(a);
     }
 
-    std::string cmd = quote(opt.ffmpeg) + " -v error -y" +
+    // BT.709 narrow range, said of the input too: ffmpeg 8 otherwise takes
+    // it for something else, converts it, and leaves the file untagged.
+    const std::string bt709 = " -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709";
+    std::string cmd = quote(opt.ffmpeg) + " -v error -y" + bt709 +
         " -f rawvideo -pix_fmt yuv422p10le -s " + std::to_string(f.width) + "x" + std::to_string(f.height) +
         " -r " + std::to_string(f.fps_num) + "/" + std::to_string(f.fps_den) + " -i -" +
         " -f s32le -ar " + std::to_string(gen.config().audio.sample_rate) +
         " -ac " + std::to_string(kChannels) + " -i " + quote(audio_path.string()) +
-        " -map 0:v:0 -map 1:a:0" +
-        // Tag BT.709 narrow range so decoders apply the right matrix.
-        " -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709";
+        " -map 0:v:0 -map 1:a:0" + bt709;
+    // Upper field first, on the frames and in the file.
+    if (f.interlaced) cmd += " -vf setfield=tff -field_order tt -flags +ildct";
     switch (opt.codec) {
         case Codec::Ffv1: cmd += " -c:v ffv1 -level 3 -pix_fmt yuv422p10le"; break;
         case Codec::V210: cmd += " -c:v v210"; break;

@@ -42,6 +42,19 @@ struct Frame {
     std::uint8_t at(int x, int y) const { return data[y * stride + x]; }
 };
 
+// Makes one field of an interlaced picture (0: the upper lines, 1: the
+// lower) a whole one, in place: each line of the other field becomes the
+// mean of the two around it, so nothing in the picture moves up or down.
+inline void fill_other_field(std::uint8_t* luma, int width, int height, int field) {
+    const std::size_t w = static_cast<std::size_t>(width);
+    for (int y = 1 - field; y < height; y += 2) {
+        std::uint8_t* o = luma + static_cast<std::size_t>(y) * w;
+        const std::uint8_t* above = y > 0 ? o - w : o + w;
+        const std::uint8_t* below = y + 1 < height ? o + w : o - w;
+        for (std::size_t x = 0; x < w; ++x) o[x] = static_cast<std::uint8_t>((above[x] + below[x] + 1) / 2);
+    }
+}
+
 struct ClockGeometry {
     double center_x = 0, center_y = 0, ring_radius = 0;
     int width = 0, height = 0;
@@ -53,9 +66,16 @@ struct PolarBand { double lo = 0, hi = 0; };
 // writes a disc of activity; static content contributes nothing.
 std::vector<float> motion_activity(std::span<const Frame> frames);
 
-// Streaming form of motion_activity: holds one previous frame, not all.
+// How far back a picture is compared with to see what moved: the previous
+// one, or for the fields of an interlaced input the one before that. Fields
+// in a row show different lines, so fine still detail differs between them
+// as if it moved; two back is the same lines.
+inline constexpr int kFieldLag = 2;
+
+// Streaming form of motion_activity: holds `lag` previous frames, not all.
 class MotionAccumulator {
 public:
+    explicit MotionAccumulator(int lag = 1) : prev_(static_cast<std::size_t>(lag)) {}
     void add(const Frame& f);
     int frames() const { return count_; }
     int width() const { return width_; }
@@ -66,7 +86,7 @@ public:
     void clear(int x0, int y0, int x1, int y1);
 private:
     std::vector<float> activity_;
-    std::vector<std::uint8_t> prev_;
+    std::vector<std::vector<std::uint8_t>> prev_;   // the last frames, a ring by count_
     int width_ = 0, height_ = 0, count_ = 0;
 };
 
@@ -94,14 +114,14 @@ PolarBand measure_polar_band(std::span<const Frame> frames, const ClockGeometry&
 // differences per frame, not the frames.
 class PolarBandMeter {
 public:
-    explicit PolarBandMeter(const ClockGeometry& geom);
+    explicit PolarBandMeter(const ClockGeometry& geom, int lag = 1);
     void add(const Frame& f);
     int frames() const { return count_; }
-    PolarBand result() const;  // throws if fewer than two frames
+    PolarBand result() const;  // throws without two frames to compare
 private:
     std::vector<int> radii_, gx_, gy_;
     std::size_t nt_ = 0;
-    std::vector<std::uint8_t> prev_;
+    std::vector<std::vector<std::uint8_t>> prev_;   // the last frames, a ring by count_
     std::vector<std::vector<float>> per_radius_;
     int count_ = 0;
 };
@@ -138,13 +158,16 @@ struct Polar {
     std::vector<float> data;
     std::size_t frames = 0;
     int bins = kAngularBins;
+    int lag = 1;   // what each frame is compared with (kFieldLag for fields)
     std::span<const float> row(std::size_t i) const {
         return {data.data() + i * static_cast<std::size_t>(bins), static_cast<std::size_t>(bins)};
     }
 };
 
 // Per-frame hand angle (degrees, NaN where untracked) from the leading
-// edge: the bin that brightens most since the previous frame.
+// edge: the bin that brightens most since the frame polar.lag back. With a
+// lag of 2 the edge is seen half a frame earlier in its travel than with 1;
+// the fits allow for it, so the hand angle at an event is the same in both.
 std::vector<double> hand_angles_from_polar(const Polar& polar);
 
 // Per frame: the ring and hand are on screen (1), or the picture has gone
