@@ -639,8 +639,14 @@ constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0;
 
 // Two inputs: units of each measured before the rest of the service has its
-// turn (a frame and its sound are two: 67 ms of input).
-constexpr std::size_t kUnitsAtOnce = 8;
+// turn, at most (a frame and its sound are two: 1 s of input at 59.94). Each
+// such round waits for the slower input. In rounds shorter than the time
+// between two analysis passes, the inputs' passes fall into different rounds
+// and add up instead of running side by side: on the appliance PC, with rounds
+// of 8, the reader fell behind by 0.1 s a second until frames were dropped,
+// with the PC 30 to 43% busy. A round takes only what is waiting, so it is
+// this long only while the reader is behind.
+constexpr std::size_t kUnitsAtOnce = 120;
 
 }  // namespace
 
