@@ -7,8 +7,14 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace valid::decklink {
+
+namespace {
+constexpr int kMaxRefused = 10;   // pictures in a row the card may refuse
+constexpr std::chrono::seconds kReopenFirst{1}, kReopenMost{30};
+}  // namespace
 
 struct GeneratorOutput::Program {
     explicit Program(const gen::GeneratorConfig& cfg) : gen(cfg) {}
@@ -79,23 +85,7 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     active_ = build(cfg);
     on_air_warnings_ = active_->gen.warnings();
     frame_ = active_->base;
-    out_ = card_->open_output();
-    out_->on_completion([this](std::int64_t k, Completion c, std::optional<std::uint32_t> rtp) {
-        if (rtp && k >= 0) note_rtp(k, *rtp);
-        if (k >= 0 && (c == Completion::Displayed || c == Completion::Late)) note_done(k);
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            switch (c) {
-                case Completion::Displayed: ++stats_.displayed; break;
-                case Completion::Late: ++stats_.late; break;
-                case Completion::Dropped: ++stats_.dropped; break;
-                case Completion::Flushed: break;
-            }
-        }
-        cv_.notify_all();
-    });
-    out_->set_send_mode(opt_.send);
-    out_->enable(mode_, gen::kChannels);
+    out_ = open();
     // By time, not frames: the card holds one second of sound, which 60 frames
     // are more than, and 30 too at 1080i59.94, 1080i50 and the slow p rates.
     const int most = int(kMaxPrerollS * mode_.fps());
@@ -110,6 +100,33 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
         qr_g0_ = b.x0 / 6;
         qr_g1_ = std::min(int(active_->row_bytes / 16), (b.x0 + b.size + 5) / 6);
     }
+    play(*out_);
+    worker_ = std::thread([this] { worker(); });
+    feeder_ = std::thread([this] { feeder(); });
+}
+
+std::unique_ptr<Output> GeneratorOutput::open() {
+    std::unique_ptr<Output> out = card_->open_output();
+    out->on_completion([this](std::int64_t k, Completion c, std::optional<std::uint32_t> rtp) {
+        if (rtp && k >= 0) note_rtp(k, *rtp);
+        if (k >= 0 && (c == Completion::Displayed || c == Completion::Late)) note_done(k);
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            switch (c) {
+                case Completion::Displayed: ++stats_.displayed; break;
+                case Completion::Late: ++stats_.late; break;
+                case Completion::Dropped: ++stats_.dropped; break;
+                case Completion::Flushed: break;
+            }
+        }
+        cv_.notify_all();
+    });
+    out->set_send_mode(opt_.send);
+    out->enable(mode_, gen::kChannels);
+    return out;
+}
+
+void GeneratorOutput::play(Output& out) {
     // Frame 0 leaves when playback starts. The pre-roll (under a second of
     // codes) is stamped from just before it is queued, the rest from start.
     utc_frame0_ = opt_.utc_now();
@@ -117,9 +134,8 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     for (int i = 0; i < opt_.preroll_frames; ++i) schedule(next_k_++);
     utc_frame0_ = opt_.utc_now();
     start_frame0_.store(utc_frame0_);
-    out_->start(0);
-    worker_ = std::thread([this] { worker(); });
-    feeder_ = std::thread([this] { feeder(); });
+    out.start(0);
+    playing_ = true;
 }
 
 GeneratorOutput::~GeneratorOutput() {
@@ -186,9 +202,22 @@ void GeneratorOutput::schedule(std::int64_t k) {
     dirty_g0_ = patch.g0;
     dirty_g1_ = patch.g1;
     draw_qr(k);
-    out_->schedule_frame(frame_.data(), rb, k);
+    bool taken = true;
+    try {
+        out_->schedule_frame(frame_.data(), rb, k);
+        refused_in_a_row_ = 0;
+    } catch (const CardError&) {
+        // The card keeps its last picture on for that long, and the sound goes
+        // on. Again and again, and the output is started anew.
+        if (!playing_ || ++refused_in_a_row_ >= kMaxRefused) throw;   // no start without its first pictures
+        taken = false;
+    }
     std::lock_guard<std::mutex> lk(m_);
     ++stats_.scheduled;
+    if (!taken) {
+        ++stats_.refused;
+        ++stats_.dropped;
+    }
 }
 
 void GeneratorOutput::note_rtp(std::int64_t k, std::uint32_t rtp) {
@@ -304,7 +333,7 @@ void GeneratorOutput::feeder() {
         {
             std::unique_lock<std::mutex> lk(m_);
             cv_.wait(lk, [&] {
-                const long long done = stats_.displayed + stats_.late + stats_.dropped;
+                const long long done = stats_.displayed + stats_.late + stats_.dropped + lost_;
                 return quit_ || stats_.scheduled - done < opt_.preroll_frames;
             });
             if (quit_) return;
@@ -312,9 +341,70 @@ void GeneratorOutput::feeder() {
         try {
             schedule(next_k_++);
         } catch (const std::exception& e) {
+            {
+                std::lock_guard<std::mutex> lk(m_);
+                stats_.error = e.what();
+            }
+            if (!open_again()) return;
+        }
+    }
+}
+
+void GeneratorOutput::close() {
+    playing_ = false;
+    if (!out_) return;
+    out_->stop();
+    out_->on_completion(nullptr);   // nothing of it is counted any longer
+    const SendStats s = out_->send_stats();
+    std::unique_ptr<Output> old;
+    {
+        std::lock_guard<std::mutex> lk(out_m_);
+        closed_.add(s);
+        old = std::move(out_);
+    }
+    old.reset();                    // before the card opens another
+    std::lock_guard<std::mutex> lk(m_);
+    lost_ = stats_.scheduled - stats_.displayed - stats_.late - stats_.dropped;
+}
+
+// The generator is meant to run for months unattended, so whatever stopped the
+// output, it is tried again: after a second, then less and less often.
+bool GeneratorOutput::open_again() {
+    for (auto wait = kReopenFirst;; wait = std::min(2 * wait, kReopenMost)) {
+        close();
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            if (cv_.wait_for(lk, wait, [&] { return quit_; })) return false;
+        }
+        try {
+            auto out = open();
+            {
+                std::lock_guard<std::mutex> lk(out_m_);
+                out_ = std::move(out);
+            }
+            // A new stream from frame 0, on its own time.
+            next_k_ = 0;
+            refused_in_a_row_ = 0;
+            ptp_frame0_ = 0;
+            ptp_seen_ns_ = 0;
+            clk_frame0_ = 0;
+            qr_frame0_ = 0;
+            qr_streamed_ = false;
+            synced_checked_k_ = -1000000;
+            {
+                std::lock_guard<std::mutex> lk(done_mu_);
+                done_utc_.reset();
+                done_first_t_ = -1;
+                done_base_ = 0;
+            }
+            play(*out_);
+            std::lock_guard<std::mutex> lk(m_);
+            ++stats_.reopens;
+            stats_.reopen_reason = std::exchange(stats_.error, {});
+            return true;
+        } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lk(m_);
             stats_.error = e.what();
-            return;
         }
     }
 }
@@ -475,7 +565,12 @@ std::vector<std::string> GeneratorOutput::warnings() const {
 }
 
 GeneratorOutput::Stats GeneratorOutput::stats() const {
-    const SendStats send = out_->send_stats();
+    SendStats send;
+    {
+        std::lock_guard<std::mutex> lk(out_m_);
+        if (out_) send = out_->send_stats();
+        send.add(closed_);
+    }
     std::lock_guard<std::mutex> lk(m_);
     Stats s = stats_;
     s.send = send;

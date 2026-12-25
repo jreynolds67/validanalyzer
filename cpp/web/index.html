@@ -634,6 +634,7 @@
     <div class="ovl-banners">
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
 <div id="b-stale" class="banner bad"></div>
+<div id="b-output" class="banner bad"></div>
 <div id="b-refused" class="banner bad"></div>
 <div id="b-override" class="banner bad">Profile mismatch OVERRIDDEN by configuration — readings are not trustworthy.</div>
     </div>
@@ -1083,6 +1084,11 @@ function draw(s) {
   else if (s.calibrating) $("boot-sub").textContent = "Calibrating the built-in generator's path at 0 offsets";
   $("b-refused").textContent = s.error || "";   // why there is no input, or why it stopped
   $("b-refused").classList.toggle("show", !!s.error);
+  const out = s.output || {};
+  const outBad = out.error ? `The generator output has stopped and is being started again: ${out.error}`
+    : out.early_start ? "The generator output may send its pictures one frame early. Restart VALID." : "";
+  $("b-output").textContent = outBad;
+  $("b-output").classList.toggle("show", !!outBad);
   const st = stopped ? "STOPPED" : s.state || "–";
   const pill = $("state");
   pill.textContent = st.replace(/_/g, " ");

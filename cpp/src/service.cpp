@@ -1105,12 +1105,16 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (!output) return "null";
         const auto st = output->stats();
         json::Object o;
-        o.add("send", st.send.timed ? "timed" : "scheduled").add("late", st.late).add("dropped", st.dropped);
+        o.add("send", st.send.timed ? "timed" : "scheduled").add("late", st.late).add("dropped", st.dropped)
+            .add("refused", st.refused).add("reopens", st.reopens);
+        if (st.error.empty()) o.add_null("error");
+        else o.add("error", st.error);
         if (st.send.timed)
             o.add("send_at_ms", st.send.at_ms, 2).add("sent", st.send.sent).add("missed_slots", st.send.missed_slots)
                 .add("starved", st.send.starved).add("restarts", st.send.restarts)
                 .add("slow_copies", st.send.slow_copies).add("worst_copy_ms", st.send.worst_copy_ms, 2)
-                .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0);
+                .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0)
+                .add("first_copy_ms", st.send.first_copy_ms, 2).add("early_start", st.send.early_start);
         return o.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).
@@ -1498,7 +1502,22 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             event(stream_t, "generator out: " + std::to_string(late) + " late, " + std::to_string(dropped) +
                                 " dropped frame(s) (" + std::to_string(st.late) + " / " + std::to_string(st.dropped) +
                                 " in total)");
-        if (!st.error.empty() && out_seen.error.empty()) event(stream_t, "generator out stopped: " + st.error);
+        if (!st.error.empty() && out_seen.error.empty()) event(stream_t, "generator out stopped: " + st.error + "; trying to start it again");
+        if (st.refused > out_seen.refused)
+            event(stream_t, "generator out: the card refused " + std::to_string(st.refused - out_seen.refused) + " picture(s) (" +
+                                std::to_string(st.refused) + " in total)");
+        if (st.reopens > out_seen.reopens) {
+            event(stream_t, "generator out started again, it had stopped: " + st.reopen_reason);
+            for (auto& l : lanes)
+                if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src))
+                    card->distrust("the card's output was started again, which can put received sound out of place");
+        }
+        if (st.send.early_start && !out_seen.send.early_start) {
+            char b[200];
+            std::snprintf(b, sizeof b, "generator out: the first picture reached the card too fast (%.1f ms), the pictures may leave a frame before "
+                                       "their sound; restart VALID", st.send.first_copy_ms);
+            event(stream_t, b);
+        }
         if (st.send.restarts > out_seen.send.restarts)
             event(stream_t, "generator out: picture and sound started again together, " + st.send.restart_reason + " (" +
                                 std::to_string(st.send.restarts) + " in total)");
