@@ -864,6 +864,17 @@ void test_moved_sound(const fs::path& root) {
     expect(cut().empty(), "nothing LOCKED without a signal");
     card->pull_cable(false);
     expect(until(locked), "LOCKED again with it");
+
+    // The sound goes for good during a check: the check ends without an answer.
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    cut();
+    card->displace_sound(-240, false);
+    expect(until(told("checking the move")), "one more check");
+    card->lose_sound(1000000);
+    expect(until(told("the move is not checked: no reading came back")), "it ends when no sound comes back");
+    card->lose_sound(0);
+    cut();
+    expect(until(locked), "LOCKED again with the sound");
     stop = true;
     t.join();
     for (const auto& e : lines.seen)

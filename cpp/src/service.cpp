@@ -657,7 +657,7 @@ constexpr double kMovedMs = 0.5, kMovedAlikeMs = 0.1;
 // The move is checked once no other came for this long: someone may be
 // adjusting. The last reading stays on show until the channels are LOCKED
 // again, but not longer than kHeldS after the sound is back.
-constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0;
+constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0, kCheckMostS = 40.0;   // the last: a check without an answer
 
 // Two inputs: units of each measured before the rest of the service has its
 // turn, at most (a frame and its sound are two: 1 s of input at 59.94). Each
@@ -1055,6 +1055,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         // The analysis can be behind: what came before the switch is shown.
         const double back_s = *l.moved->switched_s + decklink::kSoundBackS;
+        // The sound went meanwhile: nothing is left to compare with.
+        if (l.stream_t >= back_s + kCheckMostS) {
+            lane_event(l, l.stream_t, "the move is not checked: no reading came back");
+            l.moved.reset();
+            return;
+        }
         if (!l.held && l.stream_t >= *l.moved->switched_s && l.stream_t < back_s) {
             if (auto s = l.an->snapshot(); l.locked(s)) l.held = std::move(s);
             l.held_until_s = back_s + kHeldS;

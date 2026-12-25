@@ -940,6 +940,11 @@ log (`audio_filled`).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
   §6.12, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
+- **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
+  tagged as interlaced reads 8.35 ms low (sound early): half a field pair,
+  because both fields show the same instant while the reader takes the second
+  one as half a frame later. Seen with a file (2026-12-25), no such plant
+  signal tried. A true 1080i59.94 source is right.
 - **Gap depth / mono-sum diagnostic (§6.3).** The gap floor is not
   perfectly silent — low-level carrier leakage around −60 dBFS is present
   near the end of some gaps, far below the −20 dB full-break threshold, so

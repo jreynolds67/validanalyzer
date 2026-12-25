@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -448,15 +449,22 @@ private:
         auto in = streams(true);
         for (const auto& out : streams(false))
             for (auto& s : in) {
+                // The card may give a description back in other words than it
+                // was given: no reason to switch the stream every time.
+                if (taken_[out.sdp] == s.sdp && !s.sdp.empty()) continue;
                 if (!s.flow || s.sdp.empty() || s.sdp == out.sdp || !st2110::same_stream(s.sdp, out.sdp)) continue;
                 auto set = query<IDeckLinkIPFlowSetting>(s.flow.p, IID_IDeckLinkIPFlowSetting);
                 if (!set) continue;
                 s.flow->Disable();
                 const SdkString text(out.sdp);
                 const bool taken = set->SetString(bmdDeckLinkIPFlowPeerSDP, text.s) == S_OK;
+                if (taken) {
+                    DLString back = nullptr;
+                    if (set->GetString(bmdDeckLinkIPFlowPeerSDP, &back) == S_OK && back) taken_[out.sdp] = take(back);
+                    s.sdp = out.sdp;
+                }
                 enable_flow(s.flow, false);
-                if (taken) s.sdp = out.sdp;
-                else if (handler_) handler_->on_status("the card refused the output's new stream description for this input");
+                if (!taken && handler_) handler_->on_status("the card refused the output's new stream description for this input");
             }
     }
 
@@ -476,6 +484,7 @@ private:
         Ref<IDeckLinkIPFlow> flow;
         bool sound;
     };
+    std::map<std::string, std::string> taken_;   // follow_own_output(): an output's description, and how this input gave it back
     std::vector<Off> off_;   // streams that should be on
     std::atomic<std::size_t> off_count_{0};
     Ref<IDeckLinkIPExtensions> ip_;   // null: an SDI card
