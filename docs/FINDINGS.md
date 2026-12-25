@@ -639,11 +639,12 @@ Measured in 1080p59.94 with 16 channels, Desktop Video 16.6, on a PCIe 2.0
 x4 slot of a Xeon E5-1650 v3.
 
 **The fault.** With the card sending one stream and receiving two, the
-received sound jumps: 6-sample packets arrive out of place, 140 to 260 times
-a second, on both inputs. Packets on the wire are in order. One input alone
-is clean. It is not specific to VALID (CasparCG 162 to 258 a second), to the
-source, the number of channels, or SysMain (145 and 140 a second with
-SysMain disabled).
+received sound jumps: pieces of it are displaced, by multiples of 32 samples
+(416, 448 or back by 32 most often), 140 to 260 times a second, on both inputs.
+The pieces do not follow the stream's 6-sample packets, and the packets on the
+wire are in order. One input alone is clean. It is not specific to VALID
+(CasparCG 162 to 258 a second), to the source, the number of channels, or
+SysMain (145 and 140 a second with SysMain disabled).
 
 **The cause.** Scheduled playback copies each picture into the card at a
 moment of the driver's choosing. Sending with `DisplayVideoFrameSync`

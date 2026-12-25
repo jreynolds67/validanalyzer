@@ -2,9 +2,9 @@
 // the frame, instead of leaving the moment to the driver's schedule.
 //
 // Why: on the DeckLink IP HD Optical at 1080p59.94, received sound is
-// damaged (32-sample pieces out of place, 140-260 a second) when the card
-// receives two inputs and a picture is copied into it at the wrong moment of
-// the frame. The driver picks such a moment for scheduled pictures. Sent
+// damaged (pieces displaced by multiples of 32 samples, 140-260 a second)
+// when the card receives two inputs and a picture is copied into it at the
+// wrong moment of the frame. The driver picks such a moment for scheduled pictures. Sent
 // 11.7-12.9 ms after the frame boundary the sound is clean (measured Dec 24,
 // 2026; docs/FINDINGS.md 6.8). The other formats are sent the same way, so
 // that picture, sound and latency are counted alike in all of them.
