@@ -759,6 +759,18 @@ void test_moved_sound(const fs::path& root) {
     std::this_thread::sleep_for(std::chrono::seconds(12));
     expect(near(cut(), raw0 - 10), "for good");
     expect(card->sound_restarts() == switches + 2 && src.stats().reopens == reopens, "one switch each, no reopen");
+
+    // The signal goes while the page holds a reading: it does not outlive it.
+    card->displace_sound(0, false);
+    expect(until(told("checking the move")), "another check");
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    card->pull_cable(true);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    cut();
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    expect(cut().empty(), "nothing LOCKED without a signal");
+    card->pull_cable(false);
+    expect(until(locked), "LOCKED again with it");
     stop = true;
     t.join();
     for (const auto& e : lines.seen)

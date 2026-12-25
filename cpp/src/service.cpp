@@ -1162,7 +1162,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         Lane& l = ref_lane();
         const double t = l.stream_t;
         const auto ours = utc::quality(clock.status());
-        const auto s = l.held ? *l.held : l.an->snapshot();
+        const auto s = l.held && !l.stalled ? *l.held : l.an->snapshot();
         const auto& broles = s.blits;  // BLITS roles, groups and downmixes (live reader)
         std::optional<double> blits_period;
         const bool glass_shown = s.mode == "GLASS";
@@ -1590,6 +1590,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                         l.input_utc.reset();
                         l.forget_move();
                     }
+                    l.held.reset();   // not the switch's doing: show what there is
                     break;
                 case source::Unit::Kind::End: break;
             }
