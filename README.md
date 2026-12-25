@@ -139,7 +139,8 @@ common settings. Settings it leaves out:
   `{"9": "C2"}` for BLITS2), `blits_variant` (`hitomi` or `ebu`), `circle`
   (`blits` default, `glits`, `blank`, `bounce`, `off`; the older
   `blits_ring: false` means `blank`), `edge_markers` (default true; older
-  name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`;
+  name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`
+  (how many frames are queued ahead, at most half a second of them);
   `output.send` (`"auto"`, `"scheduled"` or `"timed"`): how pictures are handed
   to the card. `"auto"` times each one itself on an ST 2110 card in 1080p59.94,
   where scheduled playback disturbs the sound of a second input

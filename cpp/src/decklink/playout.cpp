@@ -96,7 +96,10 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     });
     out_->set_send_mode(opt_.send);
     out_->enable(mode_, gen::kChannels);
-    opt_.preroll_frames = std::max(opt_.preroll_frames, out_->min_preroll());
+    // By time, not frames: the card holds one second of sound, which 60 frames
+    // are more than, and 30 too at 1080i59.94, 1080i50 and the slow p rates.
+    const int most = int(kMaxPrerollS * mode_.fps());
+    opt_.preroll_frames = std::max({1, std::min(opt_.preroll_frames, most), out_->min_preroll()});
     if (!opt_.utc_now) opt_.utc_now = utc::system_ns;
     if (!opt_.utc_quality) opt_.utc_quality = [] { return utc::Quality{}; };
     qr_ = std::make_unique<gen::QrBeacon>(cfg.format, cfg.lead_in_frames);
@@ -111,7 +114,7 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
     // codes) is stamped from just before it is queued, the rest from start.
     utc_frame0_ = opt_.utc_now();
     // Pre-roll, then start on the card clock (spec 15.3).
-    for (int i = 0; i < std::max(1, opt_.preroll_frames); ++i) schedule(next_k_++);
+    for (int i = 0; i < opt_.preroll_frames; ++i) schedule(next_k_++);
     utc_frame0_ = opt_.utc_now();
     start_frame0_.store(utc_frame0_);
     out_->start(0);

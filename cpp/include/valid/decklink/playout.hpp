@@ -35,10 +35,13 @@
 
 namespace valid::decklink {
 
+// Most that is scheduled ahead: half of what the card's sound buffer holds.
+inline constexpr double kMaxPrerollS = 0.5;
+
 struct PlayoutOptions {
     std::string device = "0";           // see open_card()
     std::shared_ptr<Card> card;         // use this card instead of opening `device`
-    int preroll_frames = 60;            // ~1 s at 59.94 (spec 15.3)
+    int preroll_frames = 60;            // at most kMaxPrerollS of them are used (spec 15.3)
     SendMode send = SendMode::Auto;     // how pictures reach the card (card.hpp)
     // UTC for the QR beacon (gen/qr_beacon.hpp): now, and the clock's
     // quality. Frame k is taken to leave at playback start + k frames,

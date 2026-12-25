@@ -452,6 +452,11 @@ public:
         const int ch = s_->out_channels;
         if (s_->audio.empty() && s_->audio_end == 0) s_->audio_base = first;
         if (first < s_->audio_base) return;  // already played
+        // As the card: it holds one second of sound that has not played yet.
+        const long long played = s_->out_playing && s_->tick > s_->i0 ? s_->S(s_->tick) - s_->S(s_->i0) : 0;
+        if (first + frames - played > s_->rate)
+            throw CardError("mock: audio buffer full: " + std::to_string(first + frames - played) + " samples ahead, it holds " +
+                            std::to_string(s_->rate));
         const std::size_t at = std::size_t(first - s_->audio_base) * ch;
         if (s_->audio.size() < at + std::size_t(frames) * ch) s_->audio.resize(at + std::size_t(frames) * ch, 0);
         std::memcpy(s_->audio.data() + at, samples, std::size_t(frames) * ch * sizeof(std::int32_t));

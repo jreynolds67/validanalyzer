@@ -8,7 +8,8 @@
 //     neighbours between them.
 //  4. Generator -> mock card -> reader: two pictures a frame, half a frame
 //     apart, and the offsets that the same generator reads in 1080p.
-//  5. What cannot do interlaced says so.
+//  5. The default pre-roll fits the card's sound buffer.
+//  6. What cannot do interlaced says so.
 //
 //   test_interlaced <docs/profiles dir>
 #include "valid/decklink/capture.hpp"
@@ -21,6 +22,7 @@
 #include "valid/profile.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -182,6 +184,24 @@ static Reading read(const gen::GeneratorConfig& cfg, const std::string& profile_
     return r;
 }
 
+// The default pre-roll fits the card's sound buffer (one second, in the mock
+// too) at every frame rate, before playback starts and while it runs.
+static void test_preroll(const std::string& fmt) {
+    decklink::PlayoutOptions po;
+    po.card = std::make_shared<decklink::MockCard>(decklink::MockOptions{});
+    try {
+        decklink::GeneratorOutput out(config(fmt), po);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        const auto s = out.stats();
+        if (!s.error.empty()) std::printf("  %s: %s\n", fmt.c_str(), s.error.c_str());
+        CHECK(s.error.empty() && s.displayed > 0);
+        CHECK(double(s.scheduled - s.displayed - s.late - s.dropped) <= 0.5 * gen::find_format(fmt).fps());
+    } catch (const std::exception& e) {
+        std::printf("  %s: %s\n", fmt.c_str(), e.what());
+        CHECK(!"the output starts");
+    }
+}
+
 template <class F>
 static bool refuses(F f) {
     try {
@@ -206,6 +226,8 @@ int main(int argc, char** argv) {
     CHECK(!decklink::find_mode("1080i59.94").progressive && decklink::find_mode("1080i59.94").fps_num == 30000);
     CHECK(decklink::match_mode(1920, 1080, 30000, 1001, false)->name == "1080i59.94");
     CHECK(decklink::match_mode(1920, 1080, 30000, 1001, true)->name == "1080p29.97");
+
+    for (const char* f : {"1080i59.94", "1080i50", "1080p59.94", "1080p29.97", "1080p23.98"}) test_preroll(f);
 
     // Read side by side: they share nothing. Both rates, against the same
     // generator as whole pictures; one with other sound timing.
