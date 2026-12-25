@@ -156,6 +156,76 @@ void test_clock() {
     }
 }
 
+// Replies as they come on a local network, one every 64 s; PC times are made up.
+void test_clock_choice() {
+    std::printf("Clock: which reply\n");
+    const std::int64_t t0 = utc::system_ns() - 3600'000'000'000;
+    const auto sample = [&](double at_s, double off_ms, double delay_ms) {
+        utc::Sample s;
+        s.ok = true;
+        s.offset_s = off_ms / 1e3;
+        s.delay_s = delay_ms / 1e3;
+        s.stratum = 1;
+        s.at_ns = t0 + static_cast<std::int64_t>(at_s * 1e9);
+        return s;
+    };
+    {   // the machine's clock is stepped by 10 ms: the next reply holds at once
+        utc::Clock c({});
+        for (int i = 0; i < 8; ++i) c.feed(sample(64 * i, 3, i == 3 ? 0.2 : 0.5));
+        c.feed(sample(64 * 8, 13, 0.6));
+        expect(std::abs(c.status().offset_ms - 13) < 1e-9, "after a step of 10 ms: " + std::to_string(c.status().offset_ms) + " ms (want 13)");
+        c.feed(sample(64 * 9, 13.1, 9));   // a slow one does not bring the old ones back
+        expect(std::abs(c.status().offset_ms - 13) < 1e-9, "and stays there");
+    }
+    {   // it drifts by 5 ppm: an old reply with a short round trip is no better
+        utc::Clock c({});
+        double worst = 0;
+        for (int i = 0; i < 60; ++i) {
+            const double truth = 5e-3 * 64 * i;
+            c.feed(sample(64 * i, truth + (i % 3 - 1) * 0.1, i % 8 == 0 ? 0.2 : 0.4));
+            worst = std::max(worst, std::abs(c.status().offset_ms - truth));
+        }
+        expect(worst < 0.5, "5 ppm of drift: within " + std::to_string(worst) + " ms");
+    }
+    {   // far away, the shortest round trip still wins
+        utc::Clock c({});
+        for (int i = 0; i < 8; ++i) c.feed(sample(64 * i, i == 2 ? 5 : 5 + 4.0 * (i % 3), i == 2 ? 12 : 30));
+        expect(std::abs(c.status().offset_ms - 5) < 1e-9, "round trips of 12 and 30 ms: the short one");
+    }
+    {   // the age counts in the quality
+        utc::Clock c({});
+        c.feed(sample(0, 3, 0.4));     // an hour old
+        const auto s = c.status();
+        expect(s.age_error_ms > 15 && s.age_error_ms < 30, "a reply an hour old: " + std::to_string(s.age_error_ms) + " ms more");
+        utc::Status q;
+        q.server = "x";
+        q.synced = true;
+        q.delay_ms = 0.4;
+        const int fresh = utc::score(utc::quality(q));
+        q.age_error_ms = 3;
+        expect(fresh == 4 && utc::score(utc::quality(q)) == 3, "and a lower score for it");
+    }
+    {   // another server: what is in use stays until a reply is as good, or short
+        utc::Clock c({});
+        for (int i = 0; i < 8; ++i) c.feed(sample(3590, 3, 0.4));
+        c.set_servers("127.0.0.1:9", "");   // nobody answers there
+        c.feed(sample(3594, 10, 14.6));
+        expect(std::abs(c.status().offset_ms - 3) < 1e-9 && std::abs(double(c.offset_ns()) - 3e6) < 1, "its first reply took 14.6 ms: not used");
+        c.feed(sample(3599, 3.2, 0.5));
+        expect(std::abs(c.status().offset_ms - 3.2) < 1e-9, "the next one is");
+    }
+    {   // one that really is elsewhere, and one that never answers fast
+        utc::Clock c({});
+        c.feed(sample(3590, 3, 0.4));
+        c.set_servers("127.0.0.1:9", "");
+        c.feed(sample(3594, 40, 14.6));
+        expect(std::abs(c.status().offset_ms - 40) < 1e-9, "a server with another time is believed at once");
+        c.set_servers("127.0.0.1:10", "");
+        for (int i = 0; i < 4; ++i) c.feed(sample(3595 + i, 42, 20));
+        expect(std::abs(c.status().offset_ms - 42) < 1e-9, "four replies are enough");
+    }
+}
+
 void test_timeline() {
     std::printf("Timeline\n");
     std::mt19937 rng(7);
@@ -198,6 +268,7 @@ int main() {
 #endif
     test_query();
     test_clock();
+    test_clock_choice();
     test_timeline();
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
     return failures ? 1 : 0;

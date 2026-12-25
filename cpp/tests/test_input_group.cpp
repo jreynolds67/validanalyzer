@@ -34,6 +34,8 @@ struct Wire {
     std::atomic<bool> signal{true};
     std::atomic<bool> sound{true};
     std::atomic<bool> displaced{false};  // as the card leaves it after a short break
+    std::atomic<int> refuse{0};          // times the card will not switch the sound stream on
+    std::atomic<bool> off{false};        // so it is off
     bool switched = false;               // the sound stream, before this start
 };
 
@@ -63,7 +65,7 @@ struct Script {
                 f.timescale = mode.fps_num;
                 f.no_signal = !w.signal;
                 if (w.switched && w.k >= 105) w.displaced = w.switched = false;   // 2.1 s later
-                std::fill(sound.begin(), sound.end(), !w.sound ? 0 : w.displaced ? kWrong : kRight);
+                std::fill(sound.begin(), sound.end(), !w.sound || w.off ? 0 : w.displaced ? kWrong : kRight);
                 f.audio = sound.data();
                 f.audio_frames = 960;
                 f.audio_channels = 16;
@@ -96,6 +98,16 @@ public:
         std::lock_guard lk(s_.wire[i_].m);
         CHECK(!s_.wire[i_].handler);
         s_.wire[i_].switched = true;
+        s_.wire[i_].off = s_.wire[i_].refuse > 0;
+        if (!s_.wire[i_].off) return true;
+        --s_.wire[i_].refuse;
+        throw CardError("refused");
+    }
+    bool streams_off() const override { return s_.wire[i_].off; }
+    bool switch_on() override {
+        s_.note('!');
+        if (s_.wire[i_].refuse > 0) { --s_.wire[i_].refuse; return false; }
+        s_.wire[i_].off = false;
         return true;
     }
 
@@ -141,6 +153,7 @@ struct Reader {
         o.queue_frames = 16;
         o.block_when_full = true;   // the script keeps pace with a slow reader
         o.group = std::move(g);
+        o.rest_s = 2;
         o.stop = stop;
         return o;
     }
@@ -154,7 +167,7 @@ struct Reader {
                     std::lock_guard lk(m);
                     notes.push_back(u.text);
                 }
-                if (u.kind == source::Unit::Kind::Audio && !u.audio.empty())
+                if (u.kind == source::Unit::Kind::Audio && !u.audio.empty() && u.audio[0] != 0)
                     ++(u.audio[0] * 2147483648.0 > double(kRight) * 2 ? wrong : right);
                 if (u.kind != source::Unit::Kind::Frame) continue;
                 if (u.t_s <= last) forward = false;
@@ -272,6 +285,55 @@ int main() {
         CHECK(wait([&] { return a.src.stats().reopens == 3 && a.right > right; }));
         CHECK(wait([&] { return !a.src.resetting(); }));
         CHECK(a.src.stats().sound_restarts == 3 && a.wrong == 0);
+    }
+
+    // The card refuses to switch the sound stream on: tried until it does.
+    s.take();
+    {
+        s.wire[0].refuse = 2;
+        Reader a(s, 0, nullptr);
+        CHECK(more(a, 300) && a.right == 0);
+        CHECK(wait([&] { return a.right > 0; }));
+        const auto n = a.take();
+        for (const auto& x : n) std::printf("  refused: %s\n", x.c_str());
+        CHECK(has(n, "switching the input's sound stream off and on failed: refused") &&
+              has(n, "the card switched the input's stream on again, which it had refused"));
+        CHECK(s.take() == "Aa1A!!" && a.wrong == 0 && a.forward);
+    }
+
+    // Input 2 comes and goes. A few takes in a row are normal; from the fifth
+    // on it is closed for a while, and input 1 has peace. Opened again it is
+    // used if the signal holds.
+    s.take();
+    {
+        auto group = std::make_shared<InputGroup>();
+        Reader a(s, 0, group), b(s, 1, group);
+        CHECK(more(a) && more(b));
+        auto blink = [&] {
+            const long long lost = b.src.stats().no_signal_frames;
+            s.wire[1].signal = false;
+            CHECK(wait([&] { return b.src.stats().no_signal_frames > lost; }));
+            s.wire[1].signal = true;
+        };
+        for (int i = 0; i < 4; ++i) {
+            blink();
+            CHECK(more(b) && more(a));
+        }
+        const char* closed = "this input's signal keeps coming and going: the input is closed for 2 s, so that the other one can be read";
+        CHECK(!has(b.take(), closed));
+        blink();
+        CHECK(wait([&] { return has(b.take(), closed); }));
+        const long long frames = b.frames;
+        CHECK(more(a, 200) && b.frames == frames);
+        const auto reopens = a.src.stats().reopens;
+        CHECK(more(a, 200) && a.src.stats().reopens == reopens);
+        CHECK(more(b));   // opened again, and both in place
+        CHECK(has(b.take(), "this input is opened again, to see if its signal holds"));
+        CHECK(more(a) && a.src.stats().reopens == reopens + 1);
+        blink();          // no better: closed for twice as long, at once
+        CHECK(wait([&] { return has(b.take(), "this input's signal keeps coming and going: the input is closed for 4 s, so that the other one can be read"); }));
+        CHECK(more(b) && more(a, 200) && a.forward && b.forward);
+        std::printf("  input 2 unstable: input 1 reopened %lld times\n", a.src.stats().reopens);
     }
 
     // An input without sound: its stream may be off for a reason, and stays so.

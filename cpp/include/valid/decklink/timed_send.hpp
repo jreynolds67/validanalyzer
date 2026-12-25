@@ -29,6 +29,7 @@
 // one (test_timed_send).
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -63,6 +64,21 @@ struct SendStats {
     long long slow_copies = 0;     // the card took over kSlowCopyMs
     double worst_copy_ms = 0;
     double worst_late_ms = 0;      // furthest past the chosen moment, of those sent
+    void add(const SendStats& o) {   // the counts of an output before this one
+        sent += o.sent;
+        missed_slots += o.missed_slots;
+        starved += o.starved;
+        restarts += o.restarts;
+        if (restart_reason.empty()) restart_reason = o.restart_reason;
+        slow_copies += o.slow_copies;
+        worst_copy_ms = std::max(worst_copy_ms, o.worst_copy_ms);
+        worst_late_ms = std::max(worst_late_ms, o.worst_late_ms);
+    }
+    // The first picture may have left a frame before its time, and all after
+    // it with it: its copy ended before the card had taken up the frame
+    // ahead. Only where pictures leave at the second boundary (SendTiming).
+    bool early_start = false;
+    double first_copy_ms = 0;
     double start_us = 0;           // the frame boundary of the first picture, on the card's clock
 };
 
@@ -161,6 +177,7 @@ private:
     void drop_before(std::int64_t k);
     void fail(const std::string& why);
     std::int64_t sample_of(std::int64_t k) const { return k * 48000 * den_ / num_; }
+    void note_time(std::int64_t k, double leaves_us);   // picture k starts leaving then, on the card's clock
     bool wait_for(double at_us, Clock& c);
 
     Port& port_;
@@ -185,7 +202,8 @@ private:
     // 0: not running.
     std::atomic<std::int64_t> picture0_ns_{0};
     std::atomic<long long> sent_{0}, missed_{0}, starved_{0}, restarts_{0}, slow_{0};
-    std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0}, start_us_{0};
+    std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0}, start_us_{0}, first_copy_ms_{0};
+    std::atomic<bool> early_start_{false};
     std::atomic<Why> why_{Why::None};
     std::thread thread_, returner_;
 };

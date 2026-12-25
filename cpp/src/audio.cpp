@@ -202,12 +202,20 @@ double refine_gap_start(std::span<const double> x, int fs, double coarse_s, doub
     return (static_cast<double>(lo + best) + std::clamp(frac, 0.0, 1.0)) / fs;
 }
 
+namespace {
+// The noise's rms against the tone's amplitude (0.1: 17 dB below the tone):
+// from here the coarse start is not good enough to search round, and from
+// there on (6 dB) the tone cannot be told from it.
+constexpr double kNoisy = 0.05, kUnusableNoise = 0.35;
+constexpr double kNoisyReachS = 0.003;
+}  // namespace
+
 double fit_gap_start(std::span<const double> x, int fs, double t_init_s, double f0,
                      int half_window, double fit_ms, double search_samples) {
     const double period = fs / f0;
     const double w = 2.0 * kPi * f0 / fs;
     const double t = t_init_s * fs;
-    const long long c = dsp::round_half_even(t);
+    long long c = dsp::round_half_even(t);
     const long long k = half_window + static_cast<long long>(std::ceil(2 * search_samples));
     const long long guard = static_cast<long long>(std::ceil(period)) + k;
     const long long fit_len = std::max(static_cast<long long>(fit_ms / 1000.0 * fs),
@@ -226,6 +234,8 @@ double fit_gap_start(std::span<const double> x, int fs, double t_init_s, double 
     }
     double coef[3];
     if (!dsp::solve_least_squares3(bs, bc, b1, yf, coef)) return t_init_s;
+    // Declared here so that a noisy tone can move it, below.
+    double at = t;
     const double a = coef[0], b = coef[1], dc = coef[2];
     const double amp = std::hypot(a, b);
     double ss = 0;
@@ -234,7 +244,27 @@ double fit_gap_start(std::span<const double> x, int fs, double t_init_s, double 
         ss += r * r;
     }
     const double fit_rms = std::sqrt(ss / nf);
-    if (amp <= 0 || fit_rms > 0.1 * amp) return t_init_s;
+    if (amp <= 0 || fit_rms > kUnusableNoise * amp) return t_init_s;
+    if (fit_rms > kNoisy * amp) {
+        // Noise moves the start this was given by up to a millisecond, more
+        // than the search below covers. The likeliest sample for a tone known
+        // by now to end: what is left with the tone taken off before it and
+        // nothing after it is least.
+        const long long reach = static_cast<long long>(kNoisyReachS * fs);
+        const long long from = std::max(c - guard, c - reach);
+        const long long to = std::min(static_cast<long long>(x.size()) - k - 1, c + reach);
+        double sum = 0, least = 0;
+        long long found = from;
+        for (long long n = from; n < to; ++n) {
+            const double v = x[static_cast<std::size_t>(n)] - dc;
+            const double tone = a * std::sin(w * static_cast<double>(n)) + b * std::cos(w * static_cast<double>(n));
+            sum += (v - tone) * (v - tone) - v * v;
+            if (sum < least) { least = sum; found = n + 1; }
+        }
+        at = static_cast<double>(found) - 0.5;
+        c = dsp::round_half_even(at);
+        if (c - k < 0 || c + k + 1 > static_cast<long long>(x.size())) return t_init_s;
+    }
 
     const std::size_t nw = static_cast<std::size_t>(2 * k + 1);
     std::vector<double> n_win(nw), x_win(nw), full(nw);
@@ -304,8 +334,8 @@ double fit_gap_start(std::span<const double> x, int fs, double t_init_s, double 
         return best_t;
     };
 
-    double best = search(t);
-    if (std::abs(best - t) > search_samples - 1.0) best = search(best);
+    double best = search(at);
+    if (std::abs(best - at) > search_samples - 1.0) best = search(best);
     return best / fs;
 }
 

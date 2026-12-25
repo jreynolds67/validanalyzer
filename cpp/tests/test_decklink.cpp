@@ -25,6 +25,7 @@
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -539,9 +540,84 @@ static void test_reopen_utc() {
     CHECK(after == 120 && early < 1.0 && early_kept > 15.0);
 }
 
+// A card whose output does not take pictures for a while.
+struct RefusingCard final : decklink::Card {
+    std::shared_ptr<decklink::Card> card;
+    std::atomic<int> refuse{0};
+    std::atomic<int> opened{0};
+    explicit RefusingCard(std::shared_ptr<decklink::Card> c) : card(std::move(c)) {}
+    struct Out final : decklink::Output {
+        RefusingCard& c;
+        std::unique_ptr<decklink::Output> o;
+        explicit Out(RefusingCard& r) : c(r), o(r.card->open_output()) { ++c.opened; }
+        void enable(const decklink::Mode& m, int ch) override { o->enable(m, ch); }
+        void schedule_frame(const std::uint8_t* v, long rb, std::int64_t k) override {
+            if (c.refuse > 0) { --c.refuse; throw decklink::CardError("ScheduleVideoFrame refused"); }
+            o->schedule_frame(v, rb, k);
+        }
+        void schedule_audio(const std::int32_t* s, long n, std::int64_t at) override { o->schedule_audio(s, n, at); }
+        void start(std::int64_t k) override { o->start(k); }
+        void stop() override { o->stop(); }
+        std::uint32_t buffered_frames() override { return o->buffered_frames(); }
+        std::optional<double> stream_time_s() override { return o->stream_time_s(); }
+        void on_completion(decklink::CompletionFn f) override { o->on_completion(std::move(f)); }
+    };
+    decklink::DeviceInfo info() const override { return card->info(); }
+    std::unique_ptr<decklink::Input> open_input() override { return card->open_input(); }
+    std::unique_ptr<decklink::Output> open_output() override { return std::make_unique<Out>(*this); }
+    st2110::CardReport ip_report() override { return card->ip_report(); }
+};
+
+// The card refuses pictures: a few are left out and the output goes on; many
+// in a row, and it is started again with the settings it had, until it runs.
+static void refused_pictures() {
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    auto card = std::make_shared<RefusingCard>(std::make_shared<decklink::MockCard>(mo));
+    decklink::PlayoutOptions po;
+    po.card = card;
+    po.preroll_frames = 8;
+    auto out = std::make_unique<decklink::GeneratorOutput>(config(0), po);
+    const auto wait = [&](auto pred, double s) {
+        for (double t = 0; t < s; t += 0.02) {
+            if (pred(out->stats())) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return false;
+    };
+    using Stats = decklink::GeneratorOutput::Stats;
+    const auto plays_on = [&] {
+        const long long n = out->stats().displayed;
+        return wait([&](const Stats& s) { return s.displayed > n + 60; }, 10);
+    };
+    CHECK(plays_on());
+    card->refuse = 3;
+    CHECK(plays_on());
+    auto s = out->stats();
+    CHECK(s.refused == 3 && s.reopens == 0 && s.error.empty() && card->opened == 1);
+
+    out->set_offsets(12, {});
+    CHECK(wait([&](const Stats&) { return out->settings().audio.global_offset_ms == 12; }, 20));
+    card->refuse = 11;   // ten stop it, and the first new start fails too
+    CHECK(wait([](const Stats& x) { return !x.error.empty(); }, 5));
+    CHECK(wait([](const Stats& x) { return x.reopens == 1; }, 15));
+    CHECK(plays_on());
+    s = out->stats();
+    std::printf("  refused pictures: %lld left out, output opened %d times, \"%s\"\n", s.refused, card->opened.load(), s.reopen_reason.c_str());
+    CHECK(s.error.empty() && !s.reopen_reason.empty() && card->opened == 3 && out->settings().audio.global_offset_ms == 12);
+
+    // Ends at once while it is waiting to try again.
+    card->refuse = 1 << 30;
+    CHECK(wait([](const Stats& x) { return !x.error.empty(); }, 5));
+    const auto t0 = std::chrono::steady_clock::now();
+    out.reset();
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
+}
+
 // Against a real clock: a card that runs in real time. Alone on the machine
 // (CMakeLists.txt), since a starved playout is late, as it would be on the card.
 static void real_time_cases() {
+    refused_pictures();
     test_qr_follows_card_clock(false);
     test_qr_follows_card_clock(true);
     test_qr_start_time();
@@ -594,6 +670,15 @@ static void real_time_cases() {
             if (u.kind == source::Unit::Kind::Discontinuity && u.text.find("overflow") != std::string::npos) overflow = true;
         }
         CHECK(overflow);
+        // On the present at once: what follows had not been waiting, and
+        // reading at the card's pace loses no more.
+        const auto waiting = src.next();
+        CHECK(waiting.kind == source::Unit::Kind::Frame && utc::system_ns() - waiting.host_ns < 100'000'000);
+        const long long lost = src.stats().dropped_overflow;
+        bool again = false;
+        for (int i = 0; i < 120; ++i) again = src.next().kind == source::Unit::Kind::Discontinuity || again;
+        std::printf("  reader behind: %lld frames dropped, then %lld\n", lost, src.stats().dropped_overflow - lost);
+        CHECK(!again && src.stats().dropped_overflow == lost);
         CHECK(src.stats().dropped_overflow > 0);
         CHECK(out.stats().late == 0);
     }
