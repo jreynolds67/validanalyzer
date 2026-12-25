@@ -9,9 +9,10 @@
 //     cap, while publish() keeps returning immediately and other requests
 //     are still served
 //   - stop() returns promptly with clients connected
-//   - preview: nothing is copied without a viewer; a snapshot and the MJPEG
-//     stream deliver JPEGs at the chosen rate; offer_frame stays cheap; a
+//   - preview: encoded at the configured rate with or without a viewer; a
+//     snapshot and the MJPEG stream deliver JPEGs; offer_frame stays cheap; a
 //     viewer that stops reading is dropped
+//   - two inputs: status, events, preview and Listen are the chosen one's
 //   - controls: declared controls are listed and streamed; a POST is
 //     validated (kind, choice, enabled) and queued for the application;
 //     access is refused without JSON, cross-origin,
@@ -374,9 +375,16 @@ int main() {
     ps.start();
     const int pp = ps.port();
     TestFrame fr(1920, 1080);
-    for (int i = 0; i < 30; ++i) ps.offer_frame(fr.f, i / 60.0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    expect(ps.preview_frames_encoded() == 0, "no viewer: no frame copied or encoded");
+    {
+        const auto t0 = clk::now();
+        for (int i = 0; i < 60; ++i) {
+            std::this_thread::sleep_until(t0 + std::chrono::microseconds(16683LL * i));
+            ps.offer_frame(fr.f, i / 60.0);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        const auto n = ps.preview_frames_encoded();
+        expect(n >= 27 && n <= 31, "no viewer: encoded all the same, " + std::to_string(n) + " pictures in 1 s (27-31)");
+    }
 
     auto snap = std::async(std::launch::async, [&] { return get(pp, "/api/preview.jpg"); });
     for (int i = 0; i < 60 && snap.wait_for(std::chrono::milliseconds(16)) != std::future_status::ready; ++i)
@@ -390,7 +398,7 @@ int main() {
     expect(sj.find("X-Preview-Color: 0") != std::string::npos, "a luma-only frame is sent as a grey JPEG");
 
     // Colour: a frame carrying 4:2:2 chroma comes out as a 3-component
-    // 4:2:0 JPEG while colour is selected, and grey once Luma is chosen.
+    // 4:2:0 JPEG at the configured size.
     {
         std::vector<std::uint8_t> cb(960 * 1080, 90), cr(960 * 1080, 200);
         TestFrame cf(1920, 1080);
@@ -418,21 +426,8 @@ int main() {
         };
         const auto [cj, cw] = snap_of(2.0);
         expect(cj.find("X-Preview-Color: 1") != std::string::npos && components(body_of(cj)) == 3 && cw,
-               "colour selected: the source is asked for chroma and the JPEG has 3 components");
-        const std::string h = "Host: 127.0.0.1:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n";
-        const auto rc = post(pp, "/api/controls/preview_color", R"({"value":"luma"})", h);
-        const auto [lj, lw] = snap_of(2.5);
-        expect(status_code(rc) == 202 && lj.find("X-Preview-Color: 0") != std::string::npos && components(body_of(lj)) == 1 &&
-                   !lw,
-               "Preview colour = Luma: chroma not asked for, grey JPEG");
-        post(pp, "/api/controls/preview_color", R"({"value":"color"})", h);
-        const auto rw = post(pp, "/api/controls/preview_width", R"({"value":"1280"})", h);
-        const auto [wj, ww] = snap_of(2.8);
-        (void)ww;
-        expect(status_code(rw) == 202 && components(body_of(wj)) == 3 &&
-                   body_of(wj).find(std::string("\x02\xD0\x05\x00", 4)) != std::string::npos,
-               "Preview size 1280: the JPEG is 1280x720");
-        post(pp, "/api/controls/preview_width", R"({"value":"640"})", h);
+               "the source is asked for chroma and the JPEG has 3 components");
+        expect(body_of(cj).find(std::string("\x02\xD0\x05\x00", 4)) != std::string::npos, "1280x720 by default");
     }
 
     // One viewer for 1.5 s of a 59.94 Hz input at the given preview rate.
@@ -449,9 +444,12 @@ int main() {
     cfr.chroma_stride = 960;
     double t_in = 3.0;
     auto watch = [&](const char* rate, bool colour_source = false, const char* path = "/api/preview.mjpg") {
-        post(pp, "/api/controls/preview_fps", std::string(R"({"value":")") + rate + "\"}",
-             "Host: 127.0.0.1:" + std::to_string(pp) + "\r\nContent-Type: application/json\r\n");
-        sock_t mv = connect_to(pp);
+        web::Options wo;
+        wo.port = 0;
+        wo.preview_fps = std::stod(rate);
+        web::Server ws(wo);
+        ws.start();
+        sock_t mv = connect_to(ws.port());
         send_all(mv, std::string("GET ") + path + " HTTP/1.1\r\nHost: x\r\n\r\n");
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         std::atomic<bool> pumping{true};
@@ -464,7 +462,7 @@ int main() {
                 mj.append(b, static_cast<std::size_t>(n));
             }
         });
-        const long long e0 = ps.preview_frames_encoded();
+        const long long e0 = ws.preview_frames_encoded();
         double worst = 0;
         int offered = 0, with_chroma = 0;
         bool want = false;
@@ -473,14 +471,14 @@ int main() {
             std::this_thread::sleep_until(t0 + std::chrono::microseconds(16683LL * i));
             const auto a = clk::now();
             const bool chroma = colour_source && want;
-            ps.offer_frame(chroma ? cfr : fr.f, t_in += 1001.0 / 60000.0);
-            want = ps.preview_wants_color();
+            ws.offer_frame(chroma ? cfr : fr.f, t_in += 1001.0 / 60000.0);
+            want = ws.preview_wants_color();
             ++offered;
             with_chroma += chroma;
             worst = std::max(worst, std::chrono::duration<double, std::milli>(clk::now() - a).count());
         }
-        const long long encoded = ps.preview_frames_encoded() - e0;
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const long long encoded = ws.preview_frames_encoded() - e0;
         pumping = false;
         close_sock(mv);
         rd.join();
@@ -533,7 +531,6 @@ int main() {
 
     // ---- controls ---------------------------------------------------------
     std::printf("controls\n");
-    ps.take_actions();  // the preview-rate changes above
     sock_t ce = connect_to(pp);
     send_all(ce, "GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n");
     std::string cacc;
@@ -555,19 +552,16 @@ int main() {
     try {
         const auto v = json::parse(body_of(list));
         const auto& arr = v.find("controls")->as_array();
-        list_ok = v.string("access") == "open" && v.find("allowed")->as_bool() && arr.size() == 7 &&
-                  arr[0].string("id") == "preview_fps" && arr[1].string("id") == "preview_color" &&
-                  arr[2].string("id") == "preview_width" && arr[3].string("confirm") == "Sure?" &&
-                  arr[5].string("kind") == "choice";
+        list_ok = v.string("access") == "open" && v.find("allowed")->as_bool() && arr.size() == 4 &&
+                  arr[0].string("confirm") == "Sure?" && arr[2].string("kind") == "choice";
     } catch (...) {}
-    expect(list_ok, "GET /api/controls: server's preview controls first, then the application's, open to all");
+    expect(list_ok, "GET /api/controls: the application's controls, open to all");
 
     const std::string local = "Host: 127.0.0.1:" + std::to_string(pp) + "\r\n";
     const std::string jsonh = local + "Content-Type: application/json\r\n";
     auto r = post(pp, "/api/controls/restart", "{}", jsonh + "Origin: http://127.0.0.1:" + std::to_string(pp) + "\r\n");
     auto acts = ps.take_actions();
-    expect(status_code(r) == 202 && acts.size() == 1 && acts[0].id == "restart" && acts[0].peer == "127.0.0.1" &&
-               !acts[0].applied, "button: 202 and queued for the application, with the peer address");
+    expect(status_code(r) == 202 && acts.size() == 1 && acts[0].id == "restart" && acts[0].peer == "127.0.0.1", "button: 202 and queued for the application, with the peer address");
     expect(status_code(post(pp, "/api/controls/restart", "{}", local)) == 415, "no JSON content type -> 415");
     expect(status_code(post(pp, "/api/controls/restart", "{}", jsonh + "Origin: http://evil.example\r\n")) == 403,
            "cross-origin -> 403");
@@ -582,24 +576,107 @@ int main() {
                get(pp, "/api/controls").find(R"("id":"freeze","label":"Freeze","kind":"toggle")") != std::string::npos &&
                body_of(get(pp, "/api/controls")).find(R"("value":true)") != std::string::npos,
            "toggle: queued and its value updated");
-    r = post(pp, "/api/controls/preview_fps", R"({"value":"0"})", jsonh);
-    acts = ps.take_actions();
-    expect(status_code(r) == 202 && acts.size() == 1 && acts[0].applied &&
-               status_code(get(pp, "/api/preview.mjpg")) == 503,
-           "preview rate Off: applied by the server, preview refused");
     ps.stop();
+    {
+        web::Options off;
+        off.port = 0;
+        off.preview_fps = 0;
+        web::Server os(off);
+        os.start();
+        os.offer_frame(fr.f, 0);
+        expect(status_code(get(os.port(), "/api/preview.mjpg")) == 503 && !os.preview_wants_color(), "a rate of 0: no preview");
+        os.stop();
+    }
+
+    // ---- two inputs -------------------------------------------------------
+    std::printf("two inputs\n");
+    {
+        web::Options two;
+        two.port = 0;
+        two.inputs = 2;
+        web::Server s2(two);
+        s2.start();
+        const int p2 = s2.port();
+        s2.set_status(R"({"input":1})", 0);
+        s2.set_status(R"({"input":2})", 1);
+        expect(body_of(get(p2, "/api/status")) == R"({"input":1})" && body_of(get(p2, "/api/status?input=2")) == R"({"input":2})" &&
+                   body_of(get(p2, "/api/status?input=3")) == R"({"input":1})",
+               "status: the chosen input's; input 1 by default and for one that does not exist");
+
+        sock_t e1 = connect_to(p2), e2 = connect_to(p2);
+        send_all(e1, "GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n");
+        send_all(e2, "GET /api/events?input=2 HTTP/1.1\r\nHost: x\r\n\r\n");
+        std::string a1, a2;
+        read_until(e1, a1, "event: alive");
+        read_until(e2, a2, "event: alive");
+        s2.publish("meters", R"({"of":1})", 0);
+        s2.publish("meters", R"({"of":2})", 1);
+        s2.publish("event", R"({"text":"both"})");
+        const bool got = read_until(e1, a1, "both") && read_until(e2, a2, "both");
+        expect(got && a1.find(R"({"input":1})") != std::string::npos && a2.find(R"({"input":2})") != std::string::npos &&
+                   a1.find(R"("of":1)") != std::string::npos && a1.find(R"("of":2)") == std::string::npos &&
+                   a2.find(R"("of":2)") != std::string::npos && a2.find(R"("of":1)") == std::string::npos,
+               "events: each page gets its own input's and the common ones");
+        close_sock(e1);
+        close_sock(e2);
+
+        // Both previews at once, watched by nobody, then one snapshot of each.
+        TestFrame reduced(1280, 720);
+        std::atomic<bool> run{true};
+        auto feed = [&](const video::Frame& f, int input) {
+            for (int i = 0; run.load(); ++i) {
+                s2.offer_frame(f, i / 60.0, input);
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            }
+        };
+        std::thread f1([&] { feed(fr.f, 0); }), f2([&] { feed(reduced.f, 1); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        const auto j1 = get(p2, "/api/preview.jpg?input=1"), j2 = get(p2, "/api/preview.jpg?input=2");
+        const auto n1 = s2.preview_frames_encoded(0), n2 = s2.preview_frames_encoded(1);
+        run = false;
+        f1.join();
+        f2.join();
+        expect(n1 >= 8 && n2 >= 8, "both previews are encoded without a viewer (" + std::to_string(n1) + ", " + std::to_string(n2) + ")");
+        expect(j1.find("X-Source-Size: 1920x1080") != std::string::npos && j2.find("X-Source-Size: 1280x720") != std::string::npos,
+               "preview: the chosen input's picture");
+
+        sock_t l2 = connect_to(p2);
+        send_all(l2, "GET /api/listen.stream?input=2&l=1&r=0 HTTP/1.1\r\nHost: x\r\n\r\n");
+        std::string la;
+        read_until(l2, la, "\r\n\r\n");
+        for (int k = 0; k < 50 && s2.listen_clients() == 0; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::vector<double> quiet(64 * 2, 0.25), loud(64 * 2, 0.5);
+        s2.offer_audio(quiet, 2, 48000, 0);
+        s2.offer_audio(loud, 2, 48000, 1);
+        const std::size_t at = la.find("\r\n\r\n") + 4;
+        char lb[4096];
+        while (la.size() < at + 64 * 4) {
+            const auto n = ::recv(l2, lb, sizeof lb, 0);
+            if (n <= 0) break;
+            la.append(lb, static_cast<std::size_t>(n));
+        }
+        const int v = la.size() < at + 2 ? 0 : static_cast<unsigned char>(la[at]) | static_cast<unsigned char>(la[at + 1]) << 8;
+        expect(v == 16384 && la.size() == at + 64 * 4, "Listen: the chosen input's sound (" + std::to_string(v) + ", want 16384)");
+        close_sock(l2);
+        s2.stop();
+    }
 
     web::Options to;
     to.port = 0;
     web::Server ts(to);
     ts.start();
+    {
+        web::Control c;
+        c.id = "marker";
+        ts.set_controls({c});
+    }
     const int tp = ts.port();
     const std::string host = "valid.plant:" + std::to_string(tp);
     const std::string th = "Host: " + host + "\r\nContent-Type: application/json\r\n";
-    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th)) == 202, "controls work from the network");
-    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Origin: https://" + host + "\r\n")) == 202,
+    expect(status_code(post(tp, "/api/controls/marker", "{}", th)) == 202, "controls work from the network");
+    expect(status_code(post(tp, "/api/controls/marker", "{}", th + "Origin: https://" + host + "\r\n")) == 202,
            "and through an https proxy that keeps the host name");
-    expect(status_code(post(tp, "/api/controls/preview_fps", R"({"value":"1"})", th + "Origin: https://evil.example\r\n")) == 403,
+    expect(status_code(post(tp, "/api/controls/marker", "{}", th + "Origin: https://evil.example\r\n")) == 403,
            "but not from another web site");
     ts.stop();
 
@@ -615,7 +692,7 @@ int main() {
         go.port = 0;
         go.generator = true;
         go.generator_password_file = (dir / "pw.json").string();
-        const std::string render = "/api/generator/render", unlock = "/api/generator/unlock", setpw = "/api/generator/password";
+        const std::string probe = "/api/generator/qr", show = R"({"show":true})", unlock = "/api/generator/unlock", setpw = "/api/generator/password";
         auto token_of = [](const std::string& resp) { return json::parse(body_of(resp)).string("token").value_or(""); };
         std::string bearer;
         {
@@ -635,7 +712,7 @@ int main() {
             auto r1 = post(gp, setpw, R"({"password":"hunter2"})", h);
             bearer = "Authorization: Bearer " + token_of(r1) + "\r\n";
             expect(status_code(r1) == 200 && token_of(r1).size() == 48, "first password set, browser unlocked");
-            expect(status_code(post(gp, render, "{}", h + bearer)) == 202, "generator: unlocked");
+            expect(status_code(post(gp, probe, show, h + bearer)) == 202, "generator: unlocked");
             expect(status_code(post(gp, setpw, R"({"password":"other"})", h)) == 401, "changing needs the current password");
             std::ifstream f(go.generator_password_file);
             const std::string saved((std::istreambuf_iterator<char>(f)), {});
@@ -648,17 +725,17 @@ int main() {
             gs.start();
             const int gp = gs.port();
             const std::string h = "Host: valid.plant\r\nContent-Type: application/json\r\n";
-            expect(status_code(post(gp, render, "{}", h + bearer)) == 401, "restart locks every browser");
+            expect(status_code(post(gp, probe, show, h + bearer)) == 401, "restart locks every browser");
             auto r1 = post(gp, unlock, R"({"password":"hunter2"})", h);
             const std::string b1 = "Authorization: Bearer " + token_of(r1) + "\r\n";
-            expect(status_code(r1) == 200 && status_code(post(gp, render, "{}", h + b1)) == 202, "unlocked from the network");
+            expect(status_code(r1) == 200 && status_code(post(gp, probe, show, h + b1)) == 202, "unlocked from the network");
             gs.take_generator_actions();
             auto r2 = post(gp, setpw, R"({"password":"newpass","current":"hunter2"})", h);
             const std::string b2 = "Authorization: Bearer " + token_of(r2) + "\r\n";
-            expect(status_code(r2) == 200 && status_code(post(gp, render, "{}", h + b1)) == 401, "a change locks other browsers");
-            expect(status_code(post(gp, render, "{}", h + b2)) == 202, "and keeps the one that made it");
+            expect(status_code(r2) == 200 && status_code(post(gp, probe, show, h + b1)) == 401, "a change locks other browsers");
+            expect(status_code(post(gp, probe, show, h + b2)) == 202, "and keeps the one that made it");
             post(gp, "/api/generator/lock", "{}", h + b2);
-            expect(status_code(post(gp, render, "{}", h + b2)) == 401, "lock forgets this browser");
+            expect(status_code(post(gp, probe, show, h + b2)) == 401, "lock forgets this browser");
             for (int i = 0; i < 10; ++i) post(gp, unlock, R"({"password":"hunter2"})", h);
             expect(status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 200, "guesses are not limited");
             gs.stop();
@@ -695,7 +772,7 @@ int main() {
             expect(status_code(post(gp, reset, R"({"answer":"old rex","password":"x"})", h)) == 400, "reset: password too short");
             auto r1 = post(gp, reset, R"({"answer":"  OLD  rex ","password":"third"})", h);
             expect(status_code(r1) == 200 && token_of(r1).size() == 48, "reset: answer in any case and spacing");
-            expect(status_code(post(gp, render, "{}", h + b)) == 401, "reset locks other browsers");
+            expect(status_code(post(gp, probe, show, h + b)) == 401, "reset locks other browsers");
             expect(status_code(post(gp, unlock, R"({"password":"newpass"})", h)) == 401 &&
                        status_code(post(gp, unlock, R"({"password":"third"})", h)) == 200, "reset: only the new password works");
             for (int i = 0; i < 10; ++i) post(gp, reset, R"({"answer":"fido","password":"mine"})", h);
@@ -822,7 +899,7 @@ int main() {
         is.start();
         const int ip = is.port();
         std::vector<sock_t> idle;
-        for (int i = 0; i < io.max_clients + io.max_preview_clients + 8; ++i) idle.push_back(connect_to(ip));
+        for (int i = 0; i < io.max_clients + io.max_preview_clients + io.max_listeners + 8; ++i) idle.push_back(connect_to(ip));
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         expect(get(ip, "/api/status").empty(), "idle: all connection slots held by idle sockets");
         std::this_thread::sleep_for(std::chrono::milliseconds(1000));

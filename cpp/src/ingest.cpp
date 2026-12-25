@@ -62,9 +62,9 @@ source::Unit OwnedUnit::view() const {
     return u;
 }
 
-Ingest::Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame, bool cannot_wait)
+Ingest::Ingest(source::Source& src, std::size_t max_bytes, UnitHook on_unit, bool cannot_wait)
     : src_(src), max_bytes_(max_bytes) {
-    thread_ = std::thread([this, &src, hook = std::move(on_frame), cannot_wait] {
+    thread_ = std::thread([this, &src, hook = std::move(on_unit), cannot_wait] {
 #if defined(_WIN32)
         if (cannot_wait) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #else
@@ -136,7 +136,7 @@ void Ingest::recycle(OwnedUnit&& u) {
     if (free_pixels_.size() < kFreePixels) free_pixels_.push_back(std::move(u.pixels));
 }
 
-void Ingest::run(source::Source& src, FrameHook on_frame) {
+void Ingest::run(source::Source& src, const UnitHook& on_unit) {
     for (;;) {
         OwnedUnit o;
         try {
@@ -148,8 +148,8 @@ void Ingest::run(source::Source& src, FrameHook on_frame) {
             o.clock_restarted = u.clock_restarted;
             o.caught_up = u.caught_up;
             o.format = u.format;
+            if (on_unit && (u.kind == source::Unit::Kind::Frame || u.kind == source::Unit::Kind::Audio)) on_unit(u);
             if (u.kind == source::Unit::Kind::Frame) {
-                if (on_frame) on_frame(u.frame, u.t_s);
                 {
                     std::lock_guard<std::mutex> lk(mu_);
                     if (!free_pixels_.empty()) {

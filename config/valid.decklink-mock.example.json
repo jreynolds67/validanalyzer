@@ -58,8 +58,7 @@
       "enabled": true,
       "fps": 30,
       "width": 1280,
-      "quality": 70,
-      "color": true
+      "quality": 70
     },
     "controls": {
       "enabled": true
@@ -68,7 +67,6 @@
   "generator": {
     "enabled": true,
     "text_file": "generator_text.json",
-    "fonts_dir": "../fonts",
-    "output_dir": "../renders"
+    "fonts_dir": "../fonts"
   }
 }

@@ -9,9 +9,8 @@
 // analyzer sees exactly the same units in the same order, so measurement is
 // unchanged.
 //
-// Preview frames are offered from the capture thread (a frame copy at the
-// preview rate, only while someone watches), so the preview runs at the
-// input's pace whatever the analysis is doing.
+// What only shows the input (preview, meters, Listen) is fed from the capture
+// thread, so it runs at the input's pace whatever the analysis is doing.
 //
 // Queue full (the analysis persistently slower than the input): the capture
 // thread waits -- right for files, which have no deadline. A capture card
@@ -71,13 +70,14 @@ std::size_t live_buffer_bytes(double seconds, double bytes_per_s, std::size_t in
 
 class Ingest {
 public:
-    using FrameHook = std::function<void(const video::Frame&, double t_s)>;
+    // Sees every frame and audio unit as it comes in, on the capture thread.
+    using UnitHook = std::function<void(const source::Unit&)>;
 
     // Starts the capture thread. `max_bytes` bounds the queued frame and
     // audio data (at least two units are always allowed). `cannot_wait`: a
     // capture card's thread runs ahead of the analysis threads (Windows), or
     // their bursts at a start hold it up until the card's frames are lost.
-    Ingest(source::Source& src, std::size_t max_bytes, FrameHook on_frame = {}, bool cannot_wait = false);
+    Ingest(source::Source& src, std::size_t max_bytes, UnitHook on_unit = {}, bool cannot_wait = false);
     ~Ingest();  // interrupts the source and joins the capture thread
     Ingest(const Ingest&) = delete;
     Ingest& operator=(const Ingest&) = delete;
@@ -92,7 +92,7 @@ public:
     void recycle(OwnedUnit&& u);
 
 private:
-    void run(source::Source& src, FrameHook on_frame);
+    void run(source::Source& src, const UnitHook& on_unit);
     bool push(OwnedUnit&& u);
     void drop_waiting();   // holds mu_
 

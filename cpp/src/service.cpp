@@ -421,7 +421,6 @@ Config load_config(const std::string& path) {
             c.web.preview_fps = pv->number("fps").value_or(c.web.preview_fps);
             c.web.preview_width = static_cast<int>(pv->number("width").value_or(c.web.preview_width));
             c.web.preview_quality = static_cast<int>(pv->number("quality").value_or(c.web.preview_quality));
-            c.web.preview_color = get_bool(*pv, "color", c.web.preview_color, path);
             if (c.web.preview_fps < 0 || c.web.preview_fps > 60 || c.web.preview_width < 64 ||
                 c.web.preview_quality < 1 || c.web.preview_quality > 100)
                 throw std::runtime_error(path + ": web.preview needs 0 <= fps <= 60, width >= 64, 1 <= quality <= 100");
@@ -465,7 +464,6 @@ Config load_config(const std::string& path) {
         auto& o = c.panel;
         o.text_file = resolve(base, g->string("text_file").value_or("generator_text.json"));
         o.fonts_dir = resolve(base, g->string("fonts_dir").value_or("fonts"));
-        o.output_dir = resolve(base, g->string("output_dir").value_or("renders"));
         if (c.panel_enabled && !c.web_enabled)
             throw std::runtime_error(path + ": \"generator\" needs \"web\" enabled (it is edited in the web UI)");
         c.web.generator = c.panel_enabled;
@@ -628,7 +626,10 @@ struct Lane : Reading {
     utc::Timeline input_utc;          // stream time on this machine's clock, see utc_of()
     std::unique_ptr<qrmon::Monitor> qr = std::make_unique<qrmon::Monitor>();
     std::unique_ptr<ingest::Ingest> capture;
+    // The capture thread's: levels, and when they are due on the page (wall
+    // clock: a file read faster than real time does not flood the browser).
     meter::Meter meters;
+    std::chrono::steady_clock::time_point next_meter;
     repair::RepeatRepair repeats;     // a card's repeated audio packets, measurement audio only
     st2110::Status ip_now;
     std::string ip_why;
@@ -637,6 +638,10 @@ struct Lane : Reading {
     std::deque<double> analysis_errors;
     double stream_t = 0;
     bool stalled = false, ended = false;
+    // When its status is due in the log and on the page (stream time), and
+    // the same while it is stalled (wall clock).
+    double next_status = 0, next_web = 0;
+    std::chrono::steady_clock::time_point stall_log_at, stall_web_at;
     long long sound_filled = 0;       // times the card left out sound and silence took its place
     long long frames = 0;
     // Built-in generator self-calibration (loopback input only).
@@ -692,7 +697,7 @@ struct Lane : Reading {
         read_t = u.t_s < read_t - 1.0 ? u.t_s : std::max(read_t, u.t_s);
         try {
             switch (u.kind) {
-                case source::Unit::Kind::Frame: 
+                case source::Unit::Kind::Frame:
                     an->push_frame(u.frame, u.t_s);
                     if (!is_card(src_class)) break;
                     raster.push(u.frame, u.t_s);
@@ -978,11 +983,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             q.background = true;
             l->qr = std::make_unique<qrmon::Monitor>(q);
         }
+        l->next_status = cfg.status_interval_s;
         lanes.push_back(std::move(l));
     }
-    // The input the web UI shows: the Video Timing reference (Jack, Dec 17).
-    std::atomic<int> shown{0};
-    auto ref_lane = [&]() -> Lane& { return *lanes[static_cast<std::size_t>(shown.load())]; };
+    // Whose stream time dates what is not about one input.
+    Lane& first = *lanes.front();
 
     // Recent events, for clients that connect later.
     std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
@@ -998,9 +1003,9 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (web) web->publish("event", event_line);
             std::fprintf(stderr, "valid run: %s\n", text.c_str());
         });
-    auto write = [&](const json::Object& o, const char* type) {
+    auto write = [&](const json::Object& o, const char* type, int input = web::Server::kAllInputs) {
         std::string s = o.str();
-        if (web && std::string_view(type) != "status_log") web->publish(type, s);  // UI gets its own status
+        if (web && std::string_view(type) != "status_log") web->publish(type, s, input);  // UI gets its own status
         log.write(std::move(s));
     };
     auto line = [](const char* type) {
@@ -1027,7 +1032,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (web) {
             json::Object st;
             st.add("type", "status").add("state", code == kRefused ? "REFUSED" : "ERROR").add("error", msg)
-                .add("format", ref_lane().fmt.describe()).add("source", ref_lane().src_class);
+                .add("format", first.fmt.describe()).add("source", first.src_class);
             web->set_status(st.str());
             web->publish("status", st.str());
         }
@@ -1341,7 +1346,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("video_epoch_s", m.video_epoch_s, 6);
             if (l.overridden) o.add("profile_overridden", true);
             if (l.moved) o.add("checking", true);
-            write(o, "measurement");
+            write(o, "measurement", l.index);
             // Absolute latency against QR event times (QR Notes part 7).
             if (const auto v = utc_of(l, m.video_epoch_s))
                 l.qr->epoch(*v, utc_of(l, m.audio_epoch_s));
@@ -1409,13 +1414,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     // Video Timing (MatchBox manual 8.3.8-8.3.11), one row per input.
     // Content = the input's picture timing against the reference input's
     // (0.0 for the reference itself; inputs with QR codes must share a
-    // source). Latency = picture delay from the QR source's T, with (n/5)
+    // source). The reference is the input the page looks at (Jack, Dec 17). Latency = picture delay from the QR source's T, with (n/5)
     // the lower of the source's clock score and ours. "qr": the input's QR
     // source is being read now (Jack, Dec 17: a check so nobody guesses),
     // "qr_time": and it carries a usable time. Transport: the input's
     // offset from the PTP grid minus the reference's (both measuring).
-    auto video_timing = [&](const utc::Quality& ours) {
-        Lane& rl = ref_lane();
+    auto video_timing = [&](const utc::Quality& ours, Lane& rl) {
         const auto ref_tr = rl.src->transport();
         std::string rows = "[";
         for (auto& lp : lanes) {
@@ -1560,8 +1564,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         return resetting ? "Resetting the inputs" : "";
     };
-    auto status = [&](bool with_events) {
-        Lane& l = ref_lane();
+    // What the page shows about one input, and that input's line in the log.
+    auto status = [&](Lane& l, bool with_events) {
         const double t = l.stream_t;
         const auto ours = utc::quality(clock.status());
         const auto s = l.held && !l.stalled ? *l.held : *l.snapshot();
@@ -1686,7 +1690,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("st2110", st2110::to_json(l.ip_now))
             .add_raw("output", output_json())
             .add_raw("qr", l.qr->json(t, utc_of(l, t), ours))
-            .add_raw("video_timing", video_timing(ours))
+            .add_raw("video_timing", video_timing(ours, l))
             .add_raw("channels", chans);
         if (is_card(l.src_class)) o.add("audio_repairs", l.repaired.load());
         else o.add_null("audio_repairs");
@@ -1704,11 +1708,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         return o;
     };
-    auto publish_status = [&] {
+    auto publish_status = [&](Lane& l) {
         if (!web) return;
-        const std::string st = status(true).str();
-        web->set_status(st);
-        web->publish("status", st);
+        const std::string st = status(l, true).str();
+        web->set_status(st, l.index);
+        web->publish("status", st, l.index);
     };
 
     // Operator controls (spec 9.1): declared here, operated from the web UI,
@@ -1734,23 +1738,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         cs[2].choices.push_back({"auto", "Auto"});
         for (int ch = 1; ch <= 16; ++ch) cs[2].choices.push_back({std::to_string(ch), std::to_string(ch)});
         cs[2].value = "auto";
-        // The reference input (Video Timing's Ref radio): Content is read
-        // against it, and the page shows its readings.
-        web::Control ri;
-        ri.id = "ref_input";
-        ri.label = "Reference input";
-        ri.kind = web::Control::Kind::Choice;
-        ri.group = "Inputs";
-        ri.help = "The input Video Timing measures the others against; the readout tables show this input.";
-        for (const auto& lp : lanes) ri.choices.push_back({std::to_string(lp->index + 1), std::to_string(lp->index + 1)});
-        ri.value = "1";
-        ri.enabled = multi;
-        cs.push_back(std::move(ri));
         web->set_controls(std::move(cs));
     }
     auto apply_controls = [&] {
         if (!web) return;
-        const double stream_t = ref_lane().stream_t;
+        const double stream_t = first.stream_t;
         for (const auto& n : web->take_notes()) event(stream_t, n);
         for (const auto& a : web->take_actions()) {
             auto o = line("control");
@@ -1776,29 +1768,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 } catch (const std::exception& e) {
                     event(stream_t, std::string("coherence reference not changed: ") + e.what());
                 }
-            } else if (a.id == "ref_input") {
-                const int n = std::atoi(a.value.c_str());
-                if (n >= 1 && n <= static_cast<int>(lanes.size()) && n - 1 != shown.load()) {
-                    shown = n - 1;
-                    event(stream_t, "reference input set to " + std::to_string(n) + " (" + a.peer + ")");
-                    publish_status();
-                }
             }
-            else if (a.id == "preview_fps")
-                event(stream_t, "preview rate set to " + (a.value == "0" ? std::string("off") : a.value + " fps") +
-                                    " (" + a.peer + ")");
-            else if (a.id == "preview_color")
-                event(stream_t, std::string("preview set to ") + (a.value == "color" ? "colour" : "luma") + " (" + a.peer + ")");
-            else if (a.id == "preview_width")
-                event(stream_t, "preview size set to " + a.value + " px wide (" + a.peer + ")");
         }
     };
 
-    double next_status = cfg.status_interval_s, next_web = 0;
-    // Audio meters (display only): the shown input's levels, published
-    // on the wall clock so a faster-than-real-time file does not flood
-    // the browser.
-    auto next_meter = std::chrono::steady_clock::now();
     // Generator out health (spec 15.3: an underrun is a fault), polled on
     // the wall clock.
     decklink::GeneratorOutput::Stats out_seen;
@@ -1814,7 +1787,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         next_out_check = now + std::chrono::seconds(1);
         const auto st = output->stats();
         const long long late = st.late - out_seen.late, dropped = st.dropped - out_seen.dropped;
-        const double stream_t = ref_lane().stream_t;
+        const double stream_t = first.stream_t;
         if (late > 0 || dropped > 0)
             event(stream_t, "generator out: " + std::to_string(late) + " late, " + std::to_string(dropped) +
                                 " dropped frame(s) (" + std::to_string(st.late) + " / " + std::to_string(st.dropped) +
@@ -1878,24 +1851,18 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
     };
     // One input keeps its last state at the end, as before; with two, an
     // input that has ended says so ("ENDED").
-    // Status timing follows the shown input's stream time (or, once it has
-    // ended, any input's).
+    // Each input's status goes out at intervals of its own stream time. Its
+    // page also shows the other input's Video Timing, so an ended one's is
+    // sent along with the one still running.
     auto timers = [&](Lane& l, bool measured) {
-        if (&l != &ref_lane() && !ref_lane().ended) {
-            if (measured) publish_status();
-            return;
+        if (l.stream_t >= l.next_status) {
+            write(status(l, false), "status_log");
+            l.next_status = l.stream_t + cfg.status_interval_s;
         }
-        // The timers may have been set by another input, whose stream time
-        // can be far ahead: never wait longer than one interval.
-        next_status = std::min(next_status, l.stream_t + cfg.status_interval_s);
-        next_web = std::min(next_web, l.stream_t + kWebStatusIntervalS);
-        if (l.stream_t >= next_status) {
-            write(status(false), "status_log");
-            next_status = l.stream_t + cfg.status_interval_s;
-        }
-        if (measured || l.stream_t >= next_web) {
-            publish_status();
-            next_web = l.stream_t + kWebStatusIntervalS;
+        if (measured || l.stream_t >= l.next_web) {
+            for (auto& o : lanes)
+                if (o.get() == &l || o->ended) publish_status(*o);
+            l.next_web = l.stream_t + kWebStatusIntervalS;
         }
     };
     auto self_calibrate = [&](Lane& l) {
@@ -1937,12 +1904,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (!owned.error.empty()) throw std::runtime_error(input_name(l) + owned.error);
             l.ended = true;
             l.stop_reader();
-            if (sum.reason.empty() || &l == &ref_lane())
+            if (sum.reason.empty() || &l == &first)
                 sum.reason = stop.load() ? "stopped" : (u.text.empty() ? "end of input" : u.text);
             if (multi && !stop.load()) lane_event(l, l.stream_t, "ended (" + (u.text.empty() ? std::string("end of input") : u.text) + ")");
             return false;
         }
-        const bool shown_now = &l == &ref_lane();
         if (l.other_raster != done.other_raster) {
             l.other_raster = done.other_raster;
             lane_event(l, u.t_s, l.other_raster.empty()
@@ -1952,11 +1918,9 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         if (u.t_s < l.stream_t - 1.0) {
             // Stream time restarted lower (a card's streams restarted):
-            // the status timers follow it.
-            if (shown_now) {
-                next_status = u.t_s;
-                next_web = u.t_s;
-            }
+            // its status timers follow it.
+            l.next_status = u.t_s;
+            l.next_web = u.t_s;
             l.stream_t = u.t_s;
         }
         l.stream_t = std::max(l.stream_t, u.t_s);
@@ -1980,11 +1944,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                         std::snprintf(b, sizeof b, "the card left out %.1f ms of sound; the reading goes on without the cycle it touches",
                                       1e3 * double(u.missing) / l.fmt.sample_rate);
                         lane_event(l, u.t_s, b);
-                    }
-                    // The meters and Listen keep the audio as it came in.
-                    if (web && shown_now) {
-                        l.meters.push(u.audio, u.channels);
-                        web->offer_audio(u.audio, u.channels, l.fmt.sample_rate);
                     }
                     break;
                 case source::Unit::Kind::Discontinuity:
@@ -2019,27 +1978,19 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (!done.error.empty()) analysis_failed(l, done.error.c_str());
         check_startup();
         check_output();
-        check_clock(ref_lane().stream_t);
+        check_clock(first.stream_t);
         check_ip(l, l.stream_t);
         apply_controls();
         self_calibrate(l);
-        if (web && shown_now && !l.meters.empty()) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now >= next_meter) {
-                web->publish("meters", l.meters.take_json());
-                next_meter = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                       std::chrono::duration<double>(kMeterIntervalS));
-            }
-        }
         timers(l, drain(l, done));
         l.capture->recycle(std::move(owned));
         return true;
     };
-    publish_status();
+    for (auto& l : lanes) publish_status(*l);
     try {
         // Capture threads (spec 5.3), one per input: each reads its source
-        // and feeds the preview when it is the shown input; this thread only
-        // measures.
+        // and feeds what only shows it (preview, meters, Listen); this thread
+        // only measures.
         for (auto& lp : lanes) {
             Lane* l = lp.get();
             const bool card = is_card(l->src_class);
@@ -2059,12 +2010,23 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                               double(buffer) / (1 << 20));
                 lane_event(*l, 0.0, b);
             }
-            l->capture = std::make_unique<ingest::Ingest>(*l->src, buffer, [web, l, &shown](const video::Frame& f, double t) {
-                if (!web || shown.load() != l->index) return;
-                web->offer_frame(f, t);
+            l->capture = std::make_unique<ingest::Ingest>(*l->src, buffer, [web, l, rate = l->fmt.sample_rate](const source::Unit& u) {
+                if (!web) return;
+                if (u.kind == source::Unit::Kind::Audio) {
+                    // The sound as it came in, before any repair.
+                    web->offer_audio(u.audio, u.channels, rate, l->index);
+                    l->meters.push(u.audio, u.channels);
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now < l->next_meter || l->meters.empty()) return;
+                    web->publish("meters", l->meters.take_json(), l->index);
+                    l->next_meter = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                              std::chrono::duration<double>(kMeterIntervalS));
+                    return;
+                }
+                web->offer_frame(u.frame, u.t_s, l->index);
                 // Chroma only for frames the colour preview will take (display
                 // only; the analysis queue gets luma either way).
-                l->src->set_want_color(web->preview_wants_color());
+                l->src->set_want_color(web->preview_wants_color(l->index));
             }, card);
             l->last_unit = std::chrono::steady_clock::now();
         }
@@ -2089,7 +2051,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             done = l.measure(std::move(owned));
             return true;
         };
-        auto stall_web_at = std::chrono::steady_clock::now(), stall_log_at = stall_web_at;
         for (;;) {
             // In turn, a unit of each.
             bool any = false, live = false;
@@ -2117,7 +2078,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             // to measure counts: one still queued is waiting for its analysis,
             // not for its source.
             const auto now = std::chrono::steady_clock::now();
-            bool stalled_any = false;
             for (auto& lp : lanes) {
                 Lane& l = *lp;
                 if (l.ended || (multi ? !l.idle() : any)) continue;
@@ -2133,27 +2093,23 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                         l.collect(said);
                         drain(l, said);
                     }
-                    stall_web_at = now;   // show it at once
-                    if (&l == &ref_lane()) stall_log_at = now;
+                    l.stall_web_at = l.stall_log_at = now;   // show it at once
                 }
-                stalled_any = stalled_any || l.stalled;
-            }
-            // While an input is stalled nothing drives the status timers
-            // (they run on stream time): refresh the web UI at its normal
-            // rate, and keep the log's status lines coming (NO_INPUT) while
-            // the shown input is the stalled one, both on the wall clock.
-            // Before audit 4 (F3) this published on every pass, up to 50
-            // times a second with two inputs, and logged nothing.
-            if (stalled_any && !any) {
-                if (now >= stall_web_at) {
-                    publish_status();
-                    stall_web_at = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                             std::chrono::duration<double>(kWebStatusIntervalS));
+                if (!l.stalled) continue;
+                // Nothing drives a stalled input's status timers (they run on
+                // its stream time): refresh its page at the normal rate and
+                // keep its status lines coming in the log (NO_INPUT), both on
+                // the wall clock.
+                const auto in = [now](double s) {
+                    return now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(s));
+                };
+                if (now >= l.stall_web_at) {
+                    publish_status(l);
+                    l.stall_web_at = in(kWebStatusIntervalS);
                 }
-                if (ref_lane().stalled && now >= stall_log_at) {
-                    write(status(false), "status_log");
-                    stall_log_at = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                             std::chrono::duration<double>(cfg.status_interval_s));
+                if (now >= l.stall_log_at) {
+                    write(status(l, false), "status_log");
+                    l.stall_log_at = in(cfg.status_interval_s);
                 }
             }
         }
@@ -2167,8 +2123,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             lp->collect(said);
             drain(*lp, said);
         }
-        write(status(false), "status_log");
-        publish_status();
+        for (auto& l : lanes) {
+            write(status(*l, false), "status_log");
+            publish_status(*l);
+        }
     } catch (const std::exception& e) {
         if (web) web->set_controls({});
         return fail(kError, e.what());

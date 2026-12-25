@@ -237,9 +237,9 @@ std::string sh(const std::string& cmd) {
 }
 
 // The status a web::Server holds, via a real request.
-std::string web_status(web::Server& ws) {
+std::string web_status(web::Server& ws, int input = 1) {
     ws.start();
-    const std::string url = "curl -s http://127.0.0.1:" + std::to_string(ws.port()) + "/api/status";
+    const std::string url = "curl -s http://127.0.0.1:" + std::to_string(ws.port()) + "/api/status?input=" + std::to_string(input);
     std::string body;
     if (std::FILE* p = popen(url.c_str(), "r")) {
         char buf[4096];
@@ -640,6 +640,29 @@ void test_slow_card_status(const fs::path& root) {
 
 // test_service <repo-root>          configuration, calibration, loopback end to end
 // test_service <repo-root> --media  the 720p reference end to end (exit 77 if absent)
+// Preview, meters and Listen are fed as the input comes in, not when the
+// analysis gets to it: Listen used to go silent for seconds during a burst.
+void test_shown_while_busy() {
+    std::printf("what shows the input does not wait for the analysis\n");
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions lo;
+    lo.realtime = false;
+    lo.max_frames = 60;
+    gen::LoopbackSource src(g, lo);
+    std::atomic<int> frames{0};
+    std::atomic<long long> samples{0};
+    ingest::Ingest in(src, std::size_t(256) << 20, [&](const source::Unit& u) {
+        if (u.kind == source::Unit::Kind::Frame) ++frames;
+        else samples += static_cast<long long>(u.audio.size()) / u.channels;
+    });
+    // Nothing is taken out of the queue: the analysis is busy.
+    for (int i = 0; i < 100 && (frames < 60 || samples < 48000 * 9 / 10); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    expect(frames == 60 && samples >= 48000 * 9 / 10,
+           std::to_string(frames.load()) + " frames and " + std::to_string(samples.load()) + " samples shown with none analysed");
+}
+
 // Two inputs at once (dual-input analysis, MatchBox manual 8.3.8): every
 // input is measured in full, each line says which input, Video Timing has
 // a row per input with Content against the reference (input 1), and the
@@ -663,6 +686,7 @@ void test_two_inputs(const fs::path& root) {
     gen::LoopbackSource b(gc, lo);
     web::Options wo;
     wo.port = 0;
+    wo.inputs = 2;
     web::Server ws(wo);
     std::ostringstream out;
     const auto sum = service::run(cfg, std::vector<source::Source*>{&a, &b}, {&out}, no_stop, &ws);
@@ -686,7 +710,12 @@ void test_two_inputs(const fs::path& root) {
                                               std::to_string(m2) + ")");
     expect(ended2, "input 2 ending is an event; input 1 carries on");
     const json::Value* last = nullptr;
-    for (const auto& l : lines) if (l.string("type") == "status") last = &l;
+    int of2 = 0;
+    for (const auto& l : lines) {
+        if (l.string("type") != "status") continue;
+        if (l.find("input")->as_number() == 1) last = &l;
+        else ++of2;
+    }
     const auto* vt = last ? last->find("video_timing") : nullptr;
     const auto* rows = vt ? vt->find("inputs") : nullptr;
     bool ok = rows && rows->is_array() && rows->as_array().size() == 2 && vt->find("ref")->as_number() == 1;
@@ -704,6 +733,17 @@ void test_two_inputs(const fs::path& root) {
     expect(ok, "Video Timing: two rows, input 1 the reference at 0.0, QR state on each, input 2 ENDED");
     expect(last && last->find("input")->as_number() == 1 && last->find("inputs")->as_number() == 2,
            "the status shows input 1 of 2");
+    expect(of2 >= 1, "input 2 has its own status lines (" + std::to_string(of2) + ")");
+    // Each page looks at the input it chose, which is then its reference.
+    if (const auto body = web_status(ws, 2); body.empty()) {
+        std::printf("  skip curl not available: input 2's page not checked\n");
+    } else {
+        const auto s2 = json::parse(body);
+        const auto* v2 = s2.find("video_timing");
+        expect(s2.find("input")->as_number() == 2 && v2->find("ref")->as_number() == 2 &&
+                   v2->find("inputs")->as_array()[1].find("ref")->as_bool() && s2.string("state") == "ENDED",
+               "input 2's page: its own state, itself the reference");
+    }
 }
 
 // The sound of an ST 2110 card moves without a word from the card: VALID
@@ -1008,6 +1048,7 @@ int main(int argc, char** argv) {
         test_loopback_end_to_end(root);
         test_input_stall(root);
         test_slow_card_status(root);
+        test_shown_while_busy();
         test_two_inputs(root);
         test_moved_sound(root);
         test_startup_reopen(root);

@@ -1,7 +1,11 @@
 // Embedded web server for the operator UI (spec 9.1).
 //
 // Dependency-free HTTP/1.1 over plain sockets (POSIX or Winsock), one
-// background thread.
+// background thread, plus one per input that encodes its preview.
+//
+// With two inputs every browser picks the one it looks at: status, events,
+// preview and Listen take ?input=N (1 is the default, and stands in for an
+// input that does not exist). What is not about one input goes to everyone.
 //
 //   GET  /                   the UI page (compiled in, or from static_dir)
 //   GET  /api/status         the latest display model (JSON)
@@ -9,7 +13,7 @@
 //                            "alive" {"status_age_s"} on opening and after 1 s
 //                            of silence, so the page can tell a dead
 //                            connection from an analyzer with nothing new
-//   GET  /api/preview.mjpg   live preview (multipart JPEG, latest frame only)
+//   GET  /api/preview.mjpg   live preview (multipart color JPEG, latest frame only)
 //   GET  /api/preview.stream the same parts as application/octet-stream (page fetch() reader)
 //   GET  /api/preview.jpg    one preview frame (waits for the next frame)
 //   GET  /api/listen.stream?l=CH&r=CH  the input audio of two channels (1-16;
@@ -19,7 +23,7 @@
 //                            control. Monitoring only: never part of a measurement.
 //   GET  /api/controls       the control descriptors and current values
 //   POST /api/controls/<id>  operate a control: {"value": ...}
-//   GET  /api/generator      generator ident text, fonts, render state (spec 15.6)
+//   GET  /api/generator      generator ident text, fonts (spec 15.6)
 //   PUT  /api/generator      replace the ident text: {"font": ..., "lines": [...]}
 //   PUT  /api/generator/offsets  keyed audio offsets: {"global_ms", "channel_ms": [16]}
 //   PUT  /api/generator/tones    tone per channel: {"tones": ["valid"|"L"|"R"|"C"|"LFE"|"Ls"|"Rs"|"L2".."Rs2", x16]}
@@ -35,7 +39,6 @@
 //                                (the first one may bring "question" and "answer")
 //   POST /api/generator/question {"question", "answer", "current"}: set the security question
 //   POST /api/generator/reset    {"answer", "password"}: a new password for the right answer
-//   POST /api/generator/render   render a file with the current settings
 //   POST /api/generator/layout   the generator's own rendering of draft text, per
 //                                line: box size and glyph coverage (PNG), so the
 //                                placement preview matches the output exactly
@@ -51,14 +54,13 @@
 // stops reading is disconnected (stalled or over its backlog cap); nothing
 // ever waits on a browser.
 //
-// Preview: offer_frame() is a no-op unless a preview client is connected
-// and the preview interval has passed (wall clock), so the cost is one
-// frame copy at the preview rate, and only while someone is watching. The
-// server thread downscales and JPEG-encodes it once for all viewers; a
-// viewer still sending the previous frame skips this one. Colour (4:2:0)
-// is used when the frame carries chroma: the application asks its source
-// for chroma only while preview_wants_color() is true, so colour costs
-// nothing when nobody watches or the operator picks luma.
+// Preview: every input's picture is encoded all the time, whether anyone
+// watches or not, so that opening the page never adds load beside the
+// analyzer. Once per input, on a low-priority thread, whatever the number of
+// viewers; a viewer still sending the previous frame skips this one. Size and
+// rate are in the configuration only. offer_frame() costs one frame copy at
+// the preview rate; the application asks its source for chroma only while
+// preview_wants_color() is true, which is for the frames that are taken.
 //
 // Controls: the application declares controls (buttons, toggles, choices)
 // with set_controls(); the page renders whatever is declared. A POST is
@@ -112,12 +114,14 @@ struct Options {
     // otherwise hold the connection slots for good.
     double request_timeout_s = 10.0;
 
+    int inputs = 1;  // inputs a browser can choose from; each has its own preview
+
     bool preview = true;
-    double preview_fps = 30.0;  // initial rate; operators can change it (control "preview_fps")
-    int preview_width = 1280;   // downscaled to at most this width (control "preview_width")
+    double preview_fps = 30.0;  // 0: no preview
+    int preview_width = 1280;   // downscaled to at most this width
     int preview_quality = 70;   // JPEG quality 1..100
-    bool preview_color = true;  // colour where the source has it (control "preview_color")
-    int max_preview_clients = 8;
+    int max_preview_clients = 16;
+    int max_listeners = 16;
 
     bool controls = true;  // false: nothing can be changed from a browser
 
@@ -173,7 +177,7 @@ struct Control {
 
 // One accepted generator request, for the generator panel to apply.
 struct GeneratorAction {
-    enum class Kind { Text, Offsets, Tones, Qr, Picture, Render, Voice };
+    enum class Kind { Text, Offsets, Tones, Qr, Picture, Voice };
     Kind kind = Kind::Text;
     std::string text_json;  // Text / Offsets: validated, normalized idents::to_json()
     std::string peer;
@@ -183,7 +187,6 @@ struct GeneratorAction {
 struct Action {
     std::string id, value;
     std::string peer;      // client address
-    bool applied = false;  // already applied by the server (its own controls); for the log only
 };
 
 const char* kind_name(Control::Kind k);
@@ -202,26 +205,28 @@ public:
     int port() const { return port_; }
     std::string url() const;
 
+    // Inputs are counted from 0 here. kAllInputs: for everyone.
+    static constexpr int kAllInputs = -1;
+
     // The display model served at /api/status and sent to new event clients.
-    void set_status(std::string json);
-    // One event to every event-stream client: `type` is the SSE event name,
-    // `json` the data (one line).
-    void publish(const std::string& type, const std::string& json);
+    void set_status(std::string json, int input = kAllInputs);
+    // One event to every event-stream client watching `input`: `type` is the
+    // SSE event name, `json` the data (one line).
+    void publish(const std::string& type, const std::string& json, int input = kAllInputs);
 
-    // Live preview: call with every frame; cheap unless due.
-    void offer_frame(const video::Frame& f, double stream_t);
-    long long preview_frames_encoded() const { return encoded_.load(); }
+    // Live preview: call with every frame, each input from one thread; cheap
+    // unless due.
+    void offer_frame(const video::Frame& f, double stream_t, int input = 0);
+    long long preview_frames_encoded(int input = 0) const;
     // Listening: call with every audio packet (interleaved, `channels` per
-    // sample). A no-op unless a listener is connected.
-    void offer_audio(std::span<const double> interleaved, int channels, int sample_rate);
-    // True while a viewer is connected and colour is selected: the source
-    // should attach chroma to its frames (source::Source::set_want_color).
-    // Call after offer_frame(); it answers for the next frame (true only
-    // when that frame is likely to be taken for the preview).
-    bool preview_wants_color() const { return pv_want_chroma_.load(std::memory_order_relaxed); }
+    // sample). A no-op unless someone listens to this input.
+    void offer_audio(std::span<const double> interleaved, int channels, int sample_rate, int input = 0);
+    // Whether the source should attach chroma to its next frame
+    // (source::Source::set_want_color): true when that frame is likely to be
+    // taken for the preview. Call after offer_frame().
+    bool preview_wants_color(int input = 0) const;
 
-    // Replaces the application's controls (the server's own -- the preview
-    // rate -- are kept). Publishes a "controls" event.
+    // Replaces the application's controls. Publishes a "controls" event.
     void set_controls(std::vector<Control> controls);
     // Accepted operations since the last call, oldest first.
     std::vector<Action> take_actions();
@@ -230,9 +235,8 @@ public:
     std::string channel_label(int channel) const;
 
     // Generator: the full state served at GET /api/generator and sent as a
-    // "generator" event (idents JSON plus "fonts" and "render"). `busy`
-    // refuses render requests while one is running.
-    void set_generator_state(std::string json, bool busy);
+    // "generator" event (idents JSON plus "fonts").
+    void set_generator_state(std::string json);
     std::vector<GeneratorAction> take_generator_actions();
     // Non-empty: generator offset and tone changes are refused (409) with
     // this reason (the built-in generator is calibrating itself).
@@ -254,7 +258,7 @@ public:
     int listen_clients() const { return n_listen_.load(); }
 
 private:
-    std::string alive_event();
+    std::string alive_event(int input);
     struct Client;
     void loop();
     void handle_request(Client& c);
@@ -286,7 +290,11 @@ private:
     void load_generator_password();
     bool save_generator_password(const std::string& record, const std::string& question, const std::string& answer);
     std::string controls_json(const Client* c);
-    void encode_preview(std::vector<Client>& clients, double now);
+    struct Input;
+    Input* input_at(int input) const;
+    void encode_loop(Input& in);
+    void send_previews(std::vector<Client>& clients, double now);
+    void send_listen(std::vector<Client>& clients, double now, int input);
     void close_client(Client& c);
 
     Options opt_;
@@ -296,12 +304,15 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<int> n_clients_{0};
     std::atomic<int> n_preview_{0};
-    std::atomic<int> preview_demand_{0};  // preview streams + waiting snapshot requests
+    std::atomic<int> n_listen_{0};
 
     mutable std::mutex mu_;
-    std::string status_ = "{}";
-    double status_at_ = 0;  // when set_status() last ran (0: never)
-    std::deque<std::string> pending_;  // framed SSE messages not yet distributed
+    std::vector<std::unique_ptr<Input>> inputs_;  // fixed once constructed; status under mu_
+    struct Pending {
+        int input;  // kAllInputs, or the one it is about
+        std::string msg;
+    };
+    std::deque<Pending> pending_;  // framed SSE messages not yet distributed
     // Server thread only: last /api/generator/layout per peer address, so
     // one viewer cannot keep the server thread rasterizing.
     std::map<std::string, double> layout_last_;
@@ -311,10 +322,9 @@ private:
     // (empty until one is set).
     std::string gen_password_, gen_question_, gen_answer_;
     std::vector<std::string> gen_sessions_;
-    std::vector<Control> controls_;    // server's own first, then the application's
+    std::vector<Control> controls_;
     std::vector<Action> actions_;
     std::string gen_state_ = "{}";
-    bool gen_busy_ = false;
     std::vector<GeneratorAction> gen_actions_;
     std::string gen_lock_;
     std::vector<std::string> notes_;
@@ -322,35 +332,6 @@ private:
     std::mutex layout_mu_;  // held for a layout call (see set_generator_layout)
     bool ui_saved_ = false;                // ui_hidden_ came from ui_file
     std::vector<std::string> ui_hidden_;   // the current default hidden columns
-
-    // Preview handoff (measurement thread -> server thread).
-    std::mutex pv_mu_;
-    std::vector<std::uint8_t> pv_raw_;
-    std::vector<std::uint8_t> pv_chroma_;  // Cb plane then Cr plane; empty: luma only
-    int pv_w_ = 0, pv_h_ = 0;
-    int pv_cw_ = 0, pv_ch_ = 0;
-    double pv_t_ = 0;
-    long long pv_seq_ = 0;
-    std::atomic<double> preview_fps_{0};
-    std::atomic<bool> preview_color_{true};
-    std::atomic<int> preview_width_{1280};
-    std::atomic<double> pv_next_due_{0};  // wall time the next preview frame is due
-    long long pv_encoded_seq_ = 0;  // server thread only
-    // Chroma demand (offer_frame's thread only, except the atomic).
-    std::atomic<bool> pv_want_chroma_{false};
-    double pv_last_offer_ = 0, pv_in_period_ = 0;
-    bool pv_color_seen_ = false;
-    int pv_chroma_skips_ = 0;
-    std::atomic<long long> encoded_{0};
-
-    // Listen handoff (measurement thread -> server thread): audio offered
-    // since the server last took it, capped (see offer_audio).
-    std::mutex au_mu_;
-    std::vector<float> au_buf_;
-    int au_channels_ = 0;
-    std::atomic<int> au_rate_{48000};
-    std::atomic<int> n_listen_{0};
-    void send_listen(std::vector<Client>& clients, double now);
 };
 
 // The page compiled into the binary.

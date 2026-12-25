@@ -321,7 +321,6 @@
   #events .when { font-family: var(--mono); color: var(--dim); margin-right: 8px; }
   /* Analyzer tab: one control per line, labels in one column. */
   .ctl-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; align-items: center; }
-  .ctl-rows { display: contents; }
   .ctl-grid .wide { grid-column: 1 / -1; }
   .ctl-grid .ctl-label { min-width: 0; }
   .ctl-grid .seg button.ctl { min-width: 76px; }
@@ -400,8 +399,6 @@
   .gen-actions .spacer { flex: 1; }
   #gen-msg { font-size: 12px; min-height: 16px; margin-top: 8px; }
   #gen-msg.err { color: var(--red); } #gen-msg.ok { color: var(--green); } #gen-msg.warn { color: var(--amber); }
-  #gen-render { font-size: 12px; color: var(--dim); margin-top: 6px; word-break: break-all; }
-  #gen-render.failed { color: var(--red); } #gen-render.done { color: var(--green); }
   .gen-sub { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--dim); text-transform: uppercase;
              letter-spacing: .06em; display: flex; gap: 8px; }
   .gen-sub .meta { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
@@ -735,7 +732,6 @@
     <section class="card set-panel" id="tab-analyzer" role="tabpanel" aria-labelledby="tabb-analyzer" hidden>
       <h3 class="gen-sub">Preview</h3>
       <div class="ctl-grid">
-        <div class="ctl-rows" id="ctl-preview"></div>
         <span class="ctl-label" data-help="overlay">Overlay</span>
         <div class="ctl-row"><label class="ctl-check" data-help="overlay"><input type="checkbox" id="pv-overlay"> Measurement overlay</label>
           <span class="legend" id="pv-legend"><i style="color:#39c5cf"></i>clock ring <i style="color:#d29922"></i>hand band <i style="color:#ff7b72"></i>event angle</span></div>
@@ -808,7 +804,6 @@
           <button type="button" role="tab" class="tab" id="tabb-tones" data-tab="tones" aria-controls="tab-tones">Tones</button>
           <button type="button" role="tab" class="tab" id="tabb-voice" data-tab="voice" aria-controls="tab-voice">Voice</button>
           <button type="button" role="tab" class="tab" id="tabb-picture" data-tab="picture" aria-controls="tab-picture">Picture</button>
-          <button type="button" role="tab" class="tab" id="tabb-render" data-tab="render" aria-controls="tab-render">Test file</button>
         </div><span class="spacer"></span>
           <button class="ctl" type="button" id="pw-setq" data-help="pw_setq">Security question</button>
           <button class="ctl" type="button" id="pw-change" data-help="pw_change">Change password</button>
@@ -891,13 +886,6 @@
         <h3 class="gen-sub">QR code <span class="meta" id="qr-live"></span></h3>
         <div class="gen-actions" style="margin-top:0"><label class="qr-show" data-help="pic_qr"><input type="checkbox" id="qr-show"> Show QR</label></div>
         <div id="qr-msg" class="ctl-note"></div>
-      </section>
-      <section class="set-panel" id="tab-render" role="tabpanel" aria-labelledby="tabb-render" hidden>
-        <h3 class="gen-sub">Test file</h3>
-        <div class="gen-actions" style="margin-top:0">
-          <button class="ctl" type="button" id="gen-renderbtn" data-help="render">Render file</button>
-        </div>
-        <div id="gen-render"></div>
       </section>
       </div>
     </section>
@@ -1344,10 +1332,7 @@ function videoTiming(s) {
     tr.id = "vt" + (i + 1);
     const rb = document.createElement("input");
     rb.type = "radio"; rb.name = "vt-ref"; rb.checked = !!(v && vt.ref === v.input); rb.disabled = !v;
-    if (v && inputs.length > 1) rb.onchange = () => {
-      const c = controls.find(x => x.id === "ref_input");
-      if (c && rb.checked) send(c, String(v.input));
-    };
+    if (v && inputs.length > 1) rb.onchange = () => { if (rb.checked) pickInput(v.input); };
     // Each cell's tooltip: what is behind the value it shows.
     const q = v && ((s.qr || {}).sources || []).find(x => x.id === v.source_id);
     const refNow = !v ? "No input" : rb.checked ? `Input ${v.input} is the reference` : `Click to make input ${v.input} the reference`;
@@ -1424,12 +1409,12 @@ function tick() {
 
 
 // ---- live preview -------------------------------------------------------
-// The MJPEG stream is colour (or luma, per Controls › Preview colour) at a
-// reduced size; the overlay is drawn here in source pixels from the status
+// The preview is a JPEG stream at a reduced size; the overlay is drawn here in source pixels from the status
 // geometry, so it matches at any preview size, full screen included.
 const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 const SVGNS = "http://www.w3.org/2000/svg";
-let previewFps = null, previewColor = null, previewWanted = false, previewRetry = null;
+let myInput = +localStorage.getItem("valid.input") || 1;  // the input this browser looks at (pickInput)
+let previewWanted = false, previewRetry = null;
 const pvShow = { checked: true }, pvOverlay = $("pv-overlay"), pvImg = $("pv-img");
 pvOverlay.checked = localStorage.getItem("valid.overlay") === "1";  // off unless turned on in Settings
 
@@ -1462,8 +1447,8 @@ function indexOfSeq(buf, len, seq, from) {
   return -1;
 }
 async function readStream(gen, ctl) {
-  const res = await fetch("api/preview.stream?t=" + Date.now(), { cache: "no-store", signal: ctl.signal });
-  if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+  const res = await fetch(`api/preview.stream?input=${myInput}&t=${Date.now()}`, { cache: "no-store", signal: ctl.signal });
+  if (!res.ok || !res.body) throw new Error((await res.text()).trim() === "preview is off" ? "Preview is off in the config file" : "Preview unavailable — retrying…");
   const reader = res.body.getReader();
   let buf = new Uint8Array(1 << 20), len = 0;
   for (;;) {
@@ -1499,17 +1484,16 @@ function openStream() {
   const gen = pvGen, ctl = new AbortController();
   pvAbort = ctl;
   pvOpened = performance.now(); pvLastFrame = 0;
-  readStream(gen, ctl).catch(() => {
+  readStream(gen, ctl).catch((e) => {
     if (gen !== pvGen || !previewWanted) return;     // replaced or stopped on purpose
-    previewMessage("Preview unavailable — retrying…");
+    previewMessage(e.message.startsWith("Preview") ? e.message : "Preview unavailable — retrying…");
     previewRetry = setTimeout(startPreview, 3000);
   });
 }
 
 function startPreview() {
   clearTimeout(previewRetry);
-  const why = !pvShow.checked ? "Preview hidden" : previewFps === "0" ? "Preview turned off (Controls › Preview rate)"
-            : !connected ? "No connection to the analyzer" : document.hidden ? "Paused while this tab is hidden" : "";
+  const why = !pvShow.checked ? "Preview hidden" : !connected ? "No connection to the analyzer" : document.hidden ? "Paused while this tab is hidden" : "";
   previewWanted = !why;
   if (last) drawOverlay(last);
   if (!previewWanted) { stopStream(); pvImg.src = BLANK; previewMessage(why); return; }
@@ -1518,12 +1502,11 @@ function startPreview() {
 }
 // Watchdog: a stream that has gone quiet (tab throttled or frozen in the
 // background, the server dropping it as a stalled reader, a network blip)
-// is reopened. The limit allows for slow preview rates.
+// is reopened.
 setInterval(() => {
   if (!previewWanted || document.hidden) return;
-  const fps = Number(previewFps) || 30, limit = Math.max(6000, 3000 / fps * 3);
   const now = performance.now(), since = pvLastFrame || pvOpened;
-  if (now - since > limit) { if (pvLastFrame) previewMessage("Video stalled — reconnecting…"); startPreview(); }
+  if (now - since > 6000) { if (pvLastFrame) previewMessage("Video stalled — reconnecting…"); startPreview(); }
 }, 2000);
 // Coming back to the page (bfcache restore, window refocused) checks at once.
 window.addEventListener("pageshow", (e) => { if (e.persisted) startPreview(); });
@@ -1570,10 +1553,23 @@ pvBox.addEventListener("dblclick", e => { if (!e.target.closest("button, .ovl-pa
 // takes no letters or digits, so shortcuts still work there.
 const keyTaken = e => e.ctrlKey || e.metaKey || e.altKey || e.repeat ||
   !!e.target.closest("input:not([type=checkbox], [type=radio], [type=range]), textarea, select, [contenteditable]");
-// The shown input (Video Timing's Ref). Nothing to do with one input.
+// The input this browser shows (Video Timing's Ref); every other one keeps
+// its own. Both are measured and encoded all the time, so this only changes
+// which one the page is sent: tables, meters, picture and Listen.
 function pickInput(n) {
-  const vt = (last && last.video_timing) || {}, ins = vt.inputs || [], c = controls.find(x => x.id === "ref_input");
-  if (c && ins.length > 1 && vt.ref !== n && ins.some(v => v.input === n)) send(c, String(n));
+  const vt = (last && last.video_timing) || {}, ins = vt.inputs || [];
+  if (ins.length < 2 || vt.ref === n || !ins.some(v => v.input === n)) return;
+  myInput = n;
+  remember("valid.input", String(n));
+  // Nothing of the other input stays while the new one is on its way.
+  stopStream();
+  pvImg.src = BLANK;
+  mt.ch = [];
+  mtBuild(16);
+  link.close();
+  connect(true);
+  startPreview();
+  if (lis.want) listenRun(lis.want);
 }
 document.addEventListener("keydown", e => {
   if (keyTaken(e)) return;
@@ -1593,10 +1589,9 @@ function svg(tag, attrs) {
 function drawOverlay(s) {
   const ov = $("pv-ovl"), g = s.geometry;
   ov.textContent = "";
-  const meta = (previewFps && previewFps !== "0" ? previewFps + " fps · " : "") + (previewColor === "luma" ? "luma" : "color")
-      + (g ? ` · ${g.width}×${g.height}` : "");
+  const meta = g ? `${g.width}×${g.height}` : "";
   $("pv-meta").textContent = meta;
-  $("pv-fs-info").textContent = meta + (pvOverlay.checked ? "" : " · overlay off") + " · O overlay · F/Esc exit";
+  $("pv-fs-info").textContent = (meta ? meta + " · " : "") + (pvOverlay.checked ? "" : "overlay off · ") + "O overlay · F/Esc exit";
   const q = s.glass_roi;
   if (q && pvOverlay.checked && previewWanted) {
     // Glass: the region the last fade was timed in (the phone).
@@ -1658,21 +1653,12 @@ function ctlButton(text, onclick, enabled, pressed) {
 
 function renderControls(list) {
   controls = list;
-  const box = $("controls"), preview = $("ctl-preview");
-  box.textContent = preview.textContent = "";
-  const groups = new Map([["Preview", { rows: preview }]]);
+  const box = $("controls");
+  box.textContent = "";
+  const groups = new Map();
   // The page's own text where it has one (TIPS), else the control's help.
   const help = (el, c) => TIPS["ctl_" + c.id] ? tipOn(el, "ctl_" + c.id) : (el.title = c.help || "", el);
   for (const c of list) {
-    if (c.id === "ref_input") continue;  // Video Timing's Ref radio operates it
-    if (c.id === "preview_fps" && c.value !== previewFps) {
-      // The open stream follows a rate change by itself; only Off <-> on needs a new one.
-      const restart = previewFps === null || previewFps === "0" || c.value === "0";
-      previewFps = c.value;
-      if (restart) startPreview();
-      if (last) drawOverlay(last);
-    }
-    if (c.id === "preview_color" && c.value !== previewColor) { previewColor = c.value; if (last) drawOverlay(last); }
     const name = c.group || "General";
     if (!groups.has(name)) {
       const g = document.createElement("div"), h = document.createElement("h3"), rows = document.createElement("div");
@@ -1886,7 +1872,7 @@ function genOverlay(snap) {
 
 // Ask the server for any line it has not laid out yet (debounced).
 function genRequestLayout() {
-  if (!gen.draft || !genLayout.ok || !gen.server || !gen.server.can_render) return;
+  if (!gen.draft || !genLayout.ok || !gen.server) return;
   const font = gen.draft.font;  // with none, only the QR code can be placed
   const missing = () => font ? gen.draft.lines.filter((l) => l.text && !genLayout.map.has(genKey(font, l))) : [];
   if (genLayout.fixed.has(font) && !missing().length) return;
@@ -2031,14 +2017,6 @@ function genStatus() {
   $("gen-revert").disabled = !gen.dirty;
   const said = $("gen-msg").className;  // an error stays until the next edit, "Saved." unless there is a warning
   if (said !== "err" && (said !== "ok" || warns.length)) genMessage(warns.join(" "), warns.length ? "warn" : "");
-  const r = gen.server && gen.server.render, rb = $("gen-renderbtn"), rs = $("gen-render");
-  const canRender = !!(gen.server && gen.server.can_render);
-  rb.disabled = !gen.allowed || !canRender || !r || r.state === "running" || gen.dirty;
-  rb.title = !canRender ? "Rendering is not available in this build yet"
-           : gen.dirty ? "Save the text first" : "";
-  rs.className = r ? r.state : "";
-  rs.textContent = !r || r.state === "idle" ? "" : r.state === "running" ? `Rendering ${r.output}…`
-                 : r.state === "done" ? `Rendered ${r.output}` : `Render failed: ${r.message}`;
 }
 
 function genChanged(rebuildRows) {
@@ -2282,9 +2260,6 @@ $("gen-save").addEventListener("click", async () => {
   genMessage("Saved.", "ok");
   genStatus();
 });
-$("gen-renderbtn").addEventListener("click", async () => {
-  if (await genSend("POST", "api/generator/render", {})) genMessage("Render started.", "ok");
-});
 document.fonts && document.fonts.addEventListener && document.fonts.addEventListener("loadingdone", () => gen.draft && genDraw());
 
 
@@ -2355,7 +2330,7 @@ function offShow(fill) {
   for (const u of document.querySelectorAll(".off-unit")) u.textContent = offScale() === 1 ? "ms" : "samples";
   const active = !!(srv && srv.active);
   $("gen-offbadge").hidden = !active;
-  $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("off-live").textContent = gen.server && gen.server.live ? `applied live to the ${gen.server.live}` : "no generator is running";
   $("off-apply").disabled = !gen.allowed || !off.dirty || [...ins, ...offPhase()].some((i) => i.classList.contains("bad"));
   $("off-revert").disabled = !off.dirty;
   $("off-zero").disabled = !gen.allowed;
@@ -2415,7 +2390,7 @@ function toneShow(fill) {
     sel.classList.toggle("blits", tone.draft[i] !== "valid");
     sel.disabled = !gen.allowed;
   });
-  $("tone-live").textContent = gen.server && gen.server.live_tones ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("tone-live").textContent = gen.server && gen.server.live_tones ? `applied live to the ${gen.server.live}` : "no generator is running";
   $("tone-apply").disabled = !gen.allowed || !tone.dirty;
   $("tone-revert").disabled = !tone.dirty;
   $("tone-valid").disabled = $("tone-blits").disabled = $("tone-blits2").disabled = $("tone-downmix").disabled = !gen.allowed;
@@ -2522,7 +2497,7 @@ function voiceShow(fill) {
   });
   $("voice-intros").querySelectorAll("input").forEach(inp => { inp.disabled = ro; });
   for (const id of ["voice-on", "voice-intro", "voice-stagger", "voice-sub", "voice-len"]) $(id).disabled = ro;
-  $("voice-live").textContent = gen.server && gen.server.live_voice && gen.server.live ? `applied live to the ${gen.server.live}` : "applied to rendered files";
+  $("voice-live").textContent = gen.server && gen.server.live_voice && gen.server.live ? `applied live to the ${gen.server.live}` : "no generator is running";
   $("voice-apply").disabled = ro || !voice.dirty;
   $("voice-revert").disabled = !voice.dirty;
 }
@@ -2633,7 +2608,7 @@ async function listenRun(pair) {
   const ctrl = new AbortController();
   lis.ctrl = ctrl;
   let resp;
-  try { resp = await fetch(`api/listen.stream?${q}`, { signal: ctrl.signal, cache: "no-store" }); }
+  try { resp = await fetch(`api/listen.stream?input=${myInput}&${q}`, { signal: ctrl.signal, cache: "no-store" }); }
   catch (e) { return listenRetry(pair, ctrl); }
   if (!resp.ok || !resp.body) return listenRetry(pair, ctrl);
   document.querySelector(".vid-ctl .listen").classList.add("on");
@@ -2766,7 +2741,7 @@ requestAnimationFrame(mtTick);
 // the last tab and subtab are remembered in this browser.
 const setDlg = $("set-dlg");
 const TABS = ["columns", "analyzer", "status", "clock", "events", "generator"];
-const GEN_TABS = ["text", "offsets", "tones", "voice", "picture", "render"];
+const GEN_TABS = ["text", "offsets", "tones", "voice", "picture"];
 let setTab = null, genTab = "text", evSeen = null;
 function tabAvailable(t) { return !$("tabb-" + t).hidden; }
 
@@ -3013,8 +2988,13 @@ colBuild();
 // browser gives up by itself (an HTTP error, e.g. from a proxy whose
 // server is still booting).
 const LINK_DEAD_MS = 5000;
-let link = null, linkHeard = 0;
+let link = null, linkHeard = 0, linkChecked = 0;
 function checkLink() {
+  // This page itself was held up (a busy or sleeping computer, a throttled
+  // tab): what arrived meanwhile has not been read yet, so start counting now.
+  const now = Date.now(), held = now - linkChecked > 3000;
+  linkChecked = now;
+  if (held) linkHeard = now;
   if (!link || Date.now() - linkHeard < LINK_DEAD_MS) return;
   const was = connected;
   connected = false;
@@ -3023,8 +3003,8 @@ function checkLink() {
   if (was) startPreview();
 }
 
-function connect() {
-  const es = link = new EventSource("api/events");
+function connect(switching) {
+  const es = link = new EventSource("api/events?input=" + myInput);
   linkHeard = Date.now();
   for (const type of ["open", "alive", "status", "meters", "event", "controls", "ui", "generator"])
     es.addEventListener(type, () => { linkHeard = Date.now(); });
@@ -3034,7 +3014,14 @@ function connect() {
     if (age !== null) lastUpdate = Date.now() - age * 1000;
     tick();
   });
-  es.onopen = () => { connected = true; stopped = null; tick(); loadControls(); startPreview(); loadGenerator(); loadColumns(); };
+  es.onopen = () => {
+    const only = switching && connected;  // another input of the same analyzer: nothing else changed
+    switching = false;
+    connected = true; stopped = null; tick();
+    if (only) return;
+    loadControls();
+    startPreview(); loadGenerator(); loadColumns();
+  };
   es.onerror = () => { const was = connected; connected = false; tick(); if (was) startPreview(); };
   es.addEventListener("controls", (m) => renderControls(JSON.parse(m.data).controls || []));
   // A status after a stop: the input was opened again, and the analyzer runs.
@@ -3109,7 +3096,7 @@ const TIPS = {
   // Video Timing
   vt: ["Video Timing", `Compares the picture on each input, separately from the audio. Content is how far one input's picture is behind the other's, and Latency is how long the picture took to get here from the generator.
     With matched paths Content reads 0.0 ms, and Latency is only the delay of the equipment in between. Video processing in a path changes both. For lip sync, use AV timing in the channel tables.`],
-  vt_ref: ["Reference input (1, 2)", `The input the other one is compared with, so choose the one you trust. The tables, meters, picture and Listen all follow it.
+  vt_ref: ["Reference input (1, 2)", `The input the other one is compared with, so choose the one you trust. The tables, meters, picture and Listen all follow it, on this browser only: someone else can look at the other input.
     Both inputs are measured all the time, so switching is immediate. The 1 and 2 keys switch too. With one input, it is always input 1.`],
   vt_format: ["Format", `The video format this input is receiving, for example 1080p59.94. It follows the source when that changes its format and the card is told so by the router. If it is not what you meant to send, check the source's output setting and any converter in the path.`],
   vt_qr: ["QR code", `Whether the code in the test picture is being read. It tells the analyzer which source this is and when the picture was made. A green ✓ is normal, and – means no code was found.
@@ -3142,9 +3129,6 @@ const TIPS = {
   col_clear: ["Clear saved default", `Forgets the saved default and goes back to the one in the config file. Browsers with their own choice keep it.`],
   col_save: ["Set as default", `Saves the columns shown now as the default for every browser that has not made its own choice. It is kept when the analyzer restarts.`],
   // Settings › Analyzer
-  ctl_preview_fps: ["Preview rate", `How many pictures per second are sent to browsers. 30 fps suits most uses; lower it on a slow network or a busy computer. Every frame is still measured, whatever you choose.`],
-  ctl_preview_color: ["Preview color", `Color shows the picture as received, and is the normal choice. Luma shows the gray picture the analyzer measures, and takes a little less processing. The measurement is the same either way.`],
-  ctl_preview_width: ["Preview resolution", `The size of the picture sent to browsers, never larger than the input. 1280 × 720 is a good balance. 1920 × 1080 is sharper full screen but takes more processing and network. The measurement is not affected.`],
   overlay: ["Measurement overlay (O)", `Draws what the analyzer has found over the picture in this browser: the clock ring, the band where it follows the hand, and the angle where the event happens. The lines should sit on the clock. If they do not, try Restart measurement. The O key turns it on or off at any time.`],
   ctl_restart: ["Restart measurement", `Throws away the current readings on every channel and finds the clock and tones again, which takes about 20 s. You rarely need it, because the analyzer normally picks up changes by itself.`],
   ctl_marker: ["Insert log marker", `Puts a time-stamped marker in the event list and the log file, so you can find this moment later. Readings are not touched.`],
@@ -3234,7 +3218,6 @@ const TIPS = {
     BLITS tones need the BLITS ring for their full ±6 s range. Bounce and Off leave no clock hand to measure.`],
   pic_edges: ["Edge markers", `A thin dashed white line around the very edge of the picture, normally on. If a side is missing downstream, the picture was cropped or scaled. Timing does not use it.`],
   pic_qr: ["Show QR", `Puts a QR code in the picture with the source's identity and exact time, normally on. Without it there is no Latency, and Content cannot confirm that both inputs show the same source. Lip sync still works.`],
-  render: ["Render file", `Writes a short test file, three cycles or about 12 s, with the saved text and the applied offsets and tones. It is a lossless FFV1 file in the generator's output folder on the analyzer computer. The live output does not change.`],
 };
 
 // Our own tooltips instead of the browser's (Jack, Dec 17). Every title

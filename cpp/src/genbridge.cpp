@@ -1,6 +1,5 @@
 #include "valid/genbridge.hpp"
 
-#include "valid/gen/file_output.hpp"
 #include "valid/gen/qr_beacon.hpp"
 #include "valid/gen/text.hpp"
 #include "valid/json.hpp"
@@ -13,7 +12,6 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
-#include <system_error>
 
 namespace valid::genbridge {
 
@@ -95,48 +93,10 @@ idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_d
 
 genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live, const std::string& fonts_dir) {
     genpanel::Hooks h;
-    // The panel's voice settings, for renders (a live generator also gets
-    // them on air).
-    auto voice = std::make_shared<std::pair<std::mutex, gen::VoiceConfig>>();
-    voice->second = (live ? live->settings() : base).audio.voice;
-    h.initial_voice = voice->second;
-    h.live_voice = [voice, live](const gen::VoiceConfig& v) {
+    h.initial_voice = (live ? live->settings() : base).audio.voice;
+    h.live_voice = [live](const gen::VoiceConfig& v) {
         gen::validate(v);
         if (live) live->set_voice(v);
-        std::lock_guard<std::mutex> lk(voice->first);
-        voice->second = v;
-    };
-    h.render = [base, live, voice](const idents::Text& text, const std::string& font_path, const idents::Offsets& offs,
-                            const idents::Tones& tones, const std::string& output_path,
-                            const std::atomic<bool>& stop) -> std::string {
-        gen::GeneratorConfig cfg = live ? live->settings() : base;
-        cfg.font_path = font_path;
-        cfg.text = to_gen(text);
-        cfg.default_idents = false;  // the editor's list is the whole text; empty means none
-        cfg.audio.global_offset_ms = offs.global_ms;
-        for (int i = 0; i < idents::kChannels; ++i)
-            cfg.audio.channel_offset_ms[static_cast<std::size_t>(i)] = offs.channel_ms[static_cast<std::size_t>(i)];
-        for (int i = 0; i < idents::kChannels; ++i)
-            cfg.audio.invert[static_cast<std::size_t>(i)] = offs.invert[static_cast<std::size_t>(i)];
-        for (int i = 0; i < idents::kChannels; ++i)
-            cfg.audio.carrier_shift_samples[static_cast<std::size_t>(i)] = offs.phase_samples[static_cast<std::size_t>(i)];
-        cfg.audio.tone = to_gen(tones);
-        {
-            std::lock_guard<std::mutex> lk(voice->first);
-            cfg.audio.voice = voice->second;
-        }
-        gen::FileOutputOptions o;
-        o.path = output_path;
-        o.progress = false;
-        o.stop = &stop;
-        try {
-            gen::render_file(cfg, o);
-        } catch (const std::exception& e) {
-            std::error_code ec;
-            fs::remove(output_path, ec);  // a partial file is worse than none
-            return e.what();
-        }
-        return {};
     };
     // Placement preview: the same TextRenderer the generator composites
     // with, at the output raster, so box and glyphs match pixel for pixel.

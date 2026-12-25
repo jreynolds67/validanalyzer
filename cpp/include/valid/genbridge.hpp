@@ -27,9 +27,9 @@ idents::Tones tones_of(const gen::AudioConfig& a);
 // (otherwise none -- the browser can only name fonts from that folder).
 idents::Text text_of(const gen::GeneratorConfig& cfg, const std::string& fonts_dir);
 
-// Hooks for genpanel::Panel. Renders use `base` (or, with a loopback, the
-// configuration on air) with the panel's text and offsets; with `live`,
-// saved text and applied offsets also go to the running generator.
+// Hooks for genpanel::Panel: with `live`, saved text and applied offsets go
+// to the running generator; the placement preview shows its picture, or
+// `base`'s without one.
 // `live` must outlive the panel.
 genpanel::Hooks hooks(const gen::GeneratorConfig& base, gen::LiveGenerator* live, const std::string& fonts_dir);
 
