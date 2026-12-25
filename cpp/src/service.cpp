@@ -913,10 +913,16 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         lc.analysis_interval_s = cfg.analysis_interval_s;
         lc.video_window_cycles = cfg.video_window_cycles;
         lc.background_estimates = is_card(l.src_class);
-        // Several inputs share that half of the machine: with a full set each,
-        // their estimates held up the generator's copies to the card.
-        if (lanes.size() > 1)
-            lc.estimate_threads = std::max(1, int(std::thread::hardware_concurrency() / 2 / lanes.size()));
+        // Several inputs: a small fixed set each, together half the machine's
+        // threads for the passes and one more each for the tone estimates.
+        // With a full set each (8 + 3) their bursts filled every core of the
+        // appliance PC (12 threads), and in 10 minutes with both inputs
+        // searching again and again 9 pictures came in without sound and 17
+        // went out late; with 3 + 1, none.
+        if (lanes.size() > 1) {
+            lc.analysis_threads = std::clamp(int(std::thread::hardware_concurrency() / 2 / lanes.size()), 1, 8);
+            lc.estimate_threads = 1;
+        }
         std::unique_ptr<live::Analyzer> valid_reader;
         std::unique_ptr<glass::Analyzer> glass_reader;
         if (l.use_glass) {
