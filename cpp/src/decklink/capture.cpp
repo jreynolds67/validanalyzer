@@ -23,6 +23,9 @@ constexpr std::chrono::seconds kSoundLately{10};
 constexpr std::chrono::seconds kNoCallback{1};
 // resetting() at most.
 constexpr std::chrono::seconds kLongestReset{15};
+// The card's word on a new format stands this long before it is followed: a
+// source being switched can go through several.
+constexpr std::chrono::milliseconds kFormatStands{500};
 // Good frames after a reopen that count as steady again.
 constexpr int kSteadyFrames = 120;
 // Sound missing for at most two pictures at 59.94 is filled with silence, this
@@ -41,7 +44,7 @@ constexpr std::chrono::seconds kSwitchOnEvery{5};
 
 DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
     try {
-        mode_ = find_mode(opt_.mode);
+        const Mode mode = find_mode(opt_.mode);
         card_ = opt_.card ? opt_.card : open_card(opt_.device);
         dev_ = card_->info();
         if (!dev_.can_capture) throw CardError(dev_.describe() + " cannot capture");
@@ -52,16 +55,7 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
                             " audio channels on one input; " + std::to_string(opt_.audio_channels) +
                             " are required (check the ST 2110-30 flow in Desktop Video Setup)");
         class_ = dev_.id == "mock" ? "mock" : "decklink";
-        fmt_.width = mode_.width;
-        fmt_.height = mode_.height;
-        fmt_.fps_num = mode_.fps_num * fields();
-        fmt_.fps_den = mode_.fps_den;
-        fmt_.progressive = mode_.progressive;
-        fmt_.by_field = !mode_.progressive;
-        fmt_.sample_rate = 48000;
-        fmt_.audio_channels = opt_.audio_channels;
-        luma_.resize(std::size_t(mode_.width) * mode_.height);
-        timer_ = transport::Timer(mode_.width, mode_.height, mode_.fps_num, mode_.fps_den);
+        use_mode(mode);
         if (opt_.reopen_after_start_frames > 0) {
             realign_ = starting_ = resetting_ = true;
             resetting_from_ = std::chrono::steady_clock::now();
@@ -76,6 +70,20 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
     opt_.group->add(*this);
 }
 
+void DeckLinkSource::use_mode(const Mode& m) {
+    mode_ = m;
+    fmt_.width = m.width;
+    fmt_.height = m.height;
+    fmt_.fps_num = m.fps_num * fields();
+    fmt_.fps_den = m.fps_den;
+    fmt_.progressive = m.progressive;
+    fmt_.by_field = !m.progressive;
+    fmt_.sample_rate = 48000;
+    fmt_.audio_channels = opt_.audio_channels;
+    luma_.assign(std::size_t(m.width) * m.height, 0);
+    timer_ = transport::Timer(m.width, m.height, m.fps_num, m.fps_den);
+}
+
 DeckLinkSource::~DeckLinkSource() {
     opt_.group->remove(*this);
     {
@@ -86,7 +94,13 @@ DeckLinkSource::~DeckLinkSource() {
     if (input_) input_->stop();
 }
 
+profile::InputFormat DeckLinkSource::format() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return fmt_;
+}
+
 std::string DeckLinkSource::describe() const {
+    std::lock_guard<std::mutex> lk(m_);
     return std::string(class_ == std::string("mock") ? "mock card " : "DeckLink ") + dev_.describe() + ", " + mode_.name +
            ", " + std::to_string(opt_.audio_channels) + " ch";
 }
@@ -304,9 +318,21 @@ void DeckLinkSource::on_format_change(const Mode* detected, const std::string& w
     std::lock_guard<std::mutex> lk(m_);
     const std::string got = detected ? detected->name : what;
     timer_.reset();
-    push_discontinuity("input format changed to " + got + "; capturing as configured " + mode_.name, next_time_,
-                       mode_.fps_num);
     have_prev_ = false;
+    const bool ours = detected && detected->name == mode_.name;
+    const bool follow = detected && !ours && detected->name != refused_;
+    if (ours || follow) refused_.clear();
+    if (follow) {
+        detected_ = *detected;
+        detected_from_ = std::chrono::steady_clock::now();
+        cv_.notify_all();
+    } else {
+        detected_.reset();
+    }
+    push_discontinuity(ours     ? "the card detected the input's format again: " + got
+                       : follow ? "input format changed to " + got
+                                : "input format changed to " + got + ", which this input cannot take; it stays at " + mode_.name,
+                       next_time_, mode_.fps_num);
 }
 
 void DeckLinkSource::on_status(const std::string& what) {
@@ -395,6 +421,7 @@ void InputGroup::wake(DeckLinkSource& s) {
     {
         std::lock_guard<std::mutex> ls(s.m_);
         s.resting_ = false;
+        s.detected_.reset();   // the card says it again
         s.on_trial_ = true;
         s.trial_from_ = std::chrono::steady_clock::now();
         s.had_signal_ = false;
@@ -404,6 +431,53 @@ void InputGroup::wake(DeckLinkSource& s) {
         s.settle_need_ = kSettleFrames;
     }
     s.restart();
+}
+
+void InputGroup::follow(DeckLinkSource& s) {
+    std::lock_guard<std::mutex> lk(m_);
+    Mode to, from;
+    {
+        std::lock_guard<std::mutex> ls(s.m_);
+        if (!s.detected_) return;
+        to = *std::exchange(s.detected_, std::nullopt);
+        from = s.mode_;
+    }
+    s.input_->stop();   // no callback from here to start()
+    s.reset_clock("the input is opened in its source's new format, " + to.name);
+    const auto open = [&](const Mode& m) {
+        {
+            std::lock_guard<std::mutex> ls(s.m_);
+            s.use_mode(m);
+            s.had_signal_ = s.in_no_signal_ = false;
+            s.realign_ = true;   // reopened with the others once it is steady
+            s.settle_need_ = kSettleFrames;
+        }
+        s.input_->start(m, s.opt_.audio_channels, s);
+    };
+    try {
+        open(to);
+        std::lock_guard<std::mutex> ls(s.m_);
+        s.push_discontinuity("input format is now " + to.name, 0, to.fps_num);
+        s.q_.back().format = s.fmt_;
+        // It interrupts the others like a signal that comes back.
+        const auto now = std::chrono::steady_clock::now();
+        s.returns_.push_back(now);
+        while (now - s.returns_.front() > kReturnsWithin) s.returns_.pop_front();
+        s.want_rest_ = s.returns_.size() >= kReturns;
+    } catch (const CardError& e) {
+        s.input_->stop();
+        {
+            std::lock_guard<std::mutex> ls(s.m_);
+            s.refused_ = to.name;
+            s.push_discontinuity("the card refused " + to.name + " (" + e.what() + "); the input stays at " + from.name, 0, from.fps_num);
+        }
+        try {
+            open(from);
+        } catch (const CardError& again) {
+            std::lock_guard<std::mutex> ls(s.m_);
+            s.reopen_error_ = std::string("decklink: reopening the input failed: ") + again.what();
+        }
+    }
 }
 
 DeckLinkSource::Ready DeckLinkSource::ready() const {
@@ -584,6 +658,12 @@ source::Unit DeckLinkSource::next() {
             lk.lock();
             continue;
         }
+        if (detected_ && !resting_ && std::chrono::steady_clock::now() - detected_from_ >= kFormatStands) {
+            lk.unlock();
+            opt_.group->follow(*this);
+            lk.lock();
+            continue;
+        }
         // The queue is empty: everything from before the loss was read.
         if (realign_ && settled_ >= settle_need_) {
             lk.unlock();
@@ -601,6 +681,7 @@ source::Unit DeckLinkSource::next() {
         u.text = current_.text;
         u.clock_restarted = current_.clock_restarted;
         u.caught_up = current_.caught_up;
+        u.format = current_.format;
         return u;
     }
     --frames_queued_;

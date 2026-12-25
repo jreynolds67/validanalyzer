@@ -944,6 +944,45 @@ source or the card's own displacement (6.9) at the same moment still shows.
 The count is on the page (Settings, Status: Missing audio filled) and in the
 log (`audio_filled`).
 
+## 6.14 DeckLink IP HD Optical: the source changes its format (2026-12-25)
+
+A format converter feeding input 2 was switched by hand between 1080p59.94,
+1080i59.94 and 720p59.94.
+
+**The card is not told.** The card takes a stream for what its description
+(SDP) says. When the sender changes its format and the receiver is not given
+the new description, the card reports nothing and writes each line where the
+old description puts it. In a 1080p input, 720p lies in the top left corner
+and 1080i in the top half (its packets number the lines of a field 0 to 539);
+the rest of the frame keeps old pictures. No channel was LOCKED in the 4.5
+minutes this lasted. The QR code could still be read, so Latency showed a
+number. Back in 1080p59.94 the input read right again by itself.
+
+**The card is told.** It reports the new format and delivers no picture until
+the input is opened in it. VALID used to log that and wait.
+
+**What VALID does now.** A reported format is followed: after half a second
+the input is opened in it, a reader with that format's profile and `K_cal`
+takes over, and once the picture is steady all inputs are reopened together,
+for the reason in 6.8. So the other input loses its reading too, once. A
+format the card refuses, or VALID does not know, is logged and the input
+stays as it was. A format without a VALID profile (the 24 to 30 Hz ones) is
+shown but not timed.
+
+A picture in the wrong frame is found from the test signal itself
+(`raster_check.hpp`). The flash draws a line across the whole picture at half
+height; at row 360, ending at column 1280, it is 720p in a 1080 frame, at row
+270 it is 1080i. After two flashes that agree, the page says
+FORMAT_MISMATCH and what to do, the measurement starts again, and Latency and
+Content are withheld.
+
+**Not covered.** Tested with a mock card and simulated pictures only, not yet
+on the card. A source at half the picture rate in the same raster, such as
+1080p29.97 into a 1080p59.94 input, does not show in the picture: with every
+picture repeated the reader locks 8.3 ms away. Whether the card delivers it
+like that is not known. Nor is it known how it lays another format into a
+1080i input. A signal without the flash line is not judged.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
