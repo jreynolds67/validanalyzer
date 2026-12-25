@@ -93,9 +93,7 @@ void test_query() {
     std::printf("SNTP query\n");
     {
         FakeServer srv(0.25, 1, false);
-        auto r = utc::query(srv.addr(), 1.0);
-        // The machine stood still in between (224 ms seen on GitHub): again.
-        for (int i = 0; i < 4 && r.ok && r.delay_s >= 0.2; ++i) r = utc::query(srv.addr(), 1.0);
+        const auto r = utc::query(srv.addr(), 1.0);
         // SNTP is good to half the round trip: a busy machine (CI) can wake
         // the fake server late, which puts the error on one leg only.
         expect(r.ok && std::abs(r.offset_s - 0.25) <= r.delay_s / 2 + 0.002 && r.delay_s >= 0 && r.delay_s < 0.2 &&

@@ -435,7 +435,10 @@ add_test(NAME st2110 COMMAND test_st2110)
 
 add_executable(test_utc tests/test_utc.cpp)
 target_link_libraries(test_utc PRIVATE valid_utc)
+# Alone: beside a test that keeps every core busy, Windows took over 200 ms to
+# wake the test's time server.
 add_test(NAME utc COMMAND test_utc)
+set_tests_properties(utc PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(test_jpeg tests/test_jpeg.cpp)
 target_link_libraries(test_jpeg PRIVATE valid_core)
