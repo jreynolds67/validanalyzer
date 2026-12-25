@@ -657,6 +657,23 @@ each picture 12.65 ms into the frame and writes the sound continuously
 (`timed_send.cpp`). In the same build with two inputs, scheduled sending
 locked 0 of 16 channels in 50 s and timed sending 16 of 16.
 
+**The other formats.** Measured the same way, one output into both inputs, in
+1080p50, 1080p29.97, 1080p25, 1080p24, 1080p23.98, 1080i59.94, 1080i50,
+720p59.94 and 720p50: no jumps at any moment tried (every millisecond of the
+first 20 of the frame, or all of a shorter one). They are timed too, so that
+picture, sound and latency are counted alike in every format. There is a
+difference: a picture sent within the first 14 ms of a frame leaves at the
+next frame boundary, where one sent at 12.65 ms in 1080p59.94 leaves at the
+second. Sound leaves at the second boundary after the first of it was written,
+in every format. So these formats are sent 8 ms into the frame, and their
+sound is started one frame before the first picture. Started together, the
+loop read one frame out; started a frame apart, five starts of each format
+put every sample within one of the same place (36 to 38 samples, 0.75 to
+0.79 ms). In 1080i59.94 and 1080i50 scheduled sending left two inputs without
+a usable reading, as in 1080p59.94; timed, both lock 16 of 16. With two inputs
+the loop read 0.740 to 0.769 ms in 1080i59.94, 1080i50, 1080p50, 1080p59.94 and
+720p59.94, with a latency of one frame in each.
+
 **The start.** Picture and sound start together, and the loop reads 0.75 to
 0.78 ms from one start to the next (one audio sample; ten of ten). One start
 in the tests read 0.63 ms, about one 6-sample packet less, and kept it while
@@ -683,9 +700,8 @@ together with the other, all stopped before any starts, and nothing is read
 from either until then (`InputGroup`, `capture.cpp`). A take on one input
 therefore interrupts the other's reading for a few seconds too.
 
-**Not covered.** 1080p50 with one output into both inputs is clean with
-scheduled playback and stays on it; two different 1080p50 sources were not
-available to test. Other formats keep scheduled playback.
+**Not covered.** Two different sources in the formats other than 1080p59.94
+were not available to test.
 
 ## 6.9 DeckLink IP HD Optical: a short break displaces the sound (2026-12-24)
 
