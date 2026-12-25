@@ -14,10 +14,9 @@
 
 #include "valid/ingest.hpp"
 #include "valid/json.hpp"
-#include "valid/logfile.hpp"
+#include "valid/log_writer.hpp"
 #include "valid/profile.hpp"
 #include "valid/st2110.hpp"
-#include "valid/workpool.hpp"
 #include "valid/dsp.hpp"
 #include <set>
 #include "valid/live.hpp"
@@ -30,8 +29,10 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -557,9 +558,44 @@ std::unique_ptr<decklink::GeneratorOutput> open_output(const Config& cfg) {
 
 namespace {
 
+// A live input that cannot wait for the analysis (the mock card behaves so).
+bool is_card(const std::string& source_class) { return source_class == "decklink" || source_class == "mock"; }
+
+// One unit after the reader has seen it, with what the reader had to say, or
+// only the latter (after a command). Made by the thread that measures the
+// input, finished by the service thread.
+struct Measured {
+    std::optional<ingest::OwnedUnit> unit;
+    std::string error;                // measuring it failed; the reader was restarted
+    bool first_repair = false;        // the first repaired packet of a card's audio
+    std::vector<live::Event> events;
+    std::vector<live::Measurement> readings;
+    std::shared_ptr<const live::Snapshot> snapshot;   // when it may have changed
+};
+
+// Rings when any input has something for the service thread.
+struct Bell {
+    std::mutex m;
+    std::condition_variable cv;
+};
+
+// Two inputs: units measured but not finished by the service thread, at most
+// (a frame and its sound are two: 1 s of input at 59.94). The reader waits
+// beyond that, and its capture queue takes the rest.
+constexpr std::size_t kMeasuredAhead = 120;
+// Stream time between two snapshots of a reader with nothing new to say.
+constexpr double kSnapshotIntervalS = 0.1;
+
 // One input's whole analysis (MatchBox manual 8.3.8: every input is
 // measured all the time): its source and capture queue, profile and K_cal,
 // readers, QR sources, UTC timeline and watchdog.
+//
+// With two inputs each is measured on a thread of its own (start_reader), so
+// that neither ever waits for the other. The reader (`an`) and the audio
+// repair (`repeats`) are then that thread's alone: the service thread sends
+// commands (on_reader) and reads what comes back (take_measured, snapshot).
+// Everything else is the service thread's. With one input the service thread
+// does both, one unit at a time.
 struct Lane {
     int index = 0;                    // 0-based
     source::Source* src = nullptr;
@@ -586,14 +622,7 @@ struct Lane {
     std::deque<double> analysis_errors;
     double stream_t = 0;
     bool stalled = false, ended = false;
-    bool empty = false;               // its queue was empty when last polled
-    // Units taken from the queue, measured by measure() and then finished on
-    // the service thread; those before `next` are done with.
-    std::vector<ingest::OwnedUnit> units;
-    std::size_t next = 0, measured = 0;
-    std::string measure_error;        // what stopped the last measure()
     long long sound_filled = 0;       // times the card left out sound and silence took its place
-    bool first_repair = false;        // the first repaired packet is not logged yet
     long long frames = 0;
     // Built-in generator self-calibration (loopback input only).
     gen::LoopbackSource* loopback = nullptr;
@@ -632,6 +661,166 @@ struct Lane {
     std::optional<calibration::Entry> kcal_for(std::string_view mode) const {
         return mode == "GLASS" ? kcal_glass : kcal_valid;
     }
+
+    Lane() = default;
+    ~Lane() { stop_reader(); }
+    Lane(const Lane&) = delete;
+    Lane& operator=(const Lane&) = delete;
+
+    // --- on the thread that measures ---
+
+    void flush_audio() { repeats.flush(audio_to_reader()); }
+    // Shows the unit to the reader and collects what it says.
+    Measured measure(ingest::OwnedUnit&& owned) {
+        Measured out;
+        const source::Unit u = owned.view();
+        read_t = u.t_s < read_t - 1.0 ? u.t_s : std::max(read_t, u.t_s);
+        try {
+            switch (u.kind) {
+                case source::Unit::Kind::Frame: an->push_frame(u.frame, u.t_s); break;
+                case source::Unit::Kind::Audio: {
+                    if (u.missing) an->sound_missing(u.t_s, u.t_s + double(u.missing) / fmt.sample_rate);
+                    if (!is_card(src_class) || fmt.sample_rate != 48000) {
+                        an->push_audio(u.audio, u.channels, u.t_s);
+                        break;
+                    }
+                    const bool none = repeats.repaired() == 0;
+                    repeats.push(u.audio, u.channels, u.t_s, fmt.sample_rate, audio_to_reader());
+                    out.first_repair = none && repeats.repaired() > 0;
+                    repaired = repeats.repaired();
+                    break;
+                }
+                case source::Unit::Kind::Discontinuity:
+                    flush_audio();
+                    an->discontinuity(u.text, u.t_s);
+                    break;
+                case source::Unit::Kind::End: break;
+            }
+        } catch (const std::exception& e) {
+            out.error = e.what();
+            if (out.error.empty()) out.error = "unknown";
+            an->restart("analysis error", read_t);
+        }
+        out.unit = std::move(owned);
+        collect(out);
+        return out;
+    }
+    void collect(Measured& out) {
+        out.events = an->take_events();
+        out.readings = an->take_measurements();
+    }
+
+    // --- on the service thread ---
+
+    // From here on this input is measured on its own thread, until its end.
+    void start_reader(Bell& b) {
+        bell = &b;
+        latest = std::make_shared<const live::Snapshot>(an->snapshot());
+        reader = std::thread([this] { read(); });
+    }
+    // Runs `f`, which uses the reader, on the thread that measures; what it
+    // changes comes back like a unit's readings.
+    void on_reader(std::function<void()> f) {
+        if (reader.joinable()) {
+            std::lock_guard lk(bell->m);
+            commands.push_back(std::move(f));
+        } else {
+            f();
+        }
+    }
+    // The next unit measured by the input's thread; false: none waiting.
+    bool take_measured(Measured& out) {
+        {
+            std::lock_guard lk(bell->m);
+            if (measured.empty()) return false;
+            out = std::move(measured.front());
+            measured.pop_front();
+        }
+        bell->cv.notify_all();
+        if (out.snapshot) latest = out.snapshot;
+        return true;
+    }
+    // Nothing waits to be measured or finished: what is missing is the
+    // source's doing.
+    bool idle() const {
+        std::lock_guard lk(bell->m);
+        return waiting_for_input && measured.empty();
+    }
+    // After the input's end, or to give up: the reader is this thread's again.
+    void stop_reader() {
+        if (!reader.joinable()) return;
+        {
+            std::lock_guard lk(bell->m);
+            reader_quit = true;
+        }
+        bell->cv.notify_all();
+        reader.join();
+        for (auto& f : commands) f();
+        commands.clear();
+    }
+    std::shared_ptr<const live::Snapshot> snapshot() const {
+        return reader.joinable() ? latest : std::make_shared<const live::Snapshot>(an->snapshot());
+    }
+
+    std::atomic<long long> repaired{0};   // audio packets, repeats.repaired()
+
+private:
+    repair::RepeatRepair::Sink audio_to_reader() {
+        return [this](std::span<const double> a, int channels, double t_s) { an->push_audio(a, channels, t_s); };
+    }
+    void read() {
+        double snapshot_t = -1e300;
+        for (bool end = false; !end;) {
+            std::deque<std::function<void()>> todo;
+            {
+                std::unique_lock lk(bell->m);
+                bell->cv.wait(lk, [&] { return reader_quit || measured.size() < kMeasuredAhead; });
+                if (reader_quit) return;
+                todo.swap(commands);
+            }
+            Measured out;
+            if (!todo.empty()) {
+                try {
+                    for (auto& f : todo) f();
+                } catch (const std::exception& e) {
+                    out.error = e.what();
+                }
+                collect(out);
+            } else {
+                ingest::OwnedUnit u;
+                if (!capture->pop_for(0.02, u)) {
+                    std::lock_guard lk(bell->m);
+                    waiting_for_input = true;
+                    continue;
+                }
+                end = u.kind == source::Unit::Kind::End;
+                {
+                    std::lock_guard lk(bell->m);
+                    waiting_for_input = false;
+                }
+                out = measure(std::move(u));
+            }
+            if (!todo.empty() || !out.error.empty() || !out.events.empty() || !out.readings.empty() ||
+                std::abs(read_t - snapshot_t) >= kSnapshotIntervalS) {
+                out.snapshot = std::make_shared<const live::Snapshot>(an->snapshot());
+                snapshot_t = read_t;
+            }
+            {
+                std::lock_guard lk(bell->m);
+                measured.push_back(std::move(out));
+            }
+            bell->cv.notify_all();
+        }
+    }
+
+    double read_t = 0;                    // stream time measured so far
+    std::shared_ptr<const live::Snapshot> latest;
+    // Under bell->m:
+    Bell* bell = nullptr;
+    std::deque<Measured> measured;
+    std::deque<std::function<void()>> commands;
+    bool waiting_for_input = false, reader_quit = false;
+    std::thread reader;
 };
 
 std::string short_format(const profile::InputFormat& fmt) {
@@ -642,9 +831,6 @@ std::string short_format(const profile::InputFormat& fmt) {
     if (r.back() == '.') r.pop_back();
     return r;
 }
-
-// A live input that cannot wait for the analysis (the mock card behaves so).
-bool is_card(const std::string& source_class) { return source_class == "decklink" || source_class == "mock"; }
 
 // Luma and audio as the capture queue holds them, bytes per second.
 double queued_bytes_per_s(const profile::InputFormat& f) {
@@ -676,16 +862,6 @@ constexpr double kMovedSteadyS = 10.0, kHeldS = 12.0, kCheckMostS = 40.0;   // t
 // The booting screen waits no longer than this for the readings after that
 // reopen: what was LOCKED before may be gone.
 constexpr double kLaunchReadingsMaxS = 45.0;
-
-// Two inputs: units of each measured before the rest of the service has its
-// turn, at most (a frame and its sound are two: 1 s of input at 59.94). Each
-// such round waits for the slower input. In rounds shorter than the time
-// between two analysis passes, the inputs' passes fall into different rounds
-// and add up instead of running side by side: on the appliance PC, with rounds
-// of 8, the reader fell behind by 0.1 s a second until frames were dropped,
-// with the PC 30 to 43% busy. A round takes only what is waiting, so it is
-// this long only while the reader is behind.
-constexpr std::size_t kUnitsAtOnce = 120;
 
 // Asks each card for its ST 2110 state about once a second, on a thread of
 // its own: a driver call per value and flow, which must not hold up the
@@ -773,33 +949,22 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
 
     // Recent events, for clients that connect later.
     std::deque<std::pair<std::string, std::string>> recent;  // (t, text)
-    // A log stream that stops taking lines (a full disk, a removed drive)
-    // is reported once, on the other streams and the web UI, and in every
-    // status line until it takes lines again (audit 3 M3).
-    std::string log_error;
+    // A log stream that stops taking lines is reported once, on the other
+    // streams and the web UI, and in every status line until it takes lines
+    // again (audit 3 M3).
+    logfile::LogWriter log(
+        out,
+        [](const std::string& text) {
+            return json::Object().add("t", utc_now()).add("type", "event").add("text", text).str();
+        },
+        [web](const std::string& event_line, const std::string& text) {
+            if (web) web->publish("event", event_line);
+            std::fprintf(stderr, "valid run: %s\n", text.c_str());
+        });
     auto write = [&](const json::Object& o, const char* type) {
-        const std::string s = o.str();
-        std::string failed;
-        for (auto* os : out) {
-            *os << s << '\n';
-            os->flush();
-            if (!os->good()) {
-                failed = "log write failed";
-                if (auto* rl = dynamic_cast<logfile::RotatingLog*>(os); rl && !rl->error().empty()) failed = rl->error();
-                os->clear();  // retried with the next line
-            }
-        }
+        std::string s = o.str();
         if (web && std::string_view(type) != "status_log") web->publish(type, s);  // UI gets its own status
-        if (failed.empty() != log_error.empty()) {
-            const bool now_failing = !failed.empty();
-            log_error = failed;
-            json::Object e;
-            e.add("t", utc_now()).add("type", "event").add("text", now_failing ? failed : std::string("log writes resumed"));
-            const std::string es = e.str();
-            for (auto* os : out) { *os << es << '\n'; os->flush(); os->clear(); }
-            if (web) web->publish("event", es);
-            std::fprintf(stderr, "valid run: %s\n", now_failing ? failed.c_str() : "log writes resumed");
-        }
+        log.write(std::move(s));
     };
     auto line = [](const char* type) {
         json::Object o;
@@ -1064,7 +1229,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         for (const auto* m : now) l.locked_ms[{m->family, m->channel}] = m->delta_ms;
     };
     auto check_sound = [&](Lane& l) {
-        if (l.held && (l.stream_t >= l.held_until_s || (!l.moved && l.locked(l.an->snapshot()) >= l.locked(*l.held)))) l.held.reset();
+        if (l.held && (l.stream_t >= l.held_until_s || (!l.moved && l.locked(*l.snapshot()) >= l.locked(*l.held)))) l.held.reset();
         if (!l.moved) return;
         if (!l.moved->switched_s) {
             if (l.stream_t - l.moved->at_s < kMovedSteadyS) return;
@@ -1086,15 +1251,16 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             return;
         }
         if (!l.held && l.stream_t >= *l.moved->switched_s && l.stream_t < back_s) {
-            if (auto s = l.an->snapshot(); l.locked(s)) l.held = std::move(s);
+            if (const auto s = l.snapshot(); l.locked(*s)) l.held = *s;
             l.held_until_s = back_s + kHeldS;
         }
     };
-    auto drain = [&](Lane& l) {
+    // Logs and files what the reader said; true: there were readings.
+    auto drain = [&](Lane& l, const Measured& said) {
         bool any = false;
-        for (const auto& e : l.an->take_events())   // while held: every channel's tone lost and back
+        for (const auto& e : said.events)   // while held: every channel's tone lost and back
             if (!l.held || e.text.starts_with("discontinuity")) lane_event(l, e.t_s, e.text);
-        const auto ms = l.an->take_measurements();
+        const auto& ms = said.readings;
         check_moved(l, ms);
         check_sound(l);
         for (const auto& m : ms) {
@@ -1195,7 +1361,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             json::Object in;
             const bool is_ref = &l == &rl;
             in.add("input", l.index + 1).add("ref", is_ref).add("format", l.format_short)
-                .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(l.an->snapshot().state))
+                .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : live::state_name(l.snapshot()->state))
                 .add("content_ms", qrmon::content_ms(*l.qr, *rl.qr), 1);
             const auto* p = l.qr->primary();
             const bool reading = p && !l.ended && !l.stalled && t - p->last_seen_s <= kQrLockS;
@@ -1304,7 +1470,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         reopen_due = false;
         for (auto& l : lanes)
             if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src)) {
-                l->launch_locked = l->locked(l->an->snapshot());
+                l->launch_locked = l->locked(*l->snapshot());
                 l->launch_reopened = false;
                 card->distrust("the launch is over: reopening the input once more", true);
             }
@@ -1319,7 +1485,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             // The reader can be seconds behind the card: what was LOCKED must
             // be so again on this side of the reopen.
             const bool back = !reopen_due && !resetting && std::all_of(lanes.begin(), lanes.end(), [](const auto& l) {
-                return l->launch_locked == 0 || (l->launch_reopened && l->locked(l->an->snapshot()) >= l->launch_locked);
+                return l->launch_locked == 0 || (l->launch_reopened && l->locked(*l->snapshot()) >= l->launch_locked);
             });
             launching = !back && left > -kLaunchReadingsMaxS;
             if (launching) return ready_in(left + kLaunchReadingsS);
@@ -1330,7 +1496,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         Lane& l = ref_lane();
         const double t = l.stream_t;
         const auto ours = utc::quality(clock.status());
-        const auto s = l.held && !l.stalled ? *l.held : l.an->snapshot();
+        const auto s = l.held && !l.stalled ? *l.held : *l.snapshot();
         const auto& broles = s.blits;  // BLITS roles, groups and downmixes (live reader)
         std::optional<double> blits_period;
         const bool glass_shown = s.mode == "GLASS";
@@ -1454,11 +1620,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add_raw("qr", l.qr->json(t, utc_of(l, t), ours))
             .add_raw("video_timing", video_timing(ours))
             .add_raw("channels", chans);
-        if (is_card(l.src_class)) o.add("audio_repairs", l.repeats.repaired());
+        if (is_card(l.src_class)) o.add("audio_repairs", l.repaired.load());
         else o.add_null("audio_repairs");
         if (is_card(l.src_class)) o.add("audio_filled", l.sound_filled);
         else o.add_null("audio_filled");
-        if (log_error.empty()) o.add_null("log_error");
+        if (const auto log_error = log.error(); log_error.empty()) o.add_null("log_error");
         else o.add("log_error", log_error);
         if (with_events) {
             std::string ev = "[";
@@ -1525,13 +1691,17 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             o.add("peer", a.peer);
             write(o, "control");
             if (a.id == "restart") {
-                for (auto& l : lanes) l->an->restart("operator restart (" + a.peer + ")", l->stream_t);
+                for (auto& l : lanes)
+                    l->on_reader([an = l->an.get(), why = "operator restart (" + a.peer + ")", t = l->stream_t] { an->restart(why, t); });
             } else if (a.id == "marker") {
                 event(stream_t, "operator marker (" + a.peer + ")");
             } else if (a.id == "coherence_ref") {
                 try {
-                    for (auto& l : lanes)
-                        l->an->set_coherence_ref(a.value == "auto" ? std::nullopt : std::optional<int>(std::stoi(a.value)));
+                    const auto ch = a.value == "auto" ? std::nullopt : std::optional<int>(std::stoi(a.value));
+                    for (const auto& l : lanes)
+                        if (ch && l->use_valid && (*ch < 1 || *ch > l->fmt.audio_channels))
+                            throw std::invalid_argument("coherence reference channel out of range");
+                    for (auto& l : lanes) l->on_reader([an = l->an.get(), ch] { an->set_coherence_ref(ch); });
                 } catch (const std::exception& e) {
                     event(stream_t, std::string("coherence reference not changed: ") + e.what());
                 }
@@ -1623,9 +1793,10 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         out_seen = st;
     };
-    // An exception inside the analysis restarts the measurement instead of
-    // ending the service (an appliance must keep running). Repeated
-    // failures within a minute of stream time still end it.
+    // An exception inside the analysis restarts the measurement (measure()
+    // did, or the caller does) instead of ending the service: an appliance
+    // must keep running. Repeated failures within a minute of stream time
+    // still end it.
     auto analysis_failed = [&](Lane& l, const char* what) {
         lane_event(l, l.stream_t, std::string("analysis error: ") + what + "; measurement restarted");
         l.analysis_errors.push_back(l.stream_t);
@@ -1633,7 +1804,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (l.analysis_errors.size() >= kMaxAnalysisErrors)
             throw std::runtime_error(input_name(l) + "analysis failed " + std::to_string(kMaxAnalysisErrors) +
                                      " times within 60 s; last: " + what);
-        l.an->restart("analysis error", l.stream_t);
     };
     // One input keeps its last state at the end, as before; with two, an
     // input that has ended says so ("ENDED").
@@ -1677,52 +1847,15 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                       k, l.self_cal_deltas.size(), kSelfCalCycles, *hi - *lo);
         lane_event(l, l.stream_t, buf);
     };
-    auto to_analyzer = [](Lane& l) {
-        return [&l](std::span<const double> a, int channels, double t_s) { l.an->push_audio(a, channels, t_s); };
-    };
-    auto flush_audio = [&](Lane& l) { l.repeats.flush(to_analyzer(l)); };
-    auto measure_audio = [&](Lane& l, const source::Unit& u) {
-        if (u.missing) l.an->sound_missing(u.t_s, u.t_s + double(u.missing) / l.fmt.sample_rate);
-        if (!is_card(l.src_class) || l.fmt.sample_rate != 48000) {
-            l.an->push_audio(u.audio, u.channels, u.t_s);
-            return;
-        }
-        const bool first = l.repeats.repaired() == 0;
-        l.repeats.push(u.audio, u.channels, u.t_s, l.fmt.sample_rate, to_analyzer(l));
-        if (first && l.repeats.repaired() > 0) l.first_repair = true;
-    };
-    // The measuring itself, of the units an input has waiting. Touches only
-    // this input's lane, so two inputs are measured at the same time: one
-    // 1080p59.94 input keeps a thread of the appliance PC about half busy,
-    // and one thread for both fell behind until frames were dropped.
-    auto measure = [&](Lane& l) {
-        l.measure_error.clear();
-        for (l.measured = l.next; l.measured < l.units.size();) {
-            const source::Unit u = l.units[l.measured++].view();
-            try {
-                switch (u.kind) {
-                    case source::Unit::Kind::Frame:
-                        l.an->push_frame(u.frame, u.t_s);
-                        l.qr->push(u.frame, u.t_s);
-                        break;
-                    case source::Unit::Kind::Audio: measure_audio(l, u); break;
-                    case source::Unit::Kind::Discontinuity:
-                        flush_audio(l);
-                        l.an->discontinuity(u.text, u.t_s);
-                        break;
-                    case source::Unit::Kind::End: return;
-                }
-            } catch (const std::exception& e) {
-                l.measure_error = e.what();
-                if (l.measure_error.empty()) l.measure_error = "unknown";
-                return;   // the rest wait until the reader was restarted
-            }
-        }
-    };
     // Everything else a measured unit brings: clocks, meters, log lines, the
-    // web page, controls. Service thread. `failed`: measuring it did.
-    // False: the input has ended.
-    auto process = [&](Lane& l, ingest::OwnedUnit& owned, bool failed) -> bool {
+    // web page, controls. Service thread. False: the input has ended.
+    auto process = [&](Lane& l, Measured& done) -> bool {
+        if (!done.unit) {   // a command's result
+            if (!done.error.empty()) analysis_failed(l, done.error.c_str());
+            timers(l, drain(l, done));
+            return true;
+        }
+        ingest::OwnedUnit& owned = *done.unit;
         l.last_unit = std::chrono::steady_clock::now();
         if (l.stalled) {
             l.stalled = false;
@@ -1732,6 +1865,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (u.kind == source::Unit::Kind::End) {
             if (!owned.error.empty()) throw std::runtime_error(input_name(l) + owned.error);
             l.ended = true;
+            l.stop_reader();
             if (sum.reason.empty() || &l == &ref_lane())
                 sum.reason = stop.load() ? "stopped" : (u.text.empty() ? "end of input" : u.text);
             if (multi && !stop.load()) lane_event(l, l.stream_t, "ended (" + (u.text.empty() ? std::string("end of input") : u.text) + ")");
@@ -1753,13 +1887,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 case source::Unit::Kind::Frame:
                     ++sum.frames;
                     ++l.frames;
+                    l.qr->push(u.frame, u.t_s);
                     l.input_utc.observe(u.t_s, owned.arrived_ns);
                     for (const auto& [et, text] : l.qr->take_events()) lane_event(l, et, text);
                     if (l.use_glass) glass_model_from_qr(l, u.t_s);
                     break;
                 case source::Unit::Kind::Audio:
-                    if (l.first_repair) {
-                        l.first_repair = false;
+                    if (done.first_repair) {
                         lane_event(l, u.t_s, "the card repeated an audio packet from 64 ms earlier; such packets are repaired for the measurement and counted");
                     }
                     if (u.missing) {
@@ -1790,8 +1924,9 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             }
         } catch (const std::exception& e) {
             analysis_failed(l, e.what());
+            l.on_reader([an = l.an.get(), t = l.stream_t] { an->restart("analysis error", t); });
         }
-        if (failed) analysis_failed(l, l.measure_error.c_str());
+        if (!done.error.empty()) analysis_failed(l, done.error.c_str());
         check_startup();
         check_output();
         check_clock(ref_lane().stream_t);
@@ -1806,7 +1941,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                                        std::chrono::duration<double>(kMeterIntervalS));
             }
         }
-        timers(l, drain(l));
+        timers(l, drain(l, done));
+        l.capture->recycle(std::move(owned));
         return true;
     };
     publish_status();
@@ -1836,78 +1972,70 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             l->last_unit = std::chrono::steady_clock::now();
         }
         // With one input every unit is measured and finished here, one at a
-        // time. With two, this thread and a helper each measure an input.
-        const std::size_t most = multi ? kUnitsAtOnce : 1;
-        WorkPool measurers(lanes.size() - 1);
-        std::atomic<std::size_t> take{0};
-        const std::function<void()> measure_next = [&] {
-            for (std::size_t i; (i = take.fetch_add(1)) < lanes.size();)
-                if (lanes[i]->next < lanes[i]->units.size()) measure(*lanes[i]);
-        };
-        auto take_units = [&](Lane& l, double wait_s) {   // false: none waiting
-            if (l.next < l.units.size()) return true;
-            for (auto& u : l.units) l.capture->recycle(std::move(u));
-            l.units.clear();
-            l.next = l.measured = 0;
+        // time. With more, each is measured on its own thread and finished
+        // here: an input whose analysis takes long, or starts again, holds up
+        // neither the other one nor the page.
+        Bell bell;
+        struct StopReaders {   // before the bell goes
+            std::vector<std::unique_ptr<Lane>>* lanes;
+            ~StopReaders() {
+                for (auto& l : *lanes) l->stop_reader();
+            }
+        } stop_readers{&lanes};
+        if (multi)
+            for (auto& l : lanes) l->start_reader(bell);
+        // The next measured unit of an input; false: none waiting.
+        auto next_measured = [&](Lane& l, double wait_s, Measured& done) {
+            if (multi) return l.take_measured(done);
             ingest::OwnedUnit owned;
-            while (l.units.size() < most && l.capture->pop_for(l.units.empty() ? wait_s : 0.0, owned)) {
-                l.units.push_back(std::move(owned));
-                owned = {};
-                if (l.units.back().kind == source::Unit::Kind::End) break;
-            }
-            return !l.units.empty();
-        };
-        auto measure_and_finish = [&] {
-            take = 0;
-            measurers.run(measure_next);
-            for (auto& lp : lanes) {
-                Lane& l = *lp;
-                for (; l.next < l.measured && !l.ended; ++l.next)
-                    process(l, l.units[l.next], !l.measure_error.empty() && l.next + 1 == l.measured);
-            }
+            if (!l.capture->pop_for(wait_s, owned)) return false;
+            done = l.measure(std::move(owned));
+            return true;
         };
         auto stall_web_at = std::chrono::steady_clock::now(), stall_log_at = stall_web_at;
         for (;;) {
-            // What each input has waiting, a few units at most.
+            // In turn, a unit of each.
             bool any = false, live = false;
             for (auto& lp : lanes) {
                 Lane& l = *lp;
                 if (l.ended) continue;
                 live = true;
-                l.empty = !take_units(l, 0.0);
-                any = any || !l.empty;
+                Measured done;
+                if (!next_measured(l, 0.25, done)) continue;
+                any = true;
+                process(l, done);
             }
-            if (any) measure_and_finish();
             if (!live) break;
             if (!any) {
-                // Nothing queued: wait on the first live input a little.
-                Lane* w = nullptr;
-                for (auto& lp : lanes)
-                    if (!lp->ended) { w = lp.get(); break; }
-                if (take_units(*w, multi ? 0.02 : 0.25)) {
-                    w->empty = false;
-                    measure_and_finish();
-                    continue;
+                if (multi) {
+                    std::unique_lock lk(bell.m);
+                    bell.cv.wait_for(lk, std::chrono::milliseconds(20));
                 }
                 apply_controls();
                 check_startup();
                 check_output();   // its health does not wait for an input
             }
             // Input watchdog: after kInputStallS with nothing from an input,
-            // stop showing its old readings. Only an input whose queue is
-            // empty counts: one still queued is waiting on this thread (the
-            // other input's analysis burst), not on its source.
+            // stop showing its old readings. Only an input with nothing left
+            // to measure counts: one still queued is waiting for its analysis,
+            // not for its source.
             const auto now = std::chrono::steady_clock::now();
             bool stalled_any = false;
             for (auto& lp : lanes) {
                 Lane& l = *lp;
-                if (l.ended || !l.empty) continue;
+                if (l.ended || (multi ? !l.idle() : any)) continue;
                 const double idle = std::chrono::duration<double>(now - l.last_unit).count();
                 if (!l.stalled && idle >= kInputStallS) {
                     l.stalled = true;
-                    flush_audio(l);
-                    l.an->discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", l.stream_t);
-                    drain(l);
+                    l.on_reader([&l, t = l.stream_t] {
+                        l.flush_audio();
+                        l.an->discontinuity("no input for " + std::to_string(static_cast<int>(kInputStallS)) + " s", t);
+                    });
+                    if (!multi) {
+                        Measured said;
+                        l.collect(said);
+                        drain(l, said);
+                    }
                     stall_web_at = now;   // show it at once
                     if (&l == &ref_lane()) stall_log_at = now;
                 }
@@ -1935,10 +2063,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (web) web->set_controls({});  // nothing left to operate
         for (auto& lp : lanes) {
             if (!stop.load()) {
-                flush_audio(*lp);
+                lp->flush_audio();
                 lp->an->flush();
             }
-            drain(*lp);
+            Measured said;
+            lp->collect(said);
+            drain(*lp, said);
         }
         write(status(false), "status_log");
         publish_status();

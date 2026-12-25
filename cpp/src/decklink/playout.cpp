@@ -1,9 +1,11 @@
 #include "valid/decklink/playout.hpp"
 
 #include "valid/decklink/v210.hpp"
+#include "valid/low_priority.hpp"
 #include "valid/utc.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -25,10 +27,34 @@ struct GeneratorOutput::Program {
         int y0 = 0, y1 = 0, g0 = 0, g1 = 0;  // rows, six-pixel groups
         std::vector<std::uint8_t> bytes;     // (y1 - y0) rows of (g1 - g0) * 16 bytes
     };
-    std::vector<Patch> phases;
+    // Shared with the next build when its clock and the base under every box
+    // are the same (an offset or tone change): rendering them is most of a
+    // build.
+    std::shared_ptr<const std::vector<Patch>> phases;
 };
 
-std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::GeneratorConfig& cfg) {
+// prev's patches fit p unchanged: same clock, same epoch alignment, and the
+// same base under every patch.
+static bool same_patches(const GeneratorOutput::Program& prev, const GeneratorOutput::Program& p) {
+    const auto& a = prev.gen.config();
+    const auto& b = p.gen.config();
+    if (!(a.format == b.format) || !(a.clock == b.clock) || a.lead_in_frames != b.lead_in_frames) return false;
+    if (prev.row_bytes != p.row_bytes || prev.base.size() != p.base.size()) return false;
+    std::vector<std::array<int, 4>> seen;   // boxes repeat: check each once
+    for (const auto& ph : *prev.phases) {
+        const std::array<int, 4> box{ph.y0, ph.y1, ph.g0, ph.g1};
+        if (std::find(seen.begin(), seen.end(), box) != seen.end()) continue;
+        seen.push_back(box);
+        for (int y = ph.y0; y < ph.y1; ++y) {
+            const std::size_t at = std::size_t(p.row_bytes) * y + std::size_t(ph.g0) * 16;
+            if (std::memcmp(prev.base.data() + at, p.base.data() + at, std::size_t(ph.g1 - ph.g0) * 16)) return false;
+        }
+    }
+    return true;
+}
+
+std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::GeneratorConfig& cfg,
+                                                                 const std::shared_ptr<const Program>& prev) {
     auto p = std::make_shared<Program>(cfg);
     const gen::Generator& g = p->gen;
     const int W = g.format().width, H = g.format().height, F = g.frames_per_sequence();
@@ -39,15 +65,22 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
 
     // One patch per frame of the repeat (three turns with the BLITS ring
     // map): what the clock and the crosshair cover in it.
-    p->phases.resize(std::size_t(F));
-    const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+    if (prev && same_patches(*prev, *p)) {
+        p->phases = prev->phases;
+        return p;
+    }
+    auto phases = std::make_shared<std::vector<Program::Patch>>(std::size_t(F));
+    // A change while on air is in no hurry: it must not take the machine
+    // from the analysis or from the output itself.
+    const unsigned n_threads = std::clamp(std::thread::hardware_concurrency(), 1u, prev ? gen::kLiveBuildThreads : 8u);
     std::vector<std::thread> pool;
     std::atomic<int> next{0};
     for (unsigned t = 0; t < n_threads; ++t)
         pool.emplace_back([&] {
+            if (prev) this_thread_can_wait();
             for (int ph; (ph = next.fetch_add(1)) < F;) {
                 const gen::Frame f = g.video_frame(cfg.lead_in_frames + ph);
-                auto& patch = p->phases[std::size_t(ph)];
+                auto& patch = (*phases)[std::size_t(ph)];
                 const auto box = g.moving_box(cfg.lead_in_frames + ph);
                 const int y0 = box.y0, y1 = box.y1;
                 patch.y0 = y0;
@@ -60,12 +93,15 @@ std::shared_ptr<GeneratorOutput::Program> GeneratorOutput::build(const gen::Gene
             }
         });
     for (auto& t : pool) t.join();
+    p->phases = std::move(phases);
     return p;
 }
 
+bool GeneratorOutput::share_pictures(const Program& a, const Program& b) { return a.phases == b.phases; }
+
 void GeneratorOutput::frame_bytes(Program& p, std::int64_t k, std::vector<std::uint8_t>& out) {
     out = p.base;
-    const auto& patch = p.phases[std::size_t(p.gen.ring_phase_of(k))];
+    const auto& patch = (*p.phases)[std::size_t(p.gen.ring_phase_of(k))];
     const long pb = long(patch.g1 - patch.g0) * 16;
     for (int y = patch.y0; y < patch.y1; ++y)
         std::memcpy(out.data() + std::size_t(p.row_bytes) * y + std::size_t(patch.g0) * 16,
@@ -83,6 +119,7 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
                         " audio channels; the generator needs " + std::to_string(gen::kChannels));
     if (cfg.audio.sample_rate != 48000) throw std::invalid_argument("DeckLink playout is 48 kHz only");
     active_ = build(cfg);
+    last_built_ = active_;
     on_air_warnings_ = active_->gen.warnings();
     frame_ = active_->base;
     out_ = open();
@@ -101,7 +138,10 @@ GeneratorOutput::GeneratorOutput(const gen::GeneratorConfig& cfg, PlayoutOptions
         qr_g1_ = std::min(int(active_->row_bytes / 16), (b.x0 + b.size + 5) / 6);
     }
     play(*out_);
-    worker_ = std::thread([this] { worker(); });
+    worker_ = std::thread([this] {
+        this_thread_can_wait();
+        worker();
+    });
     feeder_ = std::thread([this] { feeder(); });
 }
 
@@ -187,7 +227,7 @@ void GeneratorOutput::schedule(std::int64_t k) {
     out_->schedule_audio(audio_.data(), long(s1 - s0), s0);
 
     const long rb = active_->row_bytes;
-    const auto& patch = active_->phases[std::size_t(gg.ring_phase_of(k))];
+    const auto& patch = (*active_->phases)[std::size_t(gg.ring_phase_of(k))];
     // Restore what the previous patch changed outside this one, then patch.
     for (int y = dirty_y0_; y < dirty_y1_; ++y) {
         const std::size_t at = std::size_t(rb) * y + std::size_t(dirty_g0_) * 16;
@@ -527,7 +567,8 @@ void GeneratorOutput::worker() {
         std::string err;
         try {
             if (cfg.format.name != mode_.name) throw std::invalid_argument("output format cannot change while playing");
-            e = build(cfg);
+            e = build(cfg, last_built_);
+            last_built_ = e;
         } catch (const std::exception& ex) {
             err = ex.what();
         }

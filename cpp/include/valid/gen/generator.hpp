@@ -53,6 +53,9 @@ struct EdgeDashPattern {
 EdgeDashPattern edge_dash_pattern(int width, int height);
 void draw_edge_dashes(Frame& f);
 
+// Threads a sequence is drawn on when a change is made while on air.
+inline constexpr unsigned kLiveBuildThreads = 2;
+
 class Generator {
 public:
     explicit Generator(const GeneratorConfig& cfg);

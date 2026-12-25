@@ -5,6 +5,7 @@
 // analyzer submits a copy of the audio here and picks the result up on a
 // later pass.
 #include "valid/audio.hpp"
+#include "valid/low_priority.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -30,7 +31,10 @@ public:
     };
 
     explicit EstimatePool(std::size_t threads) {
-        for (std::size_t k = 0; k < threads; ++k) threads_.emplace_back([this] { loop(); });
+        for (std::size_t k = 0; k < threads; ++k) threads_.emplace_back([this] {
+            this_thread_can_wait();
+            loop();
+        });
     }
     ~EstimatePool() {
         {

@@ -57,6 +57,7 @@ add_library(valid_core
   src/calibration.cpp
   src/service.cpp
   src/logfile.cpp
+  src/log_writer.cpp
   src/web.cpp
   src/password.cpp
   src/single_instance.cpp
@@ -94,8 +95,9 @@ target_include_directories(valid_qr PUBLIC include PRIVATE third_party)
 add_library(valid_transport src/transport.cpp)
 target_include_directories(valid_transport PUBLIC include)
 
-# Wall-clock time (NTP) for absolute latency, shared by reader and generator.
-add_library(valid_utc src/utc.cpp)
+# Wall-clock time (NTP) for absolute latency, and thread priority: shared by
+# reader and generator.
+add_library(valid_utc src/utc.cpp src/low_priority.cpp)
 target_include_directories(valid_utc PUBLIC include)
 find_package(Threads REQUIRED)
 target_link_libraries(valid_utc PUBLIC Threads::Threads)

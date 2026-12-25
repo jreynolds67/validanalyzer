@@ -97,7 +97,11 @@ public:
 
     // One pre-rendered sequence (public for the tests' frame comparison).
     struct Program;
-    static std::shared_ptr<Program> build(const gen::GeneratorConfig& cfg);
+    // `prev`: the program before it, for a change while on air: drawn in the
+    // background, and only what differs.
+    static std::shared_ptr<Program> build(const gen::GeneratorConfig& cfg, const std::shared_ptr<const Program>& prev = nullptr);
+    // The two use one set of clock pictures (for the tests).
+    static bool share_pictures(const Program& a, const Program& b);
     // v210 bytes of stream frame k as the program plays it.
     static void frame_bytes(Program& p, std::int64_t k, std::vector<std::uint8_t>& out);
 
@@ -183,6 +187,7 @@ private:
     gen::GeneratorConfig requested_;
     unsigned long long requested_version_ = 0, built_version_ = 0;
     std::shared_ptr<Program> pending_;
+    std::shared_ptr<const Program> last_built_;  // worker only (set before it starts)
     gen::GeneratorConfig on_air_;
     std::vector<std::string> on_air_warnings_;
     std::string last_error_;
