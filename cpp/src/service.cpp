@@ -1280,7 +1280,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             });
             launching = !back && left > -kLaunchReadingsMaxS;
             const int n = static_cast<int>(std::ceil(left + kLaunchReadingsS));
-            if (launching) return n > 0 ? "Settling the inputs: readings in about " + std::to_string(n) + " s" : "Waiting for the readings";
+            if (launching) return n > 0 ? "Still booting: ready in about " + std::to_string(n) + " s" : "Still booting: almost ready";
         }
         return resetting ? "Resetting the inputs" : "";
     };
