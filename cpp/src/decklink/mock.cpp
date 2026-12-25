@@ -234,7 +234,8 @@ struct MockCard::State {
                 CapturedFrame f;
                 f.host_ns = utc::system_ns();  // the mock delivers a frame as it starts
                 const bool mismatch = sig && (out_mode.width != k.mode.width || out_mode.height != k.mode.height ||
-                                              out_mode.fps_num != k.mode.fps_num || out_mode.fps_den != k.mode.fps_den);
+                                              out_mode.fps_num != k.mode.fps_num || out_mode.fps_den != k.mode.fps_den ||
+                                              out_mode.progressive != k.mode.progressive);
                 f.width = k.mode.width;
                 f.height = k.mode.height;
                 f.row_bytes = v210_row_bytes(k.mode.width);
@@ -470,6 +471,11 @@ public:
         const int ch = s_->out_channels;
         if (s_->audio.empty() && s_->audio_end == 0) s_->audio_base = first;
         if (first < s_->audio_base) return;  // already played
+        // As the card: it holds one second of sound that has not played yet.
+        const long long played = s_->out_playing && s_->tick > s_->i0 ? s_->S(s_->tick) - s_->S(s_->i0) : 0;
+        if (first + frames - played > s_->rate)
+            throw CardError("mock: audio buffer full: " + std::to_string(first + frames - played) + " samples ahead, it holds " +
+                            std::to_string(s_->rate));
         const std::size_t at = std::size_t(first - s_->audio_base) * ch;
         if (s_->audio.size() < at + std::size_t(frames) * ch) s_->audio.resize(at + std::size_t(frames) * ch, 0);
         std::memcpy(s_->audio.data() + at, samples, std::size_t(frames) * ch * sizeof(std::int32_t));

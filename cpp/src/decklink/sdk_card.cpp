@@ -175,6 +175,7 @@ BMDDisplayMode bmd_mode(const Mode& m) {
         {"1080p59.94", bmdModeHD1080p5994}, {"1080p50", bmdModeHD1080p50},   {"1080p29.97", bmdModeHD1080p2997},
         {"1080p25", bmdModeHD1080p25},      {"1080p23.98", bmdModeHD1080p2398}, {"1080p24", bmdModeHD1080p24},
         {"720p59.94", bmdModeHD720p5994},   {"720p50", bmdModeHD720p50},
+        {"1080i59.94", bmdModeHD1080i5994}, {"1080i50", bmdModeHD1080i50},
     };
     for (const auto& e : table)
         if (m.name == e.name) return e.mode;

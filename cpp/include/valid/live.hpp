@@ -385,6 +385,7 @@ private:
     State state_ = State::Acquiring;
     profile::FormatCheck check_;
     double fps_ = 0;
+    int lag_ = 1;   // pictures back that motion is measured over, see video::kFieldLag
     int fs_ = 48000;
 
     // Acquisition

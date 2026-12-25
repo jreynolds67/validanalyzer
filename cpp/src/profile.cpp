@@ -81,8 +81,8 @@ FormatCheck check(const SourceProfile& p, const InputFormat& f) {
             c.problems.push_back(buf);
         }
     }
-    if (!f.progressive)
-        c.problems.push_back("interlaced input: field-based analysis is not implemented (spec 6.6 step 6)");
+    if (!f.progressive && !f.by_field)
+        c.problems.push_back("interlaced input: this source does not hand out its fields (spec 6.6 step 6)");
     if (p.sample_rate && *p.sample_rate != f.sample_rate) {
         std::snprintf(buf, sizeof buf, "sample rate: input %d Hz, profile %d Hz", f.sample_rate, *p.sample_rate);
         c.problems.push_back(buf);

@@ -218,7 +218,7 @@ CentreLabelBox centre_label_box(const CentreLabel& label) {
 }
 
 Generator::Generator(const GeneratorConfig& cfg)
-    : cfg_(cfg), clock_(cfg.format, cfg.clock), audio_(cfg.format, cfg.audio) {
+    : cfg_(cfg), clock_(cfg.format.field_format(), cfg.clock), audio_(cfg.format, cfg.audio) {
     const auto& f = cfg_.format;
     if (f.width % 2) throw std::invalid_argument("4:2:2 needs an even width");
 
@@ -348,14 +348,47 @@ int Generator::ring_phase_of(int64_t k) const {
 }
 
 Frame Generator::video_frame(int64_t k) const {
-    const int p = phase_of(k);
-    const int turn = ring_phase_of(k) / cfg_.format.frames_per_cycle;
-    Frame f = base_;
-    composite(f, clock_.render(p, turn));
-    // The crosshair goes over the ring and idents: the reference draws it
-    // through everything.
-    if (auto cross = clock_.crosshair(p)) composite(f, *cross);
+    const int n = cfg_.format.fields(), S = cfg_.format.frames_per_cycle * n;
+    auto picture = [&](int field) {
+        const int at = ring_phase_of(k) * n + field, p = at % S, turn = at / S;
+        Frame f = base_;
+        composite(f, clock_.render(p, turn));
+        // The crosshair goes over the ring and idents: the reference draws it
+        // through everything.
+        if (auto cross = clock_.crosshair(p)) composite(f, *cross);
+        return f;
+    };
+    Frame f = picture(0);
+    if (n == 2) {   // upper field first: the lower field's lines are half a frame later
+        const Frame g = picture(1);
+        const std::size_t w = std::size_t(f.width), cw = w / 2;
+        for (std::size_t y = 1; y < std::size_t(f.height); y += 2) {
+            std::copy_n(&g.y[y * w], w, &f.y[y * w]);
+            std::copy_n(&g.cb[y * cw], cw, &f.cb[y * cw]);
+            std::copy_n(&g.cr[y * cw], cw, &f.cr[y * cw]);
+        }
+    }
     return f;
+}
+
+ClockRenderer::Box Generator::moving_box(int64_t k) const {
+    const int n = cfg_.format.fields(), W = cfg_.format.width, H = cfg_.format.height;
+    ClockRenderer::Box b{W, 0, H, 0};
+    auto widen = [&](int x0, int x1, int y0, int y1) {
+        if (x1 <= x0 || y1 <= y0) return;
+        b.x0 = std::min(b.x0, std::max(0, x0));
+        b.x1 = std::max(b.x1, std::min(W, x1));
+        b.y0 = std::min(b.y0, std::max(0, y0));
+        b.y1 = std::max(b.y1, std::min(H, y1));
+    };
+    for (int field = 0; field < n; ++field) {
+        const int p = phase_of(k) * n + field;
+        const auto c = clock_.box(p);
+        widen(c.x0, c.x1, c.y0, c.y1);
+        if (const auto cross = clock_.crosshair(p))
+            widen(cross->x0, cross->x0 + cross->width, cross->y0, cross->y0 + cross->height);
+    }
+    return b.x1 > b.x0 ? b : ClockRenderer::Box{};
 }
 
 int64_t Generator::samples_before_frame(int64_t k) const {

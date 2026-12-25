@@ -1,0 +1,125 @@
+{
+  "name": "VALID8 1080 at 50 Hz (1080p50 and 1080i50; predicted from the 59.94 reference)",
+  "mode": "VALID",
+  "verified": false,
+  "derived_from": "valid8_1080p5994.json with a cycle of 4.000 s (200 pictures at 50 Hz) and each tone at the nearest frequency with whole cycles in it. A prediction, checked only against our own generator (cpp/tests/test_interlaced): no first-party 50 Hz recording has been read yet. 1080i50 is measured by field, 50 pictures a second, so it uses the same profile.",
+  "cycle_period_s": 4.0,
+  "gap_duration_ms": 375.02,
+  "right_leg_offsets_ms": [
+    750.0,
+    1500.0
+  ],
+  "gate_type": "hard",
+  "left_gate_lead_samples": 1,
+  "left_gate_lead_note": "Left-leg gates start 1 sample before the epoch (the epoch-locked carrier's zero); right-leg gates start on their nominal sample. Measured from carrier phase at each mute, FINDINGS.md section 2. Not yet derived by valid-characterize.",
+  "tone_level_dbfs": -20.0,
+  "sample_rate": 48000,
+  "groups": [
+    {
+      "channels": [
+        1,
+        2
+      ],
+      "freq_hz": 979.5,
+      "cycles_per_seq": 3918
+    },
+    {
+      "channels": [
+        3,
+        4
+      ],
+      "freq_hz": 432.5,
+      "cycles_per_seq": 1730
+    },
+    {
+      "channels": [
+        5,
+        6
+      ],
+      "freq_hz": 989.5,
+      "cycles_per_seq": 3958
+    },
+    {
+      "channels": [
+        7,
+        8
+      ],
+      "freq_hz": 436.5,
+      "cycles_per_seq": 1746
+    },
+    {
+      "channels": [
+        9,
+        10
+      ],
+      "freq_hz": 1005.25,
+      "cycles_per_seq": 4021
+    },
+    {
+      "channels": [
+        11,
+        12
+      ],
+      "freq_hz": 444.25,
+      "cycles_per_seq": 1777
+    },
+    {
+      "channels": [
+        13,
+        14
+      ],
+      "freq_hz": 1014.0,
+      "cycles_per_seq": 4056
+    },
+    {
+      "channels": [
+        15,
+        16
+      ],
+      "freq_hz": 448.5,
+      "cycles_per_seq": 1794
+    }
+  ],
+  "legs": {
+    "1": "left",
+    "2": "right",
+    "3": "left",
+    "4": "right",
+    "5": "left",
+    "6": "right",
+    "7": "left",
+    "8": "right",
+    "9": "left",
+    "10": "right",
+    "11": "left",
+    "12": "right",
+    "13": "left",
+    "14": "right",
+    "15": "left",
+    "16": "right"
+  },
+  "video": {
+    "element": "clock",
+    "hand_revs_per_cycle": 1,
+    "clock_center_fraction": [
+      0.4996,
+      0.4993
+    ],
+    "ring_radius_fraction": 0.1897,
+    "raster": [
+      1920,
+      1080
+    ],
+    "fps": 50.0,
+    "hand_rate_deg_per_frame": 1.8,
+    "video_cycle_period_s": 4.0,
+    "flash_width_frames": 5.84,
+    "flash_depth_ratio": 0.1234,
+    "event_hand_angle_deg_eccentric": -90.7367,
+    "event_hand_angle_note": "The 720p59.94 eccentric-model calibration: a prediction at 50 Hz. The live reader learns the angle from the flash. Recalibrate from a 50 Hz capture before setting verified.",
+    "polar_band_fraction": [
+      0.908,
+      0.996
+    ]
+  }
+}
