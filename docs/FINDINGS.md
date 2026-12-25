@@ -631,7 +631,9 @@ NO_VIDEO_EVENT, NO_INPUT within 2 s); stream time that restarts lower no
 longer halts the reader; the log rotates daily with 30-day retention and
 reports write failures; a DeckLink input that is missing or fails is
 re-opened every 5 s; analysis threads are kept rather than recreated every
-pass; untagged files decode as BT.709 (HD) on every ffmpeg build.
+pass; untagged files decode the same on every ffmpeg build
+(since 2026-12-25 tagged ones too: ffmpeg 8 converted the luma of coloured
+areas of a BT.709 file on its way to gray, magenta 121 instead of 100).
 
 ## 6.8 DeckLink IP HD Optical: when a picture is copied matters (2026-12-24)
 
@@ -672,7 +674,8 @@ every start put every sample within one or two of the same place (35 to 38
 samples, 0.73 to 0.79 ms). In 1080i59.94 and 1080i50 scheduled sending left two
 inputs without a usable reading, as in 1080p59.94; timed, both lock 16 of 16.
 With two inputs both read 0.74 to 0.81 ms in 1080i59.94, 1080i50, 1080p50,
-1080p59.94 and 720p59.94, with a latency of one frame in each.
+1080p59.94 and 720p59.94, with a latency of one frame in each. (That frame is
+the card's input's and is taken off since: 6.11.)
 
 **A late picture.** A copy that ends after the boundary makes its picture leave
 a frame later, and the card stays that way: the following pictures leave late
@@ -845,10 +848,12 @@ through the card. No correction is applied, and `K_cal` has not been stored.
 
 **Latency.** The picture comes back one whole frame and about 2.4 ms after
 it left, in every format tried. The card's low-latency setting does not
-change it. The 2.4 ms is mostly the handover to the PC, which VALID now takes
-off, so the loop reads one frame: about 16.5 ms at 1080p59.94. Whether the extra frame sits on the output or the input is not known, so the
-absolute Latency of another generator can be one frame off. The card stamps
-pictures on its own frame boundary, so Latency moves in whole frames there.
+change it. The 2.4 ms is mostly the handover to the PC. The extra frame is the
+input's: in packet captures of the card's output the event picture's frame
+starts on the network at the QR's T, within 0.04 ms, in 1080p59.94,
+1080p29.97, 720p59.94 and 1080i59.94. VALID takes both off (`first_line_ns()`), so the loop reads
+about 0. The card stamps pictures on its own frame boundary, so Latency moves
+in whole frames there.
 The step-by-step timing is in "DeckLink IP card: timing and latency reference"
 (https://claude.ai/artifact/1ZAMSiyc3Ryfxyhngi9vSW).
 

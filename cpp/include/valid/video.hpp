@@ -148,6 +148,11 @@ struct FlashEvent {
     std::size_t first = 0, last = 0;  // the frames the vertex was taken from
 };
 
+// A window whose deepest dip is less than this part of its baseline has no
+// flash in it. The shallowest real one seen is 0.085 (Old Valid.mov),
+// compression ripple reaches 0.0002.
+constexpr double kMinFlashDepth = 0.01;
+
 // Symmetric darkening pulses; vertex by centroid of the whole dip.
 std::vector<FlashEvent> detect_flashes(std::span<const double> metric,
                                        double min_prominence = 0.25);
