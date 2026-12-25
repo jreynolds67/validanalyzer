@@ -921,7 +921,7 @@ plant source, and 1 stayed 1 on the loop. An overloaded PC can still do it.
   operator-settable knob besides. The measured-period tracking of §6.3 is
   therefore load-bearing and must never be short-circuited with a
   constant. No 50 Hz reference material is currently available to
-  characterize against.
+  characterize against, so 25 and 50 Hz are not offered (2026-12-25).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
   §6.12, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.

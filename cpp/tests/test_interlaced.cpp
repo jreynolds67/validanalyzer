@@ -13,7 +13,7 @@
 //     order (skipped without ffmpeg).
 //  7. The in-app loopback, which cannot do interlaced, says so.
 //
-//   test_interlaced <docs/profiles dir>
+//   test_interlaced <docs/profiles dir> <tests/profiles dir>
 #include "valid/decklink/capture.hpp"
 #include "valid/decklink/mock.hpp"
 #include "valid/decklink/playout.hpp"
@@ -272,9 +272,9 @@ static bool refuses(F f) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "usage: test_interlaced <profiles dir>\n"); return 2; }
+    if (argc < 3) { std::fprintf(stderr, "usage: test_interlaced <profiles dir> <test profiles dir>\n"); return 2; }
     const std::string prof = std::string(argv[1]) + "/valid8_1080p5994.json";
-    const std::string prof50 = std::string(argv[1]) + "/valid8_1080p50.json";
+    const std::string prof50 = std::string(argv[2]) + "/valid8_1080p50.json";   // not offered, but the code stays
 
     test_fields("1080i59.94", "1080p59.94");
     test_fields("1080i50", "1080p50");
