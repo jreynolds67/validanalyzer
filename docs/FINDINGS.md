@@ -671,7 +671,7 @@ picture. Started together, the loop read one frame out; started a frame apart,
 every start put every sample within one or two of the same place (35 to 38
 samples, 0.73 to 0.79 ms). In 1080i59.94 and 1080i50 scheduled sending left two
 inputs without a usable reading, as in 1080p59.94; timed, both lock 16 of 16.
-With two inputs both read 0.74 to 0.78 ms in 1080i59.94, 1080i50, 1080p50,
+With two inputs both read 0.74 to 0.81 ms in 1080i59.94, 1080i50, 1080p50,
 1080p59.94 and 720p59.94, with a latency of one frame in each.
 
 **A late picture.** A copy that ends after the boundary makes its picture leave
@@ -695,10 +695,10 @@ copies in under 3 ms would start on the wrong side; there the moment has to be
 measured again.
 
 **The start.** Picture and sound start together, and the loop reads 0.75 to
-0.78 ms from one start to the next (one audio sample; ten of ten). One start
-in the tests read 0.63 ms, about one 6-sample packet less, and kept it while
-the inputs were reopened, so it comes from the output. Scheduled playback
-has done it too. The card reports nothing; starting the output again
+0.78 ms from one start to the next (one audio sample; ten of ten), and 0.81 once
+since. One start in the tests read 0.63 ms, about one 6-sample packet less, and
+kept it while the inputs were reopened, so it comes from the output. Scheduled
+playback has done it too. The card reports nothing; starting the output again
 restores it.
 
 **What can still break it.** A copy held up beyond the window. Copies of 5.8
