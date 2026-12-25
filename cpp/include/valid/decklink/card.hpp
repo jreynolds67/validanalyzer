@@ -95,7 +95,14 @@ struct CapturedFrame {
 // 0 (not known) unless the handover is within a frame. Longer is a callback
 // held up by a busy PC, too late by either reckoning, or a card that stamps
 // the start of a frame, where a frame would be taken off twice.
-std::int64_t first_line_ns(std::int64_t host_ns, std::int64_t handover_ns, std::int64_t frame_ns);
+//
+// `held_frames`: whole frames the card keeps a received picture before that
+// stamp. An ST 2110 card keeps one (kHeldFramesIp): packet captures of the
+// DeckLink IP HD Optical's own output in 1080p59.94, 1080p29.97, 720p59.94
+// and 1080i59.94 put the event picture's frame on the network within 0.04 ms of its QR T, and
+// the loop read T + one frame. It read one frame in the other formats too.
+inline constexpr int kHeldFramesIp = 1;
+std::int64_t first_line_ns(std::int64_t host_ns, std::int64_t handover_ns, std::int64_t frame_ns, int held_frames = 0);
 
 // Called on the card's thread. Copy, stamp and enqueue only (spec 5.3).
 class CaptureHandler {

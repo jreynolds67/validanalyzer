@@ -360,7 +360,7 @@ add_test(NAME input_group COMMAND test_input_group)
 
 add_executable(test_interlaced tests/test_interlaced.cpp)
 target_link_libraries(test_interlaced PRIVATE valid_core valid_decklink)
-add_test(NAME interlaced COMMAND test_interlaced "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+add_test(NAME interlaced COMMAND test_interlaced "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles")
 
 add_executable(test_transport tests/test_transport.cpp)
 target_link_libraries(test_transport PRIVATE valid_core valid_decklink)

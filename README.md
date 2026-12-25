@@ -11,7 +11,8 @@ captured via a Blackmagic DeckLink.
 Target: 0.1 ms display resolution, ±1 ms accuracy on the SDI path.
 
 **Format tolerance is a hard requirement** (spec §1.1). Deployment priority
-is 1080p59.94 SDR, but 720p and 50 Hz sources occur and must work. No
+is 1080p59.94 SDR, but 720p and 1080i59.94 sources must work too. 25 and 50 Hz
+are not supported for now (Jack, 2026-12-25). No
 frame-rate or raster constant is hard-coded — geometry comes from source
 profiles and runtime measurement. In particular this makes hand tracking
 mandatory rather than optional: at 50 Hz a 4.000 s cycle is exactly 200
@@ -187,13 +188,13 @@ shut down and switched on again with Fast Startup, only with Restart. On an
 ST 2110 card every launch also sends about a second of black in another
 format first (docs/FINDINGS.md 6.10).
 
-Modes: 1080p59.94, 50, 29.97, 25, 24 and 23.98, 720p59.94 and 50, 1080i59.94
-and 1080i50. In 1080i the generator draws each field for its own moment, half a
+Modes: 1080p59.94, 29.97, 24 and 23.98, 720p59.94 and 1080i59.94. The 25 and 50 Hz
+formats are refused in the config and by `valid generate` (`VideoFormat::offered`
+says how to bring them back). In 1080i the generator draws each field for its own moment, half a
 frame apart, upper field first, and the reader takes each field as a picture of
 its own, so it measures 1080i59.94 as finely as 1080p59.94 and shows it as
 59.94. Reading needs a profile for the format: there are profiles for 59.94 (720p,
-1080p, 1080i) and for 1080 at 50 Hz (`valid8_1080p50.json`, 1080p50 and 1080i50),
-the last one a prediction checked only against our own generator. The other modes
+1080p, 1080i). The other modes
 can be sent, not read. Files work in 1080i too, written
 upper field first and read by their field order tag. The in-app loopback is
 progressive only.
@@ -232,12 +233,16 @@ the time from the end of the frame to the callback: the card's hardware clock
 less its own time stamp of the frame (`first_line_ns()`, `card.hpp`), about
 2.0 ms with one input on the DeckLink IP HD Optical at 1080p59.94, and 3.8 ms
 on the second input when both run. It is left in on a card that gives no such
-stamp. That card puts the stamp on its own frame boundary, so for a source
-that is not on house timing Latency is probably when the card had taken the
-picture in, not when it arrived (not measured). The generator's QR counts
-from the card's own stream clock, so a loop reads the card's real delay:
-about one frame there. Before the handover was taken off it read 18.4 to
-18.6 ms (18.8 with `output.send` `"scheduled"`).
+stamp. An ST 2110 card also holds each picture one frame longer before it
+stamps it, and that frame comes off too. Packet captures of its own output in
+1080p59.94, 1080p29.97, 720p59.94 and 1080i59.94 showed that it leaves at the QR's
+T, so the frame is the input's; the loop read the same one frame in the other
+formats. The generator's QR counts from the card's own stream clock, so a
+loop reads about 0, and a source on house timing its real delay in whole
+frames. A few hundredths of a ms below 0 are normal. The card puts the stamp
+on its own frame boundary, so for a source that is not on house timing Latency
+is probably when the card had taken the picture in, not when it arrived (not
+measured).
 
 **Transport timing** (`cpp/include/valid/transport.hpp`): on an ST 2110
 card each captured frame's 90 kHz RTP timestamp (locked to PTP) is compared
