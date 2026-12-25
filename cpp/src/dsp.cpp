@@ -113,7 +113,6 @@ void fft_pow2(std::vector<cplx>& a, bool inverse) {
     }
     const auto table = twiddles(n, inverse);
     const cplx* tw = table->data();
-    std::vector<cplx> stage(n / 2);
     auto run_stage = [&](std::size_t len, std::size_t from, std::size_t to, const cplx* w) {
         const std::size_t half = len / 2;
         for (std::size_t i = from; i < to; i += len) {
@@ -127,28 +126,33 @@ void fft_pow2(std::vector<cplx>& a, bool inverse) {
             }
         }
     };
-    auto stage_twiddles = [&](std::size_t len, std::vector<cplx>& out) {
-        const std::size_t half = len / 2, stride = n / len;
-        out.resize(half);
-        for (std::size_t k = 0; k < half; ++k) out[k] = tw[k * stride];
-    };
     constexpr std::size_t kBlock = std::size_t(1) << 12;  // 64 KB of samples
     const std::size_t block = std::min(n, kBlock);
-    // Stages up to `block`, one block at a time.
-    std::vector<std::vector<cplx>> early;
-    for (std::size_t len = 2; len <= block; len <<= 1) {
-        early.emplace_back();
-        stage_twiddles(len, early.back());
-    }
+    // Stages up to `block`, one block at a time. Their twiddles depend on
+    // the stage's length alone (k / len is exact as k * stride / n), so one
+    // set serves every n.
+    static TableCache<std::pair<std::size_t, bool>, std::vector<std::vector<cplx>>> stages;
+    const auto early = stages.get({block, inverse}, [&] {
+        std::vector<std::vector<cplx>> all;
+        for (std::size_t len = 2; len <= block; len <<= 1) {
+            auto& w = all.emplace_back(len / 2);
+            for (std::size_t k = 0; k < w.size(); ++k) w[k] = tw[k * (n / len)];
+        }
+        return all;
+    });
     for (std::size_t b = 0; b < n; b += block) {
         std::size_t s = 0;
-        for (std::size_t len = 2; len <= block; len <<= 1, ++s) run_stage(len, b, b + block, early[s].data());
+        for (std::size_t len = 2; len <= block; len <<= 1, ++s) run_stage(len, b, b + block, (*early)[s].data());
     }
-    // The remaining stages over the whole array.
-    for (std::size_t len = block << 1; len <= n; len <<= 1) {
-        stage_twiddles(len, stage);
+    // The remaining stages over the whole array; the last one's twiddles
+    // are the table itself.
+    std::vector<cplx> stage;
+    for (std::size_t len = block << 1; len < n; len <<= 1) {
+        stage.resize(len / 2);
+        for (std::size_t k = 0; k < stage.size(); ++k) stage[k] = tw[k * (n / len)];
         run_stage(len, 0, n, stage.data());
     }
+    if (n > block) run_stage(n, 0, n, tw);
 }
 
 // Bluestein chirp-z for arbitrary n. The chirp exponent k^2 is reduced
@@ -241,17 +245,37 @@ std::vector<double> firwin_lowpass(int numtaps, double cutoff_hz, double fs) {
 
 std::vector<cplx> fir_filter(std::span<const double> taps, std::span<const cplx> x) {
     const std::size_t n = x.size(), l = taps.size();
-    const std::size_t m = next_pow2(n + l - 1);
-    std::vector<cplx> a(m), b(m);
-    std::copy(x.begin(), x.end(), a.begin());
-    std::copy(taps.begin(), taps.end(), b.begin());
-    fft_pow2(a, false);
-    fft_pow2(b, false);
-    for (std::size_t k = 0; k < m; ++k) a[k] = mul(a[k], b[k]);
-    fft_pow2(a, true);
-    const double scale = 1.0 / static_cast<double>(m);
-    std::vector<cplx> y(n);
-    for (std::size_t k = 0; k < n; ++k) y[k] = a[k] * scale;
+    if (n == 0 || l == 0) return std::vector<cplx>(n);
+    // Overlap-save: transforms of about four filter lengths that stay in the
+    // processor's cache, not one over the whole input (2 MB for 2 s of
+    // sound, on many threads at once). The convolution is the same; results
+    // differ from the single transform's by rounding only.
+    const std::size_t m = std::min(next_pow2(4 * l), next_pow2(n + l - 1));
+    const std::size_t keep = m - (l - 1);   // outputs per block
+    static TableCache<std::pair<std::size_t, std::vector<double>>, std::vector<cplx>> cache;
+    const auto kernel = cache.get({m, std::vector<double>(taps.begin(), taps.end())}, [&] {
+        std::vector<cplx> k(m);
+        const double scale = 1.0 / static_cast<double>(m);
+        for (std::size_t i = 0; i < l; ++i) k[i] = taps[i];
+        fft_pow2(k, false);
+        for (auto& v : k) v *= scale;
+        return k;
+    });
+    const auto& h = *kernel;
+    std::vector<cplx> y(n), a(m);
+    for (std::size_t at = 0; at < n; at += keep) {
+        // The l - 1 inputs before the block's first output, then the block.
+        const std::size_t before = std::min(at, l - 1), pad = l - 1 - before;
+        const std::size_t end = std::min(n, at + keep);
+        std::fill(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(pad), cplx{});
+        const auto stop = std::copy(x.begin() + static_cast<std::ptrdiff_t>(at - before),
+                                    x.begin() + static_cast<std::ptrdiff_t>(end), a.begin() + static_cast<std::ptrdiff_t>(pad));
+        std::fill(stop, a.end(), cplx{});
+        fft_pow2(a, false);
+        for (std::size_t k = 0; k < m; ++k) a[k] = mul(a[k], h[k]);
+        fft_pow2(a, true);
+        std::copy_n(a.begin() + static_cast<std::ptrdiff_t>(l - 1), end - at, y.begin() + static_cast<std::ptrdiff_t>(at));
+    }
     return y;
 }
 
