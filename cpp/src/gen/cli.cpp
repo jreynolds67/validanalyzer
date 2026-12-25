@@ -31,7 +31,7 @@ void usage() {
         "Signal:\n"
         "  --format NAME          output format (default 1080p59.94); one of:\n"
         "                        ");
-    for (const auto& f : supported_formats()) std::printf(" %s", f.name.c_str());
+    std::printf("%s", offered_formats().c_str());
     std::printf(
         "\n"
         "  --background NAME      pathological (SMPTE RP 198 checkfield, default),\n"
@@ -124,7 +124,7 @@ int cli_main(int argc, char** argv) {
                 return argv[++i];
             };
             if (a == "-h" || a == "--help") { usage(); return 0; }
-            else if (a == "--format") cfg.format = find_format(next());
+            else if (a == "--format") cfg.format = find_offered_format(next());
             else if (a == "--background") cfg.background = parse_background(next());
             else if (a == "--level-dbfs") {
                 cfg.audio.tone_dbfs = num("--level-dbfs", next());

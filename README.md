@@ -11,7 +11,8 @@ captured via a Blackmagic DeckLink.
 Target: 0.1 ms display resolution, ±1 ms accuracy on the SDI path.
 
 **Format tolerance is a hard requirement** (spec §1.1). Deployment priority
-is 1080p59.94 SDR, but 720p and 50 Hz sources occur and must work. No
+is 1080p59.94 SDR, but 720p and 1080i59.94 sources must work too. 25 and 50 Hz
+are not supported for now (Jack, 2026-12-25). No
 frame-rate or raster constant is hard-coded — geometry comes from source
 profiles and runtime measurement. In particular this makes hand tracking
 mandatory rather than optional: at 50 Hz a 4.000 s cycle is exactly 200
@@ -188,13 +189,13 @@ shut down and switched on again with Fast Startup, only with Restart. On an
 ST 2110 card every launch also sends about a second of black in another
 format first (docs/FINDINGS.md 6.10).
 
-Modes: 1080p59.94, 50, 29.97, 25, 24 and 23.98, 720p59.94 and 50, 1080i59.94
-and 1080i50. In 1080i the generator draws each field for its own moment, half a
+Modes: 1080p59.94, 29.97, 24 and 23.98, 720p59.94 and 1080i59.94. The 25 and 50 Hz
+formats are refused in the config and by `valid generate` (`VideoFormat::offered`
+says how to bring them back). In 1080i the generator draws each field for its own moment, half a
 frame apart, upper field first, and the reader takes each field as a picture of
 its own, so it measures 1080i59.94 as finely as 1080p59.94 and shows it as
 59.94. Reading needs a profile for the format: there are profiles for 59.94 (720p,
-1080p, 1080i) and for 1080 at 50 Hz (`valid8_1080p50.json`, 1080p50 and 1080i50),
-the last one a prediction checked only against our own generator. The other modes
+1080p, 1080i). The other modes
 can be sent, not read. Files work in 1080i too, written
 upper field first and read by their field order tag. The in-app loopback is
 progressive only.
