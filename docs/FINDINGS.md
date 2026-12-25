@@ -1093,6 +1093,45 @@ two kinds of jump gave a wrong value, LOCKED on its first cycle:
 In the 12 s after a jump a step of more than 100 ms is shown at once but LOCKED
 only when a second cycle agrees.
 
+## 6.18 The clock search: something else in the picture moves more (2026-12-25)
+
+**What was seen.** Our output at 1080i59.94, read back on the card. In 3 of
+36 searches the clock was found at (957, 547) with radius 197 px instead of
+(959.5, 539.5) with 203. In one run of 20 minutes the hand then seemed to
+change phase on every third turn, and the picture fit started over every
+12 s, 100 times. The readings stayed right (one sample apart).
+
+**Cause.** The search adds up what moves for one turn and takes the largest
+moving area. When the title line above the clock changes once in that time,
+half of it (653 x 85 px) is a larger area than the narrow ring the hand
+moves on. It was turned down as a clock, and a square 1.4 times the circle
+fitted to it was left out before looking again. That square reached down over
+the top right of the ring, and the circle was fitted to what was left. Without
+the card, one 1080i picture without its title line gives the same wrong
+position: (956.7, 546.8), 196.6 px.
+
+**Fix.** Only the moving area itself is left out, 12 px wider all round, up to
+four such areas. The log names them when the clock is then found ("clock
+search: left out what else moved"). `live_robust_damaged_picture` holds it.
+
+**On the card,** with a saved title line, 1080i59.94, a new start each time:
+without the fix the position was wrong in 4 of 4 starts ((957, 546), radius
+197 px), with the fix it was right in 6 of 6 ((959.5, 539.5), 203 px), and the
+log named both halves of the title line.
+
+**Why the title line changed.** It is the start, not a fault in the output. The
+output begins with the generator's own settings. The saved text
+(`generator_text.json`) is applied after that as a change (`Panel::start` in
+`genpanel.cpp`), and the new pictures go out when they are ready. Pictures
+saved from the input show the clock without any text first, then the title and
+the two labels appear once, during the clock search. In 106 pictures saved
+later the title did not change at all. Without a saved text nothing changes, so
+a test without one does not show the fault.
+
+**Other picture faults** were tried without the card (20 kinds: fields skipped,
+repeated or swapped, pictures shifted, black or grey). One black or half black
+picture still moves the circle by up to 6 px, which the hand band then takes up.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder

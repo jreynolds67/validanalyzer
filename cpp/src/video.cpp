@@ -166,6 +166,13 @@ void MotionAccumulator::clear(int x0, int y0, int x1, int y1) {
                   activity_.begin() + static_cast<std::ptrdiff_t>(y) * width_ + std::max(x0, x1), 0.0f);
 }
 
+void MotionAccumulator::clear(const std::vector<std::uint8_t>& area, int margin) {
+    if (area.size() != activity_.size()) return;
+    const Mask wide = morph_rect(area, width_, height_, margin, margin, false);
+    for (std::size_t i = 0; i < wide.size(); ++i)
+        if (wide[i]) activity_[i] = 0.0f;
+}
+
 std::vector<float> motion_activity(std::span<const Frame> frames) {
     if (frames.empty()) throw std::runtime_error("no frames decoded");
     MotionAccumulator acc;
@@ -277,7 +284,8 @@ std::optional<ClockGeometry> refine_ring(const Frame& f, const ClockGeometry& g)
     return out;
 }
 
-ClockGeometry locate_clock(std::span<const float> activity, int width, int height) {
+ClockGeometry locate_clock(std::span<const float> activity, int width, int height, std::vector<std::uint8_t>* component) {
+    if (component) component->clear();
     std::vector<float> smoothed(activity.begin(), activity.end());
     gaussian_axis(smoothed, width, height, 2.0, true);   // axis 0 first, as scipy
     gaussian_axis(smoothed, width, height, 2.0, false);
@@ -329,6 +337,10 @@ ClockGeometry locate_clock(std::span<const float> activity, int width, int heigh
     std::vector<double> xs, ys;
     for (std::size_t i = 0; i < label.size(); ++i)
         if (label[i] == best) { xs.push_back(static_cast<double>(i % width)); ys.push_back(static_cast<double>(i / width)); }
+    if (component) {
+        component->resize(label.size());
+        for (std::size_t i = 0; i < label.size(); ++i) (*component)[i] = label[i] == best;
+    }
     if (xs.size() < 100) throw std::runtime_error("clock candidate too small to fit");
 
     double cx = std::accumulate(xs.begin(), xs.end(), 0.0) / xs.size();

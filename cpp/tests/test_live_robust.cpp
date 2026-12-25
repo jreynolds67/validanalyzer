@@ -384,6 +384,55 @@ static void noisy_picture(const std::string& dir) {
     }
 }
 
+// Part of one picture is damaged while the clock is searched for. That part
+// moves more than the clock then, is taken for it and turned down; leaving out
+// a square round the circle fitted to it used to take the top of the ring
+// along, and the clock was found 8 px too low (as on the card, 1080i).
+static void damaged_picture(const std::string& dir) {
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    gen::LoopbackOptions o;
+    o.realtime = false;
+    double x0 = 0, y0 = 0, r0 = 0;
+    struct Part { const char* name; double x0, y0, x1, y1; };   // of the picture
+    for (const Part& p : {Part{"nothing", 0, 0, 0, 0}, Part{"half a title line", 0.536, 0.134, 0.876, 0.213},
+                          Part{"the top 12 %", 0, 0, 1, 0.12}, Part{"the top 24 %", 0, 0, 1, 0.24}}) {
+        gen::LoopbackSource src(g, o);
+        live::Config cfg;
+        cfg.format = src.format();
+        cfg.profile = profile::load(dir + "/valid8_720p5994.json");
+        live::Analyzer an(cfg);
+        const int w = cfg.format.width, h = cfg.format.height;
+        std::vector<std::uint8_t> pic;
+        double x = 0, y = 0, r = 0;
+        int n = 0, failed = 0;
+        while (r == 0 && n < 600) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::End) break;
+            if (u.kind != source::Unit::Kind::Frame) continue;
+            video::Frame f = u.frame;
+            if (++n == 100 && p.x1 > 0) {
+                pic.resize(static_cast<std::size_t>(w) * h);
+                for (int row = 0; row < h; ++row) {
+                    std::uint8_t* out = pic.data() + static_cast<std::size_t>(row) * w;
+                    std::copy_n(f.data + static_cast<std::size_t>(row) * f.stride, w, out);
+                    if (row >= p.y0 * h && row < p.y1 * h) std::fill(out + int(p.x0 * w), out + int(p.x1 * w), std::uint8_t{16});
+                }
+                f = video::Frame{pic.data(), w, h, w};
+            }
+            an.push_frame(f, u.t_s);
+            for (const auto& e : an.take_events()) {
+                failed += e.text.find("clock not found") != std::string::npos;
+                std::sscanf(e.text.c_str(), "clock located at (%lf, %lf), radius %lf", &x, &y, &r);
+            }
+        }
+        std::printf("%s of one picture damaged: clock at (%.1f, %.1f), radius %.1f, %d failed search(es)\n", p.name, x, y, r, failed);
+        if (p.x1 == 0) x0 = x, y0 = y, r0 = r;
+        CHECK(r > 0 && failed == 0);
+        CHECK(std::hypot(x - x0, y - y0) < 0.5 && std::abs(r - r0) < 0.5);
+    }
+}
+
 // Audio buried in noise (SNR about 0 dB): the gaps cannot be found. The
 // channel must say it is too noisy (LOW_SNR), not that the tone is not
 // VALID (it read FAMILY_MISMATCH).
@@ -503,6 +552,7 @@ int main(int argc, char** argv) {
         {"odd_channels", odd_channels},   {"lost_picture", lost_picture},   {"dropout_recovery", dropout_recovery},
         {"tone_switch", tone_switch},     {"voice_idents", voice_idents},   {"stream_stops", stream_stops},
         {"noisy_picture", noisy_picture}, {"noisy_audio", noisy_audio},
+        {"damaged_picture", damaged_picture},
     };
     int ran = 0;
     for (const auto& c : cases)

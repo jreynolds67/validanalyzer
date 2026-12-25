@@ -84,6 +84,9 @@ public:
     // Zeroes the activity in [x0, x1) x [y0, y1), clipped to the picture:
     // a QR beacon changes every second and is not the clock.
     void clear(int x0, int y0, int x1, int y1);
+    // Zeroes the activity where `area` (width x height) is set, and `margin`
+    // pixels round it.
+    void clear(const std::vector<std::uint8_t>& area, int margin);
 private:
     std::vector<float> activity_;
     std::vector<std::vector<std::uint8_t>> prev_;   // the last frames, a ring by count_
@@ -93,8 +96,10 @@ private:
 // Clock centre and radius from the activity map: Gaussian smoothing,
 // threshold, vertical opening (separates thin text idents), closing,
 // largest 4-connected component, iterated Kasa circle fit to its outer
-// edge. Throws std::runtime_error if no clock is found.
-ClockGeometry locate_clock(std::span<const float> activity, int width, int height);
+// edge. Throws std::runtime_error if no clock is found. `component`, when
+// given, gets the pixels of that component (1 where it is).
+ClockGeometry locate_clock(std::span<const float> activity, int width, int height,
+                           std::vector<std::uint8_t>* component = nullptr);
 
 // Snaps a located clock onto the ring drawn in the picture: on rays from
 // the located centre, the strongest radial luma edge between 0.7 and 1.4
