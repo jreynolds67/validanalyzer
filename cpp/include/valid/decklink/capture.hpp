@@ -144,6 +144,9 @@ public:
         long long sound_filled = 0;   // gaps in the sound filled with silence
     };
     Stats stats() const;
+    // Seconds until an input that keeps losing its signal is opened again
+    // (InputGroup::rest); nullopt: it is not closed.
+    std::optional<double> closed_for_s() const;
 
 private:
     struct Item {

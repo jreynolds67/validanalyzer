@@ -778,12 +778,17 @@ void test_moved_sound(const fs::path& root) {
         bool locked = false;          // channel 1 of a status or measurement line
         double raw = 0;
         bool status = false;          // of a status line: what the page shows
+        bool timing = false;          // Video Timing gives a Content or a Latency
         std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now();
     };
     struct Lines final : std::streambuf {
         std::mutex m;
         std::string part;
         std::vector<Seen> seen;
+        static bool timing(const json::Value& status) {
+            const auto& row = status.find("video_timing")->find("inputs")->as_array()[0];
+            return row.number("content_ms") || row.number("latency_ms");
+        }
         int overflow(int c) override {
             if (c != '\n') { part += char(c); return c; }
             try {
@@ -794,7 +799,7 @@ void test_moved_sound(const fs::path& root) {
                 if (type == "measurement" && v.number("channel") == 1.0)
                     seen.push_back({{}, v.string("status") == "LOCKED", v.number("raw_ms").value_or(0)});
                 if (const auto* ch = v.find("channels"); type == "status" && ch && !ch->as_array().empty())
-                    seen.push_back({{}, ch->as_array()[0].string("status") == "LOCKED", ch->as_array()[0].number("raw_ms").value_or(0), true});
+                    seen.push_back({{}, ch->as_array()[0].string("status") == "LOCKED", ch->as_array()[0].number("raw_ms").value_or(0), true, timing(v)});
             } catch (const std::exception&) {
             }
             part.clear();
@@ -918,11 +923,21 @@ void test_moved_sound(const fs::path& root) {
     card->displace_sound(0, false);
     expect(until(told("checking the move")), "another check");
     std::this_thread::sleep_for(std::chrono::seconds(1));
+    bool had_timing = false;
+    {
+        std::lock_guard lk(lines.m);
+        had_timing = std::any_of(lines.seen.begin(), lines.seen.end(), [](const Seen& x) { return x.timing; });
+    }
     card->pull_cable(true);
     std::this_thread::sleep_for(std::chrono::seconds(1));
     cut();
     std::this_thread::sleep_for(std::chrono::seconds(5));
     expect(cut().empty(), "nothing LOCKED without a signal");
+    {
+        std::lock_guard lk(lines.m);
+        const auto& e = *std::find_if(lines.seen.rbegin(), lines.seen.rend(), [](const Seen& x) { return x.status; });
+        expect(!e.timing && had_timing, "and no Content or Latency");
+    }
     card->pull_cable(false);
     expect(until(locked), "LOCKED again with it");
 

@@ -1428,15 +1428,21 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             const auto now_utc = utc_of(l, t);
             json::Object in;
             const bool is_ref = &l == &rl;
+            const auto* card = dynamic_cast<const decklink::DeckLinkSource*>(l.src);
             // A QR code can be read in a picture that lies in the wrong frame,
             // but nothing is known of when that picture came in.
             const bool fits = l.other_raster.empty();
+            // Its signal is gone: the last code read says nothing about now.
+            // (A recording that ended keeps its last readings, as the table does.)
+            const auto closed_s = card ? card->closed_for_s() : std::nullopt;
+            const bool gone = l.stalled || closed_s, ref_gone = rl.stalled;
             in.add("input", l.index + 1).add("ref", is_ref).add("format", l.format_short)
                 .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : !l.other_raster.empty() ? "FORMAT_MISMATCH" : live::state_name(l.snapshot()->state))
                 .add("picture_format", l.other_raster)
-                .add("content_ms", fits && rl.other_raster.empty() ? qrmon::content_ms(*l.qr, *rl.qr) : std::nullopt, 1);
+                .add("closed_s", closed_s, 0)
+                .add("content_ms", fits && rl.other_raster.empty() && !gone && !ref_gone ? qrmon::content_ms(*l.qr, *rl.qr) : std::nullopt, 1);
             const auto* p = l.qr->primary();
-            const bool reading = p && !l.ended && !l.stalled && t - p->last_seen_s <= kQrLockS;
+            const bool reading = p && !l.ended && !gone && t - p->last_seen_s <= kQrLockS;
             in.add("qr", reading).add("qr_time", reading && p->time_usable());
             if (p) in.add("source", qrmon::describe(*p)).add("source_id", p->id).add("kind", p->is_glass() ? "GLASS" : "MATCHBOX");
             else in.add_null("source");
@@ -1444,7 +1450,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             std::optional<int> quality;
             int n = 0;
             bool clocks_disagree = false;
-            if (fits && p && p->time_usable() && now_utc) {
+            if (fits && !gone && p && p->time_usable() && now_utc) {
                 const auto tm = l.qr->timing(*p, *now_utc);
                 latency = tm.video_ms;
                 n = tm.n;

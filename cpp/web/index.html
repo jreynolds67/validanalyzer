@@ -1339,7 +1339,8 @@ function videoTiming(s) {
     tipOn(cell(tr, "", "vt-ref"), "vt_ref", refNow).append(rb);
     tipOn(cell(tr, (i + 1) + ".", "vt-n"), "vt_ref", refNow);
     tipOn(cell(tr, v ? v.format || "" : "", "vt-fmt"), "vt_format", !v ? "No input"
-      : `Input ${v.input}: ${v.format || "–"}` + (v.state && v.state !== "RUNNING" ? `, ${v.state.replace(/_/g, " ").toLowerCase()}` : ""));
+      : `Input ${v.input}: ${v.format || "–"}` + (v.state && v.state !== "RUNNING" ? `, ${v.state.replace(/_/g, " ").toLowerCase()}` : "")
+        + (v.closed_s != null ? `\nIts signal keeps coming and going, so it is closed for another ${v.closed_s} s. The other input can be read meanwhile.` : ""));
     // QR lock (Jack, Dec 17): a tick while the code is being read, so
     // nobody has to guess whether Content and Latency have a source.
     const qtd = tipOn(cell(tr, "", "vt-qr"), "vt_qr", !v ? "No input" : [

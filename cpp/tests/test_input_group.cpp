@@ -323,11 +323,13 @@ int main() {
         CHECK(!has(b.take(), closed));
         blink();
         CHECK(wait([&] { return has(b.take(), closed); }));
+        CHECK(b.src.closed_for_s() > 0.0 && b.src.closed_for_s() <= 2.0 && !a.src.closed_for_s());
         const long long frames = b.frames;
         CHECK(more(a, 200) && b.frames == frames);
         const auto reopens = a.src.stats().reopens;
         CHECK(more(a, 200) && a.src.stats().reopens == reopens);
         CHECK(more(b));   // opened again, and both in place
+        CHECK(!b.src.closed_for_s());
         CHECK(has(b.take(), "this input is opened again, to see if its signal holds"));
         CHECK(more(a) && a.src.stats().reopens == reopens + 1);
         blink();          // no better: closed for twice as long, at once
