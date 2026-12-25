@@ -493,8 +493,10 @@ video::ClockGeometry Analyzer::snap_to_ring(const video::Frame& f, const video::
     const auto r = video::refine_ring(f, g);
     if (!r) return g;
     const double shift = std::hypot(r->center_x - g.center_x, r->center_y - g.center_y);
-    if (shift < kSnapMinFraction * g.ring_radius && std::abs(r->ring_radius - g.ring_radius) < kSnapMinFraction * g.ring_radius)
-        return g;
+    // The same centre with another radius is no reason: a drawn ring has an
+    // inner and an outer edge, and which one stands out more depends on where
+    // the hand is just then.
+    if (shift < kSnapMinFraction * g.ring_radius) return g;
     char buf[200];
     std::snprintf(buf, sizeof buf, "clock fitted to the drawn ring: (%.1f, %.1f), radius %.1f px (motion map gave (%.1f, %.1f), %.1f px)",
                   r->center_x, r->center_y, r->ring_radius, g.center_x, g.center_y, g.ring_radius);
