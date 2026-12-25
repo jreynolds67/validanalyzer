@@ -699,7 +699,7 @@ measured again.
 
 **The start.** Picture and sound start together, and the loop reads 0.75 to
 0.78 ms from one start to the next (one audio sample; ten of ten), and 0.81 once
-since. One start in the tests read 0.63 ms, about one 6-sample packet less, and
+since. One start in the tests read 0.63 ms, about one 6-sample packet less (6.11), and
 kept it while the inputs were reopened, so it comes from the output. Scheduled
 playback has done it too. The card reports nothing; starting the output again
 restores it.
@@ -840,11 +840,17 @@ as an ST 2110 stream, unless it says otherwise.
 to 0.79 ms in every format (6.8). With scheduled sending it read the same but
 for 1080p29.97, about -0.2 ms.
 
-All of it is in the sound; the picture has none. About 0.65 ms comes from
-the card's input and 0.1 ms from its output. The input's share was taken
-from sources that do not come from the card: a sync generator's flash and
-tone, and a VALID clip, which reads 0.47 ms from the file and about 1.1 ms
-through the card. No correction is applied, and `K_cal` has not been stored.
+All of it is in the sound; the picture has none. Packet captures at
+1080p59.94 (2026-12-25) split it: 0.64 ms comes from the card's input, 0.14 ms
+from its output, and VALID's own reading adds -0.01. The input's share was
+0.64 ms, within 0.04, in 720p59.94 and 1080i59.94 too, and on a source off house
+timing; the output's was 0.13 to 0.15 by format. No correction is applied,
+and `K_cal` has not been stored.
+
+It is steady: 11 starts of the output, 20 of the input, 11 of VALID and 39 in
+a test program all read 0.75 to 0.83 ms. The start that is one packet
+(0.125 ms) lower was seen twice in all (0.63 and 0.67); what brings it about
+is not known. A PC switched off and on has not been tried.
 
 **Latency.** The picture comes back one whole frame and about 2.4 ms after
 it left, in every format tried. The card's low-latency setting does not
@@ -877,13 +883,21 @@ VALID can neither correct this nor warn.
 The step-by-step timing is in "DeckLink IP card: timing and latency reference"
 (https://claude.ai/artifact/1ZAMSiyc3Ryfxyhngi9vSW).
 
+**The stamps on its own output are old.** The RTP timestamps the card puts on
+the streams it sends were 4.077 s behind PTP, on picture and sound alike, and
+not on the frame grid, though the packets leave on time. Starting VALID again
+or changing the format does not cure it, and the SDK has no setting for it.
+VALID does not use them, but a receiver that goes by timestamps may have
+trouble with this output.
+
 **No RTP timestamps.** The SDK offers them for each frame, but the card
 refuses: `E_NOTIMPL` on the input and `E_FAIL` on the output, on every
 frame, in a small program without VALID too. The counter of dropped network
 packets, the PTP margin of error and the count of lost PTP locks are not
 implemented either; the card reports only that PTP is locked. So transport
 timing cannot be measured on this card, the QR code's time comes from NTP, and
-VALID cannot see a packet lost on the way in. The code uses the timestamps if a driver ever gives them.
+VALID cannot see a packet lost on the way in. The code uses the timestamps if
+a driver ever gives them.
 
 **A start is not always clean.** An input opened while its signal is still
 settling keeps picture and sound a wrong distance apart until it is opened
@@ -993,6 +1007,39 @@ A signal without the flash line is not judged. Two inputs on one multicast
 with different descriptions disturb each other: the rightly described one said
 FORMAT_MISMATCH too. Give both the same description.
 
+## 6.15 Two inputs: the analysis must not fill the PC (2026-12-25)
+
+Twelve logical processors (Xeon E5-1650 v3), two 1080p59.94 inputs and the
+generator, both inputs made to search for their tones again every 25 s, two
+runs of 5 minutes each:
+
+| analysis + tone search threads, per input | pictures without sound | missed output pictures | output restarts |
+|---|---|---|---|
+| 8 + 3 | 9 | 17 | 4 |
+| 8 + 3, below normal priority | 9 | 0 | 0 |
+| 3 + 1 | 0 | 0 | 0 |
+
+The once-a-second burst of the analysis filled every processor, and the card's
+callback and the sender lost their moment. So with two inputs each has a
+small fixed set of threads: half the machine's logical processors, shared
+out. The price is that under this load the readings ran up to 5.4 s behind
+live, against 3.9 s. Locking took 12 to 16 s, about as before.
+
+Since then each input is also measured from start to end on a thread of its
+own, and both inputs' preview pictures are encoded all the time. On the same
+PC that takes 31 % of the processor without a page open and 35 % with two pages
+listening, their browsers on that PC too, against 40 % and about 50 % (one
+page) the day before. Nothing was lost. Only this PC has been measured.
+
+## 6.16 DeckLink IP HD Optical: sound that slips by about a second (2026-12-25)
+
+Seen twice, on input 2, while input 1 had no signal and the inputs' sound
+streams were switched off and on often. All 16 channels moved by whole blocks
+of 64 samples, then jumped by about 981 ms and read that, LOCKED, for some 40 s,
+until the input was reopened. The card reported nothing. Switching the sound
+stream (6.9) does not cure this one, and VALID does not recognize it yet: the
+value shows as a real change. What brings it about is not known.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
@@ -1011,7 +1058,7 @@ FORMAT_MISMATCH too. Give both the same description.
   constant. No 50 Hz reference material is currently available to
   characterize against, so 25 and 50 Hz are not offered (2026-12-25).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
-  §6.12, under "not known" and "not covered".
+  §6.16, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
   tagged as interlaced reads 8.35 ms low (sound early): half a field pair,

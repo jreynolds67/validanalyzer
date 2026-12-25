@@ -1672,7 +1672,7 @@ function renderControls(list) {
       for (const ch of c.choices) seg.append(ctlButton(ch.label, () => { if (ch.value !== c.value) send(c, ch.value); }, on, ch.value === c.value));
       if (c.label === name) { seg.classList.add("wide"); grp.rows.append(seg); continue; }
       const lab = document.createElement("span"); lab.className = "ctl-label"; help(lab, c);
-      const short = c.label.startsWith(name + " ") ? c.label.slice(name.length + 1) : c.label;  // "Preview rate" under Preview: "Rate"
+      const short = c.label.startsWith(name + " ") ? c.label.slice(name.length + 1) : c.label;  // a label that starts with its group's name drops it
       lab.textContent = short[0].toUpperCase() + short.slice(1);
       grp.rows.append(lab, seg);
     } else {
