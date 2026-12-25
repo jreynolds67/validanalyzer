@@ -536,9 +536,68 @@ static void test_reopen_utc() {
     CHECK(after == 120 && early < 1.0 && early_kept > 15.0);
 }
 
-int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir>\n"); return 2; }
-    const std::string prof = std::string(argv[1]) + "/valid8_720p5994.json";
+// Against a real clock: a card that runs in real time. Alone on the machine
+// (CMakeLists.txt), since a starved playout is late, as it would be on the card.
+static void real_time_cases() {
+    test_qr_follows_card_clock(false);
+    test_qr_follows_card_clock(true);
+    test_qr_start_time();
+    test_handover();
+    test_reopen_utc();
+
+    // 5c. Shutdown with no input signal and no stop flag (an error exit):
+    // the capture thread is blocked in next() and must be woken, or the
+    // service hangs instead of exiting.
+    {
+        decklink::MockOptions mo;
+        mo.realtime = true;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        decklink::DeckLinkSource src(co);
+        const auto t0 = std::chrono::steady_clock::now();
+        {
+            ingest::Ingest capture(src, 1u << 20);
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("  shutdown without signal: %.2f s\n", s);
+        CHECK(s < 2.0);
+        CHECK(src.next().kind == source::Unit::Kind::End);
+    }
+
+    // 5b. Reader behind a realtime card: frames dropped, never blocking the
+    // card, and announced as a discontinuity.
+    {
+        decklink::MockOptions mo;
+        mo.realtime = true;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        co.queue_frames = 2;
+        decklink::DeckLinkSource src(co);
+        decklink::PlayoutOptions po;
+        po.card = card;
+        po.preroll_frames = 8;
+        decklink::GeneratorOutput out(config(0), po);
+        // The input opened without signal, so it is reopened first.
+        while (src.next().kind != source::Unit::Kind::Frame) {}
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));  // ~24 frames, queue holds 2
+        bool overflow = false;
+        for (int i = 0; i < 200 && !overflow; ++i) {
+            const auto u = src.next();
+            if (u.kind == source::Unit::Kind::Discontinuity && u.text.find("overflow") != std::string::npos) overflow = true;
+        }
+        CHECK(overflow);
+        CHECK(src.stats().dropped_overflow > 0);
+        CHECK(out.stats().late == 0);
+    }
+}
+
+// As fast as the machine goes: these may share it.
+static void stepped_cases(const std::string& prof) {
     const long long frames = 60 + 7 * 240;
 
     test_v210();
@@ -546,11 +605,6 @@ int main(int argc, char** argv) {
     test_program("1080p59.94", 7);
     test_qr_out();
     test_qr_ptp();
-    test_qr_follows_card_clock(false);
-    test_qr_follows_card_clock(true);
-    test_qr_start_time();
-    test_handover();
-    test_reopen_utc();
     test_tap();
 
     CHECK(decklink::find_mode("1080p59.94").fps_num == 60000);
@@ -724,56 +778,6 @@ int main(int argc, char** argv) {
         CHECK(gap > 1.9 && gap < 7.0);
     }
 
-    // 5c. Shutdown with no input signal and no stop flag (an error exit):
-    // the capture thread is blocked in next() and must be woken, or the
-    // service hangs instead of exiting.
-    {
-        decklink::MockOptions mo;
-        mo.realtime = true;
-        auto card = std::make_shared<decklink::MockCard>(mo);
-        decklink::CaptureOptions co;
-        co.card = card;
-        co.mode = "720p59.94";
-        decklink::DeckLinkSource src(co);
-        const auto t0 = std::chrono::steady_clock::now();
-        {
-            ingest::Ingest capture(src, 1u << 20);
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        }
-        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        std::printf("  shutdown without signal: %.2f s\n", s);
-        CHECK(s < 2.0);
-        CHECK(src.next().kind == source::Unit::Kind::End);
-    }
-
-    // 5b. Reader behind a realtime card: frames dropped, never blocking the
-    // card, and announced as a discontinuity.
-    {
-        decklink::MockOptions mo;
-        mo.realtime = true;
-        auto card = std::make_shared<decklink::MockCard>(mo);
-        decklink::CaptureOptions co;
-        co.card = card;
-        co.mode = "720p59.94";
-        co.queue_frames = 2;
-        decklink::DeckLinkSource src(co);
-        decklink::PlayoutOptions po;
-        po.card = card;
-        po.preroll_frames = 8;
-        decklink::GeneratorOutput out(config(0), po);
-        // The input opened without signal, so it is reopened first.
-        while (src.next().kind != source::Unit::Kind::Frame) {}
-        std::this_thread::sleep_for(std::chrono::milliseconds(400));  // ~24 frames, queue holds 2
-        bool overflow = false;
-        for (int i = 0; i < 200 && !overflow; ++i) {
-            const auto u = src.next();
-            if (u.kind == source::Unit::Kind::Discontinuity && u.text.find("overflow") != std::string::npos) overflow = true;
-        }
-        CHECK(overflow);
-        CHECK(src.stats().dropped_overflow > 0);
-        CHECK(out.stats().late == 0);
-    }
-
     // Refusals are explicit (spec 5.2b, 15.5).
     {
         decklink::MockOptions mo;
@@ -790,6 +794,17 @@ int main(int argc, char** argv) {
         }
         CHECK(refused);
     }
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) { std::fprintf(stderr, "usage: test_decklink <profiles dir> [stepped|realtime]\n"); return 2; }
+    const std::string part = argc > 2 ? argv[2] : "";
+    if (!part.empty() && part != "stepped" && part != "realtime") {
+        std::fprintf(stderr, "no part named %s\n", part.c_str());
+        return 2;
+    }
+    if (part != "realtime") stepped_cases(std::string(argv[1]) + "/valid8_720p5994.json");
+    if (part != "stepped") real_time_cases();
 
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all decklink tests passed\n");

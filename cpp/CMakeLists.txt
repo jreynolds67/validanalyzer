@@ -275,7 +275,10 @@ add_test(NAME logfile COMMAND test_logfile)
 
 add_executable(test_live_robust tests/test_live_robust.cpp)
 target_link_libraries(test_live_robust PRIVATE valid_core valid_gen)
-add_test(NAME live_robust COMMAND test_live_robust "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+# One test per case, so they can run side by side.
+foreach(case odd_channels lost_picture dropout_recovery tone_switch voice_idents stream_stops noisy_picture noisy_audio)
+  add_test(NAME live_robust_${case} COMMAND test_live_robust "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" ${case})
+endforeach()
 
 add_executable(test_live_early_left tests/test_live_early_left.cpp)
 target_link_libraries(test_live_early_left PRIVATE valid_core valid_gen)
@@ -300,7 +303,10 @@ add_test(NAME background COMMAND test_background "${CMAKE_CURRENT_SOURCE_DIR}/..
 
 add_executable(test_rotation tests/test_rotation.cpp)
 target_link_libraries(test_rotation PRIVATE valid_core valid_gen)
-add_test(NAME rotation COMMAND test_rotation "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+# Three parts, so they can run side by side; each reads the upright picture too.
+foreach(part gamma large small)
+  add_test(NAME rotation_${part} COMMAND test_rotation "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" ${part})
+endforeach()
 
 # Reading stability: a one-cycle outlier, a real step, a mono-summed pair,
 # and one video epoch per cycle across channels.
@@ -328,7 +334,11 @@ set_tests_properties(generator_roundtrip PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_decklink tests/test_decklink.cpp)
 target_link_libraries(test_decklink PRIVATE valid_core valid_decklink)
-add_test(NAME decklink COMMAND test_decklink "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+foreach(part stepped realtime)
+  add_test(NAME decklink_${part} COMMAND test_decklink "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles" ${part})
+endforeach()
+# Its mock cards run in real time, as service below.
+set_tests_properties(decklink_realtime PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(test_timed_send tests/test_timed_send.cpp)
 target_link_libraries(test_timed_send PRIVATE valid_decklink)

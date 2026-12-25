@@ -4,7 +4,7 @@
 // flash's timing does not depend on rotation, so the reader learns the
 // angle from it (silently). Gamma must not move the reading either.
 //
-//   test_rotation <docs/profiles dir>
+//   test_rotation <docs/profiles dir> [gamma|large|small]
 #include "valid/gen/loopback.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <iterator>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -96,18 +97,24 @@ static Result run(const std::string& dir, double deg, double gamma = 1.0) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: test_rotation <profiles dir>\n");
+        std::fprintf(stderr, "usage: test_rotation <profiles dir> [gamma|large|small]\n");
         return 2;
     }
     const std::string dir = argv[1];
+    // Each part is its own ctest test (CMakeLists.txt), so they can run side by side.
+    const std::string only = argc > 2 ? argv[2] : "";
+    struct Case { const char* part; double deg, gamma; };
+    const Case cases[] = {{"gamma", 0, 0.7},   {"gamma", 0, 1.4},    {"large", 180.0, 1.0},
+                          {"large", 5.0, 1.0}, {"small", -0.5, 1.0}, {"small", 0.1, 1.0}};
+    if (!only.empty() && std::none_of(std::begin(cases), std::end(cases), [&](const Case& c) { return only == c.part; })) {
+        std::fprintf(stderr, "no part named %s\n", only.c_str());
+        return 2;
+    }
     const auto upright = run(dir, 0);
     CHECK(upright.source == "calibrated from flash" && upright.all_locked);
-    for (double gamma : {0.7, 1.4}) {
-        const auto r = run(dir, 0, gamma);
-        CHECK(r.all_locked && std::abs(r.ch1 - upright.ch1) < 0.02);
-    }
-    for (double deg : {180.0, 5.0, -0.5, 0.1}) {
-        const auto r = run(dir, deg);
+    for (const auto& c : cases) {
+        if (!only.empty() && only != c.part) continue;
+        const auto r = run(dir, c.deg, c.gamma);
         CHECK(r.all_locked && std::abs(r.ch1 - upright.ch1) < 0.02);
     }
     if (failures) {
