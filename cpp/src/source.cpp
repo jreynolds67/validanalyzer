@@ -85,8 +85,11 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     const std::string field = value(v, "field_order");
     fmt_.progressive = field.empty() || field == "progressive" || field == "unknown";
     if (!fmt_.progressive) {
-        // "tt", "bb", "tb", "bt": the field stored first, then the one shown
-        // first. Some decoders give the field rate as r_frame_rate.
+        // "tt" and "tb": upper field first; "bb" and "bt": lower. The second
+        // letter is no field order: ffmpeg 8 writes "tb" for interleaved
+        // upper-first pictures, as Matroska's 9 and QuickTime's "spatial
+        // first line early" are. Some decoders give the field rate as
+        // r_frame_rate.
         int an = 0, ad = 0;
         if (std::sscanf(value(v, "avg_frame_rate").c_str(), "%d/%d", &an, &ad) == 2 && an > 0 && ad > 0 &&
             std::abs(fmt_.fps() * ad / an - 2.0) < 0.02) {
@@ -95,7 +98,7 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
             fmt_.fps_num *= 2;   // pictures, see profile::InputFormat
         }
         fields_ = 2;
-        first_field_ = field.size() == 2 && field[1] == 'b' ? 1 : 0;
+        first_field_ = field[0] == 'b' ? 1 : 0;
         fmt_.by_field = true;
     }
     // An untagged file is decoded as the broadcast convention for its size
