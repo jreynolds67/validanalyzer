@@ -227,6 +227,12 @@ Summary run(const Config& cfg, source::Source& src, const std::vector<std::ostre
 // "2026-12-06T14:22:01.123Z"
 std::string utc_now();
 
+// The booting screen's one line: "Ready in 1:20", or "Almost ready" from 0 on.
+std::string ready_in(double seconds);
+// Usual times, measured on the DeckLink IP HD Optical: opening the card, and
+// from the reopen after the launch until its readings are back.
+constexpr double kOpenCardS = 6.0, kLaunchReadingsS = 17.0;
+
 inline constexpr const char* kVersion = "0.5.0";
 
 }  // namespace valid::service
