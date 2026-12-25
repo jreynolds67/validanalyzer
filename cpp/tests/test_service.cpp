@@ -174,6 +174,15 @@ void test_config() {
                ks.web.clock_config_primary == "time.apple.com" && ks.web.clock_file == (d / "clock_settings.json").string(),
            "servers saved from Settings win over the config's");
     fs::remove(d / "clock_settings.json");
+    // The wait after a PC start and the reopen are for a real card only.
+    write(d / "s0.json", R"({"input":{"type":"decklink","device":"0"},"profile":"p"})");
+    const auto s0 = service::load_config((d / "s0.json").string());
+    write(d / "s1.json", R"({"input":{"type":"decklink","device":"0"},"profile":"p","startup":{"boot_wait_s":0,"reopen_s":30}})");
+    const auto s1 = service::load_config((d / "s1.json").string());
+    expect(s0.startup_boot_wait_s == 120 && s0.startup_reopen_s == 60 && two.startup_boot_wait_s == 0 && two.startup_reopen_s == 0 &&
+               s1.startup_boot_wait_s == 0 && s1.startup_reopen_s == 30, "startup wait and reopen: a real card only, settable");
+    write(d / "s2.json", R"({"input":{"path":"x"},"profile":"p","startup":{"reopen_s":-1}})");
+    expect(throws(d / "s2.json"), "negative startup time refused");
     write(d / "b9.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"x","interval_s":0}})");
     expect(throws(d / "b9.json"), "clock interval_s 0 refused");
 }
@@ -857,6 +866,96 @@ void test_moved_sound(const fs::path& root) {
         if (e.text.find("mov") != std::string::npos || e.text.find("changed") != std::string::npos) std::printf("    event: %s\n", e.text.c_str());
 }
 
+// "startup": the card's input is reopened once, a while after the launch;
+// nothing is LOCKED until the new readings are there, and they agree.
+void test_startup_reopen(const fs::path& root) {
+    std::printf("the input is reopened once after the launch (mock card, real time)\n");
+    if (sh("curl --version").empty()) {
+        std::printf("  skip curl not available\n");
+        return;
+    }
+    const auto d = tmp_dir();
+    json::Object in, su, o;
+    in.add("type", "decklink").add("device", "mock").add("mode", "720p59.94");
+    su.add("reopen_s", 40.0);
+    o.add_raw("input", in.str()).add_raw("startup", su.str()).add("mode", "VALID")
+        .add("profile_dir", (root / "docs" / "profiles").string());
+    write(d / "su.json", o.str());
+    auto cfg = service::load_config((d / "su.json").string());
+    cfg.status_interval_s = 0.25;
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    auto card = std::make_shared<decklink::MockCard>(mo);
+    card->set_ip(decklink::MockIp{});
+    decklink::PlayoutOptions po;
+    po.card = card;
+    gen::GeneratorConfig g;
+    g.format = gen::find_format("720p59.94");
+    decklink::GeneratorOutput gen_out(g, po);
+    std::atomic<bool> stop{false};
+    decklink::CaptureOptions co;
+    co.card = card;
+    co.mode = "720p59.94";
+    co.stop = &stop;
+    co.reopen_after_start_frames = 30;
+    decklink::DeckLinkSource src(co);
+    web::Options wo;
+    wo.port = 0;
+    web::Server ws(wo);
+    ws.start();
+    std::ostringstream out;
+    std::thread t([&] { service::run(cfg, src, {&out}, stop, &ws); });
+    // Until it is LOCKED again after the reopen, however slow the machine.
+    const std::string url = "curl -s http://127.0.0.1:" + std::to_string(ws.port()) + "/api/status";
+    bool again = false;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (!again && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(180)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        try {
+            const auto m = json::parse(sh(url));
+            const auto& ch = m.find("channels")->as_array();
+            again = src.stats().reopens > 1 && !ch.empty() && ch[0].string("status") == "LOCKED";
+        } catch (const std::exception&) {
+        }
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));   // a few status lines more
+    stop = true;
+    t.join();
+    ws.stop();
+    int reopened = 0, before = 0, held = 0, after = 0, boot_launch = 0, boot_reopen = 0, boot_locked = 0;
+    double raw_before = 0, raw_after = 1e9;
+    std::istringstream is(out.str());
+    for (std::string l; std::getline(is, l);) {
+        const auto v = json::parse(l);
+        if (v.string("type") == "event") {
+            const auto text = v.string("text").value_or("");
+            if (text.find("the launch is over") != std::string::npos) ++reopened;
+        }
+        const auto* ch = v.find("channels");
+        if (v.string("type") != "status" || !ch || ch->as_array().empty()) continue;
+        const auto& c = ch->as_array()[0];
+        const bool locked = c.string("status") == "LOCKED";
+        if (!v.string("booting").value_or("").empty()) {   // the page covers itself with the boot screen
+            ++(reopened ? boot_reopen : boot_launch);
+            // On a busy PC what came before the reopen is still being read when
+            // the screen goes up: LOCKED, and right, until the event.
+            boot_locked += locked && (reopened || !before);
+        }
+        if (!reopened && locked) { ++before; raw_before = c.number("raw_ms").value_or(0); }
+        if (reopened && !after && !locked) ++held;
+        if (reopened && locked && held) { ++after; raw_after = c.number("raw_ms").value_or(1e9); }
+        if (reopened && locked && !held) expect(false, "a channel stayed LOCKED through the reopen");
+    }
+    expect(reopened == 1 && src.stats().reopens == 2 && card->sound_restarts() == 2,
+           "reopened once after the start and once more, each time with the sound stream switched");
+    expect(before > 0 && held > 0 && after > 0, "LOCKED (" + std::to_string(before) + " status lines), then not (" +
+                                                    std::to_string(held) + "), then LOCKED again (" + std::to_string(after) + ")");
+    expect(std::fabs(raw_before - raw_after) < 0.05, "the same reading before and after");
+    expect(boot_launch > 0 && boot_reopen > 0 && boot_locked == 0 && boot_launch + boot_reopen < before,
+           "booting shown at the launch (" + std::to_string(boot_launch) + " status lines) and the reopen (" +
+               std::to_string(boot_reopen) + "), and at no other time");
+}
+
 int main(int argc, char** argv) {
     const fs::path root = fs::absolute(argc > 1 ? fs::path(argv[1]) : fs::path("..")).lexically_normal();
     if (argc > 2 && std::string(argv[2]) == "--media") {
@@ -871,6 +970,7 @@ int main(int argc, char** argv) {
         test_slow_card_status(root);
         test_two_inputs(root);
         test_moved_sound(root);
+        test_startup_reopen(root);
     }
     std::printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

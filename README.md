@@ -102,7 +102,8 @@ ctest --test-dir build/cpp --output-on-failure
 
 The tests need `ffmpeg` and `curl` on PATH. The full run takes about 10 minutes on a laptop, mostly the loopback, generator round trip and
 vector tests. Media tests skip without `media/`; CI runs the rest on Linux
-and Windows (`.github/workflows/ctest.yml`).
+and Windows, shared out over several machines (`.github/workflows/ctest.yml`),
+and builds for macOS after each merge (`decklink-build.yml`).
 
 ### The `valid` command
 
@@ -142,9 +143,9 @@ common settings. Settings it leaves out:
   name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`
   (how many frames are queued ahead, at most half a second of them);
   `output.send` (`"auto"`, `"scheduled"` or `"timed"`): how pictures are handed
-  to the card. `"auto"` times each one itself on an ST 2110 card in 1080p59.94,
-  where scheduled playback disturbs the sound of a second input
-  (`docs/FINDINGS.md` 6.8), and schedules them otherwise.
+  to the card. `"auto"` times each one itself on an ST 2110 card, where
+  scheduled playback can disturb the sound of a second input
+  (`docs/FINDINGS.md` 6.8), and schedules them on others.
 - Generator `voice`: spoken idents between runs of tone, as on a MatchBox
   (manual §7.2.2-7.2.4). `{"enabled": true, "tone_length_s": 48,
   "common_intro": true, "stagger": true, "lfe_sub": true, "intro": [4 texts], "group": [16 of
@@ -166,6 +167,14 @@ plays the generator out (same generator settings as the loopback input).
 software card whose output is wired to its own input, so
 `config/valid.decklink-mock.example.json` runs generator → card → reader with
 no hardware, exercising everything but the SDK calls.
+
+With a real card, VALID leaves it alone until the PC has been up for two
+minutes, and reopens the inputs once, a minute after its own launch; nothing
+is LOCKED for some 15 s then. `"startup": {"boot_wait_s": 120, "reopen_s": 60}`
+sets both, 0 turns either off. The up time does not restart when Windows is
+shut down and switched on again with Fast Startup, only with Restart. On an
+ST 2110 card every launch also sends about a second of black in another
+format first (docs/FINDINGS.md 6.10).
 
 Modes: 1080p59.94, 50, 29.97, 25, 24 and 23.98, 720p59.94 and 50, 1080i59.94
 and 1080i50. In 1080i the generator draws each field for its own moment, half a

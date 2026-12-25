@@ -422,12 +422,9 @@ static void noisy_audio(const std::string& dir) {
     CHECK(st == analysis::Status::LowSnr);
 }
 
-int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::fprintf(stderr, "usage: test_live_robust <profiles dir>\n");
-        return 2;
-    }
-    const std::string dir = argv[1];
+// Silent low channels, a tone change without silence, clicks and a noise
+// floor, all in one run of 16 channels.
+static void odd_channels(const std::string& dir) {
     gen::GeneratorConfig g;
     g.format = gen::find_format("720p59.94");
     gen::LoopbackOptions o;
@@ -491,13 +488,29 @@ int main(int argc, char** argv) {
     // audio_history_s (12 s) + the trim step and search overlap.
     std::printf("largest channel buffer %.1f s\n", max_buffered / 48000.0);
     CHECK(max_buffered <= static_cast<std::size_t>(14.5 * 48000));
-    lost_picture(dir);
-    dropout_recovery(dir);
-    tone_switch(dir);
-    voice_idents(dir);
-    stream_stops(dir);
-    noisy_picture(dir);
-    noisy_audio(dir);
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::fprintf(stderr, "usage: test_live_robust <profiles dir> [case]\n");
+        return 2;
+    }
+    const std::string dir = argv[1];
+    const std::string only = argc > 2 ? argv[2] : "";
+    struct Case { const char* name; void (*run)(const std::string&); };
+    // Each is its own ctest test (CMakeLists.txt), so they can run side by side.
+    const Case cases[] = {
+        {"odd_channels", odd_channels},   {"lost_picture", lost_picture},   {"dropout_recovery", dropout_recovery},
+        {"tone_switch", tone_switch},     {"voice_idents", voice_idents},   {"stream_stops", stream_stops},
+        {"noisy_picture", noisy_picture}, {"noisy_audio", noisy_audio},
+    };
+    int ran = 0;
+    for (const auto& c : cases)
+        if (only.empty() || only == c.name) c.run(dir), ++ran;
+    if (!ran) {
+        std::fprintf(stderr, "no case named %s\n", only.c_str());
+        return 2;
+    }
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("live robustness: all checks passed\n");
     return failures ? 1 : 0;

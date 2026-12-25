@@ -301,6 +301,20 @@ Config load_config(const std::string& path) {
                                      "(use input.type \"decklink\" with device \"mock\" to loop the output back)");
     }
 
+    {
+        bool card = c.output_enabled && c.output_device != "mock";
+        for (const auto& in : c.inputs) card = card || (in.type == "decklink" && in.decklink_device != "mock");
+        c.startup_boot_wait_s = card ? 120 : 0;
+        c.startup_reopen_s = card ? 60 : 0;
+        if (const auto* s = doc.find("startup")) {
+            if (!s->is_object()) throw std::runtime_error(path + ": \"startup\" must be an object");
+            c.startup_boot_wait_s = s->number("boot_wait_s").value_or(c.startup_boot_wait_s);
+            c.startup_reopen_s = s->number("reopen_s").value_or(c.startup_reopen_s);
+            if (!(c.startup_boot_wait_s >= 0 && c.startup_boot_wait_s <= 86400 && c.startup_reopen_s >= 0 && c.startup_reopen_s <= 86400))
+                throw std::runtime_error(path + ": startup.boot_wait_s and reopen_s must be 0-86400");
+        }
+    }
+
     // NTP: time.nist.gov, falling back to time.google.com, unless the
     // config names others ("" turns NTP or the fallback off). Servers saved
     // from the web UI's Settings (clock.settings_file) win over both.
@@ -792,6 +806,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             st.add("type", "status").add("state", code == kRefused ? "REFUSED" : "ERROR").add("error", msg)
                 .add("format", ref_lane().fmt.describe()).add("source", ref_lane().src_class);
             web->set_status(st.str());
+            web->publish("status", st.str());
         }
         write(line("error").add("message", msg), "error");
         sum.exit_code = code;
@@ -1223,6 +1238,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (was.input == st2110::InputKind::Ip && ip_layout(was) != ip_layout(l.ip_now))
             lane_event(l, t, "2110 audio layout changed: " + l.ip_now.text);
     };
+    // While the launch reset is under way the page shows its booting screen.
+    auto booting = [&]() -> std::string {
+        for (const auto& lp : lanes)
+            if (const auto* card = dynamic_cast<const decklink::DeckLinkSource*>(lp->src); card && card->resetting())
+                return "Resetting the inputs";
+        return {};
+    };
     auto status = [&](bool with_events) {
         Lane& l = ref_lane();
         const double t = l.stream_t;
@@ -1314,7 +1336,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add("source", l.src_class)
             .add("format", l.fmt.describe()).add("profile", glass_shown ? std::string() : l.prof.name)
             .add("profile_verified", l.prof.verified)
-            .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal)
+            .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal).add("booting", booting())
             .add("checking", l.moved || l.held)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
             .add("k_cal_key", glass_shown ? l.glass_cal_mode : std::string("VALID"))
@@ -1503,6 +1525,16 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         }
         out_seen = st;
     };
+    // Once, a while after the launch: by then the PC and the signals are
+    // settled, whatever happened to the inputs while they were not.
+    bool reopen_due = cfg.startup_reopen_s > 0;
+    const auto reopen_at = std::chrono::steady_clock::now() + std::chrono::duration<double>(cfg.startup_reopen_s);
+    auto check_startup = [&] {
+        if (!reopen_due || std::chrono::steady_clock::now() < reopen_at) return;
+        reopen_due = false;
+        for (auto& l : lanes)
+            if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src)) card->distrust("the launch is over: reopening the input once more", true);
+    };
     // An exception inside the analysis restarts the measurement instead of
     // ending the service (an appliance must keep running). Repeated
     // failures within a minute of stream time still end it.
@@ -1663,6 +1695,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             analysis_failed(l, e.what());
         }
         if (failed) analysis_failed(l, l.measure_error.c_str());
+        check_startup();
         check_output();
         check_clock(ref_lane().stream_t);
         check_ip(l, l.stream_t);
@@ -1760,6 +1793,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     continue;
                 }
                 apply_controls();
+                check_startup();
                 check_output();   // its health does not wait for an input
             }
             // Input watchdog: after kInputStallS with nothing from an input,

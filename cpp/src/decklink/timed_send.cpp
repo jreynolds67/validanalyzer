@@ -7,13 +7,12 @@
 namespace valid::decklink {
 
 namespace {
-// A picture starts leaving at the second frame boundary after it was sent.
-// Measured on the DeckLink IP HD Optical, output looped to input: the code
-// in the picture is then read 18.4 ms after it left, as with scheduled
-// playback (18.8 ms), whose start the card reports itself.
-constexpr int kLeaveBoundaries = 2;
+// Sound starts leaving at the second frame boundary after the first of it was
+// written. A picture that leaves at the first one after it was sent (sent in
+// time for that: SendTiming) therefore needs its sound a slot earlier.
+constexpr int kSoundLeaves = 2;
 constexpr double kWakeMarginUs = 1500;     // a slot closer than this is left for the next one
-constexpr long long kLostSlots = 4;        // past this the card's sound has run out (67 ms)
+constexpr long long kLostSlots = 4;        // past this the card's sound has run out (kAudioAheadFrames)
 constexpr int kMaxFailures = 120;          // sends or clock reads refused in a row
 
 void raise(std::atomic<double>& worst, double v) {   // one writer
@@ -21,14 +20,26 @@ void raise(std::atomic<double>& worst, double v) {   // one writer
 }
 }  // namespace
 
-std::optional<double> timed_send_ms(const std::string& mode_name) {
-    if (mode_name == "1080p59.94") return 12.65;
+std::optional<SendTiming> send_timing(const std::string& mode_name) {
+    // Measured on the DeckLink IP HD Optical, output looped to both inputs
+    // (docs/FINDINGS.md 6.8). 12.65 ms is too late there for the next
+    // boundary, and nothing earlier is clean.
+    if (mode_name == "1080p59.94") return SendTiming{12.65, 2};
+    // No moment damages sound in these. But a copy that ends after the
+    // boundary makes its picture leave a frame later, and every one after it
+    // too, until a copy ends in the first half of a frame. Sent this early,
+    // each one does: the next picture is back in its place.
+    for (const char* m : {"1080p50", "1080p29.97", "1080p25", "1080p24", "1080p23.98", "1080i59.94", "1080i50",
+                          "720p59.94", "720p50"})
+        if (mode_name == m) return SendTiming{3.0, 1, 2.0};
     return std::nullopt;
 }
 
-TimedSender::TimedSender(Port& port, int fps_num, int fps_den, int channels, double at_ms, DoneFn done)
+TimedSender::TimedSender(Port& port, int fps_num, int fps_den, int channels, SendTiming timing, DoneFn done)
     : port_(port), num_(fps_num), den_(fps_den), channels_(channels), period_us_(1e6 * fps_den / fps_num),
-      at_us_(at_ms * 1000.0), done_(std::move(done)) {}
+      at_us_(timing.at_ms * 1000.0), late_ms_(timing.late_ms), leaves_(timing.leaves),
+      audio_ahead_(std::uint32_t(kAudioAheadFrames * (std::int64_t(48000) * fps_den / fps_num))),
+      done_(std::move(done)) {}
 
 TimedSender::~TimedSender() { stop(); }
 
@@ -159,7 +170,7 @@ void TimedSender::skip_sound(std::int64_t to) {
 
 void TimedSender::top_up() {
     std::uint32_t have = port_.audio_buffered();
-    while (have < kAudioAhead) {
+    while (have < audio_ahead_) {
         Sound** s = sound_.front();
         if (!s) return;
         const std::int64_t at = audio_next_ - (*s)->first;
@@ -198,7 +209,7 @@ bool TimedSender::begin(Clock& c) {
         const Sound* const* first = sound_.front();
         if (s < audio_next_ || p->k * 48000 * den_ % num_ != 0 || (first && s < (*first)->first)) {
             drop_before(p->k + 1);   // the feeder sends a later one for each
-        } else if (audio_end_.load(std::memory_order_acquire) - s >= std::int64_t(kAudioAhead)) {
+        } else if (audio_end_.load(std::memory_order_acquire) - s >= std::int64_t(audio_ahead_)) {
             skip_sound(s);
             return port_.clock(c);
         } else {
@@ -242,7 +253,10 @@ void TimedSender::run() {
             if (++failures > kMaxFailures) return fail("the card gives no frame clock");
             continue;
         }
-        if (first) k = pictures_.front()->k;
+        // The first slot is the one the sound is started in, ahead of the
+        // first picture's own where the sound takes longer to leave.
+        const int lead = kSoundLeaves - leaves_;
+        if (first) k = pictures_.front()->k - lead;
 
         // The next slot that can still be met.
         double at = c.boundary_us + at_us_;
@@ -261,17 +275,18 @@ void TimedSender::run() {
         const bool met = wait_for(at, c);
         const double late_ms = (c.now_us - at) / 1000.0;
         if (first) {
-            if (!met || late_ms > kLateMs) continue;
-            // The sound starts with the first picture: written just ahead of
-            // it, at the slot's moment, the two leave together.
+            if (!met || late_ms > late_ms_) continue;
+            // Written at the slot's moment, just ahead of a picture sent in
+            // the same one, the sound leaves with the first picture.
             top_up();
-            start_us_ = at - at_us_;
+            start_us_ = at - at_us_ + lead * period_us_;
         } else if (!met) {
             if (!quit_ && !restart(Why::ClockStep)) return;
             continue;
         }
         started = true;
         last_us = at;
+        if (first && lead > 0) continue;
 
         const Picture* front = pictures_.front();
         if (!front || front->k != k) {
@@ -280,7 +295,7 @@ void TimedSender::run() {
         }
         const Picture p = *front;
         pictures_.pop();
-        if (late_ms > kLateMs) {
+        if (late_ms > late_ms_) {
             ++missed_;
             finish(p, Result::Dropped);
             continue;
@@ -289,7 +304,7 @@ void TimedSender::run() {
         const auto t0 = Host::now();
         const bool ok = port_.send(p.frame);
         const double copy_ms = std::chrono::duration<double, std::milli>(Host::now() - t0).count();
-        const double to_go_us = kLeaveBoundaries * period_us_ - at_us_ - (c.now_us - at);
+        const double to_go_us = leaves_ * period_us_ - at_us_ - (c.now_us - at);
         picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count() +
                        std::llround(1e3 * to_go_us - 1e9 * double(k) * den_ / num_);
         if (ok) ++sent_;
