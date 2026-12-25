@@ -48,6 +48,7 @@ source::Unit OwnedUnit::view() const {
     u.text = text;
     u.clock_restarted = clock_restarted;
     u.caught_up = caught_up;
+    u.format = format;
     if (kind == source::Unit::Kind::Frame) {
         u.frame.data = pixels.data();
         u.frame.width = width;
@@ -146,6 +147,7 @@ void Ingest::run(source::Source& src, FrameHook on_frame) {
             o.text = u.text;
             o.clock_restarted = u.clock_restarted;
             o.caught_up = u.caught_up;
+            o.format = u.format;
             if (u.kind == source::Unit::Kind::Frame) {
                 if (on_frame) on_frame(u.frame, u.t_s);
                 {

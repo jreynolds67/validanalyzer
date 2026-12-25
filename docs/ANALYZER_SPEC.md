@@ -386,7 +386,7 @@ Requirements specific to the Windows appliance:
 2. Never mix clocks: never compare a hardware timestamp to a host clock (`CLOCK_MONOTONIC`, `QueryPerformanceCounter`, `steady_clock`) or wall clock for measurement (logging/UI only).
 3. Audio sample k within a packet: `t = packetTime + k / sampleRate` (use the *measured* effective sample rate if packet times drift vs. sample count — monitor and log this ratio continuously as a health metric).
 4. Frame timestamp semantics (which instant of the frame the timestamp denotes) are treated as unknown-but-constant and absorbed into K_cal, after verification per §8.1.
-5. On any input format change or signal loss: invalidate decoder state, mark channels "acquiring," re-lock. Never blend measurements across a discontinuity.
+5. On any input format change or signal loss: invalidate decoder state, mark channels "acquiring," re-lock. Never blend measurements across a discontinuity. *2026-12-25:* a card's input follows a format change the card reports, with the new format's profile and `K_cal`; a picture that is not in the format the card takes it for is reported as FORMAT_MISMATCH and not timed (FINDINGS 6.14).
    *Two cases on a capture card (Dec 2026).* An analysis that falls behind until the queues are full: everything waiting is dropped at once and the reading restarts once, on the present (dropping only the newest frame restarted it again and again). Sound missing for one or two pictures (at most 34 ms, the rest in its place, up to three times a minute): silence takes its place and the reading goes on; a gap edge, BLITS tone or Glass train it touches is not timed (FINDINGS 6.13). A longer or more frequent gap is a discontinuity.
 
 ---

@@ -244,18 +244,23 @@ public:
               "DoesSupportVideoMode");
         if (!supported) throw CardError("card cannot capture " + mode.name + " as 10-bit YUV");
         check(in_->SetCallback(this), "SetCallback");
-        // Format detection only to report a change (the source keeps the
-        // configured mode; the profile was chosen for it).
+        // The card reports a source in another format; whoever listens then
+        // opens the input again in that one (InputGroup::follow).
         check(in_->EnableVideoInput(dm, bmdFormat10BitYUV, bmdVideoInputEnableFormatDetection), "EnableVideoInput");
-        check(in_->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, uint32_t(channels)),
-              "EnableAudioInput (" + std::to_string(channels) + " ch)");
-        if (stats_) {
-            DLInt v = 0;
-            ptp_ok_ = stats_->GetInt(bmdDeckLinkStatisticPTPLossOfLock, &v) == S_OK;
-            ptp_losses_ = v;
+        running_ = true;   // stop() undoes it, also when the rest is refused
+        try {
+            check(in_->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger, uint32_t(channels)),
+                  "EnableAudioInput (" + std::to_string(channels) + " ch)");
+            if (stats_) {
+                DLInt v = 0;
+                ptp_ok_ = stats_->GetInt(bmdDeckLinkStatisticPTPLossOfLock, &v) == S_OK;
+                ptp_losses_ = v;
+            }
+            check(in_->StartStreams(), "StartStreams");
+        } catch (const CardError&) {
+            stop();
+            throw;
         }
-        check(in_->StartStreams(), "StartStreams");
-        running_ = true;
     }
 
     void stop() override {

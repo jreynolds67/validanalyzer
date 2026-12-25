@@ -635,6 +635,7 @@
 <div id="b-conn" class="banner bad">Connection to the analyzer lost — reconnecting…</div>
 <div id="b-stale" class="banner bad"></div>
 <div id="b-output" class="banner bad"></div>
+<div id="b-raster" class="banner bad"></div>
 <div id="b-refused" class="banner bad"></div>
 <div id="b-override" class="banner bad">Profile mismatch OVERRIDDEN by configuration — readings are not trustworthy.</div>
     </div>
@@ -1089,11 +1090,16 @@ function draw(s) {
     : out.early_start ? "The generator output may send its pictures one frame early. Restart VALID." : "";
   $("b-output").textContent = outBad;
   $("b-output").classList.toggle("show", !!outBad);
+  // An input whose picture is not in the format the card takes it for.
+  const odd = (((s.video_timing || {}).inputs) || []).filter(v => v.picture_format);
+  $("b-raster").textContent = odd.map(v => `Input ${v.input} receives ${v.picture_format}, but the card still expects ${v.format}. ` +
+    "Route the source to this input again.").join(" ");
+  $("b-raster").classList.toggle("show", odd.length > 0);
   const st = stopped ? "STOPPED" : s.state || "–";
   const pill = $("state");
   pill.textContent = st.replace(/_/g, " ");
   pill.className = "pill " + (st === "RUNNING" ? "running" : st === "ACQUIRING" || st === "MEASURING_BAND" ? "acquiring"
-                              : st === "PROFILE_MISMATCH" || st === "REFUSED" || st === "NO_INPUT" ? "bad" : "");
+                              : st === "PROFILE_MISMATCH" || st === "FORMAT_MISMATCH" || st === "REFUSED" || st === "NO_INPUT" ? "bad" : "");
   $("format").textContent = s.format || "–";
   $("source").textContent = s.source || "–";
   // Two inputs: the page shows the reference input's readings (Jack, Dec 17).
@@ -1353,7 +1359,7 @@ function videoTiming(s) {
     const withUnit = (td, num, rest) => { if (!num) return; td.textContent = num;
       if (num !== "–") { const u = document.createElement("span"); u.className = "unit"; u.textContent = "ms"; td.append(u); }
       if (rest) td.append(" " + rest); };
-    const ctd = tipOn(cell(tr, "", "vt-time" + (cdim ? " dim" : "")), "vt_content", !v ? "No input" : v.ref ? "This is the reference input"
+    const ctd = tipOn(cell(tr, "", "vt-time" + (cdim ? " dim" : "")), "vt_content", !v ? "No input" : v.picture_format ? "No reading: the picture is not in this input's format" : v.ref ? "This is the reference input"
       : v.content_ms == null ? "No reading: the two inputs do not show the same source"
       : `${v.content_ms.toFixed(1)} ms against input ${vt.ref}`);
     withUnit(ctd, ct, "");
@@ -1361,7 +1367,7 @@ function videoTiming(s) {
     const lines = [];
     if (v) {
       if (v.clocks_disagree) lines.push("Below 0 is not possible: the two clocks disagree");
-      lines.push(v.latency_ms != null ? `${v.latency_ms.toFixed(2)} ms over the last ${v.n} cycles` : "No reading: needs a QR code with a usable time");
+      lines.push(v.latency_ms != null ? `${v.latency_ms.toFixed(2)} ms over the last ${v.n} cycles` : v.picture_format ? "No reading: the picture is not in this input's format" : "No reading: needs a QR code with a usable time");
       if (q) lines.push(q.time_usable ? `Source clock: ${q.clock === "none" ? "not synced" : q.clock}, ${v.source_score}/5`
                        : q.clock_status ? "Source clock: not synced" : "Source clock: no time read yet");
       lines.push(`Our clock: ${ntp.synced ? "NTP " + ntp.ntp_server : "NTP not synced"}, ${v.our_score}/5`);
@@ -3088,7 +3094,7 @@ const TIPS = {
     With matched paths Content reads 0.0 ms, and Latency is only the delay of the equipment in between. Video processing in a path changes both. For lip sync, use AV timing in the channel tables.`],
   vt_ref: ["Reference input (1, 2)", `The input the other one is compared with, so choose the one you trust. The tables, meters, picture and Listen all follow it.
     Both inputs are measured all the time, so switching is immediate. The 1 and 2 keys switch too. With one input, it is always input 1.`],
-  vt_format: ["Format", `The video format this input is receiving, for example 1080p59.94. If it is not what you meant to send, check the source's output setting and any converter in the path.`],
+  vt_format: ["Format", `The video format this input is receiving, for example 1080p59.94. It follows the source when that changes its format and the card is told so by the router. If it is not what you meant to send, check the source's output setting and any converter in the path.`],
   vt_qr: ["QR code", `Whether the code in the test picture is being read. It tells the analyzer which source this is and when the picture was made. A green ✓ is normal, and – means no code was found.
     An amber ✓ means the source's clock is not synced, so there is no Latency. If the code is not read, check that Show QR is on and that the picture is not soft, cropped or covered. A phone may be tilted too far.`],
   vt_content: ["Content", `How much later this input's picture is than the reference input's when both show the same source. It reads 0.0 ms when both paths have the same delay, and can measure up to ±2 s. The reference always reads 0.0.
