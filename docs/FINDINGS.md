@@ -713,7 +713,8 @@ While the input runs, switching its sound stream does not disturb the
 picture: ten of ten without a missing frame, the sound silent from about
 50 ms to 2.1 s after the switch with its packet times going on, then right.
 An input opened after the switch can deliver the old, displaced sound for
-those 2.1 s.
+those 2.1 s. Ten switches on input 1 moved nothing on input 2, and the card's
+NMOS receivers stayed active and unchanged.
 
 **What VALID does.** Every reopen on an ST 2110 card also switches the
 input's sound stream off and on, if it carried sound in the last ten seconds
@@ -735,19 +736,24 @@ With the generator looped into the card (1080p59.94):
 - Before: a displaced value stayed LOCKED (-9.1 ms after a sound break of
   5 ms; 34.2, 35.4 and 40.8 ms after breaks of sound and picture).
 - Breaks of the sound alone: shown LOCKED after about 3 s, corrected about
-  20 s after the break, 4 of 4 with one input. With both inputs running one
-  took 45 s; a second one could not be judged, because slow picture copies
-  tore the sound of both inputs then (6.8).
+  20 s after the break, 5 of 5 with one input. With both inputs running one
+  took 45 s. In a second try slow picture copies tore the sound of both
+  inputs (6.8): input 2 read -4.2 instead of 1.1 ms LOCKED and the check
+  took that for real. The tear came before the check, and switching the
+  sound stream does not cure it.
 - Breaks of sound and picture: corrected by the reopen, never shown, 9 of 9.
-- Real changes (the generator's offset): 6 of 6 showed and stayed, five of
-  them watched to the end of the check. They took 9 to 20 s to show, and 9 to
-  17 s in the build without the check. Most of that is not explained: a
-  shift by the card shows after 3 s.
+- Real changes (the generator's offset): 7 of 7 showed and stayed. They took
+  8 to 20 s to show, and 8 to 17 s in the build without the check, against 3 s
+  for a shift by the card. The rest is the generator's: it computes the new
+  sound first and starts it at the end of its 4 s cycle. In the three slowest
+  the card also lost one frame's sound 7 to 9 s after the change was sent,
+  and the reader started over (10 s); not looked into yet.
 - With 12 threads of load the analysis lags: one break was corrected 140 s
   after it.
 
 **The price.** The card's fault is on show for about 20 s before it is
-corrected. During a check (about 8 s) the page holds the last reading.
+corrected. During a check (about 8 s) the page holds the last reading, and the meters
+and Listen are silent for 2 s of it.
 
 **Not known.** What makes such a break in practice: one came about while the
 PC was very busy. An input that opens with its sound already displaced and
