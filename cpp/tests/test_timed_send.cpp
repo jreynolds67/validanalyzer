@@ -49,8 +49,8 @@ struct Fmt {
     double period_us() const { return 1e6 * den / num; }
     std::int64_t S(std::int64_t k) const { return k * 48000 * den / num; }
 };
-const Fmt k1080p59, k25{25, 1, {8.0, 1, 3.0}}, k23{24000, 1001, {8.0, 1, 3.0}}, k29{30000, 1001, {8.0, 1, 3.0}},
-    k720p59{60000, 1001, {8.0, 1, 3.0}};
+const Fmt k1080p59, k25{25, 1, {3.0, 1, 2.0}}, k23{24000, 1001, {3.0, 1, 2.0}}, k29{30000, 1001, {3.0, 1, 2.0}},
+    k720p59{60000, 1001, {3.0, 1, 2.0}};
 
 struct FakeCard final : TimedSender::Port {
     explicit FakeCard(Fmt f = {}) : fmt(f), kPeriod(f.period_us()) {}
@@ -337,7 +337,7 @@ void test_stop_and_failure() {
     for (const auto& m : decklink::modes()) {
         const auto t = decklink::send_timing(m.name);
         CHECK(t && (t->leaves == 1 || t->leaves == 2) && t->at_ms > 0 &&
-              t->at_ms + t->late_ms < 1000.0 * m.fps_den / m.fps_num);
+              t->at_ms + t->late_ms < (t->leaves == 1 ? 500.0 : 1000.0) * m.fps_den / m.fps_num);
     }
     CHECK(!decklink::send_timing("2160p50"));
 }

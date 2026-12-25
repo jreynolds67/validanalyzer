@@ -25,11 +25,13 @@ std::optional<SendTiming> send_timing(const std::string& mode_name) {
     // (docs/FINDINGS.md 6.8). 12.65 ms is too late there for the next
     // boundary, and nothing earlier is clean.
     if (mode_name == "1080p59.94") return SendTiming{12.65, 2};
-    // No moment damages sound in these, and up to 14 ms the picture leaves at
-    // the next boundary.
+    // No moment damages sound in these. But a copy that ends after the
+    // boundary makes its picture leave a frame later, and every one after it
+    // too, until a copy ends in the first half of a frame. Sent this early,
+    // each one does: the next picture is back in its place.
     for (const char* m : {"1080p50", "1080p29.97", "1080p25", "1080p24", "1080p23.98", "1080i59.94", "1080i50",
                           "720p59.94", "720p50"})
-        if (mode_name == m) return SendTiming{8.0, 1, 3.0};
+        if (mode_name == m) return SendTiming{3.0, 1, 2.0};
     return std::nullopt;
 }
 

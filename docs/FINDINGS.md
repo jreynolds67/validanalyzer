@@ -663,17 +663,26 @@ locked 0 of 16 channels in 50 s and timed sending 16 of 16.
 720p59.94 and 720p50: no jumps at any moment tried (every millisecond of the
 first 20 of the frame, or all of a shorter one). They are timed too, so that
 picture, sound and latency are counted alike in every format. There is a
-difference: a picture sent within the first 14 ms of a frame leaves at the
-next frame boundary, where one sent at 12.65 ms in 1080p59.94 leaves at the
-second. Sound leaves at the second boundary after the first of it was written,
-in every format. So these formats are sent 8 ms into the frame, and their
-sound is started one frame before the first picture. Started together, the
-loop read one frame out; started a frame apart, five starts of each format
-put every sample within one of the same place (36 to 38 samples, 0.75 to
-0.79 ms). In 1080i59.94 and 1080i50 scheduled sending left two inputs without
-a usable reading, as in 1080p59.94; timed, both lock 16 of 16. With two inputs
-both inputs read 0.74 to 0.78 ms in 1080i59.94, 1080i50, 1080p50, 1080p59.94 and
-720p59.94, with a latency of one frame in each.
+difference: a picture whose copy ends before the next frame boundary leaves at
+that boundary, where one sent at 12.65 ms in 1080p59.94 leaves at the second.
+Sound leaves at the second boundary after the first of it was written, in
+every format. So these formats' sound is started one frame before the first
+picture. Started together, the loop read one frame out; started a frame apart,
+every start put every sample within one or two of the same place (35 to 38
+samples, 0.73 to 0.79 ms). In 1080i59.94 and 1080i50 scheduled sending left two
+inputs without a usable reading, as in 1080p59.94; timed, both lock 16 of 16.
+With two inputs both read 0.74 to 0.78 ms in 1080i59.94, 1080i50, 1080p50,
+1080p59.94 and 720p59.94, with a latency of one frame in each.
+
+**A late picture.** A copy that ends after the boundary makes its picture leave
+a frame later, and the card stays that way: the following pictures leave late
+too, though they are sent on time, until one is copied within about the first
+half of a frame (sent by 4 ms in 1080p59.94, 7 ms in 1080p50 and 720p59.94,
+8 ms in 720p50, 14 ms in 1080i59.94, 18 ms in 1080p24). The sound does not move
+with them, so lip sync would read a frame wrong. These formats are therefore
+sent 3 ms into the frame, 5 ms at the latest: one late picture is followed by
+one in its place. 1080p59.94 at 12.65 ms always leaves at the second boundary, whatever
+the picture before it did.
 
 **The start.** Picture and sound start together, and the loop reads 0.75 to
 0.78 ms from one start to the next (one audio sample; ten of ten). One start
