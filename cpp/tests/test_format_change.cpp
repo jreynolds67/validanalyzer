@@ -16,6 +16,8 @@
 #include "valid/raster_check.hpp"
 #include "valid/service.hpp"
 
+#include "crash_trace.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -410,6 +412,7 @@ void whole_service(const std::string& profiles, bool two) {
 
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
+    crash_trace::install();
     const std::string part = argv[2];
     if (part == "card") {
         picture_check();
