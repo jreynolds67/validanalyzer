@@ -52,7 +52,7 @@ jobs:
           for round in 1 2 3 4; do
             "$t" docs/profiles service > a.txt 2>&1 & a=$!
             "$t" docs/profiles service two > b.txt 2>&1 & b=$!
-            wait $a; ra=$?; wait $b; rb=$?
+            ra=0; rb=0; wait $a || ra=$?; wait $b || rb=$?
             echo "round $round: one input $ra, two inputs $rb"
             if [ $ra != 0 ]; then bad=1; echo "--- one"; tail -150 a.txt; fi
             if [ $rb != 0 ]; then bad=1; echo "--- two"; tail -150 b.txt; fi
