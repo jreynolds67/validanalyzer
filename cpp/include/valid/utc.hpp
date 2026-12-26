@@ -5,7 +5,7 @@
 // needs the UTC time each frame and audio sample arrived, so it needs a
 // clock it trusts and a way to put each source's timeline on it.
 //
-//   Clock     system time corrected by NTP. A background thread asks a time
+//   Clock     this machine's steady counter put on UTC by NTP. A background thread asks a time
 //             server (SNTP, RFC 4330) every interval, keeps the best of the
 //             recent replies (the one with the shortest round trip) and
 //             applies its offset, as Glass does with its own clock. Its
@@ -32,8 +32,17 @@
 
 namespace valid::utc {
 
-// System time, ns since 1970 UTC.
+// This machine's time, ns since 1970: the operating system's clock as it was
+// at the first call, and from there the steady counter. It is not the system
+// clock: Windows and ntpd correct that one by running it up to 500 ppm fast or
+// slow, for hours after a start. Times taken seconds apart, as Latency needs,
+// then do not fit: at 70 ppm our own output read about 0.5 ms below 0 on the
+// card (docs/FINDINGS.md 6.23). Clock's correction takes this to UTC.
 std::int64_t system_ns();
+// The operating system's clock itself.
+std::int64_t os_ns();
+// For tests: another clock in place of the operating system's; nullptr = back.
+void set_os_clock(std::int64_t (*now)());
 
 // One SNTP exchange.
 struct Sample {
@@ -50,11 +59,12 @@ struct Sample {
 Sample query(const std::string& server, double timeout_s = 1.0);
 
 struct Status {
-    std::string server;          // the server in use; empty = NTP off, system time as it is
+    std::string server;          // the server in use; empty = NTP off, the operating system's time
     std::string primary, fallback;   // as configured
     bool on_fallback = false;    // the primary failed its last query; the fallback answered
     bool synced = false;         // a good reply within the last 4 intervals
-    double offset_ms = 0;        // correction being applied
+    double offset_ms = 0;        // correction being applied to system_ns()
+    double os_offset_ms = 0;     // how far the operating system's clock is behind UTC now
     double delay_ms = 0;         // round trip of the reply it came from
     int stratum = 0;
     std::int64_t checked_ns = 0; // last reply, 0 = none yet
@@ -83,7 +93,7 @@ public:
 
     // Corrected UTC, ns since 1970.
     std::int64_t now_ns() const;
-    // The correction now_ns() applies to system time.
+    // The correction now_ns() applies to system_ns().
     std::int64_t offset_ns() const { return offset_ns_.load(std::memory_order_relaxed); }
     Status status() const;
     // For tests: apply a sample as if it had come from the server.
@@ -94,6 +104,7 @@ public:
 
 private:
     void run();
+    void follow_os();   // mu_ held: no reply to go by, so the operating system's time
     void feed_from(const Sample& s, const std::string& server);   // mu_ held
 
     ClockConfig cfg_;

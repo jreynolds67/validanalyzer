@@ -152,8 +152,36 @@ void test_clock() {
         // Settings change the servers while running: samples are dropped.
         f.set_servers("", "");
         const auto off = f.status();
-        expect(!off.synced && off.primary.empty() && f.offset_ns() == 0, "set_servers(\"\"): NTP off, offset cleared");
+        expect(!off.synced && off.primary.empty() && std::abs(f.offset_ns()) < 5000000, "set_servers(\"\"): NTP off, offset cleared");
     }
+}
+
+// The operating system's clock is corrected while we run: times taken before
+// and after must still fit together.
+void test_corrected_os_clock() {
+    std::printf("The operating system's clock is corrected\n");
+    const std::int64_t before = utc::system_ns(), os = utc::os_ns();
+    utc::Clock ntp({}), off({});
+    utc::Sample s;
+    s.ok = true;
+    s.offset_s = 0.003;
+    s.delay_s = 0.0004;
+    s.at_ns = before;
+    ntp.feed(s);
+    const std::int64_t ntp_before = ntp.now_ns();
+    utc::set_os_clock([]() -> std::int64_t {
+        using namespace std::chrono;
+        return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count() + 2'000'000'000ll;
+    });
+    const double passed = double(utc::os_ns() - os) / 1e6 - 2000;   // real ms
+    const double ours = double(utc::system_ns() - before) / 1e6, synced = double(ntp.now_ns() - ntp_before) / 1e6;
+    expect(std::abs(ours - passed) < 100, "our time does not follow it: moved by " + std::to_string(ours - passed) + " ms (want 0)");
+    expect(std::abs(synced - passed) < 100, "nor does the time server's: " + std::to_string(synced - passed) + " ms (want 0)");
+    expect(std::abs(ntp.status().offset_ms - 3) < 1e-9 && std::abs(ntp.status().os_offset_ms + 1997) < 100,
+           "the status says how far off it is: " + std::to_string(ntp.status().os_offset_ms) + " ms (want -1997)");
+    off.set_servers("", "");
+    expect(std::abs(double(off.now_ns() - utc::os_ns()) / 1e6) < 100, "without a time server it is what we go by");
+    utc::set_os_clock(nullptr);
 }
 
 // Replies as they come on a local network, one every 64 s; PC times are made up.
@@ -268,6 +296,7 @@ int main() {
 #endif
     test_query();
     test_clock();
+    test_corrected_os_clock();
     test_clock_choice();
     test_timeline();
     std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
