@@ -24,11 +24,15 @@
 #include "valid/gen/loopback.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
+#include "valid/route_file.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <random>
 #include <string>
@@ -638,10 +642,98 @@ static void refused_pictures() {
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
 }
 
+// A restart of Windows leaves an ST 2110 card with nothing connected to its
+// input and its output's stream off (docs/FINDINGS.md 6.23). VALID switches
+// the output on, and connects the input to what it had before.
+static void windows_restart() {
+    const auto dir = std::filesystem::temp_directory_path() / "valid_test_routes";
+    std::filesystem::remove_all(dir);
+    const std::string path = (dir / "input_routes.json").string();
+    using decklink::Routes;
+    {
+        RouteFile f(path);
+        CHECK(f.last("a") == Routes{});
+        f.note("a", {"v=0\r\nvideo \"1\"\r\n", "audio 1"});
+        f.note("b", {"", "audio 2"});
+        f.note("a", {"", "audio 3"});   // only its sound was routed anew
+        const RouteFile again(path);
+        CHECK((again.last("a") == Routes{"v=0\r\nvideo \"1\"\r\n", "audio 3"}) && (again.last("b") == Routes{"", "audio 2"}));
+        std::filesystem::remove(path);
+        f.note("a", again.last("a"));
+        CHECK(!std::filesystem::exists(path));   // no change, not written
+        std::ofstream(path) << "{ damaged";
+        CHECK(RouteFile(path).last("a") == Routes{});
+        std::filesystem::remove(path);
+    }
+
+    // One start of VALID: the frames of `s` seconds, and what came of it.
+    struct Start { int frames = 0; Routes again; std::vector<std::string> said; bool refused = false, on = false; };
+    const auto start = [&](bool restart, bool keep, int refuse_in, int refuse_out, double s) {
+        decklink::MockOptions mo;
+        mo.realtime = true;
+        auto card = std::make_shared<decklink::MockCard>(mo);
+        card->set_ip(decklink::MockIp{});
+        if (restart) card->windows_restart(refuse_in, refuse_out);
+        decklink::PlayoutOptions po;
+        po.card = card;
+        po.preroll_frames = 8;
+        decklink::GeneratorOutput out(config(0), po);
+        Start r;
+        r.refused = out.stats().stream_off;
+        std::atomic<bool> stop{false};
+        decklink::CaptureOptions co;
+        co.card = card;
+        co.mode = "720p59.94";
+        co.stop = &stop;
+        auto file = std::make_shared<RouteFile>(path);
+        if (keep) {
+            co.last_routes = [file](const std::string& i) { return file->last(i); };
+            co.note_routes = [file](const std::string& i, const Routes& now) { file->note(i, now); };
+        }
+        decklink::DeckLinkSource src(co);
+        std::thread reader([&] {
+            for (;;) {
+                const auto u = src.next();
+                if (u.kind == source::Unit::Kind::End) return;
+                if (u.kind == source::Unit::Kind::Frame) ++r.frames;
+                if (u.kind == source::Unit::Kind::Discontinuity) r.said.push_back(u.text);
+            }
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::llround(s * 1e3)));
+        src.ip_report();
+        stop = true;
+        reader.join();
+        r.on = !out.stats().stream_off;
+        r.again = card->connected_again();
+        return r;
+    };
+    const auto said = [](const Start& r, const std::string& what) {
+        return std::count_if(r.said.begin(), r.said.end(), [&](const std::string& t) { return t.find(what) != std::string::npos; });
+    };
+    // Connected as it is: left alone, and kept.
+    const auto first = start(false, true, 0, 0, 2);
+    const Routes had = RouteFile(path).last("mock");
+    CHECK(first.frames > 30 && first.on && first.again == Routes{} && !had.video.empty() && !had.audio.empty());
+    CHECK(said(first, "connected again") == 0);
+    // After the restart: the same streams, at the first try.
+    const auto back = start(true, true, 0, 0, 2);
+    std::printf("  after a restart of the PC: %d frames, before it %d\n", back.frames, first.frames);
+    CHECK(back.frames > 30 && back.on && !back.refused && back.again == had && said(back, "picture and sound it had before are connected again") == 1);
+    // Nothing known of before: nothing is connected, and nothing forgotten.
+    const auto unknown = start(true, false, 0, 0, 1);
+    CHECK(unknown.frames == 0 && unknown.on && unknown.again == Routes{} && RouteFile(path).last("mock") == had);
+    // The card refuses both at first: it is said once, and tried again.
+    const auto late = start(true, true, 2, 1, 13);
+    CHECK(late.refused && late.on && late.again == had && late.frames > 30);
+    CHECK(said(late, "refused the stream it had before") == 1 && said(late, "had refused") == 1);
+    std::filesystem::remove_all(dir);
+}
+
 // Against a real clock: a card that runs in real time. Alone on the machine
 // (CMakeLists.txt), since a starved playout is late, as it would be on the card.
 static void real_time_cases() {
     refused_pictures();
+    windows_restart();
     test_qr_follows_card_clock(false);
     test_qr_follows_card_clock(true);
     test_qr_start_time();

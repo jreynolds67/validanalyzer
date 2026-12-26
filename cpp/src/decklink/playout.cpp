@@ -16,6 +16,8 @@ namespace valid::decklink {
 namespace {
 constexpr int kMaxRefused = 10;   // pictures in a row the card may refuse
 constexpr std::chrono::seconds kReopenFirst{1}, kReopenMost{30};
+// Between tries to switch a refused stream on.
+constexpr std::chrono::seconds kSwitchOnEvery{5};
 }  // namespace
 
 struct GeneratorOutput::Program {
@@ -163,7 +165,16 @@ std::unique_ptr<Output> GeneratorOutput::open() {
     });
     out->set_send_mode(opt_.send);
     out->enable(mode_, gen::kChannels);
+    switch_on(*out);
     return out;
+}
+
+void GeneratorOutput::switch_on(Output& out) {
+    const bool on = out.switch_on();
+    if (on) switch_on_at_.reset();
+    else switch_on_at_ = std::chrono::steady_clock::now() + kSwitchOnEvery;
+    std::lock_guard<std::mutex> lk(m_);
+    stats_.stream_off = !on;
 }
 
 void GeneratorOutput::play(Output& out) {
@@ -380,6 +391,7 @@ void GeneratorOutput::feeder() {
         }
         try {
             schedule(next_k_++);
+            if (switch_on_at_ && std::chrono::steady_clock::now() >= *switch_on_at_) switch_on(*out_);
         } catch (const std::exception& e) {
             {
                 std::lock_guard<std::mutex> lk(m_);

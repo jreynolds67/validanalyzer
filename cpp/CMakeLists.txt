@@ -57,6 +57,7 @@ add_library(valid_core
   src/calibration.cpp
   src/service.cpp
   src/logfile.cpp
+  src/route_file.cpp
   src/log_writer.cpp
   src/web.cpp
   src/password.cpp

@@ -4,6 +4,7 @@
 #include "valid/utc.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -31,6 +32,10 @@ struct MockCard::State {
     bool quit = false;
     bool cable_pulled = false;
     std::optional<MockIp> ip;
+    // windows_restart()
+    bool unconnected = false, out_off = false;
+    int refuse_input = 0, refuse_output = 0;
+    Routes again;
 
     // Card clock. The mode is fixed by whichever direction starts first.
     bool clock_running = false;
@@ -250,6 +255,7 @@ struct MockCard::State {
                     f.has_rtp = true;
                     f.rtp90k = transport::rtp_at(grid_n0 + c, opt.ptp_offset_ns, k.mode.fps_num, k.mode.fps_den);
                 }
+                if (unconnected || out_off) sig = false;
                 f.no_signal = !sig || cable_pulled || mismatch;
                 const std::size_t need = std::size_t(f.row_bytes) * f.height;
                 if (f.no_signal || !pic || pic->size() < need) {
@@ -340,7 +346,10 @@ public:
         : s_(std::move(s)), delay_frames_(delay_frames), audio_delay_samples_(audio_delay_samples), handover_(handover) {}
     ~MockInput() override { stop(); }
 
+    void remember(const Routes& r) override { before_ = r; }
+
     void start(const Mode& mode, int channels, CaptureHandler& handler) override {
+        connect_again(handler);
         std::lock_guard<std::mutex> lk(s_->m);
         if (slot_ >= 0) throw CardError("mock: capture already started");
         if (channels < 1 || channels > s_->opt.max_audio_channels)
@@ -395,9 +404,37 @@ public:
         if (slot_ >= 0) s_->caps[slot_].silent_until = s_->displaced_until;
         return true;
     }
+    bool streams_off() const override { return refused_; }
+    bool switch_on() override {
+        std::lock_guard<std::mutex> lk(s_->m);
+        refused_ = !connect();
+        return !refused_;
+    }
 
 private:
+    bool connect() {   // holds m
+        if (s_->refuse_input > 0) {
+            --s_->refuse_input;
+            return false;
+        }
+        s_->unconnected = false;
+        s_->again = before_;
+        return true;
+    }
+    void connect_again(CaptureHandler& handler) {
+        bool done = false;
+        {
+            std::lock_guard<std::mutex> lk(s_->m);
+            if (!s_->ip || !s_->unconnected || before_ == Routes{}) return;
+            done = connect();
+            refused_ = !done;
+        }
+        handler.on_status(done ? connected_again(!before_.video.empty(), !before_.audio.empty()) : kNotConnectedAgain);
+    }
+
     std::shared_ptr<MockCard::State> s_;
+    Routes before_;
+    std::atomic<bool> refused_{false};
     int delay_frames_ = 0;
     long audio_delay_samples_ = 0;
     std::optional<MockHandover> handover_;
@@ -458,6 +495,16 @@ public:
         s_->audio_base = s_->audio_end = 0;
         s_->ensure_clock(mode);
         s_->cv.notify_all();
+    }
+
+    bool switch_on() override {
+        std::lock_guard<std::mutex> lk(s_->m);
+        if (s_->out_off && s_->refuse_output > 0) {
+            --s_->refuse_output;
+            return false;
+        }
+        s_->out_off = false;
+        return true;
     }
 
     void schedule_frame(const std::uint8_t* v210, long row_bytes, std::int64_t k) override {
@@ -620,6 +667,19 @@ void MockCard::set_ip(std::optional<MockIp> ip) {
     s_->ip = std::move(ip);
 }
 
+void MockCard::windows_restart(int refuse_input, int refuse_output) {
+    std::lock_guard<std::mutex> lk(s_->m);
+    s_->unconnected = s_->out_off = true;
+    s_->refuse_input = refuse_input;
+    s_->refuse_output = refuse_output;
+    s_->again = {};
+}
+
+Routes MockCard::connected_again() const {
+    std::lock_guard<std::mutex> lk(s_->m);
+    return s_->again;
+}
+
 st2110::CardReport MockCard::ip_report() {
     std::lock_guard<std::mutex> lk(s_->m);
     st2110::CardReport r;
@@ -656,6 +716,8 @@ st2110::CardReport MockCard::ip_report() {
                            st2110::example_audio_sdp(ch, order, "239.10.1.2", 5004, ip.grandmaster, ip.ptime_ms)});
     }
     r.flows.push_back({id++, true, st2110::FlowType::Ancillary, ""});
+    if (s_->unconnected)
+        for (auto& f : r.flows) f.sdp.clear();
     if (s_->out_enabled) {
         r.flows.push_back({id++, false, st2110::FlowType::Video,
                            st2110::example_video_sdp(s_->out_mode.width, s_->out_mode.height, s_->out_mode.fps_num,

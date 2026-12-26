@@ -116,6 +116,13 @@ public:
     void lose_sound(int pictures);
     // nullopt (the default): an SDI card. Otherwise an ST 2110 card.
     void set_ip(std::optional<MockIp> ip);
+    // A restart of Windows, to an ST 2110 card (set_ip() first): nothing is
+    // connected to its input and the output's stream is off, until
+    // Input::start() connects it again and Output::switch_on(). The first
+    // tries at each are refused.
+    void windows_restart(int refuse_input = 0, int refuse_output = 0);
+    // What the input was connected to again with; empty: it was not.
+    Routes connected_again() const;
     long long ticks() const;
     // System UTC at which the output's frame 0 left (realtime); 0: not playing.
     long long out_frame0_utc_ns() const;

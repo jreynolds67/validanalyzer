@@ -10,6 +10,7 @@
 #include "valid/qrmon.hpp"
 #include "valid/meter.hpp"
 #include "valid/repeat_repair.hpp"
+#include "valid/route_file.hpp"
 
 #include "valid/gen/loopback.hpp"
 
@@ -310,13 +311,18 @@ Config load_config(const std::string& path) {
         for (const auto& in : c.inputs) card = card || (in.type == "decklink" && in.decklink_device != "mock");
         c.startup_boot_wait_s = card ? 120 : 0;
         c.startup_reopen_s = card ? 60 : 0;
+        std::string routes_file = "input_routes.json";
         if (const auto* s = doc.find("startup")) {
             if (!s->is_object()) throw std::runtime_error(path + ": \"startup\" must be an object");
             c.startup_boot_wait_s = s->number("boot_wait_s").value_or(c.startup_boot_wait_s);
             c.startup_reopen_s = s->number("reopen_s").value_or(c.startup_reopen_s);
+            routes_file = s->string("routes_file").value_or(routes_file);
             if (!(c.startup_boot_wait_s >= 0 && c.startup_boot_wait_s <= 86400 && c.startup_reopen_s >= 0 && c.startup_reopen_s <= 86400))
                 throw std::runtime_error(path + ": startup.boot_wait_s and reopen_s must be 0-86400");
         }
+        for (auto& in : c.inputs)
+            if (in.type == "decklink" && in.decklink_device != "mock" && !routes_file.empty())
+                in.decklink_routes_file = resolve(base, routes_file);
     }
 
     // NTP: time.nist.gov, falling back to time.google.com, unless the
@@ -519,6 +525,16 @@ std::unique_ptr<source::Source> open_source(const InputConfig& in, const std::at
             o.queue_frames = 48;                // 0.8 s: the first tone estimates of two inputs keep the PC busy
             static const auto group = std::make_shared<decklink::InputGroup>();
             if (in.decklink_grouped) o.group = group;
+        }
+        if (!in.decklink_routes_file.empty()) {
+            // One for all inputs that keep theirs in the same file.
+            static std::mutex m;
+            static std::map<std::string, std::shared_ptr<RouteFile>> files;
+            std::lock_guard<std::mutex> lk(m);
+            auto& file = files[in.decklink_routes_file];
+            if (!file) file = std::make_shared<RouteFile>(in.decklink_routes_file);
+            o.last_routes = [f = file](const std::string& input) { return f->last(input); };
+            o.note_routes = [f = file](const std::string& input, const decklink::Routes& now) { f->note(input, now); };
         }
         if (in.decklink_device == "mock") {
             auto mock = decklink::shared_mock();
@@ -1524,6 +1540,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add("refused", st.refused).add("reopens", st.reopens);
         if (st.error.empty()) o.add_null("error");
         else o.add("error", st.error);
+        o.add("stream_off", st.stream_off);
         if (st.send.timed)
             o.add("send_at_ms", st.send.at_ms, 2).add("sent", st.send.sent).add("missed_slots", st.send.missed_slots)
                 .add("starved", st.send.starved).add("restarts", st.send.restarts)
@@ -1941,6 +1958,9 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                                 " dropped frame(s) (" + std::to_string(st.late) + " / " + std::to_string(st.dropped) +
                                 " in total)");
         if (!st.error.empty() && out_seen.error.empty()) event(stream_t, "generator out stopped: " + st.error + "; trying to start it again");
+        if (st.stream_off != out_seen.stream_off)
+            event(stream_t, st.stream_off ? "generator out: the card refused to switch its stream on, so nothing leaves it; it is tried again every few seconds"
+                                          : "generator out: the card switched its stream on");
         if (st.refused > out_seen.refused)
             event(stream_t, "generator out: the card refused " + std::to_string(st.refused - out_seen.refused) + " picture(s) (" +
                                 std::to_string(st.refused) + " in total)");

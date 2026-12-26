@@ -99,6 +99,22 @@ std::shared_ptr<Card> open_card(const std::string& device) {
     throw CardError(msg);
 }
 
+Routes routes_of(const st2110::CardReport& r) {
+    Routes now;
+    for (const auto& f : r.flows) {
+        if (!f.input || f.sdp.empty()) continue;
+        if (f.type == st2110::FlowType::Video && now.video.empty()) now.video = f.sdp;
+        if (f.type == st2110::FlowType::Audio && now.audio.empty()) now.audio = f.sdp;
+    }
+    return now;
+}
+
+std::string connected_again(bool picture, bool sound) {
+    return std::string("nothing was connected to this input, as after a restart of the PC: the ") +
+           (picture && sound ? "picture and sound it had before are" : picture ? "picture it had before is" : "sound it had before is") +
+           " connected again";
+}
+
 std::int64_t first_line_ns(std::int64_t host_ns, std::int64_t handover_ns, std::int64_t frame_ns, int held_frames) {
     if (handover_ns < 0 || handover_ns >= frame_ns) return 0;
     return host_ns - handover_ns - (1 + held_frames) * frame_ns;

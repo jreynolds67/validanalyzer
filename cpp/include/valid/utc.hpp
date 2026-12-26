@@ -37,7 +37,7 @@ namespace valid::utc {
 // clock: Windows and ntpd correct that one by running it up to 500 ppm fast or
 // slow, for hours after a start. Times taken seconds apart, as Latency needs,
 // then do not fit: at 70 ppm our own output read about 0.5 ms below 0 on the
-// card (docs/FINDINGS.md 6.23). Clock's correction takes this to UTC.
+// card (docs/FINDINGS.md 6.24). Clock's correction takes this to UTC.
 std::int64_t system_ns();
 // The operating system's clock itself.
 std::int64_t os_ns();

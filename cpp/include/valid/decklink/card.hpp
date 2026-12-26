@@ -117,9 +117,27 @@ public:
     virtual void on_status(const std::string& what) { (void)what; }
 };
 
+// The streams connected to one input of an ST 2110 card, as SDP texts; empty:
+// none, or an SDI card.
+struct Routes {
+    std::string video, audio;
+    bool operator==(const Routes&) const = default;
+};
+// Of a card's report. The router's switching a stream off cannot be seen in
+// it: the card then still names the stream (docs/FINDINGS.md 6.23).
+Routes routes_of(const st2110::CardReport& r);
+// What an input says (CaptureHandler::on_status) after Input::remember().
+std::string connected_again(bool picture, bool sound);
+inline constexpr const char* kNotConnectedAgain =
+    "nothing is connected to this input, and the card refused the stream it had before; it is tried again every few seconds";
+
 class Input {
 public:
     virtual ~Input() = default;
+    // What this input was last connected to. start() connects a stream of it
+    // again if the card says that nothing is connected in its place, as after
+    // a restart of Windows; what is connected is never touched.
+    virtual void remember(const Routes& r) { (void)r; }
     // Throws CardError if the mode, pixel format or channel count is refused.
     virtual void start(const Mode& mode, int audio_channels, CaptureHandler& handler) = 0;
     virtual void stop() = 0;
@@ -133,7 +151,8 @@ public:
     // there is none. Throws CardError if the card refuses.
     virtual bool restart_sound() { return false; }
     // A stream that restart_sound() or start() had to switch off for a moment
-    // stayed off, because the card refused to switch it on again.
+    // stayed off, because the card refused to switch it on again, or it
+    // refused what start() had to connect again.
     virtual bool streams_off() const { return false; }
     // Tries once more. True: none is off any longer.
     virtual bool switch_on() { return true; }
@@ -160,6 +179,10 @@ public:
     virtual SendStats send_stats() { return {}; }
     // Throws CardError if refused.
     virtual void enable(const Mode& mode, int audio_channels) = 0;
+    // Once enabled: switches on this output's picture and sound streams, which
+    // an ST 2110 card has off after a restart of Windows, taking pictures and
+    // saying nothing (docs/FINDINGS.md 6.23). False: the card refused.
+    virtual bool switch_on() { return true; }
     // Copies one v210 frame into the schedule, to be displayed at stream time
     // k frame durations. Throws CardError if the card refuses it.
     virtual void schedule_frame(const std::uint8_t* v210, long row_bytes, std::int64_t k) = 0;
