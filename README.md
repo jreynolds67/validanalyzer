@@ -50,7 +50,7 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
   once in a while a slip of about a second (6.16), which VALID is now built to
   catch but has not met again on the card. The picture can hold a few old rows
   as well (6.20).
-  `docs/FINDINGS.md` 6.8 to 6.22 has what was measured, what VALID does about
+  `docs/FINDINGS.md` 6.8 to 6.23 has what was measured, what VALID does about
   each, and what is still not explained.
 - **Two inputs leave the appliance PC little room** (Xeon E5-1650 v3). A
   heavy program beside VALID makes it withhold both readings until it stops.
@@ -225,6 +225,13 @@ sets both, 0 turns either off. The up time does not restart when Windows is
 shut down and switched on again with Fast Startup, only with Restart. On an
 ST 2110 card every launch also sends about a second of black in another
 format first (docs/FINDINGS.md 6.10).
+
+An ST 2110 card comes back from a restart of Windows with its output off and
+nothing connected to its inputs. VALID switches its output on at every start,
+keeps what each input was last connected to in `input_routes.json` next to the
+config, and connects it again if the card has nothing there. An input set to
+NC before a restart of Windows is therefore connected again too.
+`"startup": {"routes_file": ""}` turns that off (docs/FINDINGS.md 6.23).
 
 `mode` is the format to start with. When the source changes its format and the
 card is given the new stream description, the input follows by itself. When it

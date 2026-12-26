@@ -888,7 +888,8 @@ the streams it sends were 4.077 s behind PTP, on picture and sound alike, and
 not on the frame grid, though the packets leave on time. Starting VALID again
 or changing the format does not cure it, and the SDK has no setting for it.
 VALID does not use them, but a receiver that goes by timestamps may have
-trouble with this output, and so, it seems, has the card itself (6.22).
+trouble with this output, and so, it seems, has the card itself (6.22). Since
+VALID switches the output on itself they have been right (6.23).
 
 **No RTP timestamps.** The SDK offers them for each frame, but the card
 refuses: `E_NOTIMPL` on the input and `E_FAIL` on the output, on every
@@ -1301,8 +1302,53 @@ them, in a buffer of 64 ms (6.12). VALID cannot see the timestamps, so it can
 neither correct this nor warn.
 
 **So:** do not judge a sound by the picture of VALID's own output on this card,
-or the other way round. Both plant sources tried were of the same make; others
+or the other way round. (This was measured with timestamps 4 s old, see 6.23.)
+Both plant sources tried were of the same make; others
 have not been tried.
+
+## 6.23 DeckLink IP HD Optical: a restart of Windows (2026-12-26)
+
+**What the card forgets.** After a restart of Windows its output streams are
+off and nothing is connected to its inputs. It shows that nowhere but on its
+own NMOS page (`master_enable` false for every sender and receiver, no
+description at the receivers). The SDK takes the pictures as if all was well:
+VALID counted 34,000 as sent on time while nothing reached the network, and a
+receiver came back the moment `IDeckLinkIPFlow::Enable` was called for the
+output, without a new route. Starting only VALID again loses nothing. A test
+program had switched the streams on at every start until then, which hid this.
+
+**What VALID does.** It switches the picture and sound streams of its output on
+at every start (`Output::switch_on`), and says so on the page if the card
+refuses. What each input is connected to is kept in `input_routes.json`
+(`RouteFile`), and connected again when an input is opened with nothing in its
+place (`Input::remember`). An input that has a route is never touched. The
+card's own output has new RTP source numbers after a restart, so its present
+description is used, not the one kept.
+
+| | without | with, twice |
+|---|---|---|
+| card before VALID opens it | all off, no route | all off, no route (read in one of the two) |
+| output on the network | no, until switched on by hand | yes |
+| input | no signal | 16 channels LOCKED at 0.748 and 0.765 ms, 204 and 205 s after Windows started |
+
+**A route the router took away comes back too.** Disconnecting a receiver over
+NMOS leaves the description in the card, and no call says whether a stream is
+on. So VALID cannot tell an input that was disconnected on purpose, and after a
+restart of Windows it connects that one as well. A start of VALID alone leaves
+it disconnected.
+
+**The age of the output's timestamps (6.11) went with it.** An analyzer read
+4.077 s before the first restart and 1.081 s after it, when the output was
+switched on by hand ten minutes after VALID had begun to send. After both
+restarts in which VALID switched it on while opening the card, it read 0.6 ms
+for the picture and 0 to -0.02 ms for the sound. Starting only
+VALID did not change the 1.081 s, and switching the output off and on for a
+second while it sends did not change the 0.6 ms. It may be set when the output is first switched on
+after a start of Windows; that is a guess.
+
+**Not known:** a cold start with the power off, the second input after a
+restart, and whether mixed sources (6.22) read right now that the timestamps
+are.
 
 ## 7. Not yet verified
 
@@ -1322,7 +1368,7 @@ have not been tried.
   constant. No 50 Hz reference material is currently available to
   characterize against, so 25 and 50 Hz are not offered (2026-12-25).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
-  §6.22, under "not known" and "not covered".
+  §6.23, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
   tagged as interlaced reads 8.35 ms low (sound early): half a field pair,
