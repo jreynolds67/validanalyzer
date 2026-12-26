@@ -1325,11 +1325,24 @@ place (`Input::remember`). An input that has a route is never touched. The
 card's own output has new RTP source numbers after a restart, so its present
 description is used, not the one kept.
 
-| | without | with, twice |
+| | without | with, five times |
 |---|---|---|
-| card before VALID opens it | all off, no route | all off, no route (read in one of the two) |
+| card before VALID opens it | all off, no route | all off, no route (read in three of the five) |
 | output on the network | no, until switched on by hand | yes |
-| input | no signal | 16 channels LOCKED at 0.748 and 0.765 ms, 204 and 205 s after Windows started |
+| input | no signal | 16 channels LOCKED at 0.748 to 0.781 ms, 204 to 205 s after Windows started |
+
+The last of the five had both inputs on, the first on the card's own output and
+the second on a plant source. Each got its own route back: 0.777 and 1.125 ms,
+16 channels each. The recorder began too late in the last two to see the card
+before VALID opened it; the times there are from VALID's own log. No picture of the output was missed in any of them. The card's
+output showed its last picture when idle in the first three and black in the
+last two; that makes no difference.
+
+**Ten starts of VALID alone, both inputs on.** All ten kept both routes. All 16
+channels of each input were LOCKED 32 to 36 s after the start, and again after
+82 to 86 s, when the inputs have been reopened once more (6.10). The last value
+of each start was 0.785 to 0.823 ms on the first input and 1.108 to 1.144 ms on
+the second. No picture was missed, and none was sent more than 0.15 ms late.
 
 **A route the router took away comes back too.** Disconnecting a receiver over
 NMOS leaves the description in the card, and no call says whether a stream is
@@ -1339,16 +1352,27 @@ it disconnected.
 
 **The age of the output's timestamps (6.11) went with it.** An analyzer read
 4.077 s before the first restart and 1.081 s after it, when the output was
-switched on by hand ten minutes after VALID had begun to send. After both
-restarts in which VALID switched it on while opening the card, it read 0.6 ms
-for the picture and 0 to -0.02 ms for the sound. Starting only
+switched on by hand ten minutes after VALID had begun to send. After all
+five restarts in which VALID switched it on while opening the card, it read
+0.6 ms for the picture and 0 to -0.02 ms for the sound. Starting only
 VALID did not change the 1.081 s, and switching the output off and on for a
 second while it sends did not change the 0.6 ms. It may be set when the output is first switched on
 after a start of Windows; that is a guess.
 
-**Not known:** a cold start with the power off, the second input after a
-restart, and whether mixed sources (6.22) read right now that the timestamps
-are.
+**A start of VALID alone makes the analyzer's highest picture value jump.** It
+was 0.622 ms before the ten starts, and 34, 434 and 517 ms when it was read
+during them, each time with a new start in between. The lowest value stayed at
+0.611 ms and the sound did not jump. VALID counted nothing late while it was
+running. The card shows its idle picture while VALID is closed, so a few
+pictures may be off where one takes over from the other; that is a guess, and
+the highest value over a long run without a start has not been read yet.
+
+**A change in Desktop Video Setup while VALID runs.** When the idle picture was
+changed there, the card reported the input as not connected for 29 s. The
+picture and sound kept coming and all 16 channels stayed LOCKED.
+
+**Not known:** a cold start with the power off, and whether mixed sources
+(6.22) read right now that the timestamps are.
 
 ## 7. Not yet verified
 
