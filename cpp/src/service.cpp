@@ -1524,7 +1524,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (c.server.empty()) k.add_null("ntp_server");
         else k.add("ntp_server", c.server);
         k.add("primary", c.primary).add("fallback", c.fallback).add("on_fallback", c.on_fallback);
-        k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.offset_ms) : std::nullopt, 3)
+        k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.os_offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
             .add("stratum", c.stratum).add("input_on_utc", utc_of(l, 0).has_value());
         if (c.error.empty()) k.add_null("error");
@@ -1644,7 +1644,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         clock_was_fallback = c.on_fallback;
         char b[320];
         if (c.synced) std::snprintf(b, sizeof b, "clock synced to %s%s (offset %+.1f ms, round trip %.1f ms, stratum %d)",
-                                    c.on_fallback ? "fallback " : "", c.server.c_str(), c.offset_ms, c.delay_ms, c.stratum);
+                                    c.on_fallback ? "fallback " : "", c.server.c_str(), c.os_offset_ms, c.delay_ms, c.stratum);
         else std::snprintf(b, sizeof b, "clock lost sync with %s%s%s", c.server.c_str(), c.error.empty() ? "" : ": ", c.error.c_str());
         event(t, b);
     };

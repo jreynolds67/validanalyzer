@@ -1,9 +1,11 @@
 #include "valid/utc.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <memory>
 
 #ifdef _WIN32
@@ -62,8 +64,9 @@ void put64(unsigned char* p, std::uint64_t v) {
     for (int i = 7; i >= 0; --i, v >>= 8) p[i] = static_cast<unsigned char>(v & 0xff);
 }
 
-// A PC's clock drifts by a few ppm against the server: 5.5 measured on the
-// appliance. Counted against an older reply, however short its round trip.
+// A PC's clock drifts by a few ppm against the server: the appliance's system
+// clock by 5.5 when measured, its steady counter by 10.8 (0.3 ms more in the
+// 64 s between replies than counted here). Counted against an older reply, however short its round trip.
 constexpr double kDrift = 6e-6;
 // More than the clocks can come apart by drift or slewing (which Windows and
 // ntpd do at up to 500 ppm) and the replies' own errors: it was stepped.
@@ -84,9 +87,35 @@ bool stepped(const Sample& was, const Sample& now) {
 
 }  // namespace
 
-std::int64_t system_ns() {
+namespace {
+
+std::atomic<std::int64_t (*)()> g_os_clock{nullptr};
+
+// A counter nothing corrects. Windows: QueryPerformanceCounter. Elsewhere
+// steady_clock can follow the corrections of the system clock's rate, so the
+// raw one where there is one.
+std::int64_t counter_ns() {
+#if defined(CLOCK_MONOTONIC_RAW)
+    timespec ts{};
+    if (clock_gettime(CLOCK_MONOTONIC_RAW, &ts) == 0) return ts.tv_sec * std::int64_t{1'000'000'000} + ts.tv_nsec;
+#endif
+    using namespace std::chrono;
+    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+}  // namespace
+
+std::int64_t os_ns() {
+    if (const auto f = g_os_clock.load()) return f();
     using namespace std::chrono;
     return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+void set_os_clock(std::int64_t (*now)()) { g_os_clock.store(now); }
+
+std::int64_t system_ns() {
+    static const std::int64_t at_first = os_ns() - counter_ns();
+    return at_first + counter_ns();
 }
 
 Sample query(const std::string& server, double timeout_s) {
@@ -189,8 +218,8 @@ void Clock::set_servers(const std::string& primary, const std::string& fallback)
         status_.fallback = fallback;
         status_.offset_ms = off;
         if (primary.empty()) {
-            offset_ns_.store(0, std::memory_order_relaxed);
             used_.reset();
+            follow_os();
         }
     }
     cv_.notify_all();
@@ -207,11 +236,16 @@ Clock::~Clock() {
 
 std::int64_t Clock::now_ns() const { return system_ns() + offset_ns_.load(std::memory_order_relaxed); }
 
+void Clock::follow_os() {
+    if (!used_) offset_ns_.store(os_ns() - system_ns(), std::memory_order_relaxed);
+}
+
 Status Clock::status() const {
     std::lock_guard lk(mu_);
     Status s = status_;
     s.synced = s.checked_ns != 0 && system_ns() - s.checked_ns < static_cast<std::int64_t>(4 * cfg_.interval_s * 1e9) &&
                history_.count(s.server) && !history_.at(s.server).empty();
+    s.os_offset_ms = static_cast<double>(now_ns() - os_ns()) / 1e6;
     if (used_) s.age_error_ms = 1e3 * kDrift * age_s(*used_, system_ns());
     return s;
 }
@@ -263,8 +297,9 @@ void Clock::run() {
         const unsigned long gen = generation_;
         const std::string primary = cfg_.ntp_server, fallback = cfg_.fallback_server;
         const double timeout = cfg_.timeout_s;
-        if (primary.empty()) {   // NTP off: wait for set_servers()
-            cv_.wait(lk, [&] { return stop_ || generation_ != gen; });
+        if (primary.empty()) {   // NTP off: until set_servers()
+            follow_os();
+            cv_.wait_for(lk, std::chrono::seconds(10), [&] { return stop_ || generation_ != gen; });
             continue;
         }
         const int fails_before = primary_fails_;
@@ -289,6 +324,7 @@ void Clock::run() {
         if (generation_ != gen) continue;   // servers changed meanwhile: ask the new ones
         primary_fails_ = fails;
         feed_from(s, used);
+        follow_os();   // until the first reply
         // Every 5 s (NIST refuses clients asking more often than every 4 s)
         // until 8 good replies are in, so the shortest round trip among them
         // (the one used, and what the clock quality is scored on) is found

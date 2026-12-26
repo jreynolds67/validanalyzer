@@ -1374,6 +1374,35 @@ picture and sound kept coming and all 16 channels stayed LOCKED.
 **Not known:** a cold start with the power off, and whether mixed sources
 (6.22) read right now that the timestamps are.
 
+## 6.24 Latency while the operating system corrects its clock (2026-12-26)
+
+Our own output on the card should read about 0. Over two hours its Latency
+followed the rate at which Windows was correcting the PC's clock (from the
+time server's replies in VALID's log, readings over 5 cycles):
+
+| PC clock runs | own output, on the card | simulated, own output (true 0) | simulated, another source (true 40) |
+|---|---|---|---|
+| 10 ppm slow (not corrected) | -0.10 | -0.2 to -0.1 | 39.5 to 39.9 |
+| 30 ppm fast | -0.17 | -0.2 to 0.0 | 39.9 to 41.3 |
+| 70 ppm fast | -0.46 | -0.4 to -0.2 | 39.9 to 43.2 |
+
+The first reading after a start was once -1.5 ms. Lip sync was not affected:
+it uses no clock of the PC.
+
+Times taken a few seconds apart did not fit together. The reader puts stream
+time on the PC's clock by the earliest arrival of the last 10 s, the QR's T is
+taken about 3 s before its event, and the time server's correction is up to
+64 s old. The simulation is VALID's own `Clock`, `Timeline` and `Monitor` on a
+made-up clock.
+
+VALID now takes all these times from the PC's steady counter, which Windows
+does not correct (`utc::system_ns()`), and the time server puts it on UTC. The
+appliance's counter runs 10.8 ppm slow against the time server, steady within
+0.2 ms over 20 minutes while Windows ran its own clock 46 ppm faster than the
+counter. So the first row of the table is what remains: our own output about 0.1 ms low, another
+source up to about 0.5 ms low. Not tried on the card yet. Without a time server the system clock's time is used,
+as before.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
