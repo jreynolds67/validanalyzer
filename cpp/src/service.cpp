@@ -1527,9 +1527,16 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.os_offset_ms) : std::nullopt, 3)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
             .add("stratum", c.stratum).add("input_on_utc", utc_of(l, 0).has_value());
+        k.add("applied_ns", static_cast<long long>(clock.offset_ns()));   // TEST ONLY: pc_ns to UTC
         if (c.error.empty()) k.add_null("error");
         else k.add("error", c.error);
         return k.str();
+    };
+    // TEST ONLY: valid/decklink/clock_note.hpp.
+    auto note_json = [](const std::optional<decklink::ClockNote>& n) -> std::string {
+        if (!n) return "null";
+        return json::Object().add("card_us", static_cast<long long>(n->card_us)).add("boundary_us", static_cast<long long>(n->boundary_us))
+            .add("stamp_us", static_cast<long long>(n->stamp_us)).add("pc_ns", static_cast<long long>(n->pc_ns)).str();
     };
     // How the generator output reaches the card; null without one.
     auto output_json = [&]() -> std::string {
@@ -1547,6 +1554,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("slow_copies", st.send.slow_copies).add("worst_copy_ms", st.send.worst_copy_ms, 2)
                 .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0)
                 .add("first_copy_ms", st.send.first_copy_ms, 2).add("early_start", st.send.early_start);
+        o.add_raw("clock_note", note_json(st.send.clock)).add("qr_frame0_ns", static_cast<long long>(st.qr_utc_frame0_ns));
         return o.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).
@@ -1598,6 +1606,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : !l.other_raster.empty() ? "FORMAT_MISMATCH" : live::state_name(l.snapshot()->state))
                 .add("picture_format", l.other_raster)
                 .add("closed_s", closed_s, 0)
+                .add_raw("clock_note", note_json(card ? card->clock_note() : std::nullopt))
                 .add("content_ms", fits && rl.other_raster.empty() && !gone && !ref_gone ? qrmon::content_ms(*l.qr, *rl.qr) : std::nullopt, 1);
             const auto* p = l.qr->primary();
             const bool reading = p && !l.ended && !gone && t - p->last_seen_s <= qrmon::kReadS;

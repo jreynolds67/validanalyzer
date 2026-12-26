@@ -29,6 +29,7 @@
 // one (test_timed_send).
 #pragma once
 
+#include "valid/decklink/clock_note.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -79,6 +80,7 @@ struct SendStats {
     // ahead. Only where pictures leave at the second boundary (SendTiming).
     bool early_start = false;
     double first_copy_ms = 0;
+    std::optional<ClockNote> clock;   // TEST ONLY: at the last picture sent
     double start_us = 0;           // the frame boundary of the first picture, on the card's clock
 };
 
@@ -200,6 +202,7 @@ private:
     std::string error_;                              // written before failed_ is set
     // Host time (ns) at which picture 0 started leaving, by the last send;
     // 0: not running.
+    ClockNoteBox clock_note_;
     std::atomic<std::int64_t> picture0_ns_{0};
     std::atomic<long long> sent_{0}, missed_{0}, starved_{0}, restarts_{0}, slow_{0};
     std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0}, start_us_{0}, first_copy_ms_{0};

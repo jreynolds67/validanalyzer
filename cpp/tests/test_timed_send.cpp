@@ -9,6 +9,7 @@
 //   - sound running out, or a long stall, starts both again together;
 //   - every picture handed over comes back exactly once;
 //   - stop() while waiting returns, a refused card reports an error.
+#include "valid/utc.hpp"
 #include "valid/decklink/card.hpp"
 #include "valid/decklink/timed_send.hpp"
 
@@ -242,6 +243,8 @@ void test_plain(const Fmt& f, const char* what) {
             std::lock_guard<std::mutex> lk(r.card.m);
             const auto& s = r.card.shown.front();
             CHECK(std::abs(r.snd.stats().start_us - double(s.slot - s.k) * f.period_us()) < 1.0);
+            const auto note = r.snd.stats().clock;   // TEST ONLY
+            CHECK(note && note->card_us >= note->boundary_us && std::llabs(note->pc_ns - utc::system_ns()) < 10'000'000'000);
         }
         check_all_back(r);
         CHECK(!r.snd.stream_time_s());

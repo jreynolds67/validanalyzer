@@ -389,9 +389,11 @@ public:
         BMDTimeValue hw = 0, in_frame = 0, per_frame = 0, stamp = 0, stamp_dur = 0;
         if (in_->GetHardwareReferenceClock(1000000, &hw, &in_frame, &per_frame) == S_OK) {
             const std::int64_t host = utc::system_ns();
-            if (vf->GetHardwareReferenceTimestamp(1000000, &stamp, &stamp_dur) == S_OK)
+            if (vf->GetHardwareReferenceTimestamp(1000000, &stamp, &stamp_dur) == S_OK) {
                 f.host_ns = first_line_ns(host, (hw - stamp) * 1000, 1'000'000'000LL * mode_.fps_den / mode_.fps_num,
                                           ip_ ? kHeldFramesIp : 0);
+                f.clock = {hw, hw - in_frame, stamp, host};
+            }
         }
         f.width = int(vf->GetWidth());
         f.height = int(vf->GetHeight());

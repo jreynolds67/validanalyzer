@@ -174,6 +174,7 @@ long DeckLinkSource::fill_for(const CapturedFrame& f) {
 }
 
 void DeckLinkSource::on_frame(const CapturedFrame& f) {
+    if (f.clock.pc_ns != 0) clock_note_.put(f.clock);
     // The card calls back once the whole frame is in: its first line came
     // in a frame earlier (Latency is timed from there, as the QR's T is).
     // The card layer's own time is better: it leaves out the handover too.

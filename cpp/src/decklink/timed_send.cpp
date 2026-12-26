@@ -1,4 +1,5 @@
 #include "valid/decklink/timed_send.hpp"
+#include "valid/utc.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -111,6 +112,7 @@ SendStats TimedSender::stats() const {
     s.worst_copy_ms = worst_copy_ms_;
     s.worst_late_ms = worst_late_ms_;
     s.start_us = start_us_;
+    s.clock = clock_note_.get();
     s.early_start = early_start_;
     s.first_copy_ms = first_copy_ms_;
     switch (why_.load()) {
@@ -198,6 +200,8 @@ void TimedSender::note_time(std::int64_t k, double leaves_us) {
         if (took > std::chrono::microseconds(200) && (i < 3 || picture0_ns_ != 0)) continue;
         picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>((before + took / 2).time_since_epoch()).count() +
                        std::llround(1e3 * (leaves_us - c.now_us) - 1e9 * double(k) * den_ / num_);
+        const auto since = std::chrono::duration_cast<std::chrono::nanoseconds>(Host::now() - (before + took / 2)).count();
+        clock_note_.put({std::llround(c.now_us), std::llround(c.boundary_us), std::llround(leaves_us), utc::system_ns() - since});
         return;
     }
 }

@@ -17,6 +17,7 @@
 // use for measurement (spec 5.4).
 #pragma once
 
+#include "valid/decklink/clock_note.hpp"
 #include "valid/decklink/timed_send.hpp"
 #include "valid/st2110.hpp"
 
@@ -71,6 +72,7 @@ struct CapturedFrame {
     // duration before the callback is used, which leaves the card's
     // handover in Latency. Never used for A/V.
     std::int64_t host_ns = 0;
+    ClockNote clock;                                    // TEST ONLY; pc_ns 0: none
     const std::int32_t* audio = nullptr;                // interleaved, audio_channels per sample
     long audio_frames = 0;
     int audio_channels = 0;

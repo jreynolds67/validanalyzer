@@ -155,6 +155,7 @@ public:
     // Seconds until an input that keeps losing its signal is opened again
     // (InputGroup::rest); nullopt: it is not closed.
     std::optional<double> closed_for_s() const;
+    std::optional<ClockNote> clock_note() const { return clock_note_.get(); }   // TEST ONLY
 
 private:
     struct Item {
@@ -194,6 +195,7 @@ private:
     void reset_clock(const std::string& why = {});   // between stop() and start() of the input
     void switch_on();     // streams the card refused to switch on, from next()
     void restart();       // on failure reopen_error_ says why
+    ClockNoteBox clock_note_;
     void open_input(const Mode& m);    // input_->start(), throws CardError
     std::string input_id() const { return dev_.persistent_id.empty() ? dev_.id : dev_.persistent_id; }
     int fields() const { return mode_.progressive ? 1 : 2; }
