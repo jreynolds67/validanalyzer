@@ -64,8 +64,9 @@ void put64(unsigned char* p, std::uint64_t v) {
     for (int i = 7; i >= 0; --i, v >>= 8) p[i] = static_cast<unsigned char>(v & 0xff);
 }
 
-// A PC's clock drifts by a few ppm against the server: 5.5 measured on the
-// appliance. Counted against an older reply, however short its round trip.
+// A PC's clock drifts by a few ppm against the server: the appliance's system
+// clock by 5.5 when measured, its steady counter by 10.8 (0.3 ms more in the
+// 64 s between replies than counted here). Counted against an older reply, however short its round trip.
 constexpr double kDrift = 6e-6;
 // More than the clocks can come apart by drift or slewing (which Windows and
 // ntpd do at up to 500 ppm) and the replies' own errors: it was stepped.
