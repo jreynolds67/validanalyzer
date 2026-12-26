@@ -129,6 +129,8 @@ struct InputConfig {
     // Set by load_config(): the card also sends and has several inputs, which
     // are then reopened together (decklink::InputGroup).
     bool decklink_grouped = false;
+    // "startup": {"routes_file"}, see Config; empty: none is kept.
+    std::string decklink_routes_file;
 };
 
 // Inputs analysed at once (MatchBox manual 8.3.8: Video Timing between
@@ -156,6 +158,10 @@ struct Config {
     // is left alone until the PC has been up for boot_wait_s, and its inputs
     // are reopened once, reopen_s after the launch. 0 turns either off; the
     // mock card needs neither.
+    // What each input was last connected to is kept in routes_file (default
+    // input_routes.json next to the config; "" turns it off), and connected
+    // again if the card has nothing connected when it is opened: a DeckLink IP
+    // forgets it when Windows restarts (docs/FINDINGS.md 6.23).
     double startup_boot_wait_s = 0, startup_reopen_s = 0;
 
     std::string mode = "AUTO";  // "AUTO" | "VALID" | "GLASS"

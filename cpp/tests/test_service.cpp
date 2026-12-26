@@ -202,6 +202,10 @@ void test_config() {
     const auto s1 = service::load_config((d / "s1.json").string());
     expect(s0.startup_boot_wait_s == 120 && s0.startup_reopen_s == 60 && two.startup_boot_wait_s == 0 && two.startup_reopen_s == 0 &&
                s1.startup_boot_wait_s == 0 && s1.startup_reopen_s == 30, "startup wait and reopen: a real card only, settable");
+    write(d / "s2.json", R"({"input":{"type":"decklink","device":"0"},"profile":"p","startup":{"routes_file":""}})");
+    expect(s1.inputs[0].decklink_routes_file == (d / "input_routes.json").string() && two.inputs[0].decklink_routes_file.empty() &&
+               service::load_config((d / "s2.json").string()).inputs[0].decklink_routes_file.empty(),
+           "what an input was connected to: kept next to the config, for a real card only, can be turned off");
     write(d / "s2.json", R"({"input":{"path":"x"},"profile":"p","startup":{"reopen_s":-1}})");
     expect(throws(d / "s2.json"), "negative startup time refused");
     write(d / "b9.json", R"({"input":{"path":"x"},"profile":"p","clock":{"ntp_server":"x","interval_s":0}})");

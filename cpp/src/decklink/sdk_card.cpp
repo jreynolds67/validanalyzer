@@ -224,17 +224,63 @@ void prioritize_callback_thread() {
 #endif
 }
 
+struct Stream {
+    Ref<IDeckLinkIPFlow> flow;
+    std::string sdp;   // an output's own; for an input, of the stream routed to it
+    bool sound = false;
+};
+
+// The picture and sound streams of a card's inputs or outputs. None for an
+// SDI card.
+void add_streams(IDeckLinkIPExtensions* ip, bool inputs, std::vector<Stream>& to) {
+    Ref<IDeckLinkIPFlowIterator> it;
+    if (!ip || ip->GetDeckLinkIPFlowIterator(it.out()) != S_OK || !it) return;
+    for (Ref<IDeckLinkIPFlow> f; it->Next(f.out()) == S_OK && f;) {
+        DLInt dir = 0, type = 0;
+        auto attrs = query<IDeckLinkIPFlowAttributes>(f.p, IID_IDeckLinkIPFlowAttributes);
+        if (!attrs || attrs->GetInt(bmdDeckLinkIPFlowDirection, &dir) != S_OK ||
+            attrs->GetInt(bmdDeckLinkIPFlowType, &type) != S_OK ||
+            dir != static_cast<DLInt>(inputs ? bmdDeckLinkIPFlowDirectionInput : bmdDeckLinkIPFlowDirectionOutput) ||
+            (type != static_cast<DLInt>(bmdDeckLinkIPFlowTypeVideo) && type != static_cast<DLInt>(bmdDeckLinkIPFlowTypeAudio)))
+            continue;
+        Stream s;
+        s.sound = type == static_cast<DLInt>(bmdDeckLinkIPFlowTypeAudio);
+        DLString text = nullptr;
+        if (inputs) {
+            if (auto set = query<IDeckLinkIPFlowSetting>(f.p, IID_IDeckLinkIPFlowSetting))
+                set->GetString(bmdDeckLinkIPFlowPeerSDP, &text);
+        } else if (auto st = query<IDeckLinkIPFlowStatus>(f.p, IID_IDeckLinkIPFlowStatus)) {
+            st->GetString(bmdDeckLinkIPFlowSDP, &text);
+        }
+        if (text) s.sdp = take(text);
+        s.flow = std::move(f);
+        to.push_back(std::move(s));
+    }
+}
+
+// A few tries at once.
+bool enable_flow(IDeckLinkIPFlow& f) {
+    for (int i = 0; i < 3; ++i) {
+        if (i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (f.Enable() == S_OK) return true;
+    }
+    return false;
+}
+
 class SdkInput final : public Input, public IDeckLinkInputCallback {
 public:
     SdkInput(Ref<IDeckLinkInput> in, Ref<IDeckLinkStatistics> stats, Ref<IDeckLinkIPExtensions> ip)
         : in_(std::move(in)), stats_(std::move(stats)), ip_(std::move(ip)) {}
     ~SdkInput() override { stop(); }
 
+    void remember(const Routes& r) override { before_ = r; }
+
     void start(const Mode& mode, int channels, CaptureHandler& handler) override {
         ensure_com();
         mode_ = mode;
         channels_ = channels;
         handler_ = &handler;
+        connect_again();
         follow_own_output();
         const BMDDisplayMode dm = bmd_mode(mode);
         BMDDisplayMode actual = dm;  // an enum under MIDL: no int initializer
@@ -291,7 +337,7 @@ public:
                 type != DLInt(bmdDeckLinkIPFlowTypeAudio))
                 continue;
             f->Disable();
-            enable_flow(f, true);
+            enable_or_wait(f, true);
             any = true;
         }
         off_count_ = off_.size();
@@ -299,12 +345,13 @@ public:
         return any;
     }
 
-    bool streams_off() const override { return off_count_ > 0; }
+    bool streams_off() const override { return off_count_ > 0 || unconnected_; }
     bool switch_on() override {
         ensure_com();
+        if (unconnected_) connect_again();
         std::erase_if(off_, [](Off& o) { return o.flow->Enable() == S_OK; });
         off_count_ = off_.size();
-        return off_.empty();
+        return !streams_off();
     }
 
     // IUnknown: owned by this object, not reference counted by the SDK's calls.
@@ -404,46 +451,57 @@ public:
     }
 
 private:
-    struct Stream {
-        Ref<IDeckLinkIPFlow> flow;
-        std::string sdp;   // an output's own; for an input, of the stream routed to it
-    };
-    // The picture and sound streams of every channel of the card (outputs), or
-    // of this one (inputs). None for an SDI card.
+    // The streams of every channel of the card (outputs), or of this one (inputs).
     std::vector<Stream> streams(bool inputs) {
         std::vector<Stream> r;
-        auto add = [&](IDeckLinkIPExtensions* ip) {
-            Ref<IDeckLinkIPFlowIterator> it;
-            if (!ip || ip->GetDeckLinkIPFlowIterator(it.out()) != S_OK || !it) return;
-            for (Ref<IDeckLinkIPFlow> f; it->Next(f.out()) == S_OK && f;) {
-                DLInt dir = 0, type = 0;
-                auto attrs = query<IDeckLinkIPFlowAttributes>(f.p, IID_IDeckLinkIPFlowAttributes);
-                if (!attrs || attrs->GetInt(bmdDeckLinkIPFlowDirection, &dir) != S_OK ||
-                    attrs->GetInt(bmdDeckLinkIPFlowType, &type) != S_OK ||
-                    dir != static_cast<DLInt>(inputs ? bmdDeckLinkIPFlowDirectionInput : bmdDeckLinkIPFlowDirectionOutput) ||
-                    (type != static_cast<DLInt>(bmdDeckLinkIPFlowTypeVideo) && type != static_cast<DLInt>(bmdDeckLinkIPFlowTypeAudio)))
-                    continue;
-                Stream s;
-                DLString text = nullptr;
-                if (inputs) {
-                    if (auto set = query<IDeckLinkIPFlowSetting>(f.p, IID_IDeckLinkIPFlowSetting))
-                        set->GetString(bmdDeckLinkIPFlowPeerSDP, &text);
-                } else if (auto st = query<IDeckLinkIPFlowStatus>(f.p, IID_IDeckLinkIPFlowStatus)) {
-                    st->GetString(bmdDeckLinkIPFlowSDP, &text);
-                }
-                if (text) s.sdp = take(text);
-                s.flow = std::move(f);
-                r.push_back(std::move(s));
-            }
-        };
         if (inputs) {
-            add(ip_.p);
+            add_streams(ip_.p, true, r);
         } else if (ip_) {
             auto it = make_iterator();
             for (Ref<IDeckLink> dl; it && it->Next(dl.out()) == S_OK;)
-                add(query<IDeckLinkIPExtensions>(dl.p, IID_IDeckLinkIPExtensions).p);
+                add_streams(query<IDeckLinkIPExtensions>(dl.p, IID_IDeckLinkIPExtensions).p, false, r);
         }
         return r;
+    }
+
+    // Gives the input a stream's description and switches it on. False: the
+    // card refused the description.
+    bool connect(Stream& s, const std::string& sdp) {
+        auto set = query<IDeckLinkIPFlowSetting>(s.flow.p, IID_IDeckLinkIPFlowSetting);
+        if (!set) return false;
+        s.flow->Disable();
+        const SdkString text(sdp);
+        const bool taken = set->SetString(bmdDeckLinkIPFlowPeerSDP, text.s) == S_OK;
+        if (taken) {
+            DLString back = nullptr;
+            if (set->GetString(bmdDeckLinkIPFlowPeerSDP, &back) == S_OK && back) taken_[sdp] = take(back);
+            s.sdp = sdp;
+        }
+        if (!s.sdp.empty()) enable_or_wait(s.flow, false);
+        return taken;
+    }
+
+    // Measured on the DeckLink IP HD Optical: after a restart of Windows an
+    // input is connected to nothing and off, and stays so (docs/FINDINGS.md 6.23).
+    void connect_again() {
+        const bool told = unconnected_;
+        unconnected_ = false;
+        if (!ip_ || before_ == Routes{}) return;
+        std::vector<Stream> own;
+        bool picture = false, sound = false;
+        for (auto& s : streams(true)) {
+            std::string sdp = s.sound ? before_.audio : before_.video;
+            if (!s.sdp.empty() || sdp.empty()) continue;
+            // Our own output's RTP source numbers are new ones by now.
+            if (own.empty()) own = streams(false);
+            for (const auto& out : own)
+                if (st2110::same_stream(sdp, out.sdp)) sdp = out.sdp;
+            if (connect(s, sdp)) (s.sound ? sound : picture) = true;
+            else unconnected_ = true;
+        }
+        if (!handler_) return;
+        if (picture || sound) handler_->on_status(connected_again(picture, sound));
+        if (unconnected_ && !told) handler_->on_status(kNotConnectedAgain);
     }
 
     // An input that is fed by this card's own output: after a change of the
@@ -459,27 +517,14 @@ private:
                 // was given: no reason to switch the stream every time.
                 if (taken_[out.sdp] == s.sdp && !s.sdp.empty()) continue;
                 if (!s.flow || s.sdp.empty() || s.sdp == out.sdp || !st2110::same_stream(s.sdp, out.sdp)) continue;
-                auto set = query<IDeckLinkIPFlowSetting>(s.flow.p, IID_IDeckLinkIPFlowSetting);
-                if (!set) continue;
-                s.flow->Disable();
-                const SdkString text(out.sdp);
-                const bool taken = set->SetString(bmdDeckLinkIPFlowPeerSDP, text.s) == S_OK;
-                if (taken) {
-                    DLString back = nullptr;
-                    if (set->GetString(bmdDeckLinkIPFlowPeerSDP, &back) == S_OK && back) taken_[out.sdp] = take(back);
-                    s.sdp = out.sdp;
-                }
-                enable_flow(s.flow, false);
-                if (!taken && handler_) handler_->on_status("the card refused the output's new stream description for this input");
+                if (!connect(s, out.sdp) && handler_)
+                    handler_->on_status("the card refused the output's new stream description for this input");
             }
     }
 
-    // A few tries at once; one that is still off then waits for switch_on().
-    void enable_flow(Ref<IDeckLinkIPFlow>& f, bool sound) {
-        for (int i = 0; i < 3; ++i) {
-            if (i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            if (f->Enable() == S_OK) return;
-        }
+    // One that is still off after a few tries waits for switch_on().
+    void enable_or_wait(Ref<IDeckLinkIPFlow>& f, bool sound) {
+        if (enable_flow(*f.p)) return;
         off_.push_back({std::move(f), sound});
         off_count_ = off_.size();
     }
@@ -493,6 +538,8 @@ private:
     std::map<std::string, std::string> taken_;   // follow_own_output(): an output's description, and how this input gave it back
     std::vector<Off> off_;   // streams that should be on
     std::atomic<std::size_t> off_count_{0};
+    Routes before_;                           // remember()
+    std::atomic<bool> unconnected_{false};    // connect_again() was refused
     Ref<IDeckLinkIPExtensions> ip_;   // null: an SDI card
     Mode mode_;
     int channels_ = 0;
@@ -508,7 +555,7 @@ private:
 
 class SdkOutput final : public Output, public IDeckLinkVideoOutputCallback, private TimedSender::Port {
 public:
-    SdkOutput(Ref<IDeckLinkOutput> out, bool ip) : out_(std::move(out)), ip_(ip) {}
+    SdkOutput(Ref<IDeckLinkOutput> out, Ref<IDeckLinkIPExtensions> ip) : out_(std::move(out)), streams_(std::move(ip)), ip_(bool(streams_)) {}
     ~SdkOutput() override {
         stop();
         ensure_com();
@@ -554,6 +601,15 @@ public:
               "EnableAudioOutput (" + std::to_string(channels) + " ch)");
         check(out_->BeginAudioPreroll(), "BeginAudioPreroll");
         enabled_ = true;
+    }
+
+    bool switch_on() override {
+        ensure_com();
+        std::vector<Stream> all;
+        add_streams(streams_.p, false, all);
+        bool on = true;
+        for (auto& s : all) on = enable_flow(*s.flow.p) && on;
+        return on;
     }
 
     void schedule_frame(const std::uint8_t* v210, long row_bytes, std::int64_t k) override {
@@ -829,6 +885,7 @@ private:
     // --- both ways ---
     struct Pending { IDeckLinkVideoFrame* frame; std::int64_t k; };
     Ref<IDeckLinkOutput> out_;
+    Ref<IDeckLinkIPExtensions> streams_;   // null: an SDI card
     const bool ip_;               // an ST 2110 card
     SendMode send_mode_ = SendMode::Auto;
     Mode mode_;
@@ -932,8 +989,7 @@ public:
         ensure_com();
         auto out = query<IDeckLinkOutput>(dl_.p, IID_IDeckLinkOutput);
         if (!out) throw CardError(info_.describe() + " has no playout interface");
-        const bool ip = bool(query<IDeckLinkIPExtensions>(dl_.p, IID_IDeckLinkIPExtensions));
-        return std::make_unique<SdkOutput>(std::move(out), ip);
+        return std::make_unique<SdkOutput>(std::move(out), query<IDeckLinkIPExtensions>(dl_.p, IID_IDeckLinkIPExtensions));
     }
 
 private:

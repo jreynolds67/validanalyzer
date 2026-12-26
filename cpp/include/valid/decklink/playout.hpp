@@ -25,10 +25,12 @@
 #include "valid/gen/live.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -85,6 +87,7 @@ public:
         long long scheduled = 0, displayed = 0, late = 0, dropped = 0;
         std::string error;       // the output has stopped on this; it is started again until it runs
         long long refused = 0;   // pictures the card did not take, one here and there: its last one stays on
+        bool stream_off = false; // it runs, but the card refused to switch its stream on: tried again
         long long reopens = 0;   // times it was started again
         std::string reopen_reason;   // the last time's
         // The QR beacon's T: from the card's output RTP timestamps (PTP),
@@ -113,6 +116,7 @@ private:
     void play(Output& out);          // pre-roll and start, from frame 0
     void close();                    // feeder thread: the output, its counts are kept
     bool open_again();               // feeder thread: the same from the start; false: ends
+    void switch_on(Output& out);     // its stream; stats_.stream_off if the card refuses
     void schedule(std::int64_t k);  // feeder thread only
 
     PlayoutOptions opt_;
@@ -123,6 +127,7 @@ private:
     std::unique_ptr<Output> out_;
     mutable std::mutex out_m_;
     SendStats closed_;                     // counts of the outputs closed so far (out_m_)
+    std::optional<std::chrono::steady_clock::time_point> switch_on_at_;   // the next try, once refused
     int refused_in_a_row_ = 0;
     bool playing_ = false;                 // feeder thread, once it runs
 

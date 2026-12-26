@@ -62,7 +62,7 @@ DeckLinkSource::DeckLinkSource(CaptureOptions opt) : opt_(std::move(opt)) {
             settle_need_ = opt_.reopen_after_start_frames;
         }
         input_ = card_->open_input();
-        input_->start(mode_, opt_.audio_channels, *this);
+        open_input(mode_);
     } catch (const CardError& e) {
         throw source::SourceError(std::string("decklink: ") + e.what());
     }
@@ -466,7 +466,7 @@ void InputGroup::follow(DeckLinkSource& s) {
             s.realign_ = true;   // reopened with the others once it is steady
             s.settle_need_ = kSettleFrames;
         }
-        s.input_->start(m, s.opt_.audio_channels, s);
+        s.open_input(m);
     };
     try {
         open(to);
@@ -610,11 +610,23 @@ void DeckLinkSource::switch_on() {
 void DeckLinkSource::restart() {
     std::lock_guard<std::mutex> one(sound_m_);
     try {
-        input_->start(mode_, opt_.audio_channels, *this);
+        open_input(mode_);
     } catch (const CardError& e) {
         std::lock_guard<std::mutex> lk(m_);
         reopen_error_ = std::string("decklink: reopening the input failed: ") + e.what();
     }
+}
+
+void DeckLinkSource::open_input(const Mode& m) {
+    if (opt_.last_routes) input_->remember(opt_.last_routes(input_id()));
+    input_->start(m, opt_.audio_channels, *this);
+}
+
+std::optional<st2110::CardReport> DeckLinkSource::ip_report() const {
+    auto r = card_->ip_report();
+    if (opt_.note_routes)
+        if (const auto now = routes_of(r); now != Routes{}) opt_.note_routes(input_id(), now);
+    return r;
 }
 
 source::Unit DeckLinkSource::picture(int field) {

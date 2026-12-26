@@ -38,6 +38,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -94,6 +95,13 @@ struct CaptureOptions {
     double rest_s = 30;                 // the first rest of an input that comes and goes (InputGroup::rest)
     const std::atomic<bool>* stop = nullptr;
     std::shared_ptr<Card> card;       // use this card instead of opening `device`
+    // Keeps what each input was last connected to, for a card that forgets it
+    // when Windows restarts (Input::remember). `input` tells a card's inputs
+    // apart. last_routes: before every opening, on the thread that opens it;
+    // note_routes: about once a second while something is connected, from
+    // ip_report()'s.
+    std::function<Routes(const std::string& input)> last_routes;
+    std::function<void(const std::string& input, const Routes& now)> note_routes;
 };
 
 class DeckLinkSource final : public source::Source, private CaptureHandler {
@@ -117,7 +125,7 @@ public:
     // The card's PTP lock and margin, from its status poll; a reading is
     // withheld while unlocked.
     void set_ptp_status(std::optional<bool> locked, std::optional<long long> margin_ns);
-    std::optional<st2110::CardReport> ip_report() const override { return card_->ip_report(); }
+    std::optional<st2110::CardReport> ip_report() const override;
     // Something happened that can leave this input's sound out of place for
     // good without the card saying so (service.cpp: pictures copied slowly
     // to the card's output). Nothing more is delivered until the input was
@@ -186,6 +194,8 @@ private:
     void reset_clock(const std::string& why = {});   // between stop() and start() of the input
     void switch_on();     // streams the card refused to switch on, from next()
     void restart();       // on failure reopen_error_ says why
+    void open_input(const Mode& m);    // input_->start(), throws CardError
+    std::string input_id() const { return dev_.persistent_id.empty() ? dev_.id : dev_.persistent_id; }
     int fields() const { return mode_.progressive ? 1 : 2; }
     void use_mode(const Mode& m);      // holds m_, or before the start: mode_ and what follows from it
     source::Unit picture(int field);   // of current_
