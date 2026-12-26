@@ -1092,6 +1092,7 @@ function draw(s) {
   $("b-refused").classList.toggle("show", !!s.error);
   const out = s.output || {};
   const outBad = out.error ? `The generator output has stopped and is being started again: ${out.error}`
+    : out.stream_off ? "Nothing leaves the generator output: the card refused to switch its stream on. It is tried again every few seconds."
     : out.early_start ? "The generator output may send its pictures one frame early. Restart VALID." : "";
   $("b-output").textContent = outBad;
   $("b-output").classList.toggle("show", !!outBad);
