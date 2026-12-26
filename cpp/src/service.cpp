@@ -1396,7 +1396,9 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 else {
                     // Neither: the switch itself has put the sound somewhere.
                     std::snprintf(b, sizeof b, "the sound came back out of place, at %+.2f ms after %+.2f and %+.2f ms: the inputs are reopened", now->ms, from, to);
-                    l.remember();
+                    // After a reopen already (check_reopened): what is read
+                    // after the next one is believed, or they would go on.
+                    if (!l.moved->doubt) l.remember();
                     l.sound_wrong = true;
                 }
                 lane_event(l, now->at_s, b);

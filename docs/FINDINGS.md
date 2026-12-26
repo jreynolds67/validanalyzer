@@ -1240,7 +1240,10 @@ not put this sound back. One more switch with the input running does: 9 of 9.
    reading comes back about 3 s later than before; there is no extra reopen.
 2. When all channels of such an input come back away from their value before the
    reopen by the same amount, and not by whole blocks (6.19), nothing is LOCKED
-   until one more switch of the sound has shown whether the move is real.
+   until one more switch of the sound has shown whether the move is real. When
+   that switch leaves the sound at a third place, the inputs are reopened once
+   more, a minute after the last such reopen at the soonest, and what is read
+   then is believed, as in 6.19.
 
 **On the card.** Two inputs at 1080p59.94, with VALID's own output and a plant
 source, 98 minutes:
@@ -1254,9 +1257,17 @@ source, 98 minutes:
 | both left alone on the same stream | 15 min | 0 |
 
 In the first hour, which holds all but the starts, 19 520 channel readings were
-LOCKED and every one was at its source's value. The second step was needed once,
-after a reopen in which neither signal had gone: +35.40 ms became +0.78 ms, and
-nothing was LOCKED at the wrong value.
+LOCKED. Every one was at the value of one of the two sources, and at the right
+one at the end of every step; for up to 3 s after a switch the old value can
+still be shown.
+
+The second step was not needed there. It was in the tests of 6.22, three times,
+each after VALID had reopened both inputs because of a sound out of place. One
+input had stayed on its own stream: +35.40 ms became +0.78 ms, and nothing was
+LOCKED at the wrong value. The other two were an input with a plant source's
+picture and our output's sound, and the next part of the test began before they
+had settled. In one of them the second switch did put the sound at a third
+place. That the reopens then end is shown on the mock card only.
 
 ## 6.22 DeckLink IP HD Optical: sound from one source, picture from another (2026-12-25)
 
@@ -1274,11 +1285,13 @@ readings must add up to what they add up to uncrossed.
 **Two plant sources are right,** in all five crossings, and so is each input
 after it is put back. Offsets past 1.6 s are shown as RANGE_WARNING, not LOCKED.
 
-**The card's own output is not,** when it is mixed with another source. Our
-picture with the plant's sound read about 45 ms late every time, on both inputs.
-The plant's picture with our sound read 16 to 37 ms late, another amount from
-time to time, and in 5 of 16 tries the card gave no sound at all. The distance
-itself was taken from each source received whole, to about 2 ms. All readings
+**The card's own output is not,** when it is mixed with another source. The
+sums show that without knowing the distance. With the distance taken from each
+source received whole, our picture with the plant's sound read about 45 ms late,
+the same every time and on both inputs. The plant's picture with our sound read
+roughly 16 to 37 ms late, another amount from time to time, and in 5 of 16 tries
+the card gave no sound at all. How the error splits between the two is
+approximate: the distance is known to a few milliseconds at best. All readings
 were right again once picture and sound came from the same source, and an input
 that stayed on one source kept its value.
 

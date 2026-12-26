@@ -59,7 +59,7 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 - **The card's own output carries RTP timestamps about 4 s old** (6.11). VALID
   does not use them; a receiver that goes by them may have trouble. On this
   card, do not mix that output's sound or picture with another source in one
-  input: such a reading is 16 to 45 ms off (6.22). Two plant sources mix
+  input: such a reading is roughly 16 to 45 ms off (6.22). Two plant sources mix
   correctly.
 - **No long run on the card yet.** The 24 h soak (spec §11 item 1) is still
   to do.

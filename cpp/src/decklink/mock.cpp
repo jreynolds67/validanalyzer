@@ -66,6 +66,7 @@ struct MockCard::State {
     // displace_sound(): at first the card's, ending at a tick; then the signal's.
     long displaced = 0, displaced_signal = 0;
     long after_restart = 0, after_next_restart = 0;   // misplace_restart()
+    long each_restart = 0;         // misplace_restarts()
     long long displaced_until = -1, sound_restarts = 0;
     static constexpr int kMaxCaptures = 4;
     Cap caps[kMaxCaptures];
@@ -389,7 +390,7 @@ public:
         std::lock_guard<std::mutex> lk(s_->m);
         if (!s_->ip) return false;
         ++s_->sound_restarts;
-        s_->after_restart = std::exchange(s_->after_next_restart, 0);
+        s_->after_restart = s_->each_restart ? s_->after_restart + s_->each_restart : std::exchange(s_->after_next_restart, 0);
         s_->displaced_until = s_->tick + std::llround(2.1 * s_->mode.fps());
         if (slot_ >= 0) s_->caps[slot_].silent_until = s_->displaced_until;
         return true;
@@ -595,6 +596,12 @@ void MockCard::misplace_restart(long samples) {
     std::lock_guard<std::mutex> lk(s_->m);
     s_->max_delay_samples = std::max<long long>(s_->max_delay_samples, std::abs(samples));
     s_->after_next_restart = samples;
+}
+
+void MockCard::misplace_restarts(long samples) {
+    std::lock_guard<std::mutex> lk(s_->m);
+    s_->max_delay_samples = std::max<long long>(s_->max_delay_samples, 8 * std::abs(samples));
+    s_->each_restart = samples;
 }
 
 long long MockCard::sound_restarts() const {

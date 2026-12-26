@@ -1019,6 +1019,28 @@ void test_moved_sound(const fs::path& root) {
     right("on the right value, and on no other");
     expect(src.stats().reopens == reopens2 + 1 && card->sound_restarts() == switches2 + 2, "without another reopen");
 
+    // The sound lands somewhere else at every switch: one more reopen, and
+    // what is read then is believed. Not a reopen a minute for ever.
+    const auto reopens3 = src.stats().reopens;
+    cut();
+    card->misplace_restarts(1000);
+    src.distrust("another input was interrupted");
+    expect(until(told("the sound came back out of place")), "a switch that puts it somewhere else again is noticed");
+    cut();
+    expect(until(told("put its sound back in place")), "one more reopen");
+    expect(cut().empty(), "nothing LOCKED in between");
+    expect(until(locked), "then it is believed");
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    expect(src.stats().reopens == reopens3 + 2, "without another reopen");
+    card->misplace_restarts(0);
+    cut();
+    src.distrust("another input was interrupted");
+    expect(until(told("the move is real: it is still there")), "a reopen that puts it right is believed after one more switch");
+    expect(until(locked), "LOCKED again");
+    cut();
+    std::this_thread::sleep_for(std::chrono::seconds(9));
+    right("on the right value");
+
     // Someone changes the source by exactly a block: one reopen, then believed.
     std::this_thread::sleep_for(std::chrono::seconds(52));
     const auto reopens1 = src.stats().reopens;
