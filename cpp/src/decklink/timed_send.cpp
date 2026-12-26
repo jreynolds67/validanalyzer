@@ -113,6 +113,7 @@ SendStats TimedSender::stats() const {
     s.start_us = start_us_;
     s.early_start = early_start_;
     s.first_copy_ms = first_copy_ms_;
+    if (have_sound_) s.sound = SendStats::SoundPlace{sound_mean_ms_, sound_min_ms_, sound_max_ms_};
     switch (why_.load()) {
         case Why::None: break;
         case Why::NoSound: s.restart_reason = "the card ran out of sound"; break;
@@ -202,6 +203,26 @@ void TimedSender::note_time(std::int64_t k, double leaves_us) {
     }
 }
 
+void TimedSender::note_sound(std::int64_t k, double boundary_us) {
+    Clock before, after;
+    if (!port_.clock(before)) return;
+    const std::uint32_t have = port_.audio_buffered();
+    if (!port_.clock(after) || after.now_us - before.now_us > 200) return;   // held up in between
+    const double now_us = (before.now_us + after.now_us) / 2;
+    // Picture k starts leaving with sample S(k), `leaves_` frames after that boundary.
+    const double due = double(k) * 48000 * den_ / num_ + (now_us - boundary_us - leaves_ * period_us_) * 0.048;
+    const double ms = (due - double(audio_next_ - std::int64_t(have))) / 48;
+    place_.min_ms = placed_ ? std::min(place_.min_ms, ms) : ms;
+    place_.max_ms = placed_ ? std::max(place_.max_ms, ms) : ms;
+    place_.mean_ms = (placed_ ? place_.mean_ms : 0) + ms;
+    if (++placed_ < kSoundOver) return;
+    sound_mean_ms_ = place_.mean_ms / placed_;
+    sound_min_ms_ = place_.min_ms;
+    sound_max_ms_ = place_.max_ms;
+    have_sound_ = true;
+    placed_ = 0;
+}
+
 bool TimedSender::wait_for(double at_us, Clock& c) {
     // Sleep to within 1.6 ms, then watch the clock. The host clock ends the
     // wait if the card's clock is stepped back meanwhile. No yielding: it
@@ -253,6 +274,8 @@ void TimedSender::run() {
         ++restarts_;
         picture0_ns_ = 0;
         started = false;
+        have_sound_ = false;
+        placed_ = 0;
         if (port_.reopen()) return true;
         fail("the card refused to start its output again (" + stats().restart_reason + ")");
         return false;
@@ -325,6 +348,7 @@ void TimedSender::run() {
         const bool ok = port_.send(p.frame);
         const double copy_ms = std::chrono::duration<double, std::milli>(Host::now() - t0).count();
         note_time(k, at - at_us_ + leaves_ * period_us_);
+        note_sound(k, at - at_us_);
         if (first && ok) {
             first_copy_ms_ = copy_ms;
             early_start_ = leaves_ > 1 && c.now_us + 1000 * copy_ms < at - at_us_ + period_us_ - kEdgeUs;
