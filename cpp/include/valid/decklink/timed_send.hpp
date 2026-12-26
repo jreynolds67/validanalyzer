@@ -64,12 +64,6 @@ struct SendStats {
     long long slow_copies = 0;     // the card took over kSlowCopyMs
     double worst_copy_ms = 0;
     double worst_late_ms = 0;      // furthest past the chosen moment, of those sent
-    // How much later the sound leaves the card's buffer than its place beside
-    // the picture: the sound written less what the buffer still holds, against
-    // the frame clock. A constant is the card's own; a change is a slip. Over
-    // the last kSoundOver pictures; nullopt before those.
-    struct SoundPlace { double mean_ms = 0, min_ms = 0, max_ms = 0; };
-    std::optional<SoundPlace> sound;
     void add(const SendStats& o) {   // the counts of an output before this one
         sent += o.sent;
         missed_slots += o.missed_slots;
@@ -116,7 +110,6 @@ class TimedSender {
 public:
     static constexpr double kSlowCopyMs = 5.4;       // sound was damaged by copies of 5.8 ms and up
     static constexpr int kAudioAheadFrames = 4;      // sound kept in the card (67 ms at 59.94)
-    static constexpr int kSoundOver = 120;           // pictures to a SoundPlace (2 s at 59.94)
     static constexpr int kMinPreroll = 8;            // pictures queued ahead that this needs
     static constexpr std::size_t kMaxQueued = 1024;  // and the most it takes
 
@@ -186,7 +179,6 @@ private:
     std::int64_t sample_of(std::int64_t k) const { return k * 48000 * den_ / num_; }
     void note_time(std::int64_t k, double leaves_us);   // picture k starts leaving then, on the card's clock
     bool wait_for(double at_us, Clock& c);
-    void note_sound(std::int64_t k, double boundary_us);   // picture k was sent in the frame that began then
 
     Port& port_;
     const int num_, den_, channels_;
@@ -212,10 +204,6 @@ private:
     std::atomic<long long> sent_{0}, missed_{0}, starved_{0}, restarts_{0}, slow_{0};
     std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0}, start_us_{0}, first_copy_ms_{0};
     std::atomic<bool> early_start_{false};
-    SendStats::SoundPlace place_;                    // sender's: the one being gathered, a sum for its mean
-    int placed_ = 0;                                 // pictures in it
-    std::atomic<double> sound_mean_ms_{0}, sound_min_ms_{0}, sound_max_ms_{0};
-    std::atomic<bool> have_sound_{false};
     std::atomic<Why> why_{Why::None};
     std::thread thread_, returner_;
 };

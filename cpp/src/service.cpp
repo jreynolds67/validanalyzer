@@ -1547,8 +1547,6 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("slow_copies", st.send.slow_copies).add("worst_copy_ms", st.send.worst_copy_ms, 2)
                 .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0)
                 .add("first_copy_ms", st.send.first_copy_ms, 2).add("early_start", st.send.early_start);
-        if (const auto& p = st.send.sound; st.send.timed && p)   // the sound's place in the card's buffer
-            o.add("sound_ms", p->mean_ms, 3).add("sound_min_ms", p->min_ms, 3).add("sound_max_ms", p->max_ms, 3);
         return o.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).

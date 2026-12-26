@@ -267,32 +267,6 @@ void test_early_start() {
     CHECK(early(k1080p59, 4, 3.2, 100) == 0);
 }
 
-// The card's sound slips against its picture without a word: the place of the
-// sound in its buffer moves by as much, and by nothing before.
-void test_slip(const Fmt& f) {
-    for (int i = 0; i < 4; ++i) {           // a restart on a busy host starts the place anew: again
-        Rig r(30, f);
-        const int over_ms = int(2.3 * TimedSender::kSoundOver * f.period_us() / 1000);
-        run_ms(over_ms);
-        const auto before = r.snd.stats();
-        {
-            std::lock_guard<std::mutex> lk(r.card.m);
-            r.card.play_from_us += 30580;
-        }
-        run_ms(over_ms);
-        const auto after = r.snd.stats();
-        r.end();
-        if (after.restarts > 0) { CHECK(i < 3); continue; }
-        CHECK(before.sound && after.sound);
-        if (!before.sound || !after.sound) return;
-        std::printf("  the sound's place %.3f ms (%.3f to %.3f), after a slip of 30.58 ms %.3f ms\n", before.sound->mean_ms,
-                    before.sound->min_ms, before.sound->max_ms, after.sound->mean_ms);
-        CHECK(before.sound->max_ms - before.sound->min_ms < 1.0);
-        CHECK(std::abs(after.sound->mean_ms - before.sound->mean_ms - 30.58) < 0.5);
-        return;
-    }
-}
-
 void test_missed_slot(const Fmt& f) {
     Rig r(30, f);
     run_ms(400);
@@ -399,8 +373,6 @@ int main() {
     test_plain(k29, "1080p29.97");
     test_plain(k23, "1080p23.98");
     test_early_start();
-    test_slip(k1080p59);
-    test_slip(k720p59);
     test_missed_slot(k1080p59);
     test_missed_slot(k25);
     test_starved();
