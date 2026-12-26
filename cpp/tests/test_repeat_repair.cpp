@@ -38,6 +38,14 @@ std::vector<double> with_repeats(const std::vector<double>& x, int ch, const std
         std::copy_n(x.begin() + std::ptrdiff_t((p - kDistance) * ch), kPacket * ch, y.begin() + std::ptrdiff_t(p * ch));
     return y;
 }
+// The first `early` channels one sample ahead of the rest, as at some openings.
+std::vector<double> split(const std::vector<double>& x, int ch, int early) {
+    auto y = x;
+    const std::size_t n = x.size() / std::size_t(ch);
+    for (std::size_t i = 0; i + 1 < n; ++i)
+        for (int c = 0; c < early; ++c) y[i * ch + c] = x[(i + 1) * ch + c];
+    return y;
+}
 struct Result {
     std::vector<double> x;
     bool times_ok = true;
@@ -90,6 +98,29 @@ int main() {
     {
         const auto r = run(clean, 16, 0);
         expect(r.repaired == 0 && r.x == clean, "clean audio: nothing repaired, bit for bit the same");
+    }
+    for (int early : {2, 4, 10, 14}) {  // The card gave these channels one sample ahead of the rest.
+        const auto want = split(clean, 16, early);
+        const auto in = split(faulty, 16, early);
+        for (std::size_t sizes : {std::size_t(0), std::size_t(5)}) {
+            const auto r = run(in, 16, sizes, 3);
+            const std::string s = "first " + std::to_string(early) + " channels one sample ahead, " + (sizes ? "small blocks" : "800/801");
+            expect(r.repaired == (long long)at.size(), s + ": " + std::to_string(r.repaired) + " of " + std::to_string(at.size()) + " repaired");
+            expect(r.x.size() == want.size() && r.times_ok && worst(r.x, want) < 0.002, s + ": redrawn, times exact");
+        }
+        const auto c = run(want, 16, 0);
+        expect(c.repaired == 0 && c.x == want, "the same, clean: left alone");
+    }
+    {   // Some channels silent: the repeat shows in the others only, and counts once.
+        auto quiet = clean;
+        for (std::size_t i = 0; i < quiet.size() / 16; ++i)
+            for (int c : {0, 1, 2, 3, 12, 13, 14, 15}) quiet[i * 16 + c] = 0;
+        for (int early : {0, 2, 8}) {
+            const auto want = split(quiet, 16, early);
+            const auto r = run(split(with_repeats(quiet, 16, at), 16, early), 16, 0);
+            expect(r.repaired == (long long)at.size() && worst(r.x, want) < 0.002,
+                   "silent channels, first " + std::to_string(early) + " ahead: " + std::to_string(r.repaired) + " of " + std::to_string(at.size()));
+        }
     }
     {   // Silence inside a tone and tone inside a gap, as seen on the SPG9000.
         const std::vector<std::size_t> g = {40000 + 300, 44800 + 306, 88000 + 1200};

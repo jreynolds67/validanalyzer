@@ -93,12 +93,25 @@ FrequencyEstimate estimate_frequency(std::span<const double> x, int fs) {
     const double f_coarse = (static_cast<double>(peak) + delta) * fs / static_cast<double>(n);
 
     const auto analytic = dsp::hilbert(seg);
+    // The phase follows the mean of each 5 ms, not the sample before: a
+    // single bad sound packet (0.125 ms) can turn the phase the long way
+    // round, and unwrapped sample by sample every one after it is then a
+    // whole turn out, which reads up to 0.4 Hz wrong.
+    const std::size_t block = std::max<std::size_t>(1, static_cast<std::size_t>(fs / 200));
+    std::vector<double> track(n / block + 1);
+    for (std::size_t b = 0; b < track.size(); ++b) {
+        const std::size_t from = std::min(b * block, n - std::min(block, n)), to = std::min(from + block, n);
+        dsp::cplx sum{};
+        for (std::size_t k = from; k < to; ++k) sum += analytic[k] * demod(f_coarse, static_cast<double>(k) / fs);
+        track[b] = std::arg(sum);
+    }
+    dsp::unwrap(track);
     std::vector<double> t(n), residual(n);
     for (std::size_t k = 0; k < n; ++k) {
         t[k] = static_cast<double>(k) / fs;
         residual[k] = std::arg(analytic[k] * demod(f_coarse, t[k]));
+        residual[k] += 2 * kPi * std::round((track[k / block] - residual[k]) / (2 * kPi));
     }
-    dsp::unwrap(residual);
     const auto line = dsp::polyfit1(t, residual);
     const double f_fine = f_coarse + line.slope / (2 * kPi);
 

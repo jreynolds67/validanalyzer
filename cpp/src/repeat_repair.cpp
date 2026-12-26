@@ -5,22 +5,48 @@
 
 namespace valid::repair {
 
-bool RepeatRepair::equals_past(std::size_t i) const {
-    const double* a = raw_.data() + i * ch_;
-    return std::equal(a, a + ch_, a - kDistance * ch_);
+bool RepeatRepair::same(std::size_t i, std::size_t c) const {
+    return raw_[i * ch_ + c] == raw_[(i - kDistance) * ch_ + c];
 }
 
-bool RepeatRepair::differs_clearly(std::size_t from) const {
-    const double* a = raw_.data() + from * ch_;
-    for (std::size_t k = 0; k < kPacket * ch_; ++k)
-        if (std::abs(a[k] - *(a + k - kDistance * ch_)) > kClearDifference) return true;
+bool RepeatRepair::differs_clearly(std::size_t from, std::size_t ahead) const {
+    for (std::size_t c = 0; c < ch_; ++c) {
+        const double* a = raw_.data() + (from + (c >= ahead)) * ch_ + c;
+        for (std::size_t k = 0; k < kPacket; ++k)
+            if (std::abs(a[k * ch_] - *(a + k * ch_ - kDistance * ch_)) > kClearDifference) return true;
+    }
     return false;
 }
 
+// Sample i against the past. With n channels ahead, the first n must be equal
+// at i - 1 and the rest at i; n = all of them is every channel at i - 1.
+void RepeatRepair::scan(std::size_t i) {
+    std::size_t lead = 0, tail = 0;
+    while (lead < ch_ && same(i, lead)) ++lead;
+    if (lead == ch_) tail = ch_;
+    else while (same(i, ch_ - 1 - tail)) ++tail;
+    if (running_ || lead_ + tail >= ch_) {
+        running_ = false;
+        // From all alike down: a repeat in silence on some channels fits
+        // several numbers, and any of them covers it.
+        for (std::size_t n = ch_; n > 0; --n) {
+            if (n <= lead_ && ch_ - n <= tail) {
+                ++run_[n];
+                running_ = true;
+                continue;
+            }
+            if (run_[n] == kPacket && i > kDistance + 3 * kPacket) candidates_.push_back({i - 1 - kPacket, n});
+            run_[n] = 0;
+        }
+    }
+    lead_ = lead;
+}
+
 // Cubic through the two samples on each side (Hermite, end slopes from them).
-void RepeatRepair::redraw(std::size_t p) {
+void RepeatRepair::redraw(const Repeat& r) {
     constexpr double span = double(kPacket + 1);
     for (std::size_t c = 0; c < ch_; ++c) {
+        const std::size_t p = r.start + (c >= r.ahead);
         auto at = [&](std::size_t i) -> double& { return out_[i * ch_ + c]; };
         const double y0 = at(p - 1), y1 = at(p + kPacket);
         const double m0 = (y0 - at(p - 2)) * span, m1 = (at(p + kPacket + 1) - y1) * span;
@@ -46,19 +72,15 @@ void RepeatRepair::push(std::span<const double> in, int channels, double t_s, do
     next_t_ = t_s + double(n) / fs_;
 
     // A run needs a full packet and its past in front of it.
-    for (scanned_ = std::max(scanned_, std::min(frames_, kDistance + kPacket)); scanned_ < frames_; ++scanned_) {
-        if (equals_past(scanned_)) {
-            ++run_;
-            continue;
-        }
-        if (run_ == kPacket && scanned_ >= kDistance + 3 * kPacket) candidates_.push_back(scanned_ - kPacket);
-        run_ = 0;
-    }
+    run_.resize(ch_ + 1);
+    for (scanned_ = std::max(scanned_, std::min(frames_, kDistance + kPacket)); scanned_ < frames_; ++scanned_) scan(scanned_);
     std::size_t decided = 0;
-    for (; decided < candidates_.size() && candidates_[decided] + 2 * kPacket <= frames_; ++decided) {
-        const std::size_t p = candidates_[decided];
-        if (!differs_clearly(p - kPacket) || !differs_clearly(p + kPacket)) continue;
-        redraw(p);
+    for (; decided < candidates_.size() && candidates_[decided].start + 2 * kPacket + 1 <= frames_; ++decided) {
+        const Repeat& r = candidates_[decided];
+        if (last_ && r.start < last_ + kPacket) continue;  // the same one, seen with another number ahead
+        if (!differs_clearly(r.start - kPacket, r.ahead) || !differs_clearly(r.start + kPacket, r.ahead)) continue;
+        redraw(r);
+        last_ = r.start;
         ++repaired_;
     }
     candidates_.erase(candidates_.begin(), candidates_.begin() + static_cast<std::ptrdiff_t>(decided));
@@ -78,7 +100,8 @@ void RepeatRepair::push(std::span<const double> in, int channels, double t_s, do
         frames_ -= cut;
         sent_ -= cut;
         scanned_ -= cut;
-        for (auto& p : candidates_) p -= cut;
+        for (auto& r : candidates_) r.start -= cut;
+        last_ = last_ > cut ? last_ - cut : 0;
     }
 }
 
@@ -89,7 +112,9 @@ void RepeatRepair::flush(const Sink& sink) {
     raw_.clear();
     out_.clear();
     candidates_.clear();
-    ch_ = frames_ = sent_ = scanned_ = run_ = 0;
+    run_.clear();
+    running_ = false;
+    ch_ = frames_ = sent_ = scanned_ = lead_ = last_ = 0;
 }
 
 }  // namespace valid::repair

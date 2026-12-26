@@ -932,6 +932,20 @@ The Status tab shows the count, and a steadily rising one is normal. Sound
 that itself repeats every 64 ms, such as a steady 1 kHz tone, hides the
 fault, so it is left alone there.
 
+**At some openings the first channels are one sample ahead.** (2026-12-26) At
+about 1 opening in 40 the card gives the first 2 to 14 channels one sample
+(0.02 ms) ahead of the rest, until the input is opened again. A repeat then
+starts one sample earlier on them too. The repair wanted all channels to
+repeat at the same samples, so it repaired nothing: in one night's log 6 of 6
+such openings on a plant source counted no repairs, against 1 of 231 others.
+Each old packet left in can turn the tone's phase the long way round, and the
+tone then read up to 0.3 Hz too high or was refused. Some channels locked up to
+80 s late; the values shown were right to that sample. The repair now finds how many channels
+are ahead, and the tone's frequency (`estimate_frequency`) follows the mean
+phase of each 5 ms, so one packet cannot turn it. In a simulation 0 of 96
+packets were repaired before with 4 or 8 channels ahead. The one-sample shift itself is the
+card's and stays; which side of it is right is not known.
+
 **A late callback loses a frame of sound.** When the PC is busy the SDK's
 callback can run late. The next one follows about 1 ms later with a picture
 and no sound, and that sound (800 or 801 samples) never comes. A small
