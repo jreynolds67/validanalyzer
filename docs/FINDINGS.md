@@ -1374,6 +1374,44 @@ picture and sound kept coming and all 16 channels stayed LOCKED.
 **Not known:** a cold start with the power off, and whether mixed sources
 (6.22) read right now that the timestamps are.
 
+## 6.24 DeckLink IP HD Optical: the card's clock is stepped (2026-12-26)
+
+The card was taken off the network three times, for 20 s, 80 s and about 5
+minutes, while VALID ran. When it was back, it set the clock of its output
+anew, by whole pictures:
+
+| Off the network | Steps of the clock |
+|---|---|
+| 20 s | -89 pictures |
+| 80 s | -53 pictures |
+| about 5 minutes | -46 pictures, and -3 about four seconds later |
+
+VALID started picture and sound again together after the large steps. The one
+of 3 pictures it did not notice: it took anything up to three pictures back,
+or four forward, for a wait or for missed slots. The pictures follow the
+card's clock and the sound already in the card does not, so the picture
+stayed 50 ms late against the sound, LOCKED at -49.3 ms, until VALID was
+started again.
+
+Now the sender compares the card's clock with the PC's steady clock each time
+it reads it. On the card the two agree within 0.084 ms from one reading to
+the next (46 minutes, the steps aside). A step of 0.5 ms or more, either way,
+starts picture and sound again together, and both inputs are reopened.
+Smaller ones from 0.2 ms are logged, and count once they add up to 0.5 ms. A
+PC that is held up is not taken for a step. Status: `output.clock_steps` and
+`output.clock_step_ms`.
+
+**Latency is not touched.** The clock the inputs stamp their pictures with is
+another one: it did not move at any of the four steps.
+
+**The RTP timestamps** (6.22) are set anew with the clock, and were right each
+time. The card said its PTP was locked all through the 20 s without a
+network, so that report does not show a short loss.
+
+**Not known:** what a step does to received sound while an input has a
+signal. In these tests both inputs had lost theirs, and the inputs are
+reopened to be safe. Without a generator output nothing watches the clock.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
@@ -1392,7 +1430,7 @@ picture and sound kept coming and all 16 channels stayed LOCKED.
   constant. No 50 Hz reference material is currently available to
   characterize against, so 25 and 50 Hz are not offered (2026-12-25).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
-  §6.23, under "not known" and "not covered".
+  §6.24, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
   tagged as interlaced reads 8.35 ms low (sound early): half a field pair,

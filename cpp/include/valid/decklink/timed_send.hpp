@@ -16,9 +16,9 @@
 // outside the clean moments damages sound, one sent after the boundary would
 // show a frame late.
 // Sound is one continuous stream, started so that it leaves with the first
-// picture. If the card runs out of it, or slots are lost for longer than its buffer lasts,
-// sound and picture are started again together: the card gives no other way
-// to place sound in time in this mode.
+// picture. If the card runs out of it, slots are lost for longer than its buffer lasts,
+// or the card's clock is stepped (ClockWatch), sound and picture are started
+// again together: the card gives no other way to place sound in time in this mode.
 //
 // The sender's thread takes no lock and allocates nothing: an ordinary
 // thread that is put aside by a busy PC while it holds a lock would hold up
@@ -52,6 +52,24 @@ struct SendTiming {
 // nullopt: not measured, leave the format on scheduled playback.
 std::optional<SendTiming> send_timing(const std::string& mode_name);
 
+// Finds steps of the card's clock by the host's steady clock. The DeckLink
+// IP HD Optical sets its output clock anew after its network was gone, by
+// whole pictures, up to twice within seconds (docs/FINDINGS.md 6.24). The
+// pictures follow that clock, the sound already in the card does not.
+class ClockWatch {
+public:
+    static constexpr double kSureUs = 200;   // smaller steps are not told from noise (84 us at most on the card)
+    // The card's clock said card_us, at some moment between the host times
+    // before_us and after_us. The size of a step since the last call that
+    // was read as closely, forward positive; 0: none. Never a step for a
+    // thread that was put aside, however long.
+    double read(double before_us, double after_us, double card_us);
+
+private:
+    bool known_ = false;
+    double lo_ = 0, hi_ = 0, at_us_ = 0;     // card less host, and when
+};
+
 // Counts since the output started.
 struct SendStats {
     bool timed = false;            // false: scheduled playback, the rest is 0
@@ -62,6 +80,8 @@ struct SendStats {
     long long restarts = 0;        // sound and picture started again together
     std::string restart_reason;    // the last one's
     long long slow_copies = 0;     // the card took over kSlowCopyMs
+    long long clock_steps = 0;     // of the card's clock, those too small to act on included
+    double clock_step_ms = 0;      // the last one, forward positive
     double worst_copy_ms = 0;
     double worst_late_ms = 0;      // furthest past the chosen moment, of those sent
     void add(const SendStats& o) {   // the counts of an output before this one
@@ -71,6 +91,8 @@ struct SendStats {
         restarts += o.restarts;
         if (restart_reason.empty()) restart_reason = o.restart_reason;
         slow_copies += o.slow_copies;
+        if (clock_steps == 0) clock_step_ms = o.clock_step_ms;
+        clock_steps += o.clock_steps;
         worst_copy_ms = std::max(worst_copy_ms, o.worst_copy_ms);
         worst_late_ms = std::max(worst_late_ms, o.worst_late_ms);
     }
@@ -109,6 +131,7 @@ private:
 class TimedSender {
 public:
     static constexpr double kSlowCopyMs = 5.4;       // sound was damaged by copies of 5.8 ms and up
+    static constexpr double kClockStepUs = 500;      // picture and sound this far apart are started again
     static constexpr int kAudioAheadFrames = 4;      // sound kept in the card (67 ms at 59.94)
     static constexpr int kMinPreroll = 8;            // pictures queued ahead that this needs
     static constexpr std::size_t kMaxQueued = 1024;  // and the most it takes
@@ -179,6 +202,8 @@ private:
     std::int64_t sample_of(std::int64_t k) const { return k * 48000 * den_ / num_; }
     void note_time(std::int64_t k, double leaves_us);   // picture k starts leaving then, on the card's clock
     bool wait_for(double at_us, Clock& c);
+    bool read_clock(Clock& c);     // port_.clock(), watched for steps
+    bool stepped() const;          // since picture and sound were started
 
     Port& port_;
     const int num_, den_, channels_;
@@ -194,6 +219,8 @@ private:
     std::atomic<std::int64_t> audio_end_{0};         // one past the last sample pushed
     bool have_audio_ = false;                        // caller's thread
     std::int64_t audio_next_ = 0;                    // sender's: next sample for the card
+    ClockWatch watch_;                               // sender's
+    double stepped_us_ = 0;                          // sender's: the card's clock, since picture and sound were started
 
     std::atomic<bool> quit_{false}, ended_{false};
     std::atomic<bool> failed_{false};
@@ -201,8 +228,8 @@ private:
     // Host time (ns) at which picture 0 started leaving, by the last send;
     // 0: not running.
     std::atomic<std::int64_t> picture0_ns_{0};
-    std::atomic<long long> sent_{0}, missed_{0}, starved_{0}, restarts_{0}, slow_{0};
-    std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0}, start_us_{0}, first_copy_ms_{0};
+    std::atomic<long long> sent_{0}, missed_{0}, starved_{0}, restarts_{0}, slow_{0}, clock_steps_{0};
+    std::atomic<double> worst_copy_ms_{0}, worst_late_ms_{0}, start_us_{0}, first_copy_ms_{0}, clock_step_ms_{0};
     std::atomic<bool> early_start_{false};
     std::atomic<Why> why_{Why::None};
     std::thread thread_, returner_;

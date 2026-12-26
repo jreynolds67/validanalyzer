@@ -7,6 +7,8 @@
 //   - a slot missed drops its picture, and the rest stay in place;
 //   - a feeder that falls behind loses pictures, not the place;
 //   - sound running out, or a long stall, starts both again together;
+//   - a step of the card's clock, either way, does the same; a tiny one is
+//     only counted;
 //   - every picture handed over comes back exactly once;
 //   - stop() while waiting returns, a refused card reports an error.
 #include "valid/decklink/card.hpp"
@@ -71,11 +73,13 @@ struct FakeCard final : TimedSender::Port {
     std::int64_t first_sample = -1, next_sample = -1, written = 0;
     bool broken_order = false;
     double play_from_us = 0;
-    std::int64_t sound_slot = 0;       // frame of the first write
+    double sound_leaves_us = 0;        // host time the first sample leaves
     int opened = 0;
     std::atomic<int> stall_ms{0};      // the next send takes this long
     std::atomic<bool> refuse{false}, no_clock{false};
 
+    std::atomic<double> stepped_us{0};   // the frame clock is set anew; the sound plays on
+    double card_us() const { return now_us() + stepped_us; }
     double now_us() const { return std::chrono::duration<double, std::micro>(Host::now() - t0).count() + 5e6; }
     std::int64_t left() const {        // holds m
         if (written == 0) return 0;
@@ -87,7 +91,7 @@ struct FakeCard final : TimedSender::Port {
 #endif
     bool clock(TimedSender::Clock& c) override {
         if (no_clock) return false;
-        c.now_us = now_us();
+        c.now_us = card_us();
         c.boundary_us = std::floor(c.now_us / kPeriod) * kPeriod;
         return true;
     }
@@ -95,9 +99,10 @@ struct FakeCard final : TimedSender::Port {
     bool send(void* f) override {
         {
             std::lock_guard<std::mutex> lk(m);
-            const double t = now_us();
+            const double t = card_us();
             const std::int64_t slot = std::int64_t(std::floor(t / kPeriod));
-            const double played = double(slot + fmt.timing.leaves - sound_slot - 2) * kPeriod * 0.048;
+            const double leaves_us = double(slot + fmt.timing.leaves) * kPeriod - stepped_us;
+            const double played = (leaves_us - sound_leaves_us) * 0.048;
             shown.push_back({slot, std::int64_t(reinterpret_cast<std::intptr_t>(f)) - 1, (t - slot * kPeriod) / 1000,
                              double(first_sample) + played, opened});
         }
@@ -112,7 +117,7 @@ struct FakeCard final : TimedSender::Port {
             if (next_sample < 0) {
                 first_sample = s[i * kCh];
                 play_from_us = now_us();
-                sound_slot = std::int64_t(std::floor(play_from_us / kPeriod));
+                sound_leaves_us = (std::floor((play_from_us + stepped_us) / kPeriod) + 2) * kPeriod - stepped_us;
             }
             next_sample = s[i * kCh] + 1;
         }
@@ -322,6 +327,62 @@ void test_long_stall(const Fmt& f) {
     }
 }
 
+void test_clock_watch() {
+    decklink::ClockWatch w;
+    CHECK(w.read(1000, 1010, 500005) == 0);                  // the first
+    CHECK(w.read(17000, 17010, 516005) == 0);
+    CHECK(std::abs(w.read(34000, 34010, 482955) + 50050) < 100);    // back 50.05 ms
+    CHECK(w.read(50000, 50010, 498955) == 0);                // and on from there
+    CHECK(std::abs(w.read(67000, 67010, 532305) - 16350) < 100);    // forward
+    CHECK(w.read(84000, 134000, 549400) == 0);               // put aside while reading: can't say
+    CHECK(std::abs(w.read(135000, 135010, 600705) - 400) < 100);    // but the next one sees it
+    CHECK(w.read(136000, 136010, 601605) == 0);              // 0.1 ms: noise
+    // 10 ppm of drift, seldom looked at.
+    decklink::ClockWatch d;
+    for (double t = 0; t < 3.6e9; t += 5e6) CHECK(d.read(t, t + 10, t * (1 - 1e-5)) == 0);
+}
+
+// The card's clock is stepped by so many pictures. The pictures follow it and
+// the sound does not: only starting both again puts them together.
+void test_clock_step(const Fmt& f, const char* name) {
+    for (const double n : {-53.0, -4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 5.0, -0.1, 0.1}) {
+        Rig r(30, f);
+        run_ms(400);
+        r.card.stepped_us = n * f.period_us();
+        run_ms(900 + int(4 * f.period_us() / 1000));
+        const auto st = r.snd.stats();
+        r.end();
+        std::lock_guard<std::mutex> lk(r.card.m);
+        const auto& s = r.card.shown.back();
+        const double apart_ms = (s.sample - double(f.S(s.k))) / 48.0;
+        std::printf("  %s, clock stepped %+.1f pictures: %lld restart(s), then %.2f ms apart\n", name, n, (long long)st.restarts, apart_ms);
+        CHECK(st.restarts >= 1 && s.opened >= 1);
+        CHECK(st.clock_steps == 1 && std::abs(st.clock_step_ms - n * f.period_us() / 1000) < 0.5);
+        CHECK(std::abs(apart_ms) < 0.05);
+        CHECK(!r.card.broken_order);
+    }
+}
+
+void test_small_clock_step() {
+    // Too little to act on, until it adds up. A busy host (CI) can bring a
+    // restart of its own: one run of four must go through without.
+    for (int i = 0; i < 4; ++i) {
+        Rig r;
+        run_ms(300);
+        r.card.stepped_us = 350;
+        run_ms(300);
+        const auto one = r.snd.stats();
+        if (one.restarts > 0) { CHECK(i < 3); continue; }
+        CHECK(one.clock_steps == 1 && std::abs(one.clock_step_ms - 0.35) < 0.1);
+        r.card.stepped_us = 700;
+        run_ms(400);
+        const auto two = r.snd.stats();
+        CHECK(two.clock_steps == 2 && two.restarts >= 1);
+        check_all_back(r);
+        break;
+    }
+}
+
 void test_stop_and_failure() {
     {   // stop with nothing to send
         FakeCard card;
@@ -378,6 +439,11 @@ int main() {
     test_starved();
     test_long_stall(k1080p59);
     test_long_stall(k25);
+    test_clock_watch();
+    test_clock_step(k1080p59, "1080p59.94");
+    test_clock_step(k720p59, "720p59.94");
+    test_clock_step(k25, "1080p25");
+    test_small_clock_step();
     test_stop_and_failure();
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all timed sending tests passed\n");

@@ -1546,7 +1546,8 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 .add("starved", st.send.starved).add("restarts", st.send.restarts)
                 .add("slow_copies", st.send.slow_copies).add("worst_copy_ms", st.send.worst_copy_ms, 2)
                 .add("worst_late_ms", st.send.worst_late_ms, 2).add("start_us", st.send.start_us, 0)
-                .add("first_copy_ms", st.send.first_copy_ms, 2).add("early_start", st.send.early_start);
+                .add("first_copy_ms", st.send.first_copy_ms, 2).add("early_start", st.send.early_start)
+                .add("clock_steps", st.send.clock_steps).add("clock_step_ms", st.send.clock_step_ms, 3);
         return o.str();
     };
     // Transport timing against the PTP frame grid (valid/transport.hpp).
@@ -1979,6 +1980,21 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (st.send.restarts > out_seen.send.restarts)
             event(stream_t, "generator out: picture and sound started again together, " + st.send.restart_reason + " (" +
                                 std::to_string(st.send.restarts) + " in total)");
+        // Rare: after the card's network was gone. The inputs of the DeckLink
+        // IP HD Optical keep a clock of their own, but what a step does to
+        // the sound they receive is not known, so it is put in place again.
+        if (st.send.clock_steps > out_seen.send.clock_steps) {
+            const bool acted = st.send.restarts > out_seen.send.restarts ||
+                               std::fabs(st.send.clock_step_ms) * 1000 >= decklink::TimedSender::kClockStepUs;
+            char b[200];
+            std::snprintf(b, sizeof b, "generator out: the card's clock was stepped by %+.2f ms (%lld in total)%s", st.send.clock_step_ms,
+                          st.send.clock_steps, acted ? "" : ", too little to start picture and sound again");
+            event(stream_t, b);
+            if (acted)
+                for (auto& l : lanes)
+                    if (auto* card = dynamic_cast<decklink::DeckLinkSource*>(l->src))
+                        card->distrust("the card's clock was stepped, which can put received sound out of place");
+        }
         // Seen on the DeckLink IP HD Optical with two inputs: copies held up
         // for seconds (a Windows service working on memory) tore the received
         // sound, which then stayed out of place until the input was reopened.

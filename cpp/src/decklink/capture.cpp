@@ -354,6 +354,9 @@ void DeckLinkSource::distrust(const std::string& why, bool launch) {
         resetting_ = true;
         resetting_from_ = std::chrono::steady_clock::now();
     }
+    // One without a signal is reopened when that comes back, and must count
+    // as the one that lost it (InputGroup::reopen).
+    if (in_no_signal_ && !launch) return;
     if (!realign_) {
         push_discontinuity(why, next_time_, mode_.fps_num);
         settle_need_ = kDistrustFrames;

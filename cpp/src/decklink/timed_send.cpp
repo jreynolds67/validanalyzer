@@ -38,6 +38,22 @@ std::optional<SendTiming> send_timing(const std::string& mode_name) {
     return std::nullopt;
 }
 
+double ClockWatch::read(double before_us, double after_us, double card_us) {
+    const double lo = card_us - after_us, hi = card_us - before_us;
+    // The two clocks differ by some 10 ppm.
+    const double drift = 1e-4 * (after_us - at_us_);
+    double step = 0;
+    if (known_ && (lo > hi_ + drift + kSureUs || hi < lo_ - drift - kSureUs)) step = (lo + hi - lo_ - hi_) / 2;
+    // A looser reading would hide a small step from the next one.
+    if (!known_ || step != 0 || hi - lo <= hi_ - lo_ + drift) {
+        known_ = true;
+        lo_ = lo;
+        hi_ = hi;
+        at_us_ = after_us;
+    }
+    return step;
+}
+
 TimedSender::TimedSender(Port& port, int fps_num, int fps_den, int channels, SendTiming timing, DoneFn done)
     : port_(port), num_(fps_num), den_(fps_den), channels_(channels), period_us_(1e6 * fps_den / fps_num),
       at_us_(timing.at_ms * 1000.0), late_ms_(timing.late_ms), leaves_(timing.leaves),
@@ -108,6 +124,8 @@ SendStats TimedSender::stats() const {
     s.starved = starved_;
     s.restarts = restarts_;
     s.slow_copies = slow_;
+    s.clock_steps = clock_steps_;
+    s.clock_step_ms = clock_step_ms_;
     s.worst_copy_ms = worst_copy_ms_;
     s.worst_late_ms = worst_late_ms_;
     s.start_us = start_us_;
@@ -187,13 +205,27 @@ void TimedSender::top_up() {
     }
 }
 
+bool TimedSender::read_clock(Clock& c) {
+    const auto us = [] { return std::chrono::duration<double, std::micro>(Host::now().time_since_epoch()).count(); };
+    const double before = us();
+    if (!port_.clock(c)) return false;
+    if (const double step = watch_.read(before, us(), c.now_us); step != 0) {
+        stepped_us_ += step;
+        clock_step_ms_ = step / 1000;
+        ++clock_steps_;
+    }
+    return true;
+}
+
+bool TimedSender::stepped() const { return std::abs(stepped_us_) >= kClockStepUs; }
+
 // The card's clock and this machine's, read together: held between the two,
 // the QR codes' time would be late by as much. Better the last one than that.
 void TimedSender::note_time(std::int64_t k, double leaves_us) {
     Clock c;
     for (int i = 0; i < 4; ++i) {
         const auto before = Host::now();
-        if (!port_.clock(c)) return;
+        if (!read_clock(c) || stepped()) return;
         const auto took = Host::now() - before;
         if (took > std::chrono::microseconds(200) && (i < 3 || picture0_ns_ != 0)) continue;
         picture0_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>((before + took / 2).time_since_epoch()).count() +
@@ -203,14 +235,14 @@ void TimedSender::note_time(std::int64_t k, double leaves_us) {
 }
 
 bool TimedSender::wait_for(double at_us, Clock& c) {
-    // Sleep to within 1.6 ms, then watch the clock. The host clock ends the
-    // wait if the card's clock is stepped back meanwhile. No yielding: it
+    // Sleep to within 1.6 ms, then watch the clock. A step of the card's
+    // clock ends the wait, and so does the host clock. No yielding: it
     // gives a waiting ordinary thread this processor for milliseconds.
     const auto give_up = Host::now() + std::chrono::microseconds(std::int64_t(4 * period_us_));
     const double w = at_us - c.now_us;
     if (w > 1800) port_.sleep_ms(int((w - 1600) / 1000));
     do {
-        if (quit_ || Host::now() > give_up || !port_.clock(c)) return false;
+        if (quit_ || Host::now() > give_up || !read_clock(c) || stepped()) return false;
     } while (c.now_us < at_us);
     return true;
 }
@@ -231,7 +263,7 @@ bool TimedSender::begin(Clock& c) {
             drop_before(p->k + 1);   // the feeder sends a later one for each
         } else if (audio_end_.load(std::memory_order_acquire) - s >= std::int64_t(audio_ahead_)) {
             skip_sound(s);
-            return port_.clock(c);
+            return read_clock(c);
         } else {
             port_.sleep_ms(1);
         }
@@ -267,10 +299,16 @@ void TimedSender::run() {
             }
             top_up();
         }
-        if (first ? !begin(c) : !port_.clock(c)) {
+        if (first ? !begin(c) : !read_clock(c)) {
             if (quit_) break;
             port_.sleep_ms(5);
             if (++failures > kMaxFailures) return fail("the card gives no frame clock");
+            continue;
+        }
+        if (first) {
+            stepped_us_ = 0;   // nothing is on its way out yet, and c is of now
+        } else if (stepped()) {
+            if (!restart(Why::ClockStep)) return;
             continue;
         }
         // The first slot is the one the sound is started in, ahead of the
