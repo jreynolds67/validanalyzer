@@ -307,7 +307,10 @@ stamps it, and that frame comes off too. Packet captures of its own output in
 T, so the frame is the input's; the loop read the same one frame in the other
 formats. The generator's QR counts from the card's own stream clock, so a
 loop reads about 0, and a source on house timing its real delay in whole
-frames. A few hundredths of a ms below 0 are normal. The card puts the stamp
+frames. A few hundredths of a ms below 0 are normal in the status and the log,
+which keep the reading as measured; the page shows 0 for anything below 0. More
+than 2 ms below 0 means the clocks disagree (`clocks_disagree`): the page then
+shows 0 in amber with (0/5). The card puts the stamp
 on its own frame boundary, so a source that is not on house timing reads low
 by the time its pictures start after that boundary, up to one frame. Nothing
 the card passes on shows this, so VALID can neither correct it nor warn
