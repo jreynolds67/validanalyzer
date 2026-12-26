@@ -45,18 +45,22 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
   6.11).
 - **The card disturbs received sound in several ways** and reports none of
   them: a repeated packet two to three times a second, sound put out of place
-  by a short break, by a badly timed picture copy or from the launch, and
+  by a short break, by a badly timed picture copy, by the other input joining the
+  same stream or from the launch, and
   once in a while a slip of about a second (6.16), which VALID is now built to
   catch but has not met again on the card. The picture can hold a few old rows
   as well (6.20).
-  `docs/FINDINGS.md` 6.8 to 6.20 has what was measured, what VALID does about
+  `docs/FINDINGS.md` 6.8 to 6.22 has what was measured, what VALID does about
   each, and what is still not explained.
 - **Two inputs leave the appliance PC little room** (Xeon E5-1650 v3). A
   heavy program beside VALID makes it withhold both readings until it stops.
 - **Latency on the card is low for a source off house timing,** by up to one
   frame and without a warning; lip sync is right (`docs/FINDINGS.md` 6.11).
 - **The card's own output carries RTP timestamps about 4 s old** (6.11). VALID
-  does not use them; a receiver that goes by them may have trouble.
+  does not use them; a receiver that goes by them may have trouble. On this
+  card, do not mix that output's sound or picture with another source in one
+  input: such a reading is roughly 16 to 45 ms off (6.22). Two plant sources mix
+  correctly.
 - **No long run on the card yet.** The 24 h soak (spec §11 item 1) is still
   to do.
 - **Brief NO TONE on channels 13 and 15 after a file loop.** Seen once.

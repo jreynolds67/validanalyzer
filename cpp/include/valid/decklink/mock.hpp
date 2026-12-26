@@ -108,6 +108,8 @@ public:
     // The next Input::restart_sound() leaves the sound this much later, until
     // the one after it.
     void misplace_restart(long samples);
+    // Every one from now on leaves it `samples` later than the one before; 0: ends that.
+    void misplace_restarts(long samples);
     long long sound_restarts() const;
     // The next pictures come without their sound, on every input, and it does
     // not come later either; what follows is in its place.

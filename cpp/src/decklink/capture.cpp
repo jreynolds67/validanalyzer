@@ -251,6 +251,7 @@ void DeckLinkSource::on_frame(const CapturedFrame& f) {
         // delivers pictures only: what sound there is can be the old.
         if (sound_from_s_ > 0) {
             sound_counts = f.timescale > 0 && double(f.time) / double(f.timescale) >= sound_from_s_;
+            if (sound_counts && sound_again_) sound_counts = false;   // next() switches it first
             if (sound_counts) {
                 sound_from_s_ = 0;
                 have_audio_prev_ = false;
@@ -394,7 +395,13 @@ bool InputGroup::reopen(DeckLinkSource& first) {
     // Not under a source's m_: stop() waits for a callback in progress. No
     // callback runs between stop() and start().
     for (auto* s : now) s->input_->stop();
-    for (auto* s : now) s->restart_sound();
+    // One whose signal never went, beside one whose signal did.
+    const auto kept = [](DeckLinkSource* s) {
+        std::lock_guard<std::mutex> ls(s->m_);
+        return s->distrusted_ && !s->resetting_;
+    };
+    const bool lost = std::any_of(now.begin(), now.end(), [&](DeckLinkSource* s) { return !kept(s); });
+    for (auto* s : now) s->restart_sound(lost && kept(s));
     for (auto* s : now) s->reset_clock();
     for (auto* s : now) s->restart();
     return true;
@@ -522,10 +529,11 @@ void DeckLinkSource::reset_clock(const std::string& why) {
     last_callback_ = std::chrono::steady_clock::now();
 }
 
-void DeckLinkSource::restart_sound() {
+void DeckLinkSource::restart_sound(bool again) {
     {
         std::lock_guard<std::mutex> lk(m_);
         sound_from_s_ = 0;
+        sound_again_ = false;
         // Silent because the card refused to switch it on: not the router's doing.
         if (!input_->streams_off() && (!last_sound_ || std::chrono::steady_clock::now() - *last_sound_ > kSoundLately)) return;
     }
@@ -540,6 +548,7 @@ void DeckLinkSource::restart_sound() {
     std::lock_guard<std::mutex> lk(m_);
     if (done) {
         sound_from_s_ = kSoundBackS;
+        sound_again_ = again;
         ++stats_.sound_restarts;
     }
     if (!error.empty()) push_discontinuity("switching the input's sound stream off and on failed: " + error, next_time_, mode_.fps_num);
@@ -561,6 +570,24 @@ std::optional<double> DeckLinkSource::restart_sound_running(std::string& why) {
     std::lock_guard<std::mutex> lk(m_);
     ++stats_.sound_restarts;
     return base_s_ + end_s_;
+}
+
+void DeckLinkSource::restart_sound_again() {
+    std::string error;
+    bool done = false;
+    try {
+        std::lock_guard<std::mutex> one(sound_m_);
+        done = input_->restart_sound();
+    } catch (const CardError& e) {
+        error = e.what();
+    }
+    std::lock_guard<std::mutex> lk(m_);
+    sound_again_ = false;
+    if (done) {
+        sound_from_s_ = end_s_ + kSoundBackS;
+        ++stats_.sound_restarts;
+    }
+    if (!error.empty()) push_discontinuity("switching the input's sound stream off and on failed: " + error, next_time_, mode_.fps_num);
 }
 
 void DeckLinkSource::switch_on() {
@@ -650,6 +677,11 @@ source::Unit DeckLinkSource::next() {
         if (input_->streams_off()) {
             lk.unlock();
             switch_on();
+            lk.lock();
+        }
+        if (sound_again_ && !realign_ && !in_no_signal_ && end_s_ >= sound_from_s_) {
+            lk.unlock();
+            restart_sound_again();
             lk.lock();
         }
         if (!q_.empty()) break;

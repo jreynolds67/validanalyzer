@@ -665,6 +665,7 @@ struct Lane : Reading {
         CommonMove::Values from;         // every channel's value before the first move
         double at_s = 0;                 // stream time of the last move
         std::optional<double> switched_s;   // the check is under way since
+        bool doubt = false;              // seen after a reopen (check_reopened): not LOCKED until it is checked
     };
     std::optional<Moved> moved;
     // The card has put the sound somewhere else (check_moved): nothing is
@@ -682,8 +683,10 @@ struct Lane : Reading {
         CommonMove::Values moved;        // the one that led to the reopen: as good, if it is still there
         std::string source;              // the QR code's
         bool again = false;              // the input was reopened a second time for it
+        bool kept = true;                // its signal never went: the source should be the same
     };
     std::optional<Before> before;
+    bool lost = false;                   // the signal went since the last reopen
     std::string qr_source;               // the QR code's, at the last LOCKED values
     // What is shown while the sound is switched off and on, and until when.
     std::optional<live::Snapshot> held;
@@ -694,7 +697,7 @@ struct Lane : Reading {
                                               [](const auto& c) { return c.status == analysis::Status::Locked; }));
     }
     analysis::Status shown(analysis::Status s) const {
-        return (sound_wrong || torn != CommonMove::Torn::No) && s == analysis::Status::Locked ? analysis::Status::Acquiring : s;
+        return (sound_wrong || torn != CommonMove::Torn::No || (moved && moved->doubt)) && s == analysis::Status::Locked ? analysis::Status::Acquiring : s;
     }
     // The reopen after the launch: channels LOCKED when it was asked for, and
     // whether the reader has got to it.
@@ -1319,9 +1322,22 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             l.before.reset();
             return false;
         }
-        if (l.before->again || (stayed && std::abs(*stayed) < kMovedMs) || !card_blocks(*by)) {
+        const bool stays = stayed && std::abs(*stayed) < kMovedMs;
+        // Not by whole blocks, and the signal never went: another input that
+        // joins the stream does that (6.21). One more switch of the sound decides.
+        if (l.before->kept && !l.before->again && !stays && !card_blocks(*by)) {
+            std::snprintf(b, sizeof b, "after the reopen every channel is off by %+.2f ms: the input's sound stream is switched off and on once more", *by);
+            lane_event(l, at_s, b);
+            l.moved.emplace();
+            l.moved->from = l.before->right;
+            l.moved->at_s = at_s;
+            l.moved->doubt = true;
+            l.before.reset();
+            return false;
+        }
+        if (l.before->again || stays || !card_blocks(*by)) {
             std::snprintf(b, sizeof b, "after the reopen every channel reads %+.2f ms from before%s", *by,
-                          l.before->again ? ", and after a second one: believed" : stayed && std::abs(*stayed) < kMovedMs ? ", as just before it: the move is real" : "");
+                          l.before->again ? ", and after a second one: believed" : stays ? ", as just before it: the move is real" : "");
             lane_event(l, at_s, b);
             l.before.reset();
             return false;
@@ -1380,7 +1396,9 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                 else {
                     // Neither: the switch itself has put the sound somewhere.
                     std::snprintf(b, sizeof b, "the sound came back out of place, at %+.2f ms after %+.2f and %+.2f ms: the inputs are reopened", now->ms, from, to);
-                    l.remember();
+                    // After a reopen already (check_reopened): what is read
+                    // after the next one is believed, or they would go on.
+                    if (!l.moved->doubt) l.remember();
                     l.sound_wrong = true;
                 }
                 lane_event(l, now->at_s, b);
@@ -1424,7 +1442,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (l.held && (l.stream_t >= l.held_until_s || (!l.moved && l.locked(*l.snapshot()) >= l.locked(*l.held)))) l.held.reset();
         if (!l.moved) return;
         if (!l.moved->switched_s) {
-            if (l.stream_t - l.moved->at_s < kMovedSteadyS) return;
+            if (!l.moved->doubt && l.stream_t - l.moved->at_s < kMovedSteadyS) return;
             std::string why;
             l.moved->switched_s = dynamic_cast<decklink::DeckLinkSource*>(l.src)->restart_sound_running(why);
             if (!l.moved->switched_s) {
@@ -1442,7 +1460,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             l.moved.reset();
             return;
         }
-        if (!l.held && l.stream_t >= *l.moved->switched_s && l.stream_t < back_s) {
+        if (!l.moved->doubt && !l.held && l.stream_t >= *l.moved->switched_s && l.stream_t < back_s) {
             if (const auto s = l.snapshot(); l.locked(*s)) l.held = *s;
             l.held_until_s = back_s + kHeldS;
         }
@@ -2080,10 +2098,15 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     // The earliest arrival of the 10 s before would put
                     // events too early, and Latency too low, by the time the
                     // input was closed.
-                    if (u.signal_lost) l.forget_source(u.t_s);
+                    if (u.signal_lost) {
+                        l.forget_source(u.t_s);
+                        l.lost = true;
+                    }
                     if (u.clock_restarted) {
                         l.input_utc.reset();
                         l.remember();
+                        if (l.before && l.lost) l.before->kept = false;
+                        l.lost = false;
                         l.forget_move();
                         l.launch_reopened = true;
                     }

@@ -181,7 +181,8 @@ private:
     friend class InputGroup;
     enum class Ready { Yes, No, Running, Dark };
     Ready ready() const;
-    void restart_sound(); // between stop() and start() of the input
+    void restart_sound(bool again);   // between stop() and start() of the input
+    void restart_sound_again();        // with the input running, from next()
     void reset_clock(const std::string& why = {});   // between stop() and start() of the input
     void switch_on();     // streams the card refused to switch on, from next()
     void restart();       // on failure reopen_error_ says why
@@ -240,6 +241,11 @@ private:
     std::optional<std::chrono::steady_clock::time_point> last_sound_;
     std::mutex sound_m_;       // one Input::restart_sound() at a time
     double sound_from_s_ = 0;  // stream time from which the sound counts, after such a switch (0: all)
+    // Then it is switched once more, and counts kSoundBackS after that. The card
+    // displaces the sound of an input when another one joins the stream it
+    // receives, and the switch while it is closed does not put that right
+    // (docs/FINDINGS.md 6.21).
+    bool sound_again_ = false;
     std::chrono::steady_clock::time_point last_callback_ = std::chrono::steady_clock::now();
     Stats stats_;
     transport::Timer timer_;

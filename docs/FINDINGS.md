@@ -888,7 +888,7 @@ the streams it sends were 4.077 s behind PTP, on picture and sound alike, and
 not on the frame grid, though the packets leave on time. Starting VALID again
 or changing the format does not cure it, and the SDK has no setting for it.
 VALID does not use them, but a receiver that goes by timestamps may have
-trouble with this output.
+trouble with this output, and so, it seems, has the card itself (6.22).
 
 **No RTP timestamps.** The SDK offers them for each frame, but the card
 refuses: `E_NOTIMPL` on the input and `E_FAIL` on the output, on every
@@ -1219,6 +1219,91 @@ with a standard deviation of 2 of 255 levels the readings of the damaged
 pictures lie within 0.11 ms (0.32 before), with 4 levels within 0.25 (0.39).
 Noise alone changes nothing: the readings are the same as without this step.
 
+## 6.21 DeckLink IP HD Optical: the other input joins the same stream (2026-12-25)
+
+**What was seen.** With two inputs running, input 1 was switched to the stream
+that input 2 already received. VALID reopened both, as after every loss of
+signal (6.8), and input 2 came back LOCKED on all channels at a wrong value:
+-9.6 to +46 ms, in all 19 cases that gave a reading. Three more gave none. It
+stayed until the next reopen. Input 1 was right each time, and so were both
+when input 2 joined input 1's stream (5 of 5) or when input 1 went to a stream
+of its own.
+
+**Cause.** The card's; why it happens is not known. The reopen does switch each
+input's sound stream off and on (6.9), but with the inputs closed, and that does
+not put this sound back. One more switch with the input running does: 9 of 9.
+
+**What VALID does now.**
+1. In a reopen, an input whose own signal never went, beside one whose signal
+   did, has its sound stream switched off and on once more 3 s after the start,
+   before any of its sound counts. The sound counts 3 s after that. So its
+   reading comes back about 3 s later than before; there is no extra reopen.
+2. When all channels of such an input come back away from their value before the
+   reopen by the same amount, and not by whole blocks (6.19), nothing is LOCKED
+   until one more switch of the sound has shown whether the move is real. When
+   that switch leaves the sound at a third place, the inputs are reopened once
+   more, a minute after the last such reopen at the soonest, and what is read
+   then is believed, as in 6.19.
+
+**On the card.** Two inputs at 1080p59.94, with VALID's own output and a plant
+source, 98 minutes:
+
+| case | times | wrong |
+|---|---|---|
+| input 1 joins input 2's stream | 16 | 0 |
+| input 2 joins input 1's stream | 6 | 0 |
+| both change to the same stream at once | 12 | 0 |
+| VALID started with both on the same stream | 3 | 0 |
+| both left alone on the same stream | 15 min | 0 |
+
+In the first hour, which holds all but the starts, 19 520 channel readings were
+LOCKED. Every one was at the value of one of the two sources, and at the right
+one at the end of every step; for up to 3 s after a switch the old value can
+still be shown.
+
+The second step was not needed there. It was in the tests of 6.22, three times,
+each after VALID had reopened both inputs because of a sound out of place. One
+input had stayed on its own stream: +35.40 ms became +0.78 ms, and nothing was
+LOCKED at the wrong value. The other two were an input with a plant source's
+picture and our output's sound, and the next part of the test began before they
+had settled. In one of them the second switch did put the sound at a third
+place. That the reopens then end is shown on the mock card only.
+
+## 6.22 DeckLink IP HD Optical: sound from one source, picture from another (2026-12-25)
+
+An input can take its picture from one sender and its sound from another. Two
+sources that both send VALID are then as far apart as their cycles happen to
+be, so the reading is large and right. To test it, both inputs were crossed at
+the same moment: the distance between the sources drops out, and the two
+readings must add up to what they add up to uncrossed.
+
+| sources crossed | distance | sum expected | sum read |
+|---|---|---|---|
+| two plant sources | 1.69 s, 1.60 s | 2.23 ms | 2.20 to 2.23 ms |
+| this card's own output and a plant source | 0.92 s | 1.87 ms | 83.7, 73.7, 72.7 ms |
+
+**Two plant sources are right,** in all five crossings, and so is each input
+after it is put back. Offsets past 1.6 s are shown as RANGE_WARNING, not LOCKED.
+
+**The card's own output is not,** when it is mixed with another source. The
+sums show that without knowing the distance. With the distance taken from each
+source received whole, our picture with the plant's sound read about 45 ms late,
+the same every time and on both inputs. The plant's picture with our sound read
+roughly 16 to 37 ms late, another amount from time to time, and in 5 of 16 tries
+the card gave no sound at all. How the error splits between the two is
+approximate: the distance is known to a few milliseconds at best. All readings
+were right again once picture and sound came from the same source, and an input
+that stayed on one source kept its value.
+
+**Cause.** Not proven. The likely one is that this output's RTP timestamps are
+about 4 s old (6.11): the card seems to place the sound against the picture by
+them, in a buffer of 64 ms (6.12). VALID cannot see the timestamps, so it can
+neither correct this nor warn.
+
+**So:** do not judge a sound by the picture of VALID's own output on this card,
+or the other way round. Both plant sources tried were of the same make; others
+have not been tried.
+
 ## 7. Not yet verified
 
 - **Native 1080p59.94 render (§3.5).** The deployment format. The decoder
@@ -1237,7 +1322,7 @@ Noise alone changes nothing: the readings are the same as without this step.
   constant. No 50 Hz reference material is currently available to
   characterize against, so 25 and 50 Hz are not offered (2026-12-25).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
-  §6.20, under "not known" and "not covered".
+  §6.22, under "not known" and "not covered".
 - **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
   tagged as interlaced reads 8.35 ms low (sound early): half a field pair,
