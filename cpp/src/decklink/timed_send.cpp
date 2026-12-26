@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <stdexcept>
 
 namespace valid::decklink {
@@ -270,13 +269,6 @@ void TimedSender::run() {
     double last_us = 0;            // that slot's moment
     int failures = 0;
 
-    // TEST ONLY, never to be merged: after VALID_TEST_SLIP_S seconds of
-    // sending the card's sound buffer is once left to run dry for two
-    // pictures, and filled again without a restart.
-    const char* slip = std::getenv("VALID_TEST_SLIP_S");
-    long long slip_at = slip ? std::llround(std::atof(slip) * num_ / den_) : 0;
-    int dry = 0;
-
     auto restart = [&](Why why) {
         why_ = why;
         ++restarts_;
@@ -292,18 +284,11 @@ void TimedSender::run() {
     while (!quit_) {
         const bool first = !started;
         if (!first) {
-            const bool slipping = slip_at > 0 && sent_ >= slip_at;
-            if (slipping && dry < 2) {
-                if (port_.audio_buffered() == 0) ++dry;
-            } else if (slipping) {
-                slip_at = 0;
-                top_up();
-            } else if (port_.audio_buffered() == 0) {
+            if (port_.audio_buffered() == 0) {
                 if (!restart(Why::NoSound)) return;
                 continue;
-            } else {
-                top_up();
             }
+            top_up();
         }
         if (first ? !begin(c) : !port_.clock(c)) {
             if (quit_) break;
