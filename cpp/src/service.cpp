@@ -1525,6 +1525,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         else k.add("ntp_server", c.server);
         k.add("primary", c.primary).add("fallback", c.fallback).add("on_fallback", c.on_fallback);
         k.add("synced", c.synced).add("offset_ms", c.checked_ns ? std::optional<double>(c.os_offset_ms) : std::nullopt, 3)
+            .add("counter_ppm", c.counter_ppm, 2)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
             .add("stratum", c.stratum).add("input_on_utc", utc_of(l, 0).has_value());
         k.add("applied_ns", static_cast<long long>(clock.offset_ns()));   // TEST ONLY: pc_ns to UTC
@@ -2107,7 +2108,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     ++sum.frames;
                     ++l.frames;
                     l.qr->push(u.frame, u.t_s);
-                    l.input_utc.observe(u.t_s, owned.arrived_ns);
+                    l.input_utc.observe(u.t_s, clock.paced_ns(owned.arrived_ns));
                     for (const auto& [et, text] : l.qr->take_events()) lane_event(l, et, text);
                     if (l.use_glass) glass_model_from_qr(l, u.t_s);
                     break;

@@ -410,6 +410,33 @@ static void test_qr_follows_card_clock(bool stream_clock) {
     else CHECK(start != 0 && moved_ms > 1.0 && moved_ms < 12.0);
 }
 
+// The codes' T goes by the clock as it is, not as it was up to 0.2 ms ago
+// (FINDINGS 6.24): at 100 ppm it moves by 0.1 ms at each check, once a second.
+static void test_qr_time_is_not_held() {
+    decklink::MockOptions mo;
+    mo.realtime = true;
+    mo.stream_clock = true;
+    decklink::PlayoutOptions po;
+    po.card = std::make_shared<decklink::MockCard>(mo);
+    po.preroll_frames = 8;
+    const SteadyUtc host;
+    po.utc_now = [host] { return host.base + static_cast<std::int64_t>(static_cast<double>(host.elapsed_ns()) * 1.0001); };
+    decklink::GeneratorOutput out(config(0.0), po);
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+    std::int64_t was = out.stats().qr_utc_frame0_ns;
+    std::vector<double> steps;
+    for (int i = 0; i < 160; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const std::int64_t now = out.stats().qr_utc_frame0_ns;
+        if (now != was) steps.push_back(static_cast<double>(now - was) / 1e6);
+        was = now;
+    }
+    std::sort(steps.begin(), steps.end());
+    const double median = steps.empty() ? 0 : steps[steps.size() / 2];
+    std::printf("  QR frame 0 at 100 ppm: %zu steps in 8 s, median %.3f ms\n", steps.size(), median);
+    CHECK(steps.size() >= 6 && median > 0.05 && median < 0.15);
+}
+
 // The card starts playback at its next frame slot, not at the start call
 // (1-17 ms later on the DeckLink IP HD Optical): the codes' T must count
 // from when frame 0 really left.
@@ -736,6 +763,7 @@ static void real_time_cases() {
     windows_restart();
     test_qr_follows_card_clock(false);
     test_qr_follows_card_clock(true);
+    test_qr_time_is_not_held();
     test_qr_start_time();
     test_handover();
     test_reopen_utc();
