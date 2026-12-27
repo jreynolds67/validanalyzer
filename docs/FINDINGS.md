@@ -1400,8 +1400,24 @@ does not correct (`utc::system_ns()`), and the time server puts it on UTC. The
 appliance's counter runs 10.8 ppm slow against the time server, steady within
 0.2 ms over 20 minutes while Windows ran its own clock 46 ppm faster than the
 counter. So the first row of the table is what remains: our own output about 0.1 ms low, another
-source up to about 0.5 ms low. Not tried on the card yet. Without a time server the system clock's time is used,
+source up to about 0.5 ms low. Without a time server the system clock's time is used,
 as before.
+
+Tried on the card on 2026-12-27: the PC's clock was set 250 ms back once, and
+the two builds took turns while Windows corrected it by about 4 ms a minute
+(65 to 71 ppm). Our own output on both inputs, 1080p59.94, the last 7 of each
+10 minutes, readings over 5 cycles, median (lowest to highest):
+
+| build | input 1 | input 2 |
+|---|---|---|
+| before | -0.43 (-0.50 to -0.36) | -0.42 (-0.49 to -0.35) |
+| steady counter | -0.10 (-0.14 to -0.05) | -0.09 (-0.14 to -0.04) |
+| before | -0.43 (-0.50 to -0.36) | -0.41 (-0.48 to -0.34) |
+| steady counter | -0.10 (-0.13 to -0.04) | -0.10 (-0.14 to -0.05) |
+
+In the first run of the build before, Latency was -0.09 until Windows began
+correcting and -0.43 from then on. Lip sync stayed at 0.75 to 0.79 in all four.
+Only our own output was tried, not another source.
 
 ## 7. Not yet verified
 
