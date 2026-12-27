@@ -1396,17 +1396,14 @@ taken about 3 s before its event, and the time server's correction is up to
 made-up clock.
 
 VALID now takes all these times from the PC's steady counter, which Windows
-does not correct (`utc::system_ns()`), and the time server puts it on UTC. The
-appliance's counter runs 10.8 ppm slow against the time server, steady within
-0.2 ms over 20 minutes while Windows ran its own clock 46 ppm faster than the
-counter. So the first row of the table is what remains: our own output about 0.1 ms low, another
-source up to about 0.5 ms low. Without a time server the system clock's time is used,
-as before.
+does not correct (`utc::system_ns()`), and the time server puts it on UTC.
+Without a time server the system clock's time is used, as before.
 
 Tried on the card on 2026-12-27: the PC's clock was set 250 ms back once, and
 the two builds took turns while Windows corrected it by about 4 ms a minute
 (65 to 71 ppm). Our own output on both inputs, 1080p59.94, the last 7 of each
-10 minutes, readings over 5 cycles, median (lowest to highest):
+10 minutes, readings over 5 cycles, median (lowest to highest), still without
+the two changes below:
 
 | build | input 1 | input 2 |
 |---|---|---|
@@ -1418,6 +1415,30 @@ the two builds took turns while Windows corrected it by about 4 ms a minute
 In the first run of the build before, Latency was -0.09 until Windows began
 correcting and -0.43 from then on. Lip sync stayed at 0.75 to 0.79 in all four.
 Only our own output was tried, not another source.
+
+The steady counter alone was not enough. The appliance's runs 9 to 12 ppm slow
+(it differed by run and by day), so between the time server's replies, 64 s
+apart, VALID's UTC fell behind. Against the house's frame grid, in that build's
+log with the card's own frame boundaries: 0.27 to 0.42 ms low on average by
+run, 1.43 ms at worst. Our own output hides that, another source's Latency
+would not. The -0.10 ms that remained on our own output had another cause: the
+QR's T followed VALID's clock only once it was 0.2 ms off, so it trailed by
+0.1 ms on average, behind a clock that runs slow. The build before the steady
+counter showed the same: -0.09 while the PC's clock ran slow, +0.02 while it
+ran slightly fast.
+
+- VALID learns the counter's rate from the time server's replies and takes it
+  into account between them, and in the 10 s of arrivals. On the appliance's
+  network that takes three to four minutes after a start; until then the error
+  is as above. `clock.counter_ppm` in the status is the rate, null until it is
+  known. A step of the server or a change of the rate is learned anew.
+- T is taken from the clock as it is, once a second. The beacon holds it
+  through an event, as before.
+
+The same logs' replies put through the new `Clock`: 0.03 ms or less off on
+average by run, 0.17 ms at worst, once the rate was known. In the simulation
+our own output then reads 0.00 and another source 40.00, at any rate from
+-10.8 to 60 ppm. Not tried on the card yet.
 
 ## 7. Not yet verified
 

@@ -64,13 +64,23 @@ void put64(unsigned char* p, std::uint64_t v) {
     for (int i = 7; i >= 0; --i, v >>= 8) p[i] = static_cast<unsigned char>(v & 0xff);
 }
 
-// A PC's clock drifts by a few ppm against the server: the appliance's system
-// clock by 5.5 when measured, its steady counter by 10.8 (0.3 ms more in the
-// 64 s between replies than counted here). Counted against an older reply, however short its round trip.
-constexpr double kDrift = 6e-6;
-// More than the clocks can come apart by drift or slewing (which Windows and
-// ntpd do at up to 500 ppm) and the replies' own errors: it was stepped.
-constexpr double kSlew = 500e-6, kStepSlackS = 0.0005;
+// A PC's counter drifts by a few ppm against the server: the appliance's by
+// 9 to 12. Counted against an older reply, however short its round trip, until the
+// rate is learned; then what the rate can still be off by.
+constexpr double kDrift = 11e-6, kDriftLearned = 1e-6;
+// The rate is learned from the latest replies that settle it to kRateGoal, at
+// most kRateReplies (over an hour), and used once it is settled to kRateMax. On
+// the appliance's network that takes three minutes. A reply's offset is taken
+// to be uncertain by a quarter of its round trip: a constant asymmetry of the
+// way there and back does not touch the rate.
+constexpr double kRateGoal = 0.25e-6, kRateMax = 1e-6;
+constexpr std::size_t kRateReplies = 64;
+constexpr double kRateFloorS = 20e-6, kLineSlackS = 0.0002;
+constexpr double kRateLimit = 200e-6;      // no working PC's counter is this far off
+// More than the two can come apart by the counter's rate and the replies' own
+// errors: one of them was stepped. A learned rate can still wander a little,
+// with the temperature.
+constexpr double kWander = 5e-6, kStepSlackS = 0.0005;
 // After a change of server its replies are used once one is as good as the
 // one in use, or a round trip is this short, or this many came.
 constexpr double kShortTripS = 0.002;
@@ -79,10 +89,13 @@ constexpr int kFastReplies = 8;
 
 double age_s(const Sample& s, std::int64_t now_ns) { return std::fabs(static_cast<double>(now_ns - s.at_ns)) / 1e9; }
 // How far off a reply's offset can be by now.
-double error_s(const Sample& s, std::int64_t now_ns) { return s.delay_s / 2 + kDrift * age_s(s, now_ns); }
-bool stepped(const Sample& was, const Sample& now) {
-    return std::fabs(now.offset_s - was.offset_s) >
-           (now.delay_s + was.delay_s) / 2 + kSlew * age_s(was, now.at_ns) + kStepSlackS;
+double error_s(const Sample& s, std::int64_t now_ns, bool rate_known) {
+    return s.delay_s / 2 + (rate_known ? kDriftLearned : kDrift) * age_s(s, now_ns);
+}
+bool stepped(const Sample& was, const Sample& now, std::optional<double> rate) {
+    const double age = static_cast<double>(now.at_ns - was.at_ns) / 1e9;
+    return std::fabs(now.offset_s - was.offset_s - rate.value_or(0) * age) >
+           (now.delay_s + was.delay_s) / 2 + (rate ? kWander : kRateLimit) * std::fabs(age) + kStepSlackS;
 }
 
 }  // namespace
@@ -210,15 +223,22 @@ void Clock::set_servers(const std::string& primary, const std::string& fallback)
         primary_fails_ = 0;
         // The current correction stays until the new servers answer, so
         // the time doesn't jump back to the system clock meanwhile.
-        const double off = status_.offset_ms, delay = status_.delay_ms;
+        const double delay = status_.delay_ms;
         status_ = Status{};
         status_.delay_ms = delay;
         status_.server = primary;
         status_.primary = primary;
         status_.fallback = fallback;
-        status_.offset_ms = off;
         if (primary.empty()) {
             used_.reset();
+            trend_.clear();
+            rate_known_ = false;
+            Map m = map();
+            const std::int64_t now = system_ns();
+            m.gained_ns = m.paced(now) - now;
+            m.since_ns = now;
+            m.rate = 0;
+            set_map(m);
             follow_os();
         }
     }
@@ -234,10 +254,83 @@ Clock::~Clock() {
     if (thread_.joinable()) thread_.join();
 }
 
-std::int64_t Clock::now_ns() const { return system_ns() + offset_ns_.load(std::memory_order_relaxed); }
+std::int64_t Clock::Map::paced(std::int64_t system) const {
+    return system + gained_ns + std::llround(rate * static_cast<double>(system - since_ns));
+}
+
+Clock::Map Clock::map() const {
+    for (;;) {
+        const auto seq = map_seq_.load();
+        Map m;
+        m.since_ns = map_since_.load();
+        m.gained_ns = map_gained_.load();
+        m.offset_ns = map_offset_.load();
+        m.rate = map_rate_.load();
+        if (seq % 2 == 0 && map_seq_.load() == seq) return m;
+    }
+}
+
+void Clock::set_map(const Map& m) {
+    ++map_seq_;
+    map_since_ = m.since_ns;
+    map_gained_ = m.gained_ns;
+    map_offset_ = m.offset_ns;
+    map_rate_ = m.rate;
+    ++map_seq_;
+}
+
+std::int64_t Clock::paced_ns(std::int64_t system) const { return map().paced(system); }
+
+std::int64_t Clock::to_utc(std::int64_t system) const {
+    const Map m = map();
+    return m.paced(system) + m.offset_ns;
+}
+
+std::int64_t Clock::now_ns() const { return to_utc(system_ns()); }
 
 void Clock::follow_os() {
-    if (!used_) offset_ns_.store(os_ns() - system_ns(), std::memory_order_relaxed);
+    if (used_) return;
+    Map m = map();
+    const std::int64_t os = os_ns();
+    m.offset_ns = os - m.paced(system_ns());
+    set_map(m);
+}
+
+// The slope of the replies' offsets, by least squares.
+void Clock::learn_rate() {
+    double sw = 0, st = 0, so = 0, stt = 0, sto = 0, error = 1, slope = 0;
+    const std::int64_t t0 = trend_.back().at_ns;
+    std::size_t n = 0;
+    for (auto it = trend_.rbegin(); it != trend_.rend() && error > kRateGoal; ++it) {
+        const double t = static_cast<double>(it->at_ns - t0) / 1e9, o = it->offset_s - trend_.back().offset_s;
+        const double sigma = kRateFloorS + it->delay_s / 4, w = 1 / (sigma * sigma);
+        sw += w;
+        st += w * t;
+        so += w * o;
+        stt += w * t * t;
+        sto += w * t * o;
+        const double spread = stt - st * st / sw;
+        if (++n < 3 || spread <= 0) continue;
+        error = 1 / std::sqrt(spread);
+        slope = (sto - st * so / sw) / spread;
+    }
+    while (trend_.size() > n) trend_.pop_front();
+    if (error > kRateMax || std::fabs(slope) > kRateLimit) return;
+    // They must lie on one line: a small step among them is not a rate.
+    const double level = (so - slope * st) / sw;
+    for (const Sample& s : trend_) {
+        const double t = static_cast<double>(s.at_ns - t0) / 1e9;
+        if (std::fabs(s.offset_s - trend_.back().offset_s - level - slope * t) <= s.delay_s / 2 + kLineSlackS) continue;
+        trend_.erase(trend_.begin(), trend_.end() - 1);
+        return;
+    }
+    // From the latest reply on: what was paced before stays as it was.
+    Map m = map();
+    m.gained_ns = m.paced(t0) - t0;
+    m.since_ns = t0;
+    m.rate = slope;
+    set_map(m);
+    rate_known_ = true;
 }
 
 Status Clock::status() const {
@@ -245,8 +338,11 @@ Status Clock::status() const {
     Status s = status_;
     s.synced = s.checked_ns != 0 && system_ns() - s.checked_ns < static_cast<std::int64_t>(4 * cfg_.interval_s * 1e9) &&
                history_.count(s.server) && !history_.at(s.server).empty();
+    const std::int64_t now = system_ns();
+    s.offset_ms = static_cast<double>(to_utc(now) - now) / 1e6;
     s.os_offset_ms = static_cast<double>(now_ns() - os_ns()) / 1e6;
-    if (used_) s.age_error_ms = 1e3 * kDrift * age_s(*used_, system_ns());
+    if (rate_known_) s.counter_ppm = -1e6 * map().rate;
+    if (used_) s.age_error_ms = 1e3 * (rate_known_ ? kDriftLearned : kDrift) * age_s(*used_, now);
     return s;
 }
 
@@ -269,24 +365,39 @@ void Clock::feed_from(const Sample& s, const std::string& server) {
         return;
     }
     auto& recent = history_[server];
-    // This machine's clock was stepped since: what came before is void.
-    std::erase_if(recent, [&](const Sample& r) { return stepped(r, s); });
+    // A step: what came before is void. The rate goes on, but as one to be
+    // learned again, so that a wrong one can't keep calling every reply a step.
+    if (server != trend_server_) trend_.clear();
+    std::optional<double> rate = rate_known_ ? std::optional(map().rate) : std::nullopt;
+    if (!trend_.empty() && stepped(trend_.back(), s, rate)) {
+        trend_.clear();
+        rate_known_ = false;
+    }
+    std::erase_if(recent, [&](const Sample& r) { return stepped(r, s, rate); });
     recent.push_back(s);
+    // The counter's rate holds against any server, so what is learned stays
+    // until this one has taught it too.
+    trend_server_ = server;
+    trend_.push_back(s);
+    while (trend_.size() > kRateReplies) trend_.pop_front();
     while (recent.size() > 8) recent.pop_front();
     ++replies_[server];
     status_.checked_ns = s.at_ns;
     // The shortest round trip has the least room for asymmetry; an old one
     // leaves room for drift instead.
     const auto best = *std::min_element(recent.begin(), recent.end(), [&](const Sample& x, const Sample& y) {
-        return error_s(x, s.at_ns) < error_s(y, s.at_ns);
+        return error_s(x, s.at_ns, rate_known_) < error_s(y, s.at_ns, rate_known_);
     });
     // A new server's first replies can be far worse than what is in use.
-    if (used_ && !stepped(*used_, s) && replies_[server] < kTrustReplies && best.delay_s > kShortTripS &&
-        error_s(best, s.at_ns) > error_s(*used_, s.at_ns))
+    if (used_ && !stepped(*used_, s, rate) && replies_[server] < kTrustReplies && best.delay_s > kShortTripS &&
+        error_s(best, s.at_ns, rate_known_) > error_s(*used_, s.at_ns, rate_known_))
         return;
     used_ = best;
-    offset_ns_.store(static_cast<std::int64_t>(std::llround(best.offset_s * 1e9)), std::memory_order_relaxed);
-    status_.offset_ms = best.offset_s * 1000;
+    learn_rate();
+    // `best` was right when it came; from there on the counter's rate counts.
+    Map m = map();
+    m.offset_ns = best.at_ns + static_cast<std::int64_t>(std::llround(best.offset_s * 1e9)) - m.paced(best.at_ns);
+    set_map(m);
     status_.delay_ms = best.delay_s * 1000;
     status_.stratum = best.stratum;
 }

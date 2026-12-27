@@ -180,7 +180,6 @@ private:
     std::array<std::uint8_t, 2> qr_status_{0x00, 0x80};
     std::int64_t qr_frame0_ = 0;           // what the codes now use
     bool qr_ptp_ = false;
-    bool qr_streamed_ = false;             // qr_frame0_ is from frame0_utc()
     std::int64_t synced_checked_k_ = -1000000;
     // From the card's output RTP timestamps (card thread): frame 0's UTC on
     // PTP, and the process-clock time of the last stamp (0 = none yet).

@@ -197,6 +197,11 @@ void test_clock_choice() {
         s.at_ns = t0 + static_cast<std::int64_t>(at_s * 1e9);
         return s;
     };
+    // The correction at that time.
+    const auto ms_at = [&](const utc::Clock& c, double at_s) {
+        const std::int64_t pc = t0 + static_cast<std::int64_t>(at_s * 1e9);
+        return static_cast<double>(c.to_utc(pc) - pc) / 1e6;
+    };
     {   // the machine's clock is stepped by 10 ms: the next reply holds at once
         utc::Clock c({});
         for (int i = 0; i < 8; ++i) c.feed(sample(64 * i, 3, i == 3 ? 0.2 : 0.5));
@@ -205,15 +210,90 @@ void test_clock_choice() {
         c.feed(sample(64 * 9, 13.1, 9));   // a slow one does not bring the old ones back
         expect(std::abs(c.status().offset_ms - 13) < 1e-9, "and stays there");
     }
+    for (const int at : {3, 6, 9, 30}) {   // the same before the counter's rate is known, and after
+        for (const double by : {0.6, 10.0, 80.0}) {
+            utc::Clock c({});
+            double worst = 0;
+            for (int i = 0; i < 60; ++i) {
+                const double truth = 3 + 0.0108 * 64 * i + (i >= at ? by : 0);
+                c.feed(sample(64 * i, truth + (i % 3 - 1) * 0.03, 0.4));
+                // 5 minutes to get over it, 15 for a small one: it looks like a rate at first
+                if (i > at + (by > 1 ? 5 : 15) || (i > 5 && i < at)) worst = std::max(worst, std::abs(ms_at(c, 64 * i + 60) - truth - 0.0108 * 60));
+            }
+            expect(worst < 0.15, "a step of " + std::to_string(by) + " ms at reply " + std::to_string(at) + ": within " + std::to_string(worst) + " ms");
+        }
+    }
+    {   // the counter's rate changes for good (another counter after a sleep)
+        utc::Clock c({});
+        double truth = 3, worst = 0;
+        for (int i = 0; i < 60; ++i) {
+            const double rate = i < 30 ? 0.0108 : -0.04;
+            c.feed(sample(64 * i, truth, 0.4));
+            if (i > 45) worst = std::max(worst, std::abs(ms_at(c, 64 * i + 60) - truth - rate * 60));
+            truth += rate * 64;
+        }
+        expect(worst < 0.15, "a counter that changes by 50 ppm is learned again: within " + std::to_string(worst) + " ms");
+    }
     {   // it drifts by 5 ppm: an old reply with a short round trip is no better
         utc::Clock c({});
         double worst = 0;
         for (int i = 0; i < 60; ++i) {
             const double truth = 5e-3 * 64 * i;
             c.feed(sample(64 * i, truth + (i % 3 - 1) * 0.1, i % 8 == 0 ? 0.2 : 0.4));
-            worst = std::max(worst, std::abs(c.status().offset_ms - truth));
+            worst = std::max(worst, std::abs(ms_at(c, 64 * i) - truth));
         }
         expect(worst < 0.5, "5 ppm of drift: within " + std::to_string(worst) + " ms");
+    }
+    // The rate of the counter is learned. Replies as VALID asks for them, with
+    // uneven ways there and back; the time is checked every second, between
+    // them too, and what is paced must not jump.
+    const auto drifting = [&](double ppm, double delay_ms, double jitter_ms, double from_s, double until_s, double& ppm_read) {
+        utc::Clock c({});
+        std::mt19937 rng(3);
+        std::exponential_distribution<double> late(1 / jitter_ms);
+        double worst = 0, next = 0, jump = 0;
+        std::int64_t paced = 0;
+        for (int s = 0, n = 0; s < until_s; ++s) {
+            const double truth = 7 - ppm * 1e-3 * s;   // a fast counter needs less and less
+            const std::int64_t pc = t0 + s * 1'000'000'000ll;
+            if (s >= next) {
+                const double there = delay_ms / 2 + late(rng), back = delay_ms / 2 + late(rng);
+                c.feed(sample(s, truth + (there - back) / 2, there + back));
+                next = s + (++n >= 8 ? 64 : 5);
+            }
+            const std::int64_t p = c.paced_ns(pc);
+            if (s > 0) jump = std::max(jump, std::abs(static_cast<double>(p - paced - 1'000'000'000) / 1e6));
+            paced = p;
+            if (s >= from_s) worst = std::max(worst, std::abs(ms_at(c, s) - truth));
+        }
+        ppm_read = c.status().counter_ppm.value_or(999);
+        expect(jump < 0.21, "  no jump in the paced time: " + std::to_string(jump) + " ms at most in a second");
+        return worst;
+    };
+    for (const double ppm : {-10.8, 0.0, 10.8, 60.0}) {
+        double read = 0;
+        const double worst = drifting(ppm, 0.35, 0.03, 300, 7200, read);
+        expect(worst < 0.15 && std::abs(read - ppm) < 0.5, "a counter " + std::to_string(ppm) + " ppm fast reads " + std::to_string(read) +
+                                                               ", the time holds within " + std::to_string(worst) + " ms (want < 0.15)");
+    }
+    {   // over the internet the replies are too uneven to settle it soon
+        double read = 0;
+        const double worst = drifting(-10.8, 20, 3, 300, 4 * 3600, read);
+        expect(worst < 6, "round trips of 20 to 40 ms: within " + std::to_string(worst) + " ms, rate " + std::to_string(read) + " ppm");
+    }
+    {   // NTP off after the rate was learned: the operating system's time, and no jump of the paced time
+        utc::Clock c({});
+        const std::int64_t now = utc::system_ns();
+        for (int i = 0; i < 20; ++i) {
+            utc::Sample s = sample(0, 3 + 0.0108 * 64 * i, 0.4);
+            s.at_ns = now - (19 - i) * 64'000'000'000ll;
+            c.feed(s);
+        }
+        const std::int64_t before = c.paced_ns(now);
+        expect(c.status().counter_ppm.has_value(), "the rate is known");
+        c.set_servers("", "");
+        expect(!c.status().counter_ppm && std::abs(double(c.paced_ns(now) - before)) < 1e5 &&
+                   std::abs(double(c.now_ns() - utc::os_ns())) < 1e8, "NTP off: forgotten, without a jump");
     }
     {   // far away, the shortest round trip still wins
         utc::Clock c({});
@@ -224,7 +304,7 @@ void test_clock_choice() {
         utc::Clock c({});
         c.feed(sample(0, 3, 0.4));     // an hour old
         const auto s = c.status();
-        expect(s.age_error_ms > 15 && s.age_error_ms < 30, "a reply an hour old: " + std::to_string(s.age_error_ms) + " ms more");
+        expect(s.age_error_ms > 30 && s.age_error_ms < 60, "a reply an hour old: " + std::to_string(s.age_error_ms) + " ms more");
         utc::Status q;
         q.server = "x";
         q.synced = true;

@@ -5,11 +5,13 @@
 // needs the UTC time each frame and audio sample arrived, so it needs a
 // clock it trusts and a way to put each source's timeline on it.
 //
-//   Clock     this machine's steady counter put on UTC by NTP. A background thread asks a time
-//             server (SNTP, RFC 4330) every interval, keeps the best of the
-//             recent replies (the one with the shortest round trip) and
-//             applies its offset, as Glass does with its own clock. Its
-//             status says whether the time is good enough for latency.
+//   Clock     this machine's steady counter put on UTC by NTP. A background
+//             thread asks a time server (SNTP, RFC 4330) every interval, keeps
+//             the best of the recent replies (the one with the shortest round
+//             trip) and applies its offset, as Glass does with its own clock.
+//             From all of them it learns how fast the counter runs, so that
+//             the time holds between replies too. Its status says whether the
+//             time is good enough for latency.
 //   Timeline  maps a source's own seconds (DeckLink stream time, the
 //             generator's frame count) onto UTC, from when units arrive:
 //             a unit can never arrive before it happened, so the smallest
@@ -63,7 +65,8 @@ struct Status {
     std::string primary, fallback;   // as configured
     bool on_fallback = false;    // the primary failed its last query; the fallback answered
     bool synced = false;         // a good reply within the last 4 intervals
-    double offset_ms = 0;        // correction being applied to system_ns()
+    double offset_ms = 0;        // correction being applied to system_ns(), now
+    std::optional<double> counter_ppm;   // how fast this machine's counter runs against the server, once learned
     double os_offset_ms = 0;     // how far the operating system's clock is behind UTC now
     double delay_ms = 0;         // round trip of the reply it came from
     int stratum = 0;
@@ -93,8 +96,14 @@ public:
 
     // Corrected UTC, ns since 1970.
     std::int64_t now_ns() const;
-    // The correction now_ns() applies to system_ns().
-    std::int64_t offset_ns() const { return offset_ns_.load(std::memory_order_relaxed); }
+    // UTC of a time taken with system_ns() lately.
+    std::int64_t to_utc(std::int64_t system) const;
+    // That time at the pace of UTC: without the counter's own rate, once it is
+    // known, and never with a jump. It is not UTC yet: add offset_ns(), which
+    // is constant between replies. For times that are compared over seconds
+    // (Timeline), where a new correction must hold at once for all of them.
+    std::int64_t paced_ns(std::int64_t system) const;
+    std::int64_t offset_ns() const { return map().offset_ns; }
     Status status() const;
     // For tests: apply a sample as if it had come from the server.
     void feed(const Sample& s);
@@ -106,6 +115,18 @@ private:
     void run();
     void follow_os();   // mu_ held: no reply to go by, so the operating system's time
     void feed_from(const Sample& s, const std::string& server);   // mu_ held
+    void learn_rate();   // mu_ held
+
+    // system_ns() to UTC: paced = system + gained + rate * (system - since),
+    // UTC = paced + offset.
+    struct Map {
+        std::int64_t since_ns = 0, gained_ns = 0, offset_ns = 0;
+        double rate = 0;
+        std::int64_t paced(std::int64_t system) const;
+    };
+    // The output's thread asks while it has a picture to send: it never waits.
+    Map map() const;
+    void set_map(const Map& m);   // mu_ held
 
     ClockConfig cfg_;
     unsigned long generation_ = 0;   // set_servers() count
@@ -118,9 +139,14 @@ private:
     std::map<std::string, std::deque<Sample>> history_;
     std::map<std::string, int> replies_;   // good ones since set_servers()
     std::optional<Sample> used_;           // the reply the correction is from
+    std::deque<Sample> trend_;             // replies of trend_server_ the rate is learned from
+    std::string trend_server_;
+    bool rate_known_ = false;
     int primary_fails_ = 0;       // in a row
     Status status_;
-    std::atomic<std::int64_t> offset_ns_{0};
+    std::atomic<std::uint64_t> map_seq_{0};   // odd: being written
+    std::atomic<std::int64_t> map_since_{0}, map_gained_{0}, map_offset_{0};
+    std::atomic<double> map_rate_{0};
     std::thread thread_;
 };
 

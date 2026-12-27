@@ -345,16 +345,15 @@ void GeneratorOutput::draw_qr(std::int64_t k) {
         qr_ptp_ = seen != 0 && opt_.utc_now() - seen < kPtpStaleNs;
         if (qr_ptp_) {
             qr_frame0_ = ptp_frame0_.load();
-            qr_streamed_ = false;
             qr_status_ = gen::qr_clock_status({utc::Quality::Kind::Ptp, std::nullopt});
         } else {
             if (const auto f0 = frame0_utc()) {
-                if (!qr_streamed_ || std::llabs(*f0 - qr_frame0_) > kUtcSlackNs) qr_frame0_ = *f0;
-                qr_streamed_ = true;
+                // As it is: the beacon holds T through an event. Holding it here
+                // until it was 0.2 ms off left T 0.1 ms behind (FINDINGS 6.24).
+                qr_frame0_ = *f0;
             } else {
                 const std::int64_t followed = clk_frame0_.load();
                 qr_frame0_ = followed != 0 ? followed : utc_frame0_;
-                qr_streamed_ = false;
             }
             qr_status_ = gen::qr_clock_status(opt_.utc_quality());
         }
@@ -441,7 +440,6 @@ bool GeneratorOutput::open_again() {
             ptp_seen_ns_ = 0;
             clk_frame0_ = 0;
             qr_frame0_ = 0;
-            qr_streamed_ = false;
             synced_checked_k_ = -1000000;
             {
                 std::lock_guard<std::mutex> lk(done_mu_);
