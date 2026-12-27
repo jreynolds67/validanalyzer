@@ -54,7 +54,8 @@ std::optional<SendTiming> send_timing(const std::string& mode_name);
 
 // Finds steps of the card's clock by the host's steady clock. The DeckLink
 // IP HD Optical sets its output clock anew after its network was gone, by
-// whole pictures, up to twice within seconds (docs/FINDINGS.md 6.24). The
+// whole pictures, up to twice within seconds, and seems to stop it for that
+// (docs/FINDINGS.md 6.24). A stop is a step back, seen as it begins. The
 // pictures follow that clock, the sound already in the card does not.
 class ClockWatch {
 public:
@@ -80,7 +81,7 @@ struct SendStats {
     long long restarts = 0;        // sound and picture started again together
     std::string restart_reason;    // the last one's
     long long slow_copies = 0;     // the card took over kSlowCopyMs
-    long long clock_steps = 0;     // of the card's clock, those too small to act on included
+    long long clock_steps = 0;     // of the card's clock while sending, those too small to act on included
     double clock_step_ms = 0;      // the last one, forward positive
     double worst_copy_ms = 0;
     double worst_late_ms = 0;      // furthest past the chosen moment, of those sent
@@ -220,7 +221,8 @@ private:
     bool have_audio_ = false;                        // caller's thread
     std::int64_t audio_next_ = 0;                    // sender's: next sample for the card
     ClockWatch watch_;                               // sender's
-    double stepped_us_ = 0;                          // sender's: the card's clock, since picture and sound were started
+    bool started_ = false;                           // sender's: picture and sound are under way
+    double stepped_us_ = 0;                          // sender's: the card's clock, since they were started
 
     std::atomic<bool> quit_{false}, ended_{false};
     std::atomic<bool> failed_{false};

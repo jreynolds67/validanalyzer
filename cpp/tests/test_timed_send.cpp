@@ -79,7 +79,16 @@ struct FakeCard final : TimedSender::Port {
     std::atomic<bool> refuse{false}, no_clock{false};
 
     std::atomic<double> stepped_us{0};   // the frame clock is set anew; the sound plays on
-    double card_us() const { return now_us() + stepped_us; }
+    // Nor does it run while the output is closed and for a moment after it was
+    // opened (docs/FINDINGS.md 6.24).
+    double opening_ms = 0;               // how long that is
+    std::atomic<double> stands_until_us{0};
+    void stand(double ms) {
+        const double t = now_us();
+        stepped_us = stepped_us - 1000 * ms;
+        stands_until_us = t + 1000 * ms;
+    }
+    double card_us() const { return std::max(now_us(), stands_until_us.load()) + stepped_us; }
     double now_us() const { return std::chrono::duration<double, std::micro>(Host::now() - t0).count() + 5e6; }
     std::int64_t left() const {        // holds m
         if (written == 0) return 0;
@@ -129,6 +138,7 @@ struct FakeCard final : TimedSender::Port {
         first_sample = next_sample = -1;
         written = 0;
         ++opened;
+        if (opening_ms > 0) stand(opening_ms);
         return true;
     }
 };
@@ -147,7 +157,7 @@ struct Rig {
     TimedSender snd;
     std::thread feeder;
 
-    explicit Rig(int ahead = 30, Fmt f = {})
+    explicit Rig(int ahead = 30, Fmt f = {}, double opening_ms = 0)
         : fmt(f), card(f), snd(card, f.num, f.den, kCh, f.timing, [this](std::int64_t k, void* f, TimedSender::Result r) {
               CHECK(std::int64_t(reinterpret_cast<std::intptr_t>(f)) == k + 1);
               std::lock_guard<std::mutex> lk(m);
@@ -156,6 +166,8 @@ struct Rig {
               ++done;
           }) {
         for (int i = 0; i < ahead; ++i) feed();
+        card.opening_ms = opening_ms;
+        if (opening_ms > 0) card.stand(opening_ms);
         snd.start();
         feeder = std::thread([this, ahead] {
             try {
@@ -383,6 +395,42 @@ void test_small_clock_step() {
     }
 }
 
+// The card's clock stands while its output is opened: no step of the clock,
+// neither at the launch nor when picture and sound are started again. One
+// right after such a start is.
+void test_opening(const Fmt& f, const char* name) {
+    for (int i = 0; i < 4; ++i) {   // a busy host (CI): see test_plain
+        Rig r(30, f, 250);
+        const auto sending = [&](int opened) {
+            for (int ms = 0; ms < 3000; ++ms) {
+                run_ms(1);
+                std::lock_guard<std::mutex> lk(r.card.m);
+                if (!r.card.shown.empty() && r.card.shown.back().opened >= opened) return true;
+            }
+            return false;
+        };
+        CHECK(sending(0));
+        const auto launched = r.snd.stats();
+        if (launched.restarts > 0) { CHECK(i < 3); continue; }
+        CHECK(launched.clock_steps == 0 && launched.clock_step_ms == 0);
+        r.card.stepped_us = r.card.stepped_us - f.period_us();   // in the first pictures
+        CHECK(sending(1));
+        run_ms(400);
+        const auto again = r.snd.stats();
+        r.end();
+        if (again.restarts > 1) { CHECK(i < 3); continue; }
+        std::printf("  %s, clock stands while opened: %lld step(s) at the launch, %lld after one of %+.2f ms\n", name,
+                    (long long)launched.clock_steps, (long long)again.clock_steps, again.clock_step_ms);
+        CHECK(again.restarts == 1 && again.clock_steps == 1);
+        CHECK(std::abs(again.clock_step_ms + f.period_us() / 1000) < 0.5);
+        std::lock_guard<std::mutex> lk(r.card.m);
+        const auto& s = r.card.shown.back();
+        CHECK(s.opened == 1 && std::abs(s.sample - double(f.S(s.k))) / 48.0 < 0.05);
+        CHECK(!r.card.broken_order);
+        break;
+    }
+}
+
 void test_stop_and_failure() {
     {   // stop with nothing to send
         FakeCard card;
@@ -444,6 +492,8 @@ int main() {
     test_clock_step(k720p59, "720p59.94");
     test_clock_step(k25, "1080p25");
     test_small_clock_step();
+    test_opening(k1080p59, "1080p59.94");
+    test_opening(k25, "1080p25");
     test_stop_and_failure();
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("all timed sending tests passed\n");

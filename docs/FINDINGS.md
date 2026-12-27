@@ -1404,6 +1404,22 @@ PC that is held up is not taken for a step. Status: `output.clock_steps` and
 **Latency is not touched.** The clock the inputs stamp their pictures with is
 another one: it did not move at any of the four steps.
 
+**The clock also stands while the output is closed** (2026-12-27): it fell
+back by 7.6 to 8.6 s against the PC's at each start of VALID, about the time
+the output was closed. It seems to stand for some 200 ms more after an
+opening. The first build of this check took that for up to 76 steps at a
+start, and the second in which the output was opened again after a real step
+for one of -1000.83 ms. No picture or sound was started again for it, but
+both inputs were reopened once more without need. Steps count only while
+picture and sound are being sent.
+
+After three PTP resets (the card's PTP domain changed and back) the check
+started picture and sound again each time, once or twice, and lip sync was
+right without a start of VALID. The first step it saw was -10.6 to -11.4 ms
+each time, about as long as the sender sleeps between two pictures: the clock
+seems to stop for a while rather than to jump. The logged size of a step is
+then only what was missing when it was noticed.
+
 **The RTP timestamps** (6.22) are set anew with the clock, and were right each
 time. The card said its PTP was locked all through the 20 s without a
 network, so that report does not show a short loss.

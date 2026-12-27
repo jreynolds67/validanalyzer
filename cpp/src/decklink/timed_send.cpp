@@ -211,8 +211,12 @@ bool TimedSender::read_clock(Clock& c) {
     if (!port_.clock(c)) return false;
     if (const double step = watch_.read(before, us(), c.now_us); step != 0) {
         stepped_us_ += step;
-        clock_step_ms_ = step / 1000;
-        ++clock_steps_;
+        // The card's clock stands while its output is closed and for some
+        // 200 ms after it was opened. Nothing is on its way out then.
+        if (started_) {
+            clock_step_ms_ = step / 1000;
+            ++clock_steps_;
+        }
     }
     return true;
 }
@@ -275,7 +279,7 @@ void TimedSender::run() {
     port_.thread_started();
     struct End { Port& p; ~End() { p.thread_ending(); } } end{port_};
     Clock c;
-    bool started = false;
+    started_ = false;
     std::int64_t k = 0;            // picture of the last slot
     double last_us = 0;            // that slot's moment
     int failures = 0;
@@ -284,14 +288,14 @@ void TimedSender::run() {
         why_ = why;
         ++restarts_;
         picture0_ns_ = 0;
-        started = false;
+        started_ = false;
         if (port_.reopen()) return true;
         fail("the card refused to start its output again (" + stats().restart_reason + ")");
         return false;
     };
 
     while (!quit_) {
-        const bool first = !started;
+        const bool first = !started_;
         if (!first) {
             if (port_.audio_buffered() == 0) {
                 if (!restart(Why::NoSound)) return;
@@ -306,7 +310,7 @@ void TimedSender::run() {
             continue;
         }
         if (first) {
-            stepped_us_ = 0;   // nothing is on its way out yet, and c is of now
+            stepped_us_ = 0;   // c is of now
         } else if (stepped()) {
             if (!restart(Why::ClockStep)) return;
             continue;
@@ -334,6 +338,7 @@ void TimedSender::run() {
         const double late_ms = (c.now_us - at) / 1000.0;
         if (first) {
             if (!met || late_ms > late_ms_) continue;
+            stepped_us_ = 0;   // steps count from here on
             // Written at the slot's moment, just ahead of a picture sent in
             // the same one, the sound leaves with the first picture.
             top_up();
@@ -342,7 +347,7 @@ void TimedSender::run() {
             if (!quit_ && !restart(Why::ClockStep)) return;
             continue;
         }
-        started = true;
+        started_ = true;
         last_us = at;
         if (first && lead > 0) continue;
 
