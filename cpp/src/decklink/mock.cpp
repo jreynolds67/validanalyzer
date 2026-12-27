@@ -50,7 +50,7 @@ struct MockCard::State {
     // (open_input) sees the wire as it is; a tap (mock_tap) sees it
     // delay_frames ticks late, its sound by the same time plus
     // audio_delay_samples: two paths from one generator, one with a frame
-    // sync in it (MatchBox manual 8.3.10's example).
+    // sync in it (commercial generator's manual 8.3.10's example).
     struct Cap {
         bool active = false;
         Mode mode;

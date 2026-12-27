@@ -184,7 +184,7 @@
   .preview .vid-ctl button.gear svg { position: static; inset: auto; width: 1.1em; height: 1.1em; }
   .preview .vid-ctl .listen svg { position: static; inset: auto; }
   .vid-meta { color: var(--dim); font-size: .85em; display: flex; flex-wrap: wrap; gap: .3em .8em; }
-  /* Video Timing (ms), as on the MatchBox analyser (manual 8.3.8-8.3.11):
+  /* Video Timing (ms), as on the commercial analyzer (manual 8.3.8-8.3.11):
      one row per input (two at most), a Ref radio marking the
      reference input, the format, and one timing column that a dropdown
      switches between Content (the picture's timing against the reference
@@ -212,10 +212,10 @@
   .vt td.vt-qr.warn, .vt td.vt-time.warn { color: var(--amber, #d29922); }
   .vt td .unit { font-size: .75em; color: var(--dim); margin-left: .2em; }
   .vt td.dim { color: var(--dim); }
-  /* Glass: a purple band across the ident area (5.1 roles through GLITS)
-     of every row, saying GLASS (Jack, Dec 15). */
+  /* Phone app: a purple band across the ident area (5.1 roles through GLITS)
+     of every row, saying PHONE (Jack, Dec 15). */
   .idt-roles { position: relative; display: flex; align-items: center; gap: inherit; }
-  .glass-band { position: absolute; inset: -.12em -.1em; display: flex; align-items: center; justify-content: center;
+  .phone-band { position: absolute; inset: -.12em -.1em; display: flex; align-items: center; justify-content: center;
                 background: #6f2da8; color: #fff; font-weight: 700; letter-spacing: .12em; font-size: .85em; border-radius: 2px; }
   /* ---- audio meters ---- */
   .mt-wrap { display: flex; gap: 4px; height: 128px; --mt-top: 6px; --mt-bot: 28px; }  /* bar-area insets, for the scale */
@@ -452,13 +452,13 @@
   .tbl-wrap { overflow-x: auto; border-radius: 8px; }
   td.idt { padding-top: 4px; padding-bottom: 4px; }
   .idt-box { display: flex; align-items: center; gap: 8px; }
-  /* Ident area (MatchBox-style): one narrow column per 5.1 role (L R
+  /* Ident area (generator-style): one narrow column per 5.1 role (L R
      C LFE Ls Rs) and a GLITS area with L and R columns. A channel gets a
      single small square in the column of what was identified, nothing in
      the others. */
   .r51, .glits { display: grid; gap: 0 2px; justify-items: center; align-items: center; }
   .r51 { grid-template-columns: repeat(6, 13px); }
-  /* Heading staggered over two lines to save width, as on the MatchBox:
+  /* Heading staggered over two lines to save width, as on a commercial analyzer:
      L C Ls on top, R LFE Rs below, each over its own column. Labels are
      wider than a column, so they overflow it centred. */
   th .r51 span { white-space: nowrap; display: flex; justify-content: center; width: 0; justify-self: center; }
@@ -1117,7 +1117,7 @@ function draw(s) {
     const b = document.createElement("span"); b.className = "badge"; b.textContent = "UNVERIFIED";
     $("profile").append(b);
   }
-  // Mode: VALID (clock + tones) or GLASS (a MatchBox Glass phone in shot).
+  // Mode: VALID (clock + tones) or PHONE (a lip-sync phone app in shot).
   if (s.mode) { $("mode").textContent = s.mode; document.title = s.mode + " Analyzer"; }
   $("period").textContent = (s.cycle_period_s ? s.cycle_period_s.toFixed(4) + " s" : "–")
     + (s.blits_period_s ? ` · BLITS ${s.blits_period_s.toFixed(2)} s` : "")
@@ -1134,7 +1134,7 @@ function draw(s) {
   }
   $("method").textContent = s.video_method ? s.video_method + (s.hand_fit_rms_deg != null && s.video_method === "hand"
                               ? ` (fit ${s.hand_fit_rms_deg.toFixed(3)}°)` : "")
-                              + (s.glass_fade_peak != null ? ` (peak ${s.glass_fade_peak.toFixed(2)})` : "") : "–";
+                              + (s.phone_fade_peak != null ? ` (peak ${s.phone_fade_peak.toFixed(2)})` : "") : "–";
   $("b-override").classList.toggle("show", !!s.profile_overridden);
   // UNCAL rows show each channel's raw reading (Jack, Dec 14): a
   // median-relative reading hid any offset common to every channel. Raw
@@ -1156,8 +1156,8 @@ function draw(s) {
   const body1 = $("rows"), body2 = $("rows2"), half = chans.length > 8 ? Math.ceil(chans.length / 2) : chans.length;
   body1.textContent = ""; body2.textContent = "";
   $("readout2-panel").hidden = half >= chans.length;
-  // Glass: the reader is in Glass mode, or a Glass phone's code is in the picture.
-  const glass = s.mode === "GLASS" || ((s.qr || {}).sources || []).some(q => q.kind === "GLASS");
+  // Phone app: the reader is in phone mode, or a phone's code is in the picture.
+  const phone = s.mode === "PHONE" || ((s.qr || {}).sources || []).some(q => q.kind === "PHONE");
   for (const [ci, c] of chans.entries()) {
     const body = ci < half ? body1 : body2;
     const value = (s.calibrated ? c.offset_ms : c.raw_ms) ?? null;
@@ -1180,7 +1180,7 @@ function draw(s) {
     // column of the identified role, coloured for the role.
     const R51 = ["L", "R", "C", "LFE", "Ls", "Rs"];  // column order under the staggered heading
     const role51 = R51.includes(c.role) ? c.role : null;
-    // A downmix lights every stem heard in it (MatchBox does the same).
+    // A downmix lights every stem heard in it (a commercial analyzer does the same).
     const lit = Array.isArray(c.roles) && c.roles.length ? c.roles.filter(r => R51.includes(r)) : role51 ? [role51] : [];
     for (const role of R51) {
       const slot = document.createElement("span");
@@ -1215,7 +1215,7 @@ function draw(s) {
       : c.blits_family ? `BLITS ${c.blits_family} heard; side not known yet` : "No 5.1 role in this tone";
     tipOn(r51, "roles", identNow);
     const roles = document.createElement("div"); roles.className = "idt-roles";
-    // Polarity (Jack, Dec 16; as on the MatchBox): a pulsing down arrow
+    // Polarity (Jack, Dec 16; as on a commercial analyzer): a pulsing down arrow
     // inside the channel's lit ident square(s) when its tone is inverted,
     // a ? when the tone's phase is shifted too far to tell.
     const unsure = c.inverted != null && c.carrier_residual_deg != null && Math.abs(c.carrier_residual_deg) > 45;
@@ -1233,9 +1233,9 @@ function draw(s) {
       }
     }
     roles.append(r51, leg);
-    if (glass) {
-      const band = document.createElement("span"); band.className = "glass-band"; band.textContent = "GLASS";
-      tipOn(band, "glass");
+    if (phone) {
+      const band = document.createElement("span"); band.className = "phone-band"; band.textContent = "PHONE";
+      tipOn(band, "phone");
       roles.append(band);
     }
     box.append(roles, grp); it.append(box);
@@ -1290,7 +1290,7 @@ function draw(s) {
 }
 
 // Transport timing against the PTP frame grid: "+3 lines 120 px", as a
-// MatchBox analyser shows it, with µs. NO PTP when the input has no PTP
+// commercial analyzer shows it, with µs. NO PTP when the input has no PTP
 // clock (file, in-app loopback, SDI card) or its card gives no RTP
 // timestamps (DeckLink IP HD Optical), with the reason on hover.
 function transportTiming(tr) {
@@ -1318,7 +1318,7 @@ function transportTiming(tr) {
   dd.title = lines.filter(Boolean).join("\n");
 }
 
-// Video Timing (ms), MatchBox style: one row per input, two rows (this
+// Video Timing (ms), as commercial analyzers show it: one row per input, two rows (this
 // box takes two inputs; Jack, Dec 17), Ref radio, format, and Content and
 // Latency side by side (no dropdown).
 function videoTiming(s) {
@@ -1597,9 +1597,9 @@ function drawOverlay(s) {
   const meta = g ? `${g.width}×${g.height}` : "";
   $("pv-meta").textContent = meta;
   $("pv-fs-info").textContent = (meta ? meta + " · " : "") + (pvOverlay.checked ? "" : "overlay off · ") + "O overlay · F/Esc exit";
-  const q = s.glass_roi;
+  const q = s.phone_roi;
   if (q && pvOverlay.checked && previewWanted) {
-    // Glass: the region the last fade was timed in (the phone).
+    // Phone app: the region the last fade was timed in (the phone).
     ov.setAttribute("viewBox", `0 0 ${q.frame_width} ${q.frame_height}`);
     ov.append(svg("rect", { class: "ring", x: q.x, y: q.y, width: q.w, height: q.h, fill: "none" }));
     const t = svg("text", { x: q.x, y: Math.max(12, q.y - 6), "text-anchor": "start" });
@@ -2445,7 +2445,7 @@ $("qr-show").addEventListener("change", async () => {
   if (!d) { m.textContent = $("gen-msg").textContent; m.className = "ctl-note err"; box.checked = !box.checked; return; }
   m.textContent = box.checked ? "QR code shown." : "QR code hidden."; m.className = "ctl-note ok";
 });
-// Voice idents (MatchBox manual 7.2.2-7.2.4): group intros, then each
+// Voice idents (commercial generator's manual 7.2.2-7.2.4): group intros, then each
 // channel's name, staggered in channel order within a group.
 const voice = { draft: null, dirty: false };
 function voiceBuild() {
@@ -3077,7 +3077,7 @@ const TIPS = {
     Different letters inside a pair mean channels from two sources were combined. No letter means the tone is more than 1.5 Hz off, usually from a sample-rate error.`],
   polarity: ["Polarity", `Whether this channel's waveform is upside down. Normally there is no mark: a pulsing ↓ means it is inverted, and an amber ? means its phase is shifted too far to tell.
     A phase-invert switch or a reversed balanced cable (pins 2 and 3) causes the ↓. An EQ or filter in the path can cause the ?.`],
-  glass: ["Glass", `The test signal comes from a MatchBox Glass phone in front of the camera, so the timing includes the camera and microphone. Keep the phone close to the microphone, because sound takes about 3 ms to travel each meter.`],
+  phone: ["Phone", `The test signal comes from a lip-sync phone app in front of the camera, so the timing includes the camera and microphone. Keep the phone close to the microphone, because sound takes about 3 ms to travel each meter.`],
   av: ["AV timing", `Lip sync at a glance: how far each channel's audio is from the picture. The bar runs right when audio is late and left when it is early, one box per ms. In sync, it stays close to the center: green reaches 10 ms, amber 15 ms, and red is anything beyond. A blue marker is still settling.
     It moves with the same delays as the number beside it.`],
   offset: ["Offset", `How far this channel's audio is from the picture: + when audio is late, − when it is early. In sync it reads 0.0 ms. It stays white up to ${AVBAR.green_ms} ms, then turns amber, and red past ${AVBAR.amber_ms} ms.
@@ -3145,7 +3145,7 @@ const TIPS = {
   // Settings › Status
   st_cycle: ["Cycle", `How long the test signal takes to repeat, which is one turn of the clock: 4.004 s at 59.94 or 29.97, and 4.000 s at 50 or 60. BLITS takes three turns.
     Any other value means the signal is being played or converted at the wrong speed.`],
-  st_event: ["Video event", `How the analyzer finds the moment in the picture that audio is timed against. It should read “hand”, with a fit of a few hundredths of a degree, or “glass fade” with a Glass phone. “flash” works but is less precise, and “none” means no clock was found.
+  st_event: ["Video event", `How the analyzer finds the moment in the picture that audio is timed against. It should read “hand”, with a fit of a few hundredths of a degree, or “phone fade” with a phone. “flash” works but is less precise, and “none” means no clock was found.
     A soft, noisy, cropped or covered clock makes the fit worse, and so do dropped or repeated frames.`],
   st_updated: ["Updated", `When this page last heard from the analyzer. It should say “just now”. If it falls more than 5 s behind, a red banner warns that the readings are old. Check that the analyzer is running and that this browser can reach it.`],
   st_stream: ["Stream", `How long the input has been running and how many breaks (discontinuities) it has had. The time should keep counting while the number of breaks stays the same, because each break clears the readings.
@@ -3154,7 +3154,7 @@ const TIPS = {
     Only the audio used for measuring is repaired. The meters and Listen carry the audio as the card delivers it.`],
   st_filled: ["Missing audio filled", `How many times the capture card left out the audio of one or two pictures and the analyzer put silence in its place, since it started. The reading stays locked and skips the cycle it touches. A few an hour is normal on the DeckLink IP card.
     A longer piece of missing audio, or more than three in a minute, counts as a break and clears the readings.`],
-  st_profile: ["Analyzer profile", `The description of the test signal the analyzer expects, chosen to match the input format. A Glass phone uses none. UNVERIFIED means it was worked out from another format and has not been checked on a real recording yet.`],
+  st_profile: ["Analyzer profile", `The description of the test signal the analyzer expects, chosen to match the input format. A phone uses none. UNVERIFIED means it was worked out from another format and has not been checked on a real recording yet.`],
   // Settings › Clock
   ntp_live: ["Time server in use", `The server the analyzer is taking its time from. Normally that is your primary. “Fallback” means the primary is not answering, and “not synced” means neither is, so Latency has no trusted time. Check the server and the network to it.`],
   ntp_primary: ["Primary time server", `The NTP server the analyzer gets its time from, by name or IP address. Use one on your own network if you can, ideally the same one the source uses. Leave it blank to turn NTP off.

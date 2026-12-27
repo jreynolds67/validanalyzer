@@ -189,7 +189,7 @@ static void tone_switch(const std::string& dir) {
     }
 }
 
-// Voice idents on the generator (MatchBox-style): 24 s of tone, then a
+// Voice idents on the generator (generator-style): 24 s of tone, then a
 // 12 s block where every channel's tone stops for silence and speech. The
 // reader must never time the speech or the tone stopping as a VALID gap
 // (it read -737 ms on right legs and +753 ms from dips between words), must

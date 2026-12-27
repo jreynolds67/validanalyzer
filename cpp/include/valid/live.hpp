@@ -82,7 +82,7 @@ const char* state_name(State s);
 
 // One paired audio/video epoch on one channel.
 struct Measurement {
-    const char* mode = "VALID";  // "VALID" | "GLASS": the reader that made it
+    const char* mode = "VALID";  // "VALID" | "PHONE": the reader that made it
     // The tone it was timed on: "VALID" (GLITS gaps, one per 4 s cycle) or
     // "BLITS" (the 12 s BLITS sequence, timed by its section-3 end against
     // the clock ring's BLITS turn: +/-6 s).
@@ -161,7 +161,7 @@ struct CoherenceRef {
 // The display model (spec 7 step 6): what the web UI and the log show.
 struct Snapshot {
     State state = State::Acquiring;
-    std::string mode = "VALID";  // "VALID" | "GLASS"
+    std::string mode = "VALID";  // "VALID" | "PHONE"
     std::string format, profile_name;
     std::vector<std::string> profile_problems;
     bool profile_overridden = false;
@@ -172,10 +172,10 @@ struct Snapshot {
     std::optional<video::PolarBand> band;
     std::vector<ChannelView> channels;
     CoherenceRef coherence_ref;
-    // Glass mode: the region the last fade was timed in, source pixels
+    // Phone mode: the region the last fade was timed in, source pixels
     // {x, y, w, h} (absent: whole picture), and its fitted peak blend.
-    std::optional<std::array<int, 4>> glass_roi;
-    std::optional<double> glass_fade_peak;
+    std::optional<std::array<int, 4>> phone_roi;
+    std::optional<double> phone_fade_peak;
     // The clock ring's BLITS map (valid/blits_ring.hpp), read from video
     // alone: the turn (1..3; 1 = the ident blocks) and the position in the
     // 12 s BLITS sequence at the last analysed frame, real seconds. Absent
@@ -194,7 +194,7 @@ struct Event {
     std::string text;
 };
 
-// What the service drives: one reader per measurement mode (VALID, Glass).
+// What the service drives: one reader per measurement mode (VALID, phone).
 // The stretches of sound a card left out lately.
 class MissingSound {
 public:
@@ -412,7 +412,7 @@ private:
 
     // Acquisition
     video::MotionAccumulator motion_;
-    // QR beacons in the picture (MatchBox top left), found during
+    // QR beacons in the picture (a generator's is top left), found during
     // acquisition and left out of the motion map: [x0, y0, x1, y1].
     std::unique_ptr<qr::Finder> qr_finder_;
     std::vector<std::array<int, 4>> qr_boxes_;

@@ -27,12 +27,12 @@ struct GeneratorConfig {
     bool default_idents = true;       // used when a font is given and `text` is empty
     // Edge markers: a 1 px white dashed line on the picture's outermost
     // rows and columns (see edge_dash_pattern). Jack kept these over the
-    // MatchBox's castellated black/white markers (Dec 16).
+    // commercial generator's castellated black/white markers (Dec 16).
     bool edge_markers = true;
     // Stream frame at which the first epoch falls. Lets a file start a
     // little before the first flash so a decoder sees it whole.
     int lead_in_frames = 60;
-    // The MatchBox-style QR beacon, top left (qr_beacon.hpp). Drawn by the
+    // The generator-style QR beacon, top left (qr_beacon.hpp). Drawn by the
     // output engines over the frames, since it follows wall-clock time.
     bool show_qr = true;
 };

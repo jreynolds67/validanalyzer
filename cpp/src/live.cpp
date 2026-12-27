@@ -164,7 +164,7 @@ constexpr double kClockRadiusTolerance = 0.20;
 constexpr double kRelocateCycles = 1.0;
 constexpr double kRelocateMoveFraction = 0.03;
 constexpr double kClockCenterTolerance = 0.25;  // of the expected ring radius
-// BLITS timing. The Hitomi 12 s sequence is three VALID cycles; its
+// BLITS timing. The 12 s ring sequence is three VALID cycles; its
 // section-3 tone ends at 11.8 s nominal (x period/4 s) and lasts 1.7 s.
 // Tech 3304's 13.4 s sequence does not repeat with the ring and is not
 // timed.
@@ -584,7 +584,7 @@ std::optional<video::ClockGeometry> Analyzer::locate_step(const video::Frame& f,
         out = g;
         acquire_failed_ = false;
     } catch (const std::exception& ex) {
-        // Reported once per run of failures: a picture with no clock (Glass
+        // Reported once per run of failures: a picture with no clock (the phone app
         // in AUTO mode, a camera) would repeat it every cycle.
         if (!acquire_failed_) emit(t_s, std::string("clock not found (") + ex.what() + "); retrying");
         acquire_failed_ = true;
@@ -788,7 +788,7 @@ void Analyzer::analyze_blits(bool final) {
         // A tone with a piece missing, or one that ends or begins there.
         const double ended = *audio_t0_ + e.t_end;
         if (missing_.touches(ended - e.length - kMissingNearS, ended + kMissingNearS)) continue;
-        // Hitomi's 12 s sequence only (1.7 s section 3): Tech 3304's 13.4 s
+        // The 12 s sequence only (1.7 s section 3): Tech 3304's 13.4 s
         // loop drifts against the ring.
         if (std::abs(e.length - (blits::kSec3EndS - blits::kSec3StartS) * scale) > kBlitsSec3LenTol) continue;
         bt_[ci].pending.push_back(*audio_t0_ + e.t_end - blits::kSec3EndS * scale);
@@ -1884,7 +1884,7 @@ void Analyzer::update_coherence_ref() {
 
 void Analyzer::coherence(Snapshot& s) const {
     // Coherence is each channel's tone timing against the reference channel
-    // in samples (Jack, Dec 15; MatchBox manual: relative delay between
+    // in samples (Jack, Dec 15; commercial generator's manual: relative delay between
     // stems in samples, reference 0.00). Polarity and the carrier-minus-
     // edge diagnostic are per channel.
     for (std::size_t i = 0; i < ch_.size(); ++i) {

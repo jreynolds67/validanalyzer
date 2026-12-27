@@ -7,7 +7,7 @@
 // the PTP epoch, and ST 2110-10 stamps a frame with the 90 kHz media clock
 // at its alignment point, truncated to 32 bits. So how far a frame's stamp
 // sits from the nearest grid point is how far the source's frames sit from
-// house timing: the transport timing a MatchBox analyser shows in lines
+// house timing: the transport timing a commercial analyzer shows in lines
 // and pixels. One 90 kHz tick is 11.1 us, under one line at 1080p59.94.
 //
 // It says nothing about network or arrival delay, and needs the card's PTP

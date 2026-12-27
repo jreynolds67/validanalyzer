@@ -3,7 +3,7 @@
 //   - the box sits where Valid with QR.png puts it, and the code is always
 //     version 4 so the box never changes size
 //   - the 4-slot schedule around each event, the times carried (T = UTC of
-//     the event frame) and the counter, as on the MatchBox recording
+//     the event frame) and the counter, as on the commercial generator's recording
 //   - T and the clock status are held per event: a frame-0 UTC that moves
 //     or a status that changes mid-slot never redraws the code before the
 //     next slot boundary (audit 4, F1); a jump past kRelatchNs does
@@ -76,7 +76,7 @@ void test_schedule() {
            "before the first event: the previous cycle's slots");
     const auto m = q.message(150, kUtc0, kSynced);
     const auto d = qr::device_of(*m.find(qr::field::kDevice));
-    expect(m.magic == "MB" && d && d->model == "MatchBox" && m.device_id == id, "MB, MatchBox, our device ID");
+    expect(m.magic == "MB" && d && d->model == qr::kGeneratorModel && m.device_id == id, "MB, the generator model text, our device ID");
     using Q = utc::Quality;
     auto st_of = [&](std::array<std::uint8_t, 2> st) { return qr::time_of(*q.message(90, kUtc0, st).find(qr::field::kTime))->status; };
     expect(st_of(gen::qr_clock_status(Q{})) == std::array<std::uint8_t, 2>{0x00, 0x80} &&
@@ -133,8 +133,8 @@ void test_loopback(const char* format) {
     expect(changes >= 9 && changes <= 12, std::to_string(changes) + " code changes in 10 s (about one a second)");
 }
 
-// The reader's QR monitor on the loopback: one MatchBox source, described,
-// its event times one cycle apart; then Glass codes (the notes' vectors)
+// The reader's QR monitor on the loopback: one generator source, described,
+// its event times one cycle apart; then phone codes (the notes' vectors)
 // drawn into a picture, including the tilt warning and an unsynced time.
 void test_monitor() {
     std::printf("QR monitor\n");
@@ -158,8 +158,8 @@ void test_monitor() {
         for (auto& [t, e] : mon.take_events()) events.push_back(e);
     }
     const auto srcs = mon.sources();
-    expect(srcs.size() == 1 && !srcs[0]->is_glass() && srcs[0]->device && srcs[0]->device->model == "MatchBox",
-           "one MatchBox source");
+    expect(srcs.size() == 1 && !srcs[0]->is_phone() && srcs[0]->device && srcs[0]->device->model == qr::kGeneratorModel,
+           "one generator source");
     bool steps = !srcs.empty() && srcs[0]->events.size() >= 3;
     for (size_t i = 1; steps && i < srcs[0]->events.size(); ++i)
         steps = srcs[0]->events[i] - srcs[0]->events[i - 1] == 4004000000ll;
@@ -167,14 +167,14 @@ void test_monitor() {
     expect(!srcs.empty() && srcs[0]->events.front() == kUtc0 + frame_ns(60), "the first event is frame 60's UTC");
     std::string evs;
     for (const auto& e : events) evs += e + "; ";
-    expect(!events.empty() && events[0].find("MatchBox 1.13.2") != std::string::npos &&
+    expect(!events.empty() && events[0].find(std::string(qr::kGeneratorModel) + " 1.13.2") != std::string::npos &&
                events[0].find("in picture") != std::string::npos,
            "first event is in picture: " + evs);
     int in_picture = 0;
     for (const auto& e : events) in_picture += e.find("in picture") != std::string::npos;
     expect(in_picture == 1, "one in-picture event: " + evs);
     const auto js = mon.json(t_end);
-    expect(js.find("\"kind\":\"MATCHBOX\"") != std::string::npos && js.find("\"network\":\"wired\"") != std::string::npos,
+    expect(js.find("\"kind\":\"GENERATOR\"") != std::string::npos && js.find("\"network\":\"wired\"") != std::string::npos,
            "json: kind and network");
 
     // Latency: this input saw each event 3 ms (picture) and 5 ms (sound,
@@ -241,7 +241,7 @@ void test_monitor() {
                "after a step back only the events since");
     }
 
-    // Glass: a synced timestamp code, a device code, an NTP-off code and
+    // Phone app: a synced timestamp code, a device code, an NTP-off code and
     // the tilt warning, from the notes, one after another at one place.
     const char* hexes[] = {
         "474c133cbcd28bc96d4ec9b41405941e66c48e0506938f4d2786954710bbeb6af045221a07a0cbf159bf77ff0085ccf2f95f8c462332996f140a0521333a",
@@ -267,13 +267,13 @@ void test_monitor() {
         for (auto& [et, e] : g.take_events()) gev.push_back(e);
     }
     const auto gs = g.sources();
-    expect(gs.size() == 1 && gs[0]->is_glass() && gs[0]->device && gs[0]->device->model == "iPhone17,1", "one Glass iPhone17,1");
+    expect(gs.size() == 1 && gs[0]->is_phone() && gs[0]->device && gs[0]->device->model == "iPhone17,1", "one iPhone17,1");
     expect(!gs.empty() && gs[0]->events.size() == 1 && gs[0]->events[0] == 1797120398491801407ll,
            "only the synced time is kept (the 7f 80 one is not)");
     expect(!gs.empty() && !gs[0]->time_usable() && gs[0]->tilt_seen_s == t, "now unsynced, and tilted");
     std::string all;
     for (const auto& e : gev) all += e + "; ";
-    expect(all.find("Glass iPhone17,1 (iOS 27.2.1, Glass 1.2.16)") != std::string::npos && all.find("tilted") != std::string::npos &&
+    expect(all.find("iPhone17,1 (iOS 27.2.1, app 1.2.16)") != std::string::npos && all.find("tilted") != std::string::npos &&
                all.find("not synced") != std::string::npos,
            all);
 }
@@ -300,10 +300,10 @@ void test_clock() {
     ntp.synced = false;
     expect(utc::score(utc::quality(ntp)) == 0 && utc::score(utc::quality(utc::Status{})) == 0, "ours: unsynced or NTP off 0");
 
-    // Glass status bytes (QR Notes part 6).
-    auto src = [](std::uint8_t a, std::uint8_t b, bool glass) {
+    // Phone status bytes (QR Notes part 6).
+    auto src = [](std::uint8_t a, std::uint8_t b, bool phone) {
         qrmon::Source s;
-        s.magic = glass ? "GL" : "MB";
+        s.magic = phone ? "GL" : "MB";
         s.last_time = qr::Time{1797120398491801407ull, {a, b}};
         return s;
     };
@@ -312,7 +312,7 @@ void test_clock() {
                utc::score(qrmon::source_quality(src(0x00, 0x01, false))) == 5 &&
                utc::score(qrmon::source_quality(src(0x00, 0x80, false))) == 0 &&
                qrmon::source_quality(src(0xf8, 0x03, false)).error_s == 1.0 / 256,
-           "sources: Glass eb 03 4, 7f 80 0; MatchBox 00 01 5, 00 80 0; f8 = 2^-8 s");
+           "sources: phone eb 03 4, 7f 80 0; generator 00 01 5, 00 80 0; f8 = 2^-8 s");
 
     // RTP: 90 kHz of TAI, unwrapped from a coarse clock hours away.
     const std::int64_t t = kUtc0 + 123'456'789;

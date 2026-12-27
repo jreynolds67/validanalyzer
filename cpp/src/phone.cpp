@@ -1,4 +1,4 @@
-#include "valid/glass.hpp"
+#include "valid/phone.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <numeric>
 
-namespace valid::glass {
+namespace valid::phone {
 
 namespace {
 
@@ -357,9 +357,9 @@ void Analyzer::time_fade(std::size_t j, bool was_roi) {
     // dips and comes back too but does not have the fade's shape.
     if (in_roi && !cfg_.roi && !roi_told_) {
         roi_told_ = true;
-        emit(tj, fmt("glass: phone found at %d,%d %dx%d", fd.roi[0], fd.roi[1], fd.roi[2], fd.roi[3]));
+        emit(tj, fmt("phone: phone found at %d,%d %dx%d", fd.roi[0], fd.roi[1], fd.roi[2], fd.roi[3]));
     }
-    if (fades_.empty()) emit(c, fmt("glass: first fade at %.4f s (peak %.2f)", c, best.a));
+    if (fades_.empty()) emit(c, fmt("phone: first fade at %.4f s (peak %.2f)", c, best.a));
     fades_.push_back(fd);
     while (fades_.size() > 16) fades_.pop_front();
 }
@@ -523,7 +523,7 @@ void Analyzer::scan_audio(int ci, bool final) {
             trains_log_.push_back(t);
             if (trains_log_.size() > 256) trains_log_.erase(trains_log_.begin());
             if (ch.n_total == 0 && ch.last_train < -1e299)
-                emit(tr, fmt("ch%d: Glass click train found (%d/7 clicks)", ci + 1, t.clicks));
+                emit(tr, fmt("ch%d: phone click train found (%d/7 clicks)", ci + 1, t.clicks));
             ch.last_train = tr;
             ch.pending.push_back(tr);
             // Skip the rest of this cycle (train + burst).
@@ -556,7 +556,7 @@ void Analyzer::pair(bool final) {
                     best = &f;
             if (!best) {
                 if (++ch.unpaired_run == 2)
-                    emit(ta, fmt("ch%d: Glass clicks without a fade in the picture", static_cast<int>(ci) + 1));
+                    emit(ta, fmt("ch%d: phone clicks without a fade in the picture", static_cast<int>(ci) + 1));
                 continue;
             }
             ch.unpaired_run = 0;
@@ -578,7 +578,7 @@ void Analyzer::pair(bool final) {
             ch.instant = delta;
             ++ch.n_total;
             live::Measurement m;
-            m.mode = "GLASS";
+            m.mode = "PHONE";
             m.channel = static_cast<int>(ci) + 1;
             m.audio_epoch_s = t_audio;
             m.video_epoch_s = best->centre_s;
@@ -598,7 +598,7 @@ void Analyzer::flush() {
 }
 
 void Analyzer::reset(const std::string& why, double t_s) {
-    emit(t_s, "discontinuity: " + why + "; Glass measurement reset");
+    emit(t_s, "discontinuity: " + why + "; phone measurement reset");
     ++discontinuities_;
     frames_.clear();
     fades_.clear();
@@ -621,16 +621,16 @@ std::vector<live::Event> Analyzer::take_events() { return std::exchange(events_,
 
 live::Snapshot Analyzer::snapshot() const {
     live::Snapshot s;
-    s.mode = "GLASS";
+    s.mode = "PHONE";
     s.format = cfg_.format.describe();
-    s.profile_name = "glass";
+    s.profile_name = "phone";
     const double now = std::max(video_now_, audio_now_);
     s.stream_time_s = now;
     s.discontinuities = discontinuities_;
     bool any_train = false;
     for (const auto& c : ch_) any_train = any_train || c.last_train > -1e299;
     s.state = (!fades_.empty() || any_train) ? live::State::Running : live::State::Acquiring;
-    s.video_method = fades_.empty() ? "" : "glass fade";
+    s.video_method = fades_.empty() ? "" : "phone fade";
     std::vector<double> d;
     for (std::size_t i = 1; i < fades_.size(); ++i) {
         const double x = fades_[i].centre_s - fades_[i - 1].centre_s;
@@ -638,8 +638,8 @@ live::Snapshot Analyzer::snapshot() const {
     }
     if (!d.empty()) s.cycle_period_s = median(d);
     if (!fades_.empty()) {
-        if (fades_.back().roi_found) s.glass_roi = fades_.back().roi;
-        s.glass_fade_peak = fades_.back().peak;
+        if (fades_.back().roi_found) s.phone_roi = fades_.back().roi;
+        s.phone_fade_peak = fades_.back().peak;
     }
     for (std::size_t i = 0; i < ch_.size(); ++i) {
         const auto& c = ch_[i];
@@ -669,4 +669,4 @@ live::Snapshot Analyzer::snapshot() const {
     return s;
 }
 
-}  // namespace valid::glass
+}  // namespace valid::phone

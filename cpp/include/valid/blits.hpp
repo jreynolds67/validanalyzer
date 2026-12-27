@@ -12,25 +12,25 @@
 // per-channel cue, so it comes from the burst order: within one BLITS set
 // (channels sharing a section-3 start), the earlier 660 Hz burst is Ls.
 //
-// Nothing assumes the cycle length. Tech 3304 says 13.40 s; Hitomi shows a
-// 12 s "tone length", which the MatchBox clock ring maps as Tech 3304 with
+// Nothing assumes the cycle length. Tech 3304 says 13.40 s; a commercial generator shows a
+// 12 s "tone length", which the commercial generator's clock ring maps as Tech 3304 with
 // a 1.7 s 2 kHz section (valid/blits_ring.hpp; no audio recording of it
 // exists yet). Every rule below
 // is relative to the channel's own section-3 start, with wide windows, so
 // both variants (and others with the same section shapes) are read. The
 // period is measured from successive section-3 starts and reported.
 //
-// Group (Hitomi's BLITS1/BLITS2): the section-3 anchor is 2 kHz for group 1
+// Group (BLITS1/BLITS2): the section-3 anchor is 2 kHz for group 1
 // and 1.5 kHz for group 2, so two 5.1 groups can be told apart.
 //
 // Downmix: a channel that carries several stems (Lo = L + C + Ls, a mono
 // sum, ...) plays several ident bursts in one cycle. Each burst's slot in
 // the sequence (L R C LFE Ls Rs, 0.8 s apart) follows from its frequency
 // and its spacing to the others; every slot heard is reported, as
-// MatchBox lights several roles on a downmixed channel.
+// A commercial analyzer lights several roles on a downmixed channel.
 //
 // Level: each ident burst's tone is fitted (frequency refined, then
-// amplitude) and its true peak reported in dBFS, as MatchBox measures level
+// amplitude) and its true peak reported in dBFS, as a commercial analyzer measures level
 // on the stem ident section.
 //
 // Timing: the end of each channel's section-3 tone is timed to a fraction
@@ -73,7 +73,7 @@ struct ChannelResult {
 struct Edge {
     int channel = 0;      // 1-based
     double t_end = 0;     // fitted end of the section-3 tone
-    double length = 0;    // section-3 length, s (1.7 x scale Hitomi, 3.0 Tech 3304)
+    double length = 0;    // section-3 length, s (1.7 x scale ring, 3.0 Tech 3304)
     int variant = 0;      // 1 = 2 kHz, 2 = 1.5 kHz
 };
 

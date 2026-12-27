@@ -1,7 +1,7 @@
-# VALID / Matchbox Glass Lip-Sync Analyzer
+# VALID / Phone Lip-Sync Analyzer
 
 Measures audio-to-video timing offset per channel (16 channels) from
-VALID/GLITS-family SDI test signals and Hitomi Matchbox Glass camera feeds,
+VALID/GLITS-family SDI test signals and phone app camera feeds,
 captured via a Blackmagic DeckLink.
 
 - **Specification:** [`docs/ANALYZER_SPEC.md`](docs/ANALYZER_SPEC.md)
@@ -34,7 +34,7 @@ The reference material is a 720p59.94 capture and two 1080p re-renders of it
 | File input mode | Done in C++ (`valid run` with a file input, `valid analyze`). The Python file tools are kept, frozen, in `python_deprecated/filemode/`. |
 | M3 decoders — C++ port | Done (`cpp/`): audio decoder, video decoder (clock acquisition, per-frame features, flash, hand tracking) and offset assembly. Every channel reading matches the frozen Python reference to the printed precision on the production reference and synthetic cases. |
 | M4 — live loop (C++) | In progress. Done: profile/format check (refuses a mismatched input), the live measurement loop (`valid::live::Analyzer`: acquisition → per-frame features → sliding-window hand fit → per-cycle pairing → rolling median with step reset; resets on any timestamp discontinuity), replay-tested against the batch reference (every cycle reproduced, per-cycle delta within 13 µs). Hand fit now models clock eccentricity (spec §6.6 step 4). 1080p59.94: profile scaled from 720p (unverified); the upscaled reference measures from raw pixels within 0.05 ms of 720p (spec §3.5). CLI service `valid run` with JSON-lines log, K_cal store (UNCAL until calibrated), file input (realtime/loop), DeckLink input (in use on a DeckLink IP HD Optical since 2026-12-23), embedded web UI. Next: `valid calibrate`. |
-| M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Also done: DeckLink playout (in use on the card since 2026-12-23), loopback self-calibration at start, BLITS roles, voice idents and a MatchBox-style QR beacon. Next: show whether the output is locked to house reference. |
+| M8 — generator (C++) | In progress (`cpp/src/gen`, `valid::gen`). Done: 16-channel tone sequence with keyable global and per-channel offsets, clock (open ring, white glowing borders, hand with a dissolving tail) and the seven-frame black crosshair epoch flash, both fitted to the 1080p reference; SMPTE RP 198 pathological background by default; ident text from any TTF/OTF font; file output (`valid generate`); in-app loopback into the reader (`"input": {"type": "generator"}`). The C++ analyzer recovers injected offsets to ≤ 0.021 ms differentially, from files and through the loopback. Also done: DeckLink playout (in use on the card since 2026-12-23), loopback self-calibration at start, BLITS roles, voice idents and a QR beacon in the hardware generators' format. Next: show whether the output is locked to house reference. |
 | M5–M7 | Not started |
 
 ### Known issues and next steps
@@ -159,7 +159,7 @@ common settings. Settings it leaves out:
 - `input.audio_path`: audio from a separate file (file input).
 - Generator input (`"type": "generator"`) and `output`: `tones`
   (`"valid"`, `"blits"` or `"blits2"`), `channel_tones` (`{"3": "C"}`,
-  `{"9": "C2"}` for BLITS2), `blits_variant` (`hitomi` or `ebu`), `circle`
+  `{"9": "C2"}` for BLITS2), `blits_variant` (`ring` or `ebu`), `circle`
   (`blits` default, `glits`, `blank`, `bounce`, `off`; the older
   `blits_ring: false` means `blank`), `edge_markers` (default true; older
   name `edge_dashes`), `invert_channels` (`[2, 5]`); `output.preroll_frames`
@@ -168,14 +168,14 @@ common settings. Settings it leaves out:
   to the card. `"auto"` times each one itself on an ST 2110 card, where
   scheduled playback can disturb the sound of a second input
   (`docs/FINDINGS.md` 6.8), and schedules them on others.
-- Generator `voice`: spoken idents between runs of tone, as on a MatchBox
+- Generator `voice`: spoken idents between runs of tone, as on a commercial generator
   (manual §7.2.2-7.2.4). `{"enabled": true, "tone_length_s": 48,
   "common_intro": true, "stagger": true, "lfe_sub": true, "intro": [4 texts], "group": [16 of
   0-4], "ident": [16 texts]}`; missing fields keep the defaults (the manual's
   figure 8 layout). See "Voice idents" below.
 - `allow_profile_mismatch` (top level): measure even when the input format
   fails the profile check. Every reading is then marked; for bench work only.
-- `glass.roi`: `[x, y, w, h]` to time the Glass fade in a fixed region
+- `phone.roi`: `[x, y, w, h]` to time the phone fade in a fixed region
   (default: found automatically).
 - `web.ui_file` (where the page saves its default columns, default
   `config/web_ui.json`) and `web.columns.hidden` (the default hidden columns).
@@ -184,7 +184,7 @@ The rest, with their defaults:
 
 | Setting | Default | What it does |
 |---|---|---|
-| `mode` | `"AUTO"` | Read VALID and Glass and show whichever is there; `"VALID"` or `"GLASS"` reads only that one. |
+| `mode` | `"AUTO"` | Read VALID and the phone app and show whichever is there; `"VALID"` or `"PHONE"` reads only that one. |
 | `profile` or `profile_dir` | none | One profile file, or the folder to pick from by the input's format. Needed for VALID. |
 | `calibration` | none | The file with the `K_cal` values. |
 | `status_interval_s` | 10 | Seconds between `status` lines in the log. |
@@ -193,9 +193,9 @@ The rest, with their defaults:
 | `clock.ntp_server`, `clock.fallback_server` | `time.nist.gov`, `time.google.com` | Time servers for Latency and the QR code; `""` turns one off. Servers saved on the page win. |
 | `clock.interval_s`, `clock.max_delay_ms` | 64, 250 | How often they are asked, and the slowest answer that is used. |
 | `clock.settings_file` | `clock_settings.json` | Where the page saves the servers. |
-| `glass.distance_m` | 0 | Phone to microphone, up to 50 m: the sound's way is taken off the reading. 0 leaves it in. |
-| `glass.shutter_fraction` | 0.5 | The camera's shutter as a part of the frame time, 0 to 1. |
-| `glass.phone_model` | `""` | Picks the `K_cal` for that phone. |
+| `phone.distance_m` | 0 | Phone to microphone, up to 50 m: the sound's way is taken off the reading. 0 leaves it in. |
+| `phone.shutter_fraction` | 0.5 | The camera's shutter as a part of the frame time, 0 to 1. |
+| `phone.phone_model` | `""` | Picks the `K_cal` for that phone. |
 | `analyzer.filter_window` | 5 | Cycles in the rolling median. |
 | `analyzer.analysis_interval_s` | 1.0 | Seconds between analysis passes. |
 | `analyzer.video_window_cycles` | 4.0 | Cycles in the fit of the clock's hand. |
@@ -360,21 +360,21 @@ generate --help` lists every option. It needs no card.
 - **BLITS tones (experimental):** `--tones blits` puts the EBU Tech 3304
   BLITS 5.1 ident on channels 1-6 (L R C LFE Ls Rs: 880/880/1320/82.5/660/660
   Hz idents, 1 kHz stereo section, 2 kHz phase check 6 dB down, looped
-  from the first epoch); 7-16 stay VALID. The default timing is Hitomi's
-  12 s variant as the MatchBox clock ring maps it (1.7 s of 2 kHz, exactly
+  from the first epoch); 7-16 stay VALID. The default timing is the
+  12 s variant as the commercial generator's clock ring maps it (1.7 s of 2 kHz, exactly
   three cycles long, so it stays locked to the ring); `--blits-variant ebu`
   gives Tech 3304 as published (13.4 s). `--channel-tone CH=ROLE` sets one
   channel (`valid`, `L`, `R`, `C`, `LFE`, `Ls`, `Rs`, or `L2` .. `Rs2` for
-  BLITS2, the MatchBox variant whose last section is 1.5 kHz instead of
+  BLITS2, the commercial generator's variant whose last section is 1.5 kHz instead of
   2 kHz so two 5.1 groups can be told apart; preset `--tones blits2` puts
   BLITS1 on 1-6 and BLITS2 on 7-12); loopback config keys
   `tones` and `channel_tones`, live `set_tones`. The reader times BLITS
   against the ring's BLITS map, so it needs the `blits` circle and the 12 s
   variant; until the two are matched the channels show "BLITS, NO A/V YET"
-  (`FAMILY_MISMATCH` in the log). How a Hitomi analyser treats it is untested.
-- **Circle modes** (MatchBox manual 7.1.7), `--circle` / config `circle` /
+  (`FAMILY_MISMATCH` in the log). How a commercial analyzer treats it is untested.
+- **Circle modes** (commercial generator's manual 7.1.7), `--circle` / config `circle` /
   Settings → Generator → Circle:
-  - `blits` (default): like the MatchBox references, the ring band under the
+  - `blits` (default): like the commercial generator's references, the ring band under the
     hand's tail shows coloured blocks that map the 12 s BLITS sequence over
     three turns (docs/FINDINGS.md §6.6), so the picture repeats every three
     cycles;
@@ -521,7 +521,7 @@ does not show) and the gap count picks the side; for
 BLITS, the ident burst frequency picks the family, L vs R comes from the
 1 kHz section (L is broken up, R is steady) and Ls vs Rs from the burst
 order within a set. The BLITS reader does not assume the cycle length
-(Tech 3304's 13.40 s and Hitomi's 12 s both read); it reports the
+(Tech 3304's 13.40 s and the 12 s ring variant both read); it reports the
 measured period in the header and a set number (blue) per channel. BLITS
 channels are timed once their 12 s sequence is matched to the clock ring in
 the picture (range ±6 s), and show "BLITS, NO A/V YET" until then.

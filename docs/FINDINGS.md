@@ -103,7 +103,7 @@ signal. The 29 ms figure is consistent with a ±100 Hz narrowband envelope
    *opportunity*: gap-end edges could serve as additional timing markers,
    doubling the measurement rate on left legs and quadrupling it on right
    legs. Recommend keeping gap-start as the defining epoch — it is the
-   Hitomi convention and what K_cal will be pinned against — and treating
+   commercial analyzers' convention and what K_cal will be pinned against — and treating
    gap-end as an optional refinement, validated before use.
 
 3. **§15.1 generator synthesis.** As written, the generator would emit a
@@ -473,7 +473,7 @@ delays, read back within 0.006 samples, with and without dither; polarity
 unchanged.
 
 **Redefined again 2026-12-16: tone timing against a reference channel.**
-The MatchBox manual measures coherence as the relative delay between
+The commercial generator's manual measures coherence as the relative delay between
 stems in samples, against a reference input that reads 0.00. The
 phase-only reading hid the case coherence exists for: Ls one sample
 (0.02 ms) late read 0.00 here and 0.0 ms in the ms column. Coherence is now
@@ -517,12 +517,12 @@ back to ch8 (ch7 is 34.7 ms off).
   1–2 samples off right legs. Fixed; loopback legs now agree as on the
   real recording.
 
-## 6.5 MatchBox Glass (2026-12-11)
+## 6.5 Phone app (2026-12-11)
 
 Two recordings, in Jack's `media/` folder (not in git):
 
-- **`glass_ref.mov`:** a ReplayKit screen recording of the iOS app, 16.1 s. It is HEVC 1206×2622 with variable frame rate (60 fps during fades) and 44.1 kHz audio, and it holds 4 cycles.
-- **`Glass through camera.mov`:** the real app held by hand in front of the Mac's built-in camera, recorded in QuickTime. It is 1280×720 at 30 fps CFR with mono 48 kHz audio from the Mac mic, 16.6 s long. Its audio track starts 0.1568 s after the video.
+- **`phone_ref.mov`:** a ReplayKit screen recording of the iOS app, 16.1 s. It is HEVC 1206×2622 with variable frame rate (60 fps during fades) and 44.1 kHz audio, and it holds 4 cycles.
+- **`Phone through camera.mov`:** the real app held by hand in front of the Mac's built-in camera, recorded in QuickTime. It is 1280×720 at 30 fps CFR with mono 48 kHz audio from the Mac mic, 16.6 s long. Its audio track starts 0.1568 s after the video.
 
 **Signal** (spec §4, revised):
 - **Fade:** a Hann blend to ~26 % grey, 134 ms wide, peaking at 0.80. Hann fit rms is 0.002; triangle 0.037; sine 0.019.
@@ -531,7 +531,7 @@ Two recordings, in Jack's `media/` folder (not in git):
 - **Burst:** starts +200.3 ms after the first click and lasts 800 ms.
 - **QR code:** changes every 1.000 s, 0.5 s before each fade.
 
-**Through the camera** (`valid`, `test_glass <file>`):
+**Through the camera** (`valid`, `test_phone <file>`):
 
 | Cycle | Fade centre | Peak α | First click | Raw (UNCAL) |
 |---|---|---|---|---|
@@ -547,9 +547,9 @@ Two recordings, in Jack's `media/` folder (not in git):
 - **The +80 ms is not a plant reading.** It is the webcam path plus the phone's screen and speaker latency, plus about 1 ms of air.
 - **Period and scatter:** both sides run at about 4.009 s with ±4 ms cycle-to-cycle scatter. Meanwhile, in the first 10 s, the QR changes stayed on an exact 1.000 s grid (to ±1 frame) and the fade drifted about +8 ms per cycle against them. So the scatter is the phone's own flash/click schedule, not the recording's timeline. Lip-sync is unaffected, because each fade is paired with its own clicks.
 
-**Replay of `glass_ref.mov`:** −1.7 ms headline (ReplayKit truth +0.6 ms). The error is the variable-frame-rate file decoded to 120 fps CFR by `FileSource`. It is a file artifact and does not apply to a camera.
+**Replay of `phone_ref.mov`:** −1.7 ms headline (ReplayKit truth +0.6 ms). The error is the variable-frame-rate file decoded to 120 fps CFR by `FileSource`. It is a file artifact and does not apply to a camera.
 
-**Synthetic camera scenes** (`ctest -R glass`, read blind):
+**Synthetic camera scenes** (`ctest -R phone`, read blind):
 - **Scene:** a textured phone 160×90 drifting in a 640×360 picture, with the Hann fade integrated over the shutter. Audio has clicks, our own multitone burst, reverb taps to 80 ms, and room noise.
 - **Rates and offsets:** 59.94, 50 and 30 fps, offsets −120 to +81 ms, shutter ¼–1 frame, and noise to −40 dBFS.
 - **Result:** every cycle within 0.25 ms of the key, except 30 fps at 1.3 ms. The noise-only channel never produces a train.
@@ -575,9 +575,9 @@ Measured per frame and angle:
   - 4.8-9.9 s: red (L and R 1 kHz) 1 s, then 4 x (0.3 s green = L break,
     0.3 s red), then red steady;
   - 9.9-10.1 s black, 10.1-11.8 s grey (2 kHz), 11.8-12.0 s black.
-- So Hitomi's "12 s" BLITS is most likely Tech 3304 with a 1.7 s 2 kHz
+- So the commercial 12 s BLITS is most likely Tech 3304 with a 1.7 s 2 kHz
   section and 0.2 s silences. The earlier guess (section 2 cut short) was
-  wrong. **Unconfirmed in audio**: no MatchBox BLITS recording exists yet.
+  wrong. **Unconfirmed in audio**: no commercial generator's BLITS recording exists yet.
 - The hand still turns once per 4 s cycle; the BLITS phase is painted into
   the ring over three turns rather than slowing the hand (corrects the guess
   in spec §3.7).
@@ -587,7 +587,7 @@ Measured per frame and angle:
 Implemented: block codes and the map in `cpp/include/valid/blits_ring.hpp`;
 the generator paints it (`ClockConfig::circle`, default `Blits`) and its BLITS
 tones default to this 12 s variant locked to three cycles
-(`--blits-variant hitomi|ebu`); the reader reports the turn and BLITS phase
+(`--blits-variant ring|ebu`); the reader reports the turn and BLITS phase
 from the ring luma alone (`video::read_ring_turn`, status `ring_turn`,
 `ring_phase_s`). On both references the read phase is within 15 ms of the
 truth at every status line.
@@ -1393,7 +1393,7 @@ picture and sound kept coming and all 16 channels stayed LOCKED.
   characterize against, so 25 and 50 Hz are not offered (2026-12-25).
 - **The rest of the list for the DeckLink IP HD Optical** is in §6.8 to
   §6.23, under "not known" and "not covered".
-- **Glass through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
+- **Phone app through a broadcast camera and a DeckLink.** Only a Mac webcam recording exists (§6.5). Cycle scatter, rolling shutter and K_cal per phone model still need real hardware.
 - **Progressive pictures sent as interlaced (PsF).** A 1080p29.97 render
   tagged as interlaced reads 8.35 ms low (sound early): half a field pair,
   because both fields show the same instant while the reader takes the second

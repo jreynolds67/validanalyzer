@@ -13,14 +13,14 @@
 //   muteL       the same on a left leg's gap
 //   start N     0.3 s off before the channels have a leg
 //   black N     picture black for a moment beside the clock's flash (2.5 to
-//               10 ms off, LOCKED, for 16 s); also no "phone found" in Glass
+//               10 ms off, LOCKED, for 16 s); also no "phone found" in the phone reader
 //   shift       the sound jumps from 100 ms late to on time in the middle of a
 //               gap, 20 ms before the late one was due: only the old and the
 //               new offset may be read
 //
 //   test_live_dropouts <docs/profiles dir> [case prefix [-v]]
 #include "valid/gen/loopback.hpp"
-#include "valid/glass.hpp"
+#include "valid/phone.hpp"
 #include "valid/live.hpp"
 #include "valid/profile.hpp"
 
@@ -68,9 +68,9 @@ static void run(const std::string& dir, const Case& k) {
     cfg.profile = profile::load(dir + "/valid8_720p5994.json");
     live::Analyzer an(cfg);
     const bool picture = std::string(k.faults[0].kind) == "black";
-    glass::Config gc;
+    phone::Config gc;
     gc.format = src.format();
-    glass::Analyzer gl(gc);
+    phone::Analyzer gl(gc);
 
     double last_end = 0;
     bool shifts = false;

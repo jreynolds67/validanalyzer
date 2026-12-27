@@ -11,20 +11,20 @@ namespace valid::qrmon {
 
 bool Source::time_usable() const {
     if (!last_time || last_time->ns == 0) return false;
-    return is_glass() ? last_time->glass_synced() : true;
+    return is_phone() ? last_time->phone_synced() : true;
 }
 
 std::string describe(const Source& s) {
-    std::string out = s.is_glass() ? "Glass " : "";
+    std::string out;
     if (s.device) {
         out += s.device->model;
-        if (s.is_glass())
+        if (s.is_phone())
             out += " (" + std::string(s.device->model.rfind("iPad", 0) == 0 || s.device->model.rfind("iPhone", 0) == 0 ? "iOS " : "OS ") +
-                   s.device->os_string() + ", Glass " + s.device->software_string() + ")";
+                   s.device->os_string() + ", app " + s.device->software_string() + ")";
         else
             out += " " + s.device->software_string() + (s.device->serial != 0xffff ? " #" + std::to_string(s.device->serial) : "");
     } else {
-        out += s.is_glass() ? "phone" : "MatchBox generator";
+        out += s.is_phone() ? "phone" : "generator";
     }
     return out + " [" + s.id + "]";
 }
@@ -164,7 +164,7 @@ void Monitor::file(const qr::Message& m, const qr::Found& where, double t_s) {
                 if (!f.data.empty()) s.network = f.data[0];
                 break;
             case qr::field::kCal:
-                if (m.is_glass()) s.field04 = qr::field04_number(f);
+                if (m.is_phone()) s.field04 = qr::field04_number(f);
                 break;
             case qr::field::kTime:
             case qr::field::kNextTime: {
@@ -177,8 +177,8 @@ void Monitor::file(const qr::Message& m, const qr::Found& where, double t_s) {
                         events_.emplace_back(t_s, describe(s) + (s.time_usable() ? " clock synced" : " clock not synced"));
                 }
                 // Usable times only, each once. A repeat of an older T is
-                // Glass showing a stale code (the notes): skip it.
-                const bool usable = t->ns != 0 && (m.is_glass() ? t->glass_synced() : true);
+                // The phone app showing a stale code (the notes): skip it.
+                const bool usable = t->ns != 0 && (m.is_phone() ? t->phone_synced() : true);
                 const auto ns = static_cast<std::int64_t>(t->ns);
                 if (usable && std::find(s.events.begin(), s.events.end(), ns) == s.events.end() &&
                     (s.events.empty() || ns > s.events.back())) {
@@ -343,7 +343,7 @@ std::string Monitor::json(double now_s, std::optional<std::int64_t> now_utc_ns, 
     std::string arr = "[";
     for (const auto* s : sources()) {
         json::Object o;
-        o.add("id", s->id).add("kind", s->is_glass() ? "GLASS" : "MATCHBOX").add("description", describe(*s));
+        o.add("id", s->id).add("kind", s->is_phone() ? "PHONE" : "GENERATOR").add("description", describe(*s));
         if (s->device) {
             o.add("model", s->device->model).add("os", s->device->os_string()).add("software", s->device->software_string());
             if (s->device->serial != 0xffff) o.add("serial", static_cast<int>(s->device->serial));

@@ -15,7 +15,7 @@ namespace {
 constexpr double kPi = std::numbers::pi;
 double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
 
-// The GLITS inlay (MatchBox manual figure 9): over each 4 s cycle, green
+// The GLITS inlay (commercial generator's manual figure 9): over each 4 s cycle, green
 // while the left legs' gap is muted, red during the right legs' two gaps,
 // black elsewhere. `s` is real seconds from the epoch, `cycle_s` the
 // cycle's length; the gap times are the generator's (AudioConfig

@@ -82,7 +82,7 @@ ctest --test-dir build/cpp -C Release --output-on-failure
 ```
 
 The tests need `ffmpeg` and `curl` on PATH. Tests that need the reference
-media (`live_frames_*`, `glass_*` and part of `service`) skip when `media/`
+media (`live_frames_*`, `phone_*` and part of `service`) skip when `media/`
 is missing; vector tests skip when `build/vectors` is missing. CI
 (`.github/workflows/ctest.yml`) runs the whole suite on Linux and Windows
 without media. **Run it with media before merging anything that changes
@@ -96,8 +96,8 @@ in separately:
 - `valid_ref_720p5994.mov`: the 720p59.94 VALID8 reference (vector export,
   `live_frames_*`)
 - `VALID 1080P 16 channels.mov` and `... prores.mov`: 1080p re-renders
-- `glass_ref.mov`, `Glass through camera.mov`: MatchBox Glass recordings
-  (`glass_ref`, `glass_camera`)
+- `phone_ref.mov`, `Phone through camera.mov`: recordings of the phone app
+  (`phone_ref`, `phone_camera`)
 
 ## Windows appliance setup
 

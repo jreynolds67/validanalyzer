@@ -1,6 +1,6 @@
 // Wall-clock time for absolute latency (QR Notes.md part 7).
 //
-// A Glass phone or a MatchBox generator stamps each cycle event with T, in
+// A phone or a commercial generator stamps each cycle event with T, in
 // UTC from its own NTP or PTP clock. To turn T into a delay the analyzer
 // needs the UTC time each frame and audio sample arrived, so it needs a
 // clock it trusts and a way to put each source's timeline on it.
@@ -8,7 +8,7 @@
 //   Clock     system time corrected by NTP. A background thread asks a time
 //             server (SNTP, RFC 4330) every interval, keeps the best of the
 //             recent replies (the one with the shortest round trip) and
-//             applies its offset, as Glass does with its own clock. Its
+//             applies its offset, as the phone app does with its own clock. Its
 //             status says whether the time is good enough for latency.
 //   Timeline  maps a source's own seconds (DeckLink stream time, the
 //             generator's frame count) onto UTC, from when units arrive:
@@ -114,7 +114,7 @@ private:
 };
 
 // How good a clock's time is, for the "(n/5)" beside a latency (the
-// MatchBox manual, 6.2.1 and 8.3.11: "the confidence in the results based
+// commercial generator's manual, 6.2.1 and 8.3.11: "the confidence in the results based
 // on the clock source accuracies, with 5/5 being the best"; 0/5 when the
 // analyser has no working clock). A latency is only as good as the worse
 // of the two clocks, the source's and ours, so the shown score is the

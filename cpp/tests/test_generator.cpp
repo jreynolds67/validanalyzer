@@ -113,15 +113,15 @@ static void test_blits() {
     CHECK(threw);
 }
 
-// The Hitomi 12 s BLITS the clock ring maps: exactly three VALID cycles,
+// The 12 s ring BLITS the clock ring maps: exactly three VALID cycles,
 // Tech 3304 sections 1 and 2 stretched by the cycle (x1.001 at 59.94), a
 // 1.7 s 2 kHz section 10.1-11.8 s and 0.2 s silences either side.
-static void test_blits_hitomi() {
+static void test_blits_ring() {
     for (const char* name : {"1080p59.94", "1080p50"}) {
         const auto fmt = find_format(name);
         AudioConfig cfg;
         cfg.tone = tone_preset("blits");
-        CHECK(cfg.blits == BlitsVariant::Hitomi12);  // the default
+        CHECK(cfg.blits == BlitsVariant::Ring12);  // the default
         AudioSequence seq(fmt, cfg);
         const int fs = 48000;
         const double k = double(fmt.samples_per_cycle(fs)) / (4.0 * fs);  // 1.001 or 1
@@ -150,7 +150,7 @@ static void test_blits_hitomi() {
         }
     }
     CHECK(parse_blits_variant("EBU") == BlitsVariant::Ebu13_4);
-    CHECK(parse_blits_variant("hitomi") == BlitsVariant::Hitomi12);
+    CHECK(parse_blits_variant("ring") == BlitsVariant::Ring12);
 }
 
 // The ring's block map: the turn order and sections of valid/blits_ring.hpp.
@@ -598,7 +598,7 @@ int main() {
     test_formats();
     test_audio_sequence();
     test_blits();
-    test_blits_hitomi();
+    test_blits_ring();
     test_ring_map();
     test_fractional_delay();
     test_stream_alignment();

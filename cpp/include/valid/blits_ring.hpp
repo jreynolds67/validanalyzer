@@ -1,4 +1,4 @@
-// The BLITS map painted into the clock ring (Hitomi MatchBox).
+// The BLITS map painted into the clock ring (as on a commercial generator).
 //
 // Measured on both reference recordings (media/valid_ref_720p5994.mov and
 // "VALID 1080P 16 channels prores.mov", 2026-12-11). The ring band under the
@@ -23,8 +23,8 @@
 // the cycle (720 frames = 12.012 s). Sequence time 0 is a VALID epoch (the
 // hand at 12 o'clock) whose turn shows the ident blocks.
 //
-// Unconfirmed: that Hitomi's BLITS audio actually follows this map. No
-// BLITS recording from a MatchBox exists yet; the map is read from video.
+// Unconfirmed: that the commercial generator's BLITS audio actually follows this map. No
+// BLITS recording from a commercial generator exists yet; the map is read from video.
 #pragma once
 
 namespace valid::blits {
@@ -33,7 +33,7 @@ inline constexpr int kRingTurns = 3;
 inline constexpr double kRingSeqNominalS = 12.0;     // 3 turns of 4 s
 inline constexpr double kTurnNominalS = kRingSeqNominalS / kRingTurns;
 
-// Hitomi 12 s BLITS section edges, nominal seconds.
+// 12 s ring BLITS section edges, nominal seconds.
 inline constexpr double kIdentSlotS = 0.8, kIdentBurstS = 0.6;
 inline constexpr double kSec2StartS = 4.8, kSec2EndS = 9.9;
 inline constexpr double kSec3StartS = 10.1, kSec3EndS = 11.8;

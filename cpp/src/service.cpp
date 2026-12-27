@@ -6,7 +6,7 @@
 #include "valid/blits.hpp"
 #include "valid/common_move.hpp"
 #include "valid/auto_reader.hpp"
-#include "valid/glass.hpp"
+#include "valid/phone.hpp"
 #include "valid/qrmon.hpp"
 #include "valid/meter.hpp"
 #include "valid/repeat_repair.hpp"
@@ -343,26 +343,32 @@ Config load_config(const std::string& path) {
     }
 
     c.mode = doc.string("mode").value_or("AUTO");
-    if (c.mode != "AUTO" && c.mode != "VALID" && c.mode != "GLASS")
-        throw std::runtime_error(path + ": mode must be \"AUTO\", \"VALID\" or \"GLASS\"");
-    if (const auto* g = doc.find("glass")) {
-        if (!g->is_object()) throw std::runtime_error(path + ": \"glass\" must be an object");
-        c.glass_distance_m = g->number("distance_m").value_or(0.0);
-        c.glass_shutter_fraction = g->number("shutter_fraction").value_or(0.5);
-        c.glass_phone_model = g->string("phone_model").value_or("");
-        if (c.glass_distance_m < 0 || c.glass_distance_m > 50 || c.glass_shutter_fraction < 0 || c.glass_shutter_fraction > 1)
-            throw std::runtime_error(path + ": glass needs 0 <= distance_m <= 50 and 0 <= shutter_fraction <= 1");
+    if (c.mode != "AUTO" && c.mode != "VALID" && c.mode != "PHONE")
+        throw std::runtime_error(path + ": mode must be \"AUTO\", \"VALID\" or \"PHONE\"");
+    const auto* g = doc.find("phone");
+    // The section had another name before: any section with its settings is
+    // it, so that an older config keeps its distance, shutter and region.
+    if (!g)
+        for (const auto& [name, v] : doc.as_object())
+            if (v.is_object() && (v.find("distance_m") || v.find("shutter_fraction") || v.find("phone_model") || v.find("roi"))) g = &v;
+    if (g) {
+        if (!g->is_object()) throw std::runtime_error(path + ": \"phone\" must be an object");
+        c.phone_distance_m = g->number("distance_m").value_or(0.0);
+        c.phone_shutter_fraction = g->number("shutter_fraction").value_or(0.5);
+        c.phone_model = g->string("phone_model").value_or("");
+        if (c.phone_distance_m < 0 || c.phone_distance_m > 50 || c.phone_shutter_fraction < 0 || c.phone_shutter_fraction > 1)
+            throw std::runtime_error(path + ": phone needs 0 <= distance_m <= 50 and 0 <= shutter_fraction <= 1");
         if (const auto* r = g->find("roi")) {
             if (!r->is_array() || r->as_array().size() != 4)
-                throw std::runtime_error(path + ": glass.roi must be [x, y, w, h]");
+                throw std::runtime_error(path + ": phone.roi must be [x, y, w, h]");
             std::array<int, 4> v{};
             for (std::size_t i = 0; i < 4; ++i) {
-                if (!r->as_array()[i].is_number()) throw std::runtime_error(path + ": glass.roi must be numbers");
+                if (!r->as_array()[i].is_number()) throw std::runtime_error(path + ": phone.roi must be numbers");
                 v[i] = static_cast<int>(r->as_array()[i].as_number());
             }
             if (v[0] < 0 || v[1] < 0 || v[2] < 8 || v[3] < 8)
-                throw std::runtime_error(path + ": glass.roi needs x, y >= 0 and w, h >= 8");
-            c.glass_roi = v;
+                throw std::runtime_error(path + ": phone.roi needs x, y >= 0 and w, h >= 8");
+            c.phone_roi = v;
         }
     }
     c.profile_path = resolve(base, doc.string("profile").value_or(""));
@@ -597,12 +603,12 @@ struct Reading {
     profile::InputFormat fmt;
     std::string format_short;         // "1080p59.94"
     profile::SourceProfile prof;
-    bool use_valid = true, use_glass = true;
+    bool use_valid = true, use_phone = true;
     std::string no_valid_why;
     profile::FormatCheck check;
     bool overridden = false;
-    std::optional<calibration::Entry> kcal_valid, kcal_glass;
-    std::string glass_cfg_mode, glass_cal_mode;
+    std::optional<calibration::Entry> kcal_valid, kcal_phone;
+    std::string phone_cfg_mode, phone_cal_mode;
 };
 
 // Rings when any input has something for the service thread.
@@ -618,7 +624,7 @@ constexpr std::size_t kMeasuredAhead = 120;
 // Stream time between two snapshots of a reader with nothing new to say.
 constexpr double kSnapshotIntervalS = 0.1;
 
-// One input's whole analysis (MatchBox manual 8.3.8: every input is
+// One input's whole analysis (commercial generator's manual 8.3.8: every input is
 // measured all the time): its source and capture queue, profile and K_cal,
 // readers, QR sources, UTC timeline and watchdog.
 //
@@ -744,7 +750,7 @@ struct Lane : Reading {
     }
 
     std::optional<calibration::Entry> kcal_for(std::string_view mode) const {
-        return mode == "GLASS" ? kcal_glass : kcal_valid;
+        return mode == "PHONE" ? kcal_phone : kcal_valid;
     }
 
     Lane() = default;
@@ -1123,12 +1129,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         r.format_short = short_format(fmt);
         // Profile: explicit, or selected from a directory by the input format.
         // Readers: AUTO runs both and shows whichever signal is present;
-        // VALID or GLASS pins one. The VALID reader needs a source profile;
-        // in AUTO, an input no profile covers (a 720p30 camera) reads Glass only.
-        r.use_valid = cfg.mode != "GLASS";
-        r.use_glass = cfg.mode != "VALID";
+        // VALID or PHONE pins one. The VALID reader needs a source profile;
+        // in AUTO, an input no profile covers (a 720p30 camera) reads phone only.
+        r.use_valid = cfg.mode != "PHONE";
+        r.use_phone = cfg.mode != "VALID";
         if (!r.use_valid) {
-            // Glass only: no clock to profile.
+            // Phone only: no clock to profile.
         } else if (!cfg.profile_path.empty()) {
             r.prof = profile::load(cfg.profile_path);
         } else if (!cfg.profile_dir.empty()) {
@@ -1137,7 +1143,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (!sel) {
                 std::string why = "no profile in '" + cfg.profile_dir + "' matches " + input_name(l) + "input " + fmt.describe();
                 for (const auto& p : report) why += "; " + p;
-                if (r.use_glass) {
+                if (r.use_phone) {
                     r.use_valid = false;
                     r.no_valid_why = why;
                 } else {
@@ -1150,13 +1156,13 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             r.use_valid = false;
             r.no_valid_why = "no profile configured";
         }
-        // K_cal keys: Glass calibrates per phone model (spec 8.3). The model
+        // K_cal keys: phones calibrate per model (spec 8.3). The model
         // comes from the phone's own QR code (field 03) once one is read; until
-        // then from the config's glass.phone_model, if any.
-        r.glass_cfg_mode = cfg.glass_phone_model.empty() ? std::string("GLASS") : "GLASS:" + cfg.glass_phone_model;
-        r.glass_cal_mode = r.glass_cfg_mode;
+        // then from the config's phone.phone_model, if any.
+        r.phone_cfg_mode = cfg.phone_model.empty() ? std::string("PHONE") : "PHONE:" + cfg.phone_model;
+        r.phone_cal_mode = r.phone_cfg_mode;
         if (r.use_valid) r.kcal_valid = cal.find("VALID", fmt.video_key(), l.src_class);
-        if (r.use_glass) r.kcal_glass = cal.find(r.glass_cal_mode, fmt.video_key(), l.src_class);
+        if (r.use_phone) r.kcal_phone = cal.find(r.phone_cal_mode, fmt.video_key(), l.src_class);
         r.check = r.use_valid ? profile::check(r.prof, fmt) : profile::FormatCheck{};
         if (!r.use_valid) r.check.ok = true;
         if (!r.check.ok && !cfg.allow_profile_mismatch && refused.empty()) {
@@ -1186,26 +1192,26 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             lc.estimate_threads = 1;
         }
         std::unique_ptr<live::Analyzer> valid_reader;
-        std::unique_ptr<glass::Analyzer> glass_reader;
-        if (r.use_glass) {
-            glass::Config gc;
+        std::unique_ptr<phone::Analyzer> phone_reader;
+        if (r.use_phone) {
+            phone::Config gc;
             gc.format = r.fmt;
-            gc.distance_m = cfg.glass_distance_m;
-            gc.shutter_fraction = cfg.glass_shutter_fraction;
-            gc.roi = cfg.glass_roi;
-            gc.filter_window = std::min(cfg.filter_window, 3);  // Glass sessions are short: 3 cycles = 12 s
-            glass_reader = std::make_unique<glass::Analyzer>(gc);
+            gc.distance_m = cfg.phone_distance_m;
+            gc.shutter_fraction = cfg.phone_shutter_fraction;
+            gc.roi = cfg.phone_roi;
+            gc.filter_window = std::min(cfg.filter_window, 3);  // Phone sessions are short: 3 cycles = 12 s
+            phone_reader = std::make_unique<phone::Analyzer>(gc);
         }
         if (r.use_valid) valid_reader = std::make_unique<live::Analyzer>(lc);
-        return std::make_unique<live::AutoReader>(std::move(valid_reader), std::move(glass_reader));
+        return std::make_unique<live::AutoReader>(std::move(valid_reader), std::move(phone_reader));
     };
     auto say_uncal = [&](const Lane& l, double t) {
-        if (!l.no_valid_why.empty()) lane_event(l, t, "VALID reader off (" + l.no_valid_why + "); reading MatchBox Glass only");
+        if (!l.no_valid_why.empty()) lane_event(l, t, "VALID reader off (" + l.no_valid_why + "); reading phone app only");
         if (l.use_valid && !l.kcal_valid && !l.self_cal)
             lane_event(l, t, "no K_cal for VALID " + l.fmt.video_key() + " from a " + l.src_class + " source: readings are UNCAL");
-        if (l.use_glass && !l.kcal_glass)
-            lane_event(l, t, "no K_cal for " + l.glass_cal_mode + " " + l.fmt.video_key() + " from a " + l.src_class +
-                                 " source: Glass readings are UNCAL");
+        if (l.use_phone && !l.kcal_phone)
+            lane_event(l, t, "no K_cal for " + l.phone_cal_mode + " " + l.fmt.video_key() + " from a " + l.src_class +
+                                 " source: phone readings are UNCAL");
     };
 
     for (auto& lp : lanes) {
@@ -1216,14 +1222,14 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         } catch (const std::exception& e) {
             return fail(kError, std::string("profile: ") + e.what());
         }
-        const auto& kcal = l.use_valid ? l.kcal_valid : l.kcal_glass;  // the start line's
+        const auto& kcal = l.use_valid ? l.kcal_valid : l.kcal_phone;  // the start line's
 
         {
             auto s = line("start");
             tag(s, l);
             s.add("version", kVersion).add("config", cfg.config_path).add("source", l.src_class)
                 .add("input", l.src->describe()).add("format", l.fmt.describe()).add("mode", cfg.mode).add("valid_reader", l.use_valid)
-                .add("glass_reader", l.use_glass).add("profile", l.prof.name)
+                .add("phone_reader", l.use_phone).add("profile", l.prof.name)
                 .add("profile_path", l.prof.path).add("profile_verified", l.prof.verified);
             if (multi) s.add("inputs", static_cast<int>(lanes.size()));
             if (kcal) s.add("k_cal_ms", kcal->k_cal_ms, 4).add("calibration", cal.path);
@@ -1288,26 +1294,26 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         if (!pc) return std::nullopt;
         return *pc + clock.offset_ns();
     };
-    // Auto K_cal key: GLASS:<model> from the Glass phone's QR code. A
+    // Auto K_cal key: PHONE:<model> from the phone's QR code. A
     // model with no entry falls back to the configured key's entry.
-    auto glass_model_from_qr = [&](Lane& l, double t) {
+    auto phone_model_from_qr = [&](Lane& l, double t) {
         const auto* p = l.qr->primary();
-        if (!p || !p->is_glass() || !p->device || p->device->model.empty()) return;
-        const std::string want = "GLASS:" + p->device->model;
-        if (want == l.glass_cal_mode) return;
-        l.glass_cal_mode = want;
-        l.kcal_glass = cal.find(want, l.fmt.video_key(), l.src_class);
-        std::string text = "Glass phone " + p->device->model + " read from its QR code: ";
+        if (!p || !p->is_phone() || !p->device || p->device->model.empty()) return;
+        const std::string want = "PHONE:" + p->device->model;
+        if (want == l.phone_cal_mode) return;
+        l.phone_cal_mode = want;
+        l.kcal_phone = cal.find(want, l.fmt.video_key(), l.src_class);
+        std::string text = "Phone " + p->device->model + " read from its QR code: ";
         char b[96];
-        if (l.kcal_glass) {
-            std::snprintf(b, sizeof b, "K_cal %+.4f ms (", l.kcal_glass->k_cal_ms);
+        if (l.kcal_phone) {
+            std::snprintf(b, sizeof b, "K_cal %+.4f ms (", l.kcal_phone->k_cal_ms);
             text += b + want + ")";
-        } else if (const auto fb = cal.find(l.glass_cfg_mode, l.fmt.video_key(), l.src_class)) {
-            l.kcal_glass = fb;
-            std::snprintf(b, sizeof b, "no K_cal for %s, using %s's %+.4f ms", want.c_str(), l.glass_cfg_mode.c_str(), fb->k_cal_ms);
+        } else if (const auto fb = cal.find(l.phone_cfg_mode, l.fmt.video_key(), l.src_class)) {
+            l.kcal_phone = fb;
+            std::snprintf(b, sizeof b, "no K_cal for %s, using %s's %+.4f ms", want.c_str(), l.phone_cfg_mode.c_str(), fb->k_cal_ms);
             text += b;
         } else {
-            text += "no K_cal for " + want + " " + l.fmt.video_key() + " from a " + l.src_class + " source: Glass readings are UNCAL";
+            text += "no K_cal for " + want + " " + l.fmt.video_key() + " from a " + l.src_class + " source: phone readings are UNCAL";
         }
         lane_event(l, t, text);
     };
@@ -1569,7 +1575,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         else o.add_null("margin_ns");
         return o.str();
     };
-    // Video Timing (MatchBox manual 8.3.8-8.3.11), one row per input.
+    // Video Timing (commercial generator's manual 8.3.8-8.3.11), one row per input.
     // Content = the input's picture timing against the reference input's
     // (0.0 for the reference itself; inputs with QR codes must share a
     // source). The reference is the input the page looks at (Jack, Dec 17). Latency = picture delay from the QR source's T, with (n/5)
@@ -1602,7 +1608,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             const auto* p = l.qr->primary();
             const bool reading = p && !l.ended && !gone && t - p->last_seen_s <= qrmon::kReadS;
             in.add("qr", reading).add("qr_time", reading && p->time_usable());
-            if (p) in.add("source", qrmon::describe(*p)).add("source_id", p->id).add("kind", p->is_glass() ? "GLASS" : "MATCHBOX");
+            if (p) in.add("source", qrmon::describe(*p)).add("source_id", p->id).add("kind", p->is_phone() ? "PHONE" : "GENERATOR");
             else in.add_null("source");
             std::optional<double> latency;
             std::optional<int> quality;
@@ -1736,7 +1742,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         for (auto& c : s.channels) c.status = l.shown(c.status);
         const auto& broles = s.blits;  // BLITS roles, groups and downmixes (live reader)
         std::optional<double> blits_period;
-        const bool glass_shown = s.mode == "GLASS";
+        const bool phone_shown = s.mode == "PHONE";
         const auto shown_kcal = l.kcal_for(s.mode);
         std::string chans = "[";
         for (const auto& c : s.channels) {
@@ -1744,11 +1750,11 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             json::Object o;
             o.add("channel", c.channel);
             if (const auto lb = label(c.channel); !lb.empty()) o.add("label", lb);
-            // Group, measured as MatchBox does: GLITS A-H from the carrier
+            // Group, measured as a commercial analyzer does: GLITS A-H from the carrier
             // frequency, BLITS 1/2 from the section-3 tone (2 / 1.5 kHz).
             const auto bi = static_cast<std::size_t>(c.channel - 1);
             const blits::ChannelResult* br = bi < broles.size() ? &broles[bi] : nullptr;
-            if (!glass_shown) {
+            if (!phone_shown) {
                 if (c.family == "BLITS" && br && br->variant)
                     o.add("group", std::to_string(br->variant)).add("group_source", "blits");
                 else if (c.f0_hz && (c.leg != audio::Leg::None || c.status == analysis::Status::MonoSumSuspect))
@@ -1772,7 +1778,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             if (br && !br->family.empty()) o.add("blits_family", br->family);
             if (br && br->period_s && !blits_period) blits_period = br->period_s;
             if (!c.family.empty()) o.add("family", c.family);
-            if (!glass_shown) o.add("level_dbfs", c.level_dbfs, 2);
+            if (!phone_shown) o.add("level_dbfs", c.level_dbfs, 2);
             o.add("leg", audio::leg_name(c.leg)).add("status", analysis::status_name(c.status))
                 .add("offset_ms", c.headline_ms ? corrected(l, *c.headline_ms, s.mode) : std::nullopt, 4)
                 .add("raw_ms", c.headline_ms, 4).add("instant_raw_ms", c.instant_ms, 4)
@@ -1818,12 +1824,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         o.add("input", l.index + 1).add("inputs", static_cast<int>(lanes.size()));
         o.add("stream_t", t).add("state", multi && l.ended ? "ENDED" : l.stalled ? "NO_INPUT" : !l.other_raster.empty() ? "FORMAT_MISMATCH" : live::state_name(s.state)).add("mode", s.mode)
             .add("source", l.src_class)
-            .add("format", l.fmt.describe()).add("picture_format", l.other_raster).add("profile", glass_shown ? std::string() : l.prof.name)
+            .add("format", l.fmt.describe()).add("picture_format", l.other_raster).add("profile", phone_shown ? std::string() : l.prof.name)
             .add("profile_verified", l.prof.verified)
             .add("profile_overridden", l.overridden).add("calibrated", shown_kcal.has_value()).add("calibrating", l.self_cal).add("booting", booting())
             .add("checking", l.moved || l.held || l.sound_wrong || l.torn != CommonMove::Torn::No)
             .add("k_cal_ms", shown_kcal ? std::optional<double>(shown_kcal->k_cal_ms) : std::nullopt, 4)
-            .add("k_cal_key", glass_shown ? l.glass_cal_mode : std::string("VALID"))
+            .add("k_cal_key", phone_shown ? l.phone_cal_mode : std::string("VALID"))
             .add("cycle_period_s", s.cycle_period_s, 6).add("blits_period_s", blits_period, 3);
         if (s.video_method.empty()) o.add_null("video_method");
         else o.add("video_method", s.video_method);
@@ -1838,12 +1844,12 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
         } else {
             o.add_null("geometry");
         }
-        if (s.glass_roi) {
-            const auto& r = *s.glass_roi;
-            o.add_raw("glass_roi", json::Object().add("x", r[0]).add("y", r[1]).add("w", r[2]).add("h", r[3])
+        if (s.phone_roi) {
+            const auto& r = *s.phone_roi;
+            o.add_raw("phone_roi", json::Object().add("x", r[0]).add("y", r[1]).add("w", r[2]).add("h", r[3])
                                          .add("frame_width", l.fmt.width).add("frame_height", l.fmt.height).str());
         }
-        if (s.glass_fade_peak) o.add("glass_fade_peak", *s.glass_fade_peak, 3);
+        if (s.phone_fade_peak) o.add("phone_fade_peak", *s.phone_fade_peak, 3);
         // The clock ring's BLITS map, from video alone (display only).
         if (s.ring_turn) o.add("ring_turn", *s.ring_turn);
         o.add("ring_phase_s", s.ring_phase_s, 3).add("ring_score", s.ring_score, 3);
@@ -2100,7 +2106,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
                     l.qr->push(u.frame, u.t_s);
                     l.input_utc.observe(u.t_s, owned.arrived_ns);
                     for (const auto& [et, text] : l.qr->take_events()) lane_event(l, et, text);
-                    if (l.use_glass) glass_model_from_qr(l, u.t_s);
+                    if (l.use_phone) phone_model_from_qr(l, u.t_s);
                     break;
                 case source::Unit::Kind::Audio:
                     if (done.first_repair) {

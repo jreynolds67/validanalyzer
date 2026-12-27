@@ -22,7 +22,7 @@
 // Every timing element lives in luma (spec 3.6). The ring's blocks are the
 // only chroma the clock writes; in Blank mode it is neutral.
 //
-// Circle modes, as on the MatchBox generator (manual 7.1.7):
+// Circle modes, as on the commercial generator (manual 7.1.7):
 //   Off    -- no circle (the crosshair flash stays, it is separate);
 //   Blits  -- the ring paints the 12 s BLITS map over three turns (default);
 //   Glits  -- the ring paints the 4 s GLITS map every turn: green at the

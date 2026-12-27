@@ -1,4 +1,4 @@
-// Glass and MatchBox QR codes (QR Notes.md, parts 2 and 3).
+// Phone app and generator QR codes (QR Notes.md, parts 2 and 3).
 //
 //   test_qr               the notes' test vectors decode to the values the
 //                         notes give and scramble back to the same bytes; a
@@ -61,7 +61,7 @@ std::uint64_t iso_ns(const std::string& s) {
 }
 
 bool rebuilds(const Bytes& raw, const qr::Message& m) {
-    const std::size_t pad = m.is_glass() ? raw.size() : 0;
+    const std::size_t pad = m.is_phone() ? raw.size() : 0;
     return qr::build(m, raw[2], pad) == raw;
 }
 
@@ -97,7 +97,7 @@ void test_vectors() {
         const auto m = qr::parse(raw);
         expect(m.has_value(), std::string(v.name) + ": parses");
         if (!m) continue;
-        expect(m->is_glass() && raw.size() == 62, std::string(v.name) + ": GL, 62 bytes");
+        expect(m->is_phone() && raw.size() == 62, std::string(v.name) + ": GL, 62 bytes");
         expect(m->header == std::array<std::uint8_t, 3>{0x01, 0x00, 0x0c}, std::string(v.name) + ": header 01 00 0c");
         expect(rebuilds(raw, *m), std::string(v.name) + ": scrambles back to the same bytes");
         expect(m->is_tilt_warning() == (std::string(v.name) == "tilt") && (m->is_tilt_warning() || m->device_id == id),
@@ -110,23 +110,23 @@ void test_vectors() {
 
     if (auto m = vec("synced")) {
         const auto t = m->find(qr::field::kTime) ? qr::time_of(*m->find(qr::field::kTime)) : std::nullopt;
-        expect(t && t->ns == 1797120398491801407ull && t->status == std::array<std::uint8_t, 2>{0xf1, 0x03} && t->glass_synced(),
+        expect(t && t->ns == 1797120398491801407ull && t->status == std::array<std::uint8_t, 2>{0xf1, 0x03} && t->phone_synced(),
                "synced: 1797120398491801407 ns, f1 03");
         const auto d = m->find(qr::field::kDevice) ? qr::device_of(*m->find(qr::field::kDevice)) : std::nullopt;
         expect(d && d->model == "iPhone17,1" && d->os_string() == "27.2.1" && d->software_string() == "1.2.16" &&
                    d->serial == 0xffff && d->week == 38 && d->year == 24,
-               "synced: iPhone17,1, iOS 27.2.1, Glass 1.2.16, week 38 2024");
+               "synced: iPhone17,1, iOS 27.2.1, app 1.2.16, week 38 2024");
         expect(d && qr::device_field(*d) == *m->find(qr::field::kDevice), "field 03 rebuilds");
     }
     if (auto m = vec("ntp off")) {
         const auto t = qr::time_of(*m->find(qr::field::kTime));
         expect(t && t->ns == iso_ns("2026-12-13T00:10:10.202482531Z") && t->status == std::array<std::uint8_t, 2>{0x7f, 0x80} &&
-                   !t->glass_synced(),
+                   !t->phone_synced(),
                "ntp off: 00:10:10.202482531, 7f 80, not synced");
     }
     if (auto m = vec("no time")) {
         const auto t = qr::time_of(*m->find(qr::field::kTime));
-        expect(t && t->ns == 0 && !t->glass_synced(), "no time: 0, not synced");
+        expect(t && t->ns == 0 && !t->phone_synced(), "no time: 0, not synced");
     }
     if (auto m = vec("no timestamp")) {
         const auto* f9 = m->find(qr::field::kModel);
@@ -181,9 +181,9 @@ void test_generator_message() {
     expect(qr::descramble(raw) == plain, "descramble inverts scramble");
     expect(rebuilds(raw, *m), "rebuilds with a single trailing 00");
     const auto d = qr::device_of(*m->find(qr::field::kDevice));
-    expect(d && d->model == "MatchBox" && d->os_string() == "1.11.1" && d->software_string() == "1.13.2" && d->serial == 4123 &&
+    expect(d && d->model == qr::kGeneratorModel && d->os_string() == "1.11.1" && d->software_string() == "1.13.2" && d->serial == 4123 &&
                d->week == 9 && d->year == 20,
-           "MatchBox, firmware 1.11.1, software 1.13.2, serial 4123, week 9 2020");
+           "generator, firmware 1.11.1, software 1.13.2, serial 4123, week 9 2020");
 
     // Build one from scratch: time, next time, counter.
     qr::Message g;
@@ -263,30 +263,30 @@ bool found_exactly(qr::Finder& f, Image& im, const std::vector<Bytes>& want) {
 
 void test_pictures() {
     std::printf("Drawing and finding codes\n");
-    const Bytes glass = unhex(kVectors[0].hex);
-    const auto sym = qr::encode(glass);
+    const Bytes phone = unhex(kVectors[0].hex);
+    const auto sym = qr::encode(phone);
     expect(sym.version == 4 && sym.size == 33, "a 62-byte payload is version 4 (33 modules) at error correction M");
 
     qr::Finder finder;
     // Valid with QR.png: about 224 px square, top left, in the grey bar.
     Image im = background(1920, 1080);
     draw(im, sym, 10, 268, 6, 2);
-    expect(found_exactly(finder, im, {glass}), "1080p, top left, clean");
+    expect(found_exactly(finder, im, {phone}), "1080p, top left, clean");
     {
         const auto got = finder.find(im.px.data(), im.w, im.h, im.w);
         expect(!got.empty() && std::abs(got[0].cx() - (10 + 6 * 18.5)) < 8 && std::abs(got[0].cy() - (268 + 6 * 18.5)) < 8,
                "found where it was drawn");
     }
     Image soft = blur_noise(im, 6.0, 1);
-    expect(found_exactly(finder, soft, {glass}), "blurred, noise sigma 6");
+    expect(found_exactly(finder, soft, {phone}), "blurred, noise sigma 6");
     Image small = downscale(im, 1280, 720);
-    expect(found_exactly(finder, small, {glass}), "downscaled to 720p (4 px per module)");
+    expect(found_exactly(finder, small, {phone}), "downscaled to 720p (4 px per module)");
 
     Image mirror = im;
     for (int y = 0; y < im.h; ++y) std::reverse(mirror.px.begin() + y * im.w, mirror.px.begin() + (y + 1) * im.w);
-    expect(found_exactly(finder, mirror, {glass}), "mirrored");
+    expect(found_exactly(finder, mirror, {phone}), "mirrored");
 
-    // Two sources in shot: a Glass phone and a generator code.
+    // Two sources in shot: a phone and a generator code.
     qr::Message g;
     g.magic = "MB";
     g.device_id = {0x02, 0, 0, 0, 0, 0x01};
@@ -295,7 +295,7 @@ void test_pictures() {
     Image two = background(1920, 1080);
     draw(two, sym, 10, 268, 6, 2);
     draw(two, qr::encode(mb), 1400, 500, 5, 2);
-    expect(found_exactly(finder, two, {glass, mb}), "two codes in one picture");
+    expect(found_exactly(finder, two, {phone, mb}), "two codes in one picture");
 
     // Every vector draws and reads back.
     int ok = 0;
@@ -334,7 +334,7 @@ int test_logs(const std::filesystem::path& dir) {
                 ++bad_parse;
                 continue;
             }
-            (m->is_glass() ? gl : mb)++;
+            (m->is_phone() ? gl : mb)++;
             if (!rebuilds(raw, *m)) ++bad_rebuild;
             if (col.size() >= 4 && !col[3].empty() && m->find(qr::field::kTime)) {
                 ++timed;

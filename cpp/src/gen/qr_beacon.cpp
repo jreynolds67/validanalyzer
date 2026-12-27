@@ -13,11 +13,11 @@ namespace valid::gen {
 
 namespace {
 
-// What generator 2 (MatchBox firmware 1.11.1, software 1.13.2) sends; see
+// What generator 2 (a hardware generator, firmware 1.11.1, software 1.13.2) sends; see
 // QR Notes part 3. Serial is ours (from the ID), not a real unit's.
-qr::Device matchbox_device(std::uint16_t serial) {
+qr::Device generator_device(std::uint16_t serial) {
     qr::Device d;
-    d.model = "MatchBox";
+    d.model = qr::kGeneratorModel;
     d.os = {1, 11, 1};
     d.software = {1, 13, 2};
     d.serial = serial;
@@ -116,7 +116,7 @@ qr::Message QrBeacon::message_for(std::int64_t n, int slot, std::int64_t t_ns, s
                         {qr::field::kCounter, {static_cast<std::uint8_t>(((n % 256) + 256) % 256)}}};
             break;
         default:
-            m.fields = {qr::device_field(matchbox_device(static_cast<std::uint16_t>(id_[4] | (id_[5] << 8)))),
+            m.fields = {qr::device_field(generator_device(static_cast<std::uint16_t>(id_[4] | (id_[5] << 8)))),
                         {qr::field::kCal, {0, 0, 0, 0, 0, 0xff, 0}},
                         {qr::field::kModel, {0xe1, 0, 0, 0, 0}},
                         {qr::field::kNetwork, {0x01}}};

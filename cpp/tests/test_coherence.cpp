@@ -1,7 +1,7 @@
 // Coherence and polarity through the in-app loopback, read blind.
 //
 // Coherence is each channel's tone timing against the coherence reference
-// channel, in samples (Jack, Dec 15, after the MatchBox manual): the gate
+// channel, in samples (Jack, Dec 15, after the commercial generator's manual): the gate
 // edge picks the cycle and the carrier zero the fraction, so a whole-signal
 // delay shows (1 sample = 1.00, never wrapping) and so does a carrier phase
 // shift with the gates left in place. The reference is channel 1 by

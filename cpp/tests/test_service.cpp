@@ -131,6 +131,17 @@ void test_config() {
     write(d / "buf2.json", R"({"input":{"path":"x"},"profile":"p","analyzer":{"buffer_s":-1}})");
     expect(throws(d / "buf2.json"), "negative buffer_s refused");
 
+    for (const std::string section : {"phone", "an_older_name"}) {
+        write(d / "ph.json", R"({"input":{"path":"x"},"profile":"p",")" + section +
+                                 R"(":{"distance_m":3,"shutter_fraction":0.25,"phone_model":"iPhone17,1","roi":[8,16,320,640]}})");
+        const auto ph = service::load_config((d / "ph.json").string());
+        expect(ph.phone_distance_m == 3 && ph.phone_shutter_fraction == 0.25 && ph.phone_model == "iPhone17,1" &&
+                   ph.phone_roi && *ph.phone_roi == std::array<int, 4>{8, 16, 320, 640},
+               "phone settings, section \"" + section + "\"");
+    }
+    write(d / "g1.json", R"({"input":{"path":"x"},"profile":"p","mode":"PHONES"})");
+    expect(throws(d / "g1.json"), "unknown mode refused");
+
     write(d / "b1.json", R"({"profile":"p.json"})");
     expect(throws(d / "b1.json"), "missing input refused");
     write(d / "b2.json", R"({"input":{"path":"x"},"profile":"p","profile_dir":"d"})");
@@ -667,7 +678,7 @@ void test_shown_while_busy() {
            std::to_string(frames.load()) + " frames and " + std::to_string(samples.load()) + " samples shown with none analysed");
 }
 
-// Two inputs at once (dual-input analysis, MatchBox manual 8.3.8): every
+// Two inputs at once (dual-input analysis, commercial generator's manual 8.3.8): every
 // input is measured in full, each line says which input, Video Timing has
 // a row per input with Content against the reference (input 1), and the
 // run ends once both inputs have ended.

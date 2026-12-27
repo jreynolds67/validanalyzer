@@ -22,15 +22,15 @@ struct Variant {
     double sec3;      // 2 kHz start
     double sec3_len;  // 2 kHz length
     double k = 1.0;   // stretch of every gate (1.001: three 4.004 s cycles)
-    double sec3_hz = 2000.0;  // 1500: MatchBox BLITS2 (group 2)
+    double sec3_hz = 2000.0;  // 1500: commercial generator's BLITS2 (group 2)
 };
 // Tech 3304: section 2 4.8-9.9 s (+0.3 s silence), section 3 10.2-13.2 s.
 constexpr Variant kStd{"Tech 3304 13.40 s", 13.4, 9.9, 10.2, 3.0};
-// Hitomi's 12 s, as the MatchBox clock ring maps it (valid/blits_ring.hpp):
+// The 12 s ring variant, as the commercial generator's clock ring maps it (valid/blits_ring.hpp):
 // sections 1-2 as Tech 3304, 0.2 s silence, 2 kHz 10.1-11.8 s, 0.2 s
 // silence; three VALID cycles long, so x1.001 at 59.94.
-constexpr Variant kHitomi{"Hitomi 12.012 s (ring map)", 12.012, 9.9, 10.1, 1.7, 1.001};
-constexpr Variant kHitomi2{"Hitomi BLITS2 (1.5 kHz)", 12.012, 9.9, 10.1, 1.7, 1.001, 1500.0};
+constexpr Variant kRing{"Ring 12.012 s (ring map)", 12.012, 9.9, 10.1, 1.7, 1.001};
+constexpr Variant kRing2{"Ring BLITS2 (1.5 kHz)", 12.012, 9.9, 10.1, 1.7, 1.001, 1500.0};
 
 // One sample of BLITS role `role` (0..5 = L R C LFE Ls Rs) at time t.
 double blits(const Variant& v, int role, double t, double amp) {
@@ -144,7 +144,7 @@ bool run(const Variant& v, const std::vector<Route>& routes, const std::vector<s
 
 int main() {
     bool ok = true;
-    for (const Variant* v : {&kStd, &kHitomi}) {
+    for (const Variant* v : {&kStd, &kRing}) {
         std::printf("%s, standard routing on 1-6, VALID on 7-8:\n", v->name);
         ok &= run(*v,
                   {{0, 0, 0}, {0, 1, 0}, {0, 2, 0}, {0, 3, 0}, {0, 4, 0}, {0, 5, 0}, {1, 0, 0}, {1, 1, 0}},
@@ -159,11 +159,11 @@ int main() {
         ok &= run(*v, {{0, 0, 0}, {0, 2, 0}, {0, 5, 0}}, {"L", "C", "Rs"}, {1, 1, 1}, 3 * v->period);
     }
     const double n = NAN, l18 = -18.0;
-    std::printf("Hitomi: levels and section-3 timing, staggered by a fraction of a sample:\n");
-    ok &= run(kHitomi, {{0, 0, 0}, {0, 1, 1.3e-5}, {0, 2, 0.5 / kFs}, {0, 3, 0}, {0, 4, 7.3 / kFs}, {0, 5, 0}},
-              {"L", "R", "C", "LFE", "Ls", "Rs"}, {1, 1, 1, 1, 1, 1}, 3 * kHitomi.period,
+    std::printf("Ring: levels and section-3 timing, staggered by a fraction of a sample:\n");
+    ok &= run(kRing, {{0, 0, 0}, {0, 1, 1.3e-5}, {0, 2, 0.5 / kFs}, {0, 3, 0}, {0, 4, 7.3 / kFs}, {0, 5, 0}},
+              {"L", "R", "C", "LFE", "Ls", "Rs"}, {1, 1, 1, 1, 1, 1}, 3 * kRing.period,
               {{}, {l18, l18, l18, l18, l18, l18}, 1, true});
-    std::printf("Hitomi BLITS2 next to BLITS1, same timing: two groups, two sets:\n");
+    std::printf("Ring BLITS2 next to BLITS1, same timing: two groups, two sets:\n");
     {
         // Run the two variants on separate channels by rendering each.
         bool pass = true;
@@ -171,14 +171,14 @@ int main() {
         const double amp = std::pow(10.0, -20.0 / 20.0);
         std::vector<double> block;
         const int chunk = 1920, nch = 4;
-        for (long long n0 = 0; n0 < static_cast<long long>(3 * kHitomi.period * kFs); n0 += chunk) {
+        for (long long n0 = 0; n0 < static_cast<long long>(3 * kRing.period * kFs); n0 += chunk) {
             block.assign(size_t(chunk) * nch, 0.0);
             for (int f = 0; f < chunk; ++f) {
                 const double t = double(n0 + f) / kFs;
-                block[size_t(f) * nch + 0] = blits(kHitomi, 0, t, amp);
-                block[size_t(f) * nch + 1] = blits(kHitomi, 1, t, amp);
-                block[size_t(f) * nch + 2] = blits(kHitomi2, 0, t, amp);
-                block[size_t(f) * nch + 3] = blits(kHitomi2, 1, t, amp);
+                block[size_t(f) * nch + 0] = blits(kRing, 0, t, amp);
+                block[size_t(f) * nch + 1] = blits(kRing, 1, t, amp);
+                block[size_t(f) * nch + 2] = blits(kRing2, 0, t, amp);
+                block[size_t(f) * nch + 3] = blits(kRing2, 1, t, amp);
             }
             det.push(block, nch);
         }
@@ -195,9 +195,9 @@ int main() {
         pass = pass && r[0].set == r[1].set && r[2].set == r[3].set && r[0].set != r[2].set;
         ok &= pass;
     }
-    std::printf("Hitomi: downmixes (Lo/Ro, mono, L+Ls) beside single stems:\n");
-    ok &= run(kHitomi, {{0, 0, 0}, {0, 1, 0}, {3, 0b010101, 0}, {3, 0b101010, 0}, {3, 0b111111, 0}, {3, 0b010001, 0}, {3, 0b000011, 0}},
-              {"L", "R", "-", "-", "-", "-", "-"}, {1, 1, 1, 1, 1, 1, 1}, 3 * kHitomi.period,
+    std::printf("Ring: downmixes (Lo/Ro, mono, L+Ls) beside single stems:\n");
+    ok &= run(kRing, {{0, 0, 0}, {0, 1, 0}, {3, 0b010101, 0}, {3, 0b101010, 0}, {3, 0b111111, 0}, {3, 0b010001, 0}, {3, 0b000011, 0}},
+              {"L", "R", "-", "-", "-", "-", "-"}, {1, 1, 1, 1, 1, 1, 1}, 3 * kRing.period,
               {{"", "", "L+C+Ls", "R+LFE+Rs", "L+R+C+LFE+Ls+Rs", "L+Ls", "L+R"}, {l18, l18, n, n, n, n, l18}, 1, false});
     std::printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;

@@ -12,7 +12,7 @@ import sys
 
 SECONDS = {
     "rotation_gamma": 345, "live_robust_noisy_picture": 300, "generator_roundtrip": 230, "live_cuts": 220,
-    "coherence": 205, "decklink_stepped": 200, "interlaced": 175, "glass": 170, "rotation_large": 170,
+    "coherence": 205, "decklink_stepped": 200, "interlaced": 175, "phone": 170, "rotation_large": 170,
     "loopback": 165, "rotation_small": 165, "blits_live": 160, "live_early_left": 150, "live_dropouts_mute": 110,
     "live_robust_stream_stops": 95, "live_robust_dropout_recovery": 65, "live_robust_tone_switch": 60,
     "live_dropouts_black": 60, "background": 57, "live_dropouts_swap": 54, "live_dropouts_start": 50,

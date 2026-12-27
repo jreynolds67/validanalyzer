@@ -65,8 +65,8 @@ void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64
         render_blits_mix(role, variant, amp, fs, period, buf);
         return;
     }
-    const bool hitomi = variant == BlitsVariant::Hitomi12;
-    const double nominal_s = hitomi ? blits::kRingSeqNominalS : kBlitsPeriodS;
+    const bool ring = variant == BlitsVariant::Ring12;
+    const double nominal_s = ring ? blits::kRingSeqNominalS : kBlitsPeriodS;
     const double scale = double(period) / (nominal_s * fs);  // samples per nominal sample
     auto at = [&](double t) { return int64_t(std::llround(t * fs * scale)); };
     auto put = [&](double t0, double t1, double ref, double hz, double a) {
@@ -95,11 +95,11 @@ void render_blits(ToneRole role, BlitsVariant variant, double amp, int fs, int64
     }
     // Section 3: in-phase 2 kHz (BLITS2: 1.5 kHz) on all channels at 6 dB
     // below the ident level (-24 vs -18 dBFS in the standard). Tech 3304:
-    // 0.3 s silence, 10.2-13.2 s, then 0.2 s silence. Hitomi12 (the ring):
+    // 0.3 s silence, 10.2-13.2 s, then 0.2 s silence. Ring12 (the ring):
     // 0.2 s silence, 10.1-11.8 s, 0.2 s silence.
     const double g = std::pow(10.0, -6.0 / 20.0);
     const double end_hz = set == 2 ? kBlits2EndHz : kBlits1EndHz;
-    if (hitomi) put(blits::kSec3StartS, blits::kSec3EndS, blits::kSec3StartS, end_hz, amp * g);
+    if (ring) put(blits::kSec3StartS, blits::kSec3EndS, blits::kSec3StartS, end_hz, amp * g);
     else put(10.2, 13.2, 10.2, end_hz, amp * g);
 }
 
@@ -145,9 +145,9 @@ const char* tone_role_name(ToneRole r) {
 BlitsVariant parse_blits_variant(const std::string& in) {
     std::string s;
     for (char c : in) s += char(std::tolower(static_cast<unsigned char>(c)));
-    if (s == "hitomi" || s == "hitomi12" || s == "12") return BlitsVariant::Hitomi12;
+    if (s == "ring" || s == "ring12" || s == "12") return BlitsVariant::Ring12;
     if (s == "ebu" || s == "ebu13.4" || s == "13.4" || s == "tech3304") return BlitsVariant::Ebu13_4;
-    throw std::invalid_argument("BLITS variant must be hitomi or ebu: " + in);
+    throw std::invalid_argument("BLITS variant must be ring or ebu: " + in);
 }
 
 std::array<ToneRole, 16> tone_preset(const std::string& name) {
@@ -235,7 +235,7 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
     raw_.resize(kChannels);
     period_.resize(kChannels);
     delayed_.resize(kChannels);
-    const int64_t blits_period = cfg.blits == BlitsVariant::Hitomi12
+    const int64_t blits_period = cfg.blits == BlitsVariant::Ring12
                                      ? int64_t(blits::kRingTurns) * spc_
                                      : to_samples(kBlitsPeriodS, fs);
 
@@ -285,7 +285,7 @@ AudioSequence::AudioSequence(const VideoFormat& fmt, const AudioConfig& cfg)
 
     if (cfg.voice.enabled) {
         // Speech RMS 7 dB under the tone's, so its peaks sit about 4 dB
-        // over the tone's peak, as in the MatchBox manual's figure 9. The
+        // over the tone's peak, as in the commercial generator's manual, figure 9. The
         // ident block and the tone gate move with the channel's offset, to
         // the nearest sample.
         voice_ = plan_voice(cfg.voice, spc_, fs, amp / std::sqrt(2.0) * std::pow(10.0, -7.0 / 20.0), cfg.enabled);

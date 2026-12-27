@@ -47,10 +47,10 @@ void usage() {
         "                         7-16 stay VALID; or blits2: BLITS1 on 1-6 and BLITS2\n"
         "                         (last section 1.5 kHz) on 7-12. Experimental; BLITS\n"
         "                         is timed against the ring's BLITS map: it needs\n"
-        "                         --circle blits and the hitomi variant\n"
+        "                         --circle blits and the ring variant\n"
         "  --channel-tone CH=ROLE tone for one channel: valid, L, R, C, LFE, Ls, Rs,\n"
         "                         or L2 .. Rs2 for BLITS2\n"
-        "  --blits-variant NAME   hitomi (default): the 12 s BLITS the MatchBox clock\n"
+        "  --blits-variant NAME   ring (default): the 12 s BLITS the clock\n"
         "                         ring maps, locked to three cycles; ebu: EBU Tech\n"
         "                         3304 as published, 13.4 s\n"
         "  --no-edge-markers      no white dashed line round the picture edge\n"
@@ -58,7 +58,7 @@ void usage() {
         "                         glits: the ring paints the 4 s GLITS gaps; blank:\n"
         "                         plain comet; bounce: a small bouncing ball (no\n"
         "                         ring, so no video timing); off: no circle\n"
-        "  --voice                spoken idents after the tone (MatchBox-style): group\n"
+        "  --voice                spoken idents after the tone (generator-style): group\n"
         "                         intros on all channels, then each channel's name,\n"
         "                         staggered in channel order within its group\n"
         "  --voice-tone-s S       tone before each ident block: 24, 36, ... 120 (default 48)\n"
@@ -230,8 +230,8 @@ int cli_main(int argc, char** argv) {
         for (int ch = 0; ch < kChannels; ++ch)
             if (is_blits(cfg.audio.tone[ch]))
                 std::printf("  ch%d BLITS %s (%s)\n", ch + 1, tone_role_name(cfg.audio.tone[ch]),
-                            cfg.audio.blits == BlitsVariant::Hitomi12
-                                ? "Hitomi 12 s, three cycles"
+                            cfg.audio.blits == BlitsVariant::Ring12
+                                ? "Ring 12 s, three cycles"
                                 : "EBU Tech 3304, 13.4 s loop");
         if (cfg.audio.voice.enabled)
             std::printf("  voice idents: %d s of tone, then idents (loop %.3f s)\n",

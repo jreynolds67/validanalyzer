@@ -1,11 +1,11 @@
-# Hitomi MatchBox Glass QR codes: handoff
+# Phone app and generator QR codes: handoff
 
 This document is for an agent or developer picking up the work. It covers how the QR codes that
-Hitomi's MatchBox Glass app and the MatchBox hardware generator show are encoded, what each byte
+the phone lip-sync app and the hardware generator show are encoded, what each byte
 is known or thought to mean, the sound and picture that go with them, and what the timing
 measurements show.
 
-Everything here was worked out from captured codes and audio. No Hitomi documentation or
+Everything here was worked out from captured codes and audio. No vendor documentation or
 software was used. Last updated 15 December 2026.
 
 The next step is to build a generator and an analyzer that speak this format. Part 7 says what
@@ -31,11 +31,11 @@ differ, parts 1 to 10 are right.
   iOS devices and two hardware generators.
 - Underneath is a small header, a device ID and type-length-value fields.
 - One message in four carries a timestamp: nanoseconds since 1970 UTC, plus 2 clock status bytes.
-- The device field gives the model, the OS version, the Glass version and the week and year the
+- The device field gives the model, the OS version, the app version and the week and year the
   model was released.
-- The device ID is a random value made when Glass is installed. It survives restarts and
+- The device ID is a random value made when the phone app is installed. It survives restarts and
   changes on reinstall. On hardware generators it is the unit's network address.
-- The tone burst in Glass's sound is identical in every cycle and on every device. It carries
+- The tone burst in the phone app's sound is identical in every cycle and on every device. It carries
   no data.
 
 **Partly understood.**
@@ -43,17 +43,17 @@ differ, parts 1 to 10 are right.
 - Field 0a is the network type: `02` Wi-Fi, `80` offline, `01` on the generators. (Confirmed
   for `80`; Likely for the rest)
 - Field 05 describes the screen. Its last byte is 85 on OLED and 70 on LCD. (Likely)
-- The clock status bytes: `7f 80` means Glass has no working time server, `xx 03` means
+- The clock status bytes: `7f 80` means the phone app has no working time server, `xx 03` means
   synced. (Likely)
 - Fields 04, 05 and 09 are fixed per model and differ between models, so they probably come
-  from a table of models in Glass. A receiver can't rely on a server to learn about new
+  from a table of models in the phone app. A receiver can't rely on a server to learn about new
   models, so any calibration has to travel in the code, and these fields are the best
   candidates. (Likely)
 
 **Not understood.** What fields 04, 06 and 09 mean, the first clock status byte, and the
 header bytes `01 00 0c`. Part 9 lists the open questions and the tests that would answer them.
 
-**Timing, in short.** The embedded time is close to the first click of Glass's sound, but by
+**Timing, in short.** The embedded time is close to the first click of the phone app's sound, but by
 a different amount on each model: -1 ms on an iPad Pro 10.5, about 42 ms on an iPhone 16 and
 57 to 72 ms on an iPhone 16 Pro. The QR code carrying a time appears about half a second after
 it. Two different Macs measured the same phone at the same moment to within about 1 ms for
@@ -64,7 +64,7 @@ sound and 13 ms for camera. (Part 6)
 ### Decoder
 
 Complete, Python 3 only. Raw bytes are the QR payload in byte mode, numbered from 0.
-`scramble(descramble(raw), raw[2], raw[:2]) == raw` held for all 3,615 captured Glass and
+`scramble(descramble(raw), raw[2], raw[:2]) == raw` held for all 3,615 captured phone app and
 generator codes.
 
 ```python
@@ -106,7 +106,7 @@ def scramble(plain, seed, magic=b"GL"):
 
 
 def timestamp_ns(raw):
-    """Nanoseconds since 1970 UTC, or None. 0 means Glass has no time yet."""
+    """Nanoseconds since 1970 UTC, or None. 0 means the phone app has no time yet."""
     data = fields(descramble(raw)).get(2)
     return int.from_bytes(data[:8], "little") if data else None
 ```
@@ -117,7 +117,7 @@ enough.
 
 ### Test vectors
 
-From an iPhone 16 Pro, 13 December. Its device ID `68 73 43 9a b9 b5` was retired when Glass was
+From an iPhone 16 Pro, 13 December. Its device ID `68 73 43 9a b9 b5` was retired when the phone app was
 reinstalled on 15 December. All are captured codes. The last four are one full cycle, from 13
 December.
 
@@ -159,7 +159,7 @@ address. Generator 2's plain message 2, with its ID replaced by `02 00 00 00 00 
 
 ### Container
 
-| | Glass | Generator |
+| | Phone app | Generator |
 |---|---|---|
 | Raw bytes 0-1 | `GL` | `MB` |
 | Raw byte 2 | Random seed. All 256 values occur | Same |
@@ -175,7 +175,7 @@ address. Generator 2's plain message 2, with its ID replaced by `02 00 00 00 00 
 | 9 on | Fields: type, length (counting the type and length bytes), data | Confirmed |
 
 **Device ID.** On iOS it looks random, stays the same across restarts and days, and changes
-when Glass is reinstalled (seen on two phones). So Glass makes it at install and stores it. iOS
+when the phone app is reinstalled (seen on two phones). So the phone app makes it at install and stores it. iOS
 gives apps no hardware ID, and it matched none of about 13,000 hashes and encodings of the
 serial numbers and other IDs. (Confirmed) On the generators it is a network hardware address,
 with a Microchip Technology prefix on both units. (Confirmed) The tilt warning code uses all
@@ -186,14 +186,14 @@ with a Microchip Technology prefix on both units. (Confirmed) The tilt warning c
 Each source shows four messages in turn, about a second each, then repeats. So a timestamp
 arrives every 4 seconds. (Confirmed)
 
-| Slot | Glass | Generator |
+| Slot | Phone app | Generator |
 |---|---|---|
 | 1 | 02, 03 | 05, 08, 02, 0b (generator 2: 05, 02, 0c, 0b) |
 | 2 | 09, 0a | 03, 04, 09, 0a |
 | 3 | 06 | 03, 04, 09, 0a again |
 | 4 | 04, 05 | 05, 08, 07 (generator 2: 05, 07, 0c) |
 
-When the iOS device tilts too far, Glass shows the tilt warning code instead. (Confirmed)
+When the iOS device tilts too far, the phone app shows the tilt warning code instead. (Confirmed)
 
 ### Fields
 
@@ -201,12 +201,12 @@ When the iOS device tilts too far, Glass shows the tilt warning code instead. (C
 |---|---|---|---|
 | 02 | 10 | Time, u64 little-endian nanoseconds since 1970 UTC, then 2 status bytes (part 6) | Confirmed |
 | 03 | 21 | Device information, see below | See below |
-| 04 | 7 | Glass: `02`, a u32 little-endian number, `07 00`. Generators: `00 00 00 00 00 ff 00` | Unknown |
-| 05 | 5 | Glass: describes the screen. Generators: `09 10 06 23` and `13` or `14` | Likely for Glass |
-| 06 | 8 | Glass only: four u16 little-endian, 23, 1100, 23, 1200, on every device | Unknown |
+| 04 | 7 | Phone app: `02`, a u32 little-endian number, `07 00`. Generators: `00 00 00 00 00 ff 00` | Unknown |
+| 05 | 5 | Phone app: describes the screen. Generators: `09 10 06 23` and `13` or `14` | Likely for the phone app |
+| 06 | 8 | Phone app only: four u16 little-endian, 23, 1100, 23, 1200, on every device | Unknown |
 | 07 | 10 | Generators only: the time of the next field 02, sent about a second early, with status | Confirmed |
 | 08 | 9 | Generator 1 only: `01` and an 8-byte network address in IPv6 interface-ID form | Likely |
-| 09 | 5 | Glass: `dd`, 2 bytes that differ by model, `00 00`. Generators: `e1 00 00 00 00` | Unknown |
+| 09 | 5 | Phone app: `dd`, 2 bytes that differ by model, `00 00`. Generators: `e1 00 00 00 00` | Unknown |
 | 0a | 1 | Network: `02` Wi-Fi, `80` offline, `01` generators (probably wired) | Confirmed for `80`, Likely for the rest |
 | 0b | 1 | Generators only: a counter, one higher each cycle (1 to 7 on one, 0 to 5 on the other) | Likely |
 | 0c | 2 | Generator 2 only: `16 23` | Unknown |
@@ -219,20 +219,20 @@ Types 01 and 0d on were never seen.
 |---|---|---|---|
 | 0-11 | Model identifier, zero padded | `iPhone17,1` | Confirmed |
 | 12-14 | OS version, one byte per part | `1b 02 01`, 27.2.1 | Confirmed |
-| 15-16 | Glass version: 1.2 as `0x12`, then 16 | `12 10`, 1.2.16 | Likely: every device runs 1.2.16, and the generators fit the same reading |
-| 17-18 | Unit serial on generators (3,295 and 4,123, u16 little-endian). Glass sends `ff ff` | `ff ff` | Likely |
+| 15-16 | App version: 1.2 as `0x12`, then 16 | `12 10`, 1.2.16 | Likely: every device runs 1.2.16, and the generators fit the same reading |
+| 17-18 | Unit serial on generators (3,295 and 4,123, u16 little-endian). The phone app sends `ff ff` | `ff ff` | Likely |
 | 19-20 | Week and year (minus 2000) the model was released | `26 18`, week 38 of 2024 | Confirmed on four iOS models and both generators |
 
-Glass can't get a release date from iOS, so it probably has its own table of models.
+The phone app can't get a release date from iOS, so it probably has its own table of models.
 
 ### Values by device
 
 All of these stayed the same through every test: restarts, reinstalls, Wi-Fi loss, rotation,
-tilting, and every Glass setting. Only the device ID changes on reinstall.
+tilting, and every setting in the app. Only the device ID changes on reinstall.
 
 | | iPhone 16 Pro | iPhone 17 Pro | iPhone 16 | iPad Pro 10.5 | Generator 1 | Generator 2 |
 |---|---|---|---|---|---|---|
-| Model | `iPhone17,1` | `iPhone18,1` | `iPhone17,3` | `iPad7,3` | `MatchBox` | `MatchBox` |
+| Model | `iPhone17,1` | `iPhone18,1` | `iPhone17,3` | `iPad7,3` | the generator's own name | the generator's own name |
 | OS or firmware | 27.2.1 | 27.2.0 | 26.4.2 | 17.7.11 | 1.11.1 | 1.11.1 |
 | Software | 1.2.16 | 1.2.16 | 1.2.16 | 1.2.16 | 1.11.8 | 1.13.2 |
 | Release week | 38, 2024 | 38, 2025 | 38, 2024 | 24, 2017 | 9, 2020 | 9, 2020 |
@@ -260,9 +260,9 @@ tilting, and every Glass setting. Only the device ID changes on reinstall.
 - **09.** Only the middle two bytes differ by model, and they differ even between the 16 Pro and
   17 Pro, so not the screen. (Unknown)
 
-## 4. The whole Glass signal
+## 4. The phone app's whole signal
 
-A receiver sees more than the QR code. Glass repeats this every 4 seconds or so. T is the time
+A receiver sees more than the QR code. The phone app repeats this every 4 seconds or so. T is the time
 embedded in field 02.
 
 | Time from T | Picture | Sound |
@@ -280,7 +280,7 @@ Pro) So each code changes about half a second away from the fade, and the timest
 after the event it marks, never during it.
 
 The rest is from Jack's earlier measurements of a screen recording (ReplayKit) and a webcam
-recording of an iPhone, Glass version unknown:
+recording of an iPhone, app version unknown:
 
 **Fade.** Every pixel blends toward a uniform grey of about 26% (code 67 of 255):
 value × (1 - α) + grey × α. α follows a raised cosine (Hann) about 134 ms wide in full, which is
@@ -296,7 +296,7 @@ its energy around 3 to 5 kHz, peaking near full scale. The spacing holds to abou
 slots of 25 ms. Each slot has exactly three tones from a grid of 46, tone n being
 800 + 140.67 n Hz (800 to 7130 Hz). The pattern is the same in every cycle, on every device,
 and in recordings months apart, so it carries no data. It probably identifies the signal as
-Glass. (Confirmed) The 32 slots, as three tone numbers each:
+the phone app. (Confirmed) The 32 slots, as three tone numbers each:
 
     0/1/2     0/5/6     3/23/27   9/15/25   4/24/27   2/32/33   10/21/28  1/27/29
     1/31/33   5/42/44   4/15/20   10/38/43  2/28/29   2/36/37   13/34/44  4/31/36
@@ -306,11 +306,11 @@ Glass. (Confirmed) The 32 slots, as three tone numbers each:
 Phases and exact levels within the burst weren't measured. Tone frequencies are good to about a
 hertz.
 
-**Screen layout**, on the iPhone: the QR code on the left, then the Hitomi logo, two lines of
-text ("Matchbox" and "Glass" by default, user-settable), and "Net:" and "NTP: 3/5" status. The
+**Screen layout**, on the iPhone: the QR code on the left, then the maker's logo, two lines of
+text (the product's name by default, user-settable), and "Net:" and "NTP: 3/5" status. The
 text and status are not in the code.
 
-**Tilt warning.** When the device tilts too far, Glass replaces the QR code with the tilt
+**Tilt warning.** When the device tilts too far, the phone app replaces the QR code with the tilt
 warning code in part 2.
 
 ## 5. What doesn't explain the fields
@@ -328,7 +328,7 @@ Each was tested and ruled out. (Confirmed for the methods given)
 - **Floats**, half or single, give nothing sensible in any field.
 - **A checksum** anywhere in the code. There is none.
 - **The sound as a data channel**: the burst is identical every cycle and on every device.
-- **The NTP count on Glass's screen** ("NTP: 3/5") is not in the code.
+- **The NTP count on the phone app's screen** ("NTP: 3/5") is not in the code.
 - One coincidence to know about: the iPhone 16 Pro's field 04 is 30,827 and its free storage was
   30.8 GB. It held on two different days while free space changed, and the iPad's doesn't fit, so
   it's chance. (Likely)
@@ -341,12 +341,12 @@ The 2 bytes after the time in field 02.
 
 | Value | When | Meaning |
 |---|---|---|
-| `7f 80` | NTP off, a time server failing, or before the first sync, with a time of 0 | Glass has no working time server (Likely) |
+| `7f 80` | NTP off, a time server failing, or before the first sync, with a time of 0 | The phone app has no working time server (Likely) |
 | `e6` to `f2`, `03` | Normal running | Synced (Likely) |
 | `00 01` | Generator 1 | Unknown, perhaps a local or PTP clock |
 | `00 80` | Generator 2, whose clock was right | So `80` doesn't mean the time is wrong. Perhaps "not synced now" (Guess) |
 
-- **Timestamps marked `7f 80` can't be used for latency.** Without a time server Glass uses the
+- **Timestamps marked `7f 80` can't be used for latency.** Without a time server the phone app uses the
   device's own clock as it is. On the iPad that was 178 ms fast. (Confirmed)
 - The second byte is not the online state (field 0a is) and not the NTP count. (Confirmed)
 - The first byte drops over about 20 seconds after a start, then wanders by one or two steps. It
@@ -360,11 +360,11 @@ The 2 bytes after the time in field 02.
 - The iPad's 4-message cycle was 4000.2 to 4000.3 ms every time. The iPhones' were 3988.8 to
   4012.4 ms, differing by session for unknown reasons. Generator 1's was 4.000014 s, and generator
   2's 4.004 s, which is 240 frames of 59.94 Hz video. (Confirmed)
-- Glass syncs within about 4 seconds of starting and then holds within 1.5 ms of a steady
+- The phone app syncs within about 4 seconds of starting and then holds within 1.5 ms of a steady
   pattern. Offline, the iPad drifted about 1.5 parts per million. (Confirmed)
-- Changing the time server while Glass runs can leave its clock off by tens of ms. Restart Glass
+- Changing the time server while the phone app runs can leave its clock off by tens of ms. Restart the phone app
   after changing it. (Likely)
-- Glass and the generator occasionally show the previous timestamp again, which looks like a
+- The phone app and the generator occasionally show the previous timestamp again, which looks like a
   delay 4 seconds too long. Filter those out.
 
 ### Measured delays
@@ -414,27 +414,27 @@ What follows is what the evidence supports. Where a choice rests on a Guess, it 
 
 ### Generator
 
-A source that a MatchBox-style analyzer, or the analyzer below, can't tell from Glass or a
-MatchBox generator.
+A source that a commercial analyzer, or the analyzer below, can't tell from the phone app or a
+commercial generator.
 
-1. **Clock.** Take a time from NTP or PTP. Pick event times T on a steady 4 s grid. Glass's
+1. **Clock.** Take a time from NTP or PTP. Pick event times T on a steady 4 s grid. The phone app's
    grid isn't locked to the second, and the hardware runs at 4.004 s (240 frames of 59.94 Hz),
    so either is accepted by whatever reads it. (Likely)
 2. **Event.** At T, start the click train, then the burst, exactly as in part 4. For a picture
    source, centre the grey fade on T.
 3. **Codes.** Build the plain bytes as in part 3, scramble with `scramble()` from part 2 and a
-   random seed, and show them as QR byte mode, error correction M (what Glass uses). Show the
+   random seed, and show them as QR byte mode, error correction M (what the phone app uses). Show the
    four messages in turn, each for about a second, changing about 0.5 s after each event.
    Message 1 carries T in field 02.
 4. **Identity.** Choose:
-   - Glass-like (`GL`, 62 bytes, padded): a random 6-byte device ID kept for the install, field
+   - Phone-like (`GL`, 62 bytes, padded): a random 6-byte device ID kept for the install, field
      03 with a model name, OS version, `12 10`, `ff ff` and a release week and year, and fields
      04, 05, 06, 09 and 0a. Copy 04, 05 and 09 from a real model in part 3, as their meaning is
      unknown.
    - Generator-like (`MB`, ending in one `00`): the unit's network address as the ID, field 03
-     with `MatchBox`, firmware and serial, field 04 all zero apart from `ff`, 09 `e1 00 00 00 00`,
+     with the generator's model text (`kGeneratorModel` in `qr.hpp`), firmware and serial, field 04 all zero apart from `ff`, 09 `e1 00 00 00 00`,
      0a `01`, field 07 announcing the next T a second early, and the counter 0b.
-5. **Status.** `xx 03` when synced (Glass uses about `ea` to `f2`; `eb` is typical), `7f 80`
+5. **Status.** `xx 03` when synced (the phone app uses about `ea` to `f2`; `eb` is typical), `7f 80`
    with a time of 0 before the first sync. Never mark an unsynced clock `03`.
 
 ### Analyzer
@@ -443,7 +443,7 @@ MatchBox generator.
    Keep codes by position if two sources are in shot.
 2. **Event time.** Take T from field 02 when its status ends `03`. Ignore `7f 80` (the device's
    unsynced clock) and zero times. Each code is good for one T; a repeat of the previous T is
-   Glass showing an old code.
+   the phone app showing an old code.
 3. **Lip sync.** Measure the fade centre in the picture (fit the 134 ms Hann pulse) and the
    first click in the sound (2 kHz high-pass, 0.5 ms envelope, onset at 50%, then check for the
    other 6 clicks at 25 ms). Click minus fade centre is the audio-video offset of the whole
@@ -457,10 +457,10 @@ MatchBox generator.
    the obvious candidate, as a number of microseconds, but it doesn't yet match the
    measurements. Until it's decoded, use a table of measured offsets by model string from field
    03, and show the raw field 04 alongside. (Guess that field 04 is the correction)
-6. **Status to show**: model, OS and Glass version from field 03, network from 0a, sync status,
+6. **Status to show**: model, OS and app version from field 03, network from 0a, sync status,
    tilt warnings, and the device ID so two phones can be told apart.
 
-Hitomi's own analyzer is the reference. Nothing here was tested against it.
+The commercial analyzer is the reference. Nothing here was tested against it.
 
 ## 8. How the data was captured
 
@@ -478,12 +478,12 @@ microseconds.
 | `-`, `left`, `right`, `top`, `bottom` | A QR code. Column 3 is `hex:` and the raw payload (or the text, for text codes). For a `GL` code with a nonzero time, column 4 is the embedded time and column 5 the delay in ms. Column 6 is `late` if the code may have been showing before it was first read. The position tells two screens in one picture apart, and is `-` until two codes are seen together |
 | `note` | A note Jack typed during recording, in column 3. It has the time it was saved, not when he started typing |
 | `audio` | A WAV recording starting, or sound lost |
-| `sound` | One Glass sound, see below |
+| `sound` | One phone app sound, see below |
 
 - **A QR line's time is when the camera captured the frame**, from the frame's own timestamp,
   not when decoding finished. Each code is logged once, at the first frame it was read in, so
   its time is up to one frame (about 33 ms) after it appeared.
-- **A sound line's time is the first of Glass's 7 clicks**, on the same Mac clock.
+- **A sound line's time is the first of the phone app's 7 clicks**, on the same Mac clock.
 
 Sound line columns:
 
@@ -506,16 +506,16 @@ time in the first column.
 - Logs from before 14 December show zero timestamps as 1970 with a huge delay in columns 4 and 5.
 - Four codes in the first two logs were saved as garbled text and can't be recovered.
 - Generator codes (`MB`) were logged as hex without a time.
-- Glass sometimes repeats the previous timestamp, which shows as a delay about 4 s too long.
+- The phone app sometimes repeats the previous timestamp, which shows as a delay about 4 s too long.
 
 ## 9. Open questions and next tests
 
 | Question | Test that would answer it |
 |---|---|
-| What field 04 means | iPhone 16 on a stand with audio, to check whether click offset plus field 04 is near 100 ms. More models. A different Glass version |
+| What field 04 means | iPhone 16 on a stand with audio, to check whether click offset plus field 04 is near 100 ms. More models. A different app version |
 | Whether field 05's first bytes are size or ProMotion | An iPhone 15 Pro |
-| What fields 06 and 09 and the header are | A different Glass version, or other platforms (Android, if Glass exists there) |
-| What the first status byte measures | Glass with different time servers, and a deliberately bad one |
+| What fields 06 and 09 and the header are | A different app version, or other platforms (Android, if the phone app exists there) |
+| What the first status byte measures | The phone app with different time servers, and a deliberately bad one |
 | What the generator status values mean | Generator captures with PTP, NTP and no sync, known for each |
 | Why the iPhone cycle length and click offset vary by session | Repeated runs of one phone, noting restarts and temperature |
 | How much of the 0.5 s QR delay is the Mac camera | Film a phone directly and through the video chain in one shot |
@@ -530,8 +530,8 @@ shape and the measured timing. File names in part 11 refer to Jack's logs.
 What exists, if more is needed:
 
 - QR logs from 12 to 15 December, about 3,600 decodable codes, from an iPhone 16 Pro, iPhone 17
-  Pro, iPhone 16, iPad Pro 10.5 and two MatchBox hardware generators (captured from recordings).
-- WAV recordings of Glass's sound from the iPad, iPhone 16 and iPhone 16 Pro runs.
+  Pro, iPhone 16, iPad Pro 10.5 and two hardware generators (captured from recordings).
+- WAV recordings of the phone app's sound from the iPad, iPhone 16 and iPhone 16 Pro runs.
 - Jack's notes and the screen and webcam recordings behind part 4's fade, click and burst
   measurements. The QR section of those notes predates the descrambler and is out of date.
 
@@ -604,8 +604,8 @@ What this does and does not support:
 ### 11.2. Does the sound carry data?
 
 **Nothing that changes from cycle to cycle, in the recordings so far.** This comes from
-the two recordings behind the earlier notes, `glass_ref.mov` (screen recording) and
-`Glass through camera.mov` (webcam), in `/Users/jackreynolds/Documents/ValidAnalyzer/media`.
+the two recordings behind the earlier notes, `phone_ref.mov` (screen recording) and
+`Phone through camera.mov` (webcam), in `/Users/jackreynolds/Documents/ValidAnalyzer/media`.
 
 - **The burst repeats exactly.** Lining up the four bursts in the screen recording gives a
   correlation of 0.9995 over the whole burst, and at least 0.999 in each of the 32 slots.
@@ -617,10 +617,10 @@ the two recordings behind the earlier notes, `glass_ref.mov` (screen recording) 
   grid of 46, spaced 140.67 Hz from 800 to 7130 Hz. (Confirmed)
 
 - **It doesn't identify the device.** The iPad plays the same burst (11.3), and
-  `glass_ref.mov` is 1206 x 2622 pixels, an iPhone screen size. (Confirmed)
+  `phone_ref.mov` is 1206 x 2622 pixels, an iPhone screen size. (Confirmed)
 
 That leaves a fixed value. It is probably a constant pattern that lets the receiver
-recognize Glass. A license or an app setting hasn't been ruled out. (Likely)
+recognize the phone app. A license or an app setting hasn't been ruled out. (Likely)
 
 The 32 slots, as three tone numbers each. Tone n is 800 + 140.67 n Hz:
 
@@ -689,7 +689,7 @@ app was changed to use the saving time during the test.
 
 Fields 03, 04, 05, 06, 09 and 0a, the device ID and the header never changed. (Confirmed)
 
-**With the manual server, Glass fell back to a different clock.** Jack saw a warning on its
+**With the manual server, the phone app fell back to a different clock.** Jack saw a warning on its
 screen that NTP was no good. Between 23:43:57 and 23:44:05:
 
 - The status bytes went from `ec 03` to `7f 80` and stayed there until the recording ended a
@@ -697,7 +697,7 @@ screen that NTP was no good. Between 23:43:57 and 23:44:05:
 - The embedded time jumped **178 ms ahead** of its 4-second pattern, while the codes kept
   appearing on screen at the same rhythm. The measured delay fell from about 550 to about 370 ms.
   (Confirmed)
-- The likely reason is that Glass normally corrects the iPad's clock with its own NTP result,
+- The likely reason is that the phone app normally corrects the iPad's clock with its own NTP result,
   and without one uses the iPad's clock as it is, which was about 178 ms fast. (Likely)
 
 **So timestamps marked `7f 80` can't be trusted for latency.** The delay may look plausible and
@@ -722,11 +722,11 @@ synced normally on 15 December (11.7). (Jack, 15 December)
 
 ### 11.5. Restart test, iPad, 14 December
 
-`Readouts/QR Log 2026-12-14 235448Z.txt`: Glass restarted with NTP on automatic while the Mac
+`Readouts/QR Log 2026-12-14 235448Z.txt`: the phone app restarted with NTP on automatic while the Mac
 was recording, then left alone. The first code appeared at 23:55:01 and the recording ran to
 00:00:21 UTC, 80 timestamps in all.
 
-- **Glass synced within about 4 seconds.** The first timestamp code, at 23:55:01, was zero with
+- **The phone app synced within about 4 seconds.** The first timestamp code, at 23:55:01, was zero with
   `7f 80`. The next, at 23:55:05, already had a normal time and `ea 03`. (Confirmed)
 - **There was no settling period.** For the whole 5 minutes every timestamp sat within 1.5 ms
   of a steady 4.000217-second pattern, and within 3.2 ms at the very end. (Confirmed)
@@ -737,10 +737,10 @@ was recording, then left alone. The first code appeared at 23:55:01 and the reco
 - One timestamp was shown twice (23:56:56), as in earlier runs. No other field changed.
 
 So the 27 ms creep after switching back to automatic in 11.4 was not part of a normal
-start. It seems to come from changing the setting while Glass is running. Restarting Glass after
+start. It seems to come from changing the setting while the phone app is running. Restarting the phone app after
 changing the NTP setting avoids it. (Likely)
 
-### 11.6. The Glass settings screen, 14 December
+### 11.6. The phone app's settings screen, 14 December
 
 Screenshots in `Readouts`. iPad: `IMG_0001.PNG` (the main screen) and `IMG_0002`/`IMG_0003`
 (Settings). iPhone: `IMG_8964.PNG` (the main screen) and `IMG_8965.PNG` (part of Settings).
@@ -756,8 +756,8 @@ field 0a (online). (Likely) The NTP count is not the second status byte (11.7).
 
 | Setting | iPad | iPhone | Tested |
 |---|---|---|---|
-| Text line 1: show text, text, color, size | On, `TEST1`, Black, Large | Not shown (screen says Matchbox) | Text only, no effect |
-| Text line 2: show text, text, color, size | On, `LINE2`, Black, Very Large | Not shown (screen says Glass) | Text only, no effect |
+| Text line 1: show text, text, color, size | On, `TEST1`, Black, Large | Not shown (screen shows the default text) | Text only, no effect |
+| Text line 2: show text, text, color, size | On, `LINE2`, Black, Very Large | Not shown (screen shows the default text) | Text only, no effect |
 | Show Orientation Icon instead of QR code | **On** | **Off** | No |
 | Give Haptic Feedback | On | On | No |
 | Use Specific Time Server, and the server | Off, `time.google.com` | Off, `time.google.com` | Yes, 11.4 |
@@ -820,9 +820,9 @@ from all logs.
 - **The last two bytes of field 03 are probably the model's release week and year.** The
   iPhone 16 Pro went on sale on 20 September 2024, ISO week 38 of 2024: bytes 38 and 24. The
   iPad Pro 10.5-inch went on sale on 13 June 2017, ISO week 24 of 2017: bytes 24 and 17. Both
-  numbers match on both devices. They can't come from the device itself, so Glass probably has
+  numbers match on both devices. They can't come from the device itself, so the phone app probably has
   a table of models. (Likely) A third model would confirm it.
-- If Glass has a table of models, the other per-device fields (04, 05 and 09) may come from it
+- If the phone app has a table of models, the other per-device fields (04, 05 and 09) may come from it
   too, perhaps as calibration values. None matched the known model specifications: memory
   (8 and 4 GB), processor cores (6 and 6), screen scale (3 and 2), pixels per inch (460 and 264),
   screen size in pixels or points, or refresh rate (120 Hz on both). (Unknown)
@@ -861,19 +861,19 @@ on 12 and 14 December, while free space normally changes. So it's probably chanc
 iPhone's free space by a gigabyte or more and recording again would settle it. (Unknown)
 
 With two devices that never change, these fields can't be decoded further from captures. A
-third device, or another Glass version, is the only way to get more out of them.
+third device, or another app version, is the only way to get more out of them.
 
-### 11.9. The MatchBox hardware generator, 15 December
+### 11.9. The hardware generator, 15 December
 
-`Readouts/Matchbox Generator.txt`: 28 codes captured from the MatchBox generator's video signal,
+The first generator readout: 28 codes captured from the commercial generator's video signal,
 01:23:24 to 01:23:50 UTC. The Mac app doesn't decode them, because it only accepts `GL` codes,
 so they are logged without a time.
 
-**Same format as Glass.** (Confirmed)
+**Same format as the phone app.** (Confirmed)
 
 - The codes start `MB` instead of `GL`, then a random seed byte.
 - The scrambler is identical. Every code descrambles cleanly with the same constants.
-- The header starts `01 00 0c`, like Glass, then a 6-byte device ID.
+- The header starts `01 00 0c`, like the phone app, then a 6-byte device ID.
 - Fields have the same type, length and data layout.
 
 **Differences in the container.** The codes are 43, 46 or 55 bytes, not always 62, and end
@@ -881,7 +881,7 @@ with one `00` after the last field instead of padding. (Confirmed)
 
 **Messages.** A cycle of four, about one second each, repeating every 4 seconds:
 
-| Slot | Glass | Generator |
+| Slot | Phone app | Generator |
 |---|---|---|
 | 1 | 02, 03 | 05, 08, 02, 0b |
 | 2 | 09, 0a | 03, 04, 09, 0a |
@@ -890,11 +890,11 @@ with one `00` after the last field instead of padding. (Confirmed)
 
 **Fields compared:**
 
-| Field | Glass (iPhone / iPad) | Generator | What it suggests |
+| Field | Phone app (iPhone / iPad) | Generator | What it suggests |
 |---|---|---|---|
 | Device ID | looks random | starts `54 10 ec`, the prefix registered to Microchip Technology | A network hardware address. The iOS app can't read one, so it probably makes its own |
 | 02 | time + `eb 03` etc. | time + `00 01` | Same time format. Status differs, see below |
-| 03 model | `iPhone17,1`, `iPad7,3` | `MatchBox` | Confirmed: the model text |
+| 03 model | `iPhone17,1`, `iPad7,3` | the generator's own name | Confirmed: the model text |
 | 03 version | iOS version | `01 0b 01`, read as 1.11.1 | Firmware or operating system version (Likely) |
 | 03 next 2 | `12 10` (1.2.16) | `1b 08` (1.11.8) | Software version, `0x12` and `0x1b` read as 1.2 and 1.11 (Likely) |
 | 03 next 2 | `ff ff` | `df 0c`, 3,295 | `ff ff` means none. Perhaps a serial or revision (Guess) |
@@ -910,14 +910,14 @@ with one `00` after the last field instead of padding. (Confirmed)
 
 **The generator's clock.** Its timestamps say 11 May 2024, about 17:38 UTC, 947 days before the
 capture. Probably the date of the recording Jack captured from, as with generator 2 (11.10). Its
-status is `00 01`, unlike any Glass value. (Unknown)
+status is `00 01`, unlike any phone app value. (Unknown)
 
 **Timing within the generator is steady.** Its timestamps step by 4.0000135 s, and the gap
 between its clock and the Mac's stayed within a few ms over the run. A field 07 time always
 matches the field 02 time a second later, within 5 microseconds. So the generator may announce
 the moment of the next sync event in advance, then confirm it. (Guess)
 
-**What it changes for Glass.**
+**What it changes for the phone app.**
 
 - Field 0a probably names the network type, not just online or offline.
 - The device field is a model, a version, a software version, a number and a date code. The
@@ -931,7 +931,7 @@ the moment of the next sync event in advance, then confirm it. (Guess)
 
 ### 11.10. A second generator, 15 December
 
-`Readouts/Generator 2.txt`: 112 codes from a recording of another TV truck's MatchBox generator,
+`Readouts/Generator 2.txt`: 112 codes from a recording of another TV truck's commercial generator,
 captured by the Mac 01:49:37 to 01:51:34 UTC. All decode with the same scrambler.
 
 **Its timestamps are from 21 November 2026, about 21:44 UTC**, 23 days before the capture. Jack
@@ -942,7 +942,7 @@ clock. (Likely if both were recordings)
 
 **Same as the first generator:**
 
-- The model text `MatchBox`, the `01 0b 01` version and the date code, week 9 of 2020.
+- The model text, the `01 0b 01` version and the date code, week 9 of 2020.
 - Field 04 (`00 00 00 00 00 ff 00`), field 09 (`e1 00 00 00 00`) and field 0a (`01`).
 - First status byte `00`.
 - Field 07 carries the same time as the next field 02, a second earlier.
@@ -954,7 +954,7 @@ clock. (Likely if both were recordings)
 | | Generator 1 | Generator 2 | Reading |
 |---|---|---|---|
 | 03, software version | `1b 08` (1.11.8) | `1d 02` (1.13.2) | Different firmware (Likely) |
-| 03, next 2 bytes | 3,295 | 4,123 | Unit serial number. Glass sends `ff ff` (Likely) |
+| 03, next 2 bytes | 3,295 | 4,123 | Unit serial number. The phone app sends `ff ff` (Likely) |
 | 05, last byte | `13` | `14` | Rest is `09 10 06 23`. Perhaps a hardware revision (Guess) |
 | 08 | network address | not sent | |
 | 0c | not sent | `16 23` | New field, unknown |
@@ -965,7 +965,7 @@ clock. (Likely if both were recordings)
 **What it changes.**
 
 - The date code is per model. Both units have the same one, so for the phones too it's the
-  model's date, from Glass's own table. (Likely)
+  model's date, from the phone app's own table. (Likely)
 - Fields 04 and 09 are per model, not per unit. That fits Jack's point that model calibration
   travels in the code. (Likely)
 - `80` in the second status byte came with a correct date here, so it doesn't mean the time is
@@ -973,14 +973,14 @@ clock. (Likely if both were recordings)
 
 ### 11.11. iPhone 17 Pro and iPhone 16, 15 December
 
-`Readouts/iPhone 17 Pro.txt` (02:18:30 to 02:20:14 UTC, Glass showing NTP 4/5) and
+`Readouts/iPhone 17 Pro.txt` (02:18:30 to 02:20:14 UTC, the phone app showing NTP 4/5) and
 `Readouts/iPhone 16.txt` (02:27:16 to 02:27:54 UTC, NTP 3/5). One device each. All codes decode.
 
 | | iPhone 16 Pro | iPhone 17 Pro | iPhone 16 | iPad Pro 10.5 |
 |---|---|---|---|---|
 | Model text | `iPhone17,1` | `iPhone18,1` | `iPhone17,3` | `iPad7,3` |
 | OS | 27.2.1 | 27.2.0 | 26.4.2 | 17.7.11 |
-| Glass version | 1.2.16 | 1.2.16 | 1.2.16 | 1.2.16 |
+| App version | 1.2.16 | 1.2.16 | 1.2.16 | 1.2.16 |
 | Date code | wk 38, 2024 | wk 38, 2025 | wk 38, 2024 | wk 24, 2017 |
 | Went on sale | 20 Sep 2024 | 19 Sep 2025 | 20 Sep 2024 | 13 Jun 2017 |
 | 04 number | 30,827 | 30,318 | 33,981 | 101,221 |
@@ -1036,7 +1036,7 @@ second status byte, and the first byte differed in the opposite direction from a
 and only field 04, holding 38,200, caught in single frames in place of the phone's own code. They
 aren't misreads, which can't pass the padding check. Jack held both phones by hand.
 
-**Confirmed: it's the tilt warning.** Jack captured the code Glass shows when the device is tilted
+**Confirmed: it's the tilt warning.** Jack captured the code the phone app shows when the device is tilted
 too far (`Readouts/TILT WARNING.txt`, 02:33:46 UTC). It is the same code exactly: device ID all
 `ff`, and only field 04, `02 38 95 00 00 07 00` (38,200). So it carries no device identity and no
 timestamp, and a receiver can tell the image isn't usable. (Confirmed) Since it fills the same
@@ -1050,7 +1050,7 @@ readings. A longer run would show whether that's real.
 
 The QR log `Readouts/iPhone 16 with audio 4.txt` (02:57:15 to 03:00:01 UTC) and its three sound
 lists, renamed `... audio 1.txt` to `... audio 3.txt`. Audio was started three times, so there
-are three lists. Only one has usable sound: 13 Glass sounds with all 7 clicks, from 02:58:42 to
+are three lists. Only one has usable sound: 13 phone app sounds with all 7 clicks, from 02:58:42 to
 02:59:58. The other two only caught a few faint, partial sounds.
 
 | | iPhone 16 (13 sounds) | iPad Pro 10.5 (413 sounds, 14 December) |
@@ -1069,7 +1069,7 @@ are three lists. Only one has usable sound: 13 Glass sounds with all 7 clicks, f
   So the embedded time is not always when the click is heard. That 40 ms isn't field 04's
   34 ms either, as the iPad would then be 101 ms late. (Likely)
 - The iPhone's click moved 10 ms later over one minute, while its status went from `ed` to `ef`.
-  Glass was probably still settling its clock after a start. (Guess)
+  The phone app was probably still settling its clock after a start. (Guess)
 - The iPhone 16's camera times vary more than the iPad's, probably because the phone was hand
   held. Each value is a median, so a few late reads don't change it.
 
@@ -1078,7 +1078,7 @@ microphone somewhere else. Moving the microphone 34 cm adds only 1 ms, so that m
 A run of each phone for a few minutes on a stand, one after the other, would settle it.
 
 **iPhone 16 Pro with audio** (`Readouts/QR Log 2026-12-15 032145Z.txt` and its `audio.txt`,
-03:21:56 to 03:23:34 UTC, Glass restarted at about 03:22:55). 18 clean sounds, on a steady
+03:21:56 to 03:23:34 UTC, the phone app restarted at about 03:22:55). 18 clean sounds, on a steady
 level.
 
 | | iPhone 16 Pro | iPhone 16 | iPad Pro 10.5 |
@@ -1095,14 +1095,14 @@ level.
   plays" on every model. (Confirmed for these three)
 - A curiosity: click offset plus field 04 is 101 ms on the 16 Pro and 100 ms on the iPad, but
   76 ms on the iPhone 16, whose run was short and still settling. If a repeat of the iPhone 16
-  gives about 100 ms too, field 04 may be the part of a fixed 100 ms budget that Glass leaves
+  gives about 100 ms too, field 04 may be the part of a fixed 100 ms budget that the phone app leaves
   for the device's own audio output. (Guess)
 
 **The device ID doesn't change on restart.** The 16 Pro's ID was the same before and after the
 restart, and the same as on 12 and 14 December. Every other field was unchanged too.
 (Confirmed)
 
-**Reinstalling Glass changes the device ID.** Jack reinstalled Glass on the 16 Pro and recorded
+**Reinstalling the phone app changes the device ID.** Jack reinstalled the phone app on the 16 Pro and recorded
 again (`Readouts/QR Log 2026-12-15 032735Z.txt`, 03:27:40 UTC on, 11 sounds). The device ID was
 new, while fields 03, 04, 05, 06 and 09 were unchanged. The click came 72.5 ms after the embedded
 time (70 before), and the QR code 484 ms after the click (491 before). Click offset plus field 04
@@ -1152,6 +1152,6 @@ Every one of the 19 sounds and 19 timestamps was caught by both.
   is weaker. (Likely)
 
 **The iPhone 16's device ID changed.** This run's ID differs from the iPhone 16 recording 30
-minutes earlier, while every other field is the same. Jack confirmed Glass was
+minutes earlier, while every other field is the same. Jack confirmed the phone app was
 reinstalled on it between the two recordings, which gives a new ID (above). (Confirmed) The iPhone 16 Pro and the iPad kept
 theirs across days and restarts, including a restart during a recording.

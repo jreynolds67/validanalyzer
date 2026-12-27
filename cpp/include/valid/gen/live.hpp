@@ -31,10 +31,10 @@ public:
     // Voice idents (voice.hpp); applied with the next change, like the
     // others. Throws std::invalid_argument on a bad configuration.
     virtual void set_voice(const VoiceConfig& voice) = 0;
-    // Show or hide the QR code (MatchBox-style beacon); applied with the
+    // Show or hide the QR code (generator-style beacon); applied with the
     // next change, like the others.
     virtual void set_show_qr(bool show) = 0;
-    // The circle mode and the edge markers (MatchBox generator settings);
+    // The circle mode and the edge markers (commercial generator settings);
     // applied with the next change, like the others.
     virtual void set_picture(CircleMode circle, bool edge_markers) = 0;
     // Thread-safe. Empty font_path = no text.

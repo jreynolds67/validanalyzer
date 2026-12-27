@@ -1,26 +1,26 @@
-// Glass mode (spec 4, 6.7, 6.8).
+// Phone mode (spec 4, 6.7, 6.8).
 //
-//   test_glass                 synthetic camera scenes: a textured "phone"
+//   test_phone                 synthetic camera scenes: a textured "phone"
 //                              that drifts in a busy picture, fading along a
 //                              Hann pulse integrated over the shutter, with
 //                              a click train + burst on one audio channel in
 //                              room noise and reverb, at a keyed A/V offset.
 //                              The reader must recover the offset blind.
-//   test_glass --profiles <dir>
+//   test_phone --profiles <dir>
 //                              the above, plus auto-detection: the same
-//                              Glass scene at 720p59.94 with 16 channels,
+//                              phone scene at 720p59.94 with 16 channels,
 //                              read with the VALID reader alongside, must
-//                              switch the display to Glass; the VALID
+//                              switch the display to PHONE; the VALID
 //                              generator loopback must stay VALID and never
-//                              produce a Glass click train.
-//   test_glass <file> [expect_ms tol_ms]
+//                              produce a phone click train.
+//   test_phone <file> [expect_ms tol_ms]
 //                              replay a recording through FileSource and
 //                              print every fade, train and measurement; with
 //                              expect/tol, fail unless the median reading of
 //                              the paired cycles is within tol of expect.
 #include "valid/auto_reader.hpp"
 #include "valid/gen/loopback.hpp"
-#include "valid/glass.hpp"
+#include "valid/phone.hpp"
 #include "valid/source.hpp"
 
 #include <algorithm>
@@ -45,8 +45,8 @@ void check(bool ok, const std::string& what) {
 
 double hann_alpha(double t, double c) {
     const double x = t - c;
-    if (std::abs(x) >= glass::kFadeWidthS / 2) return 0;
-    const double v = std::cos(kPi * x / glass::kFadeWidthS);
+    if (std::abs(x) >= phone::kFadeWidthS / 2) return 0;
+    const double v = std::cos(kPi * x / phone::kFadeWidthS);
     return 0.8 * v * v;
 }
 
@@ -64,7 +64,7 @@ struct Scene {
     unsigned seed = 1;
     int W = 640, H = 360, nch = 2;
     std::vector<double> holes;  // s from a cycle's first click, one cycle each: 33 ms of sound the card left out
-    std::string valid_profile;  // set: read with AutoReader (VALID + Glass)
+    std::string valid_profile;  // set: read with AutoReader (VALID + phone)
 };
 
 struct Outcome {
@@ -73,7 +73,7 @@ struct Outcome {
     std::string status;
     int fades = 0;
     std::string shown;  // AutoReader's displayed mode
-    double glass_shown_at = -1;   // stream time AutoReader first showed Glass
+    double phone_shown_at = -1;   // stream time AutoReader first showed PHONE
     double first_train_at = -1;   // stream time of the first click-train event
     bool clock_located = false;   // the VALID reader accepted a clock
 };
@@ -111,8 +111,8 @@ Outcome run_scene(const Scene& sc) {
     std::uniform_real_distribution<double> ph(0, 2 * kPi);
     for (double c : centres) {
         const double t0 = c + sc.offset_ms / 1000.0;
-        for (int k = 0; k < glass::kClicks; ++k) {
-            const double tk = t0 + k * glass::kClickSpacingS;
+        for (int k = 0; k < phone::kClicks; ++k) {
+            const double tk = t0 + k * phone::kClickSpacingS;
             // One windowed cycle of 3.5 kHz starting at tk (true onset).
             for (int i = 0; i < 40; ++i) {
                 const double t = static_cast<double>(i) / fs;
@@ -124,7 +124,7 @@ Outcome run_scene(const Scene& sc) {
             }
         }
         // Burst: 32 slots of 3 random tones (our own content).
-        const auto b0 = static_cast<std::size_t>((t0 + glass::kBurstStartS) * fs);
+        const auto b0 = static_cast<std::size_t>((t0 + phone::kBurstStartS) * fs);
         for (int s = 0; s < 32; ++s) {
             const double f[3] = {800.0 + 140.0 * (s % 7), 2000.0 + 140.0 * (s % 11), 4000.0 + 140.0 * (s % 13)};
             const double p[3] = {ph(rng), ph(rng), ph(rng)};
@@ -162,11 +162,11 @@ Outcome run_scene(const Scene& sc) {
     fmt.sample_rate = fs;
     fmt.audio_channels = nch;
     fmt.progressive = true;
-    glass::Config gc;
+    phone::Config gc;
     gc.format = fmt;
     gc.shutter_fraction = sc.shutter_fraction;
-    auto owned = std::make_unique<glass::Analyzer>(gc);
-    glass::Analyzer* gl = owned.get();
+    auto owned = std::make_unique<phone::Analyzer>(gc);
+    phone::Analyzer* gl = owned.get();
     std::unique_ptr<live::AutoReader> autor;
     if (!sc.valid_profile.empty()) {
         live::Config lc;
@@ -205,7 +205,7 @@ Outcome run_scene(const Scene& sc) {
         video::Frame f{img.data(), W, H, W};
         an.push_frame(f, t);
         if (autor) {
-            if (out.glass_shown_at < 0 && autor->active() == "GLASS") out.glass_shown_at = t;
+            if (out.phone_shown_at < 0 && autor->active() == "PHONE") out.phone_shown_at = t;
             for (const auto& e : an.take_events()) {
                 if (out.first_train_at < 0 && e.text.find("click train found") != std::string::npos) out.first_train_at = t;
                 if (e.text.find("clock located") != std::string::npos) out.clock_located = true;
@@ -222,7 +222,7 @@ Outcome run_scene(const Scene& sc) {
     }
     an.flush();
     for (const auto& m : an.take_measurements())
-        if (m.channel == 1 && std::string(m.mode) == "GLASS") out.readings.push_back(m.delta_ms);
+        if (m.channel == 1 && std::string(m.mode) == "PHONE") out.readings.push_back(m.delta_ms);
     if (autor) out.shown = autor->active();
     const auto snap = an.snapshot();
     out.headline = snap.channels[0].headline_ms;
@@ -239,10 +239,10 @@ int replay(const char* path, int argc, char** argv) {
     source::FileOptions fo;
     fo.path = path;
     source::FileSource src(fo);
-    glass::Config gc;
+    phone::Config gc;
     gc.format = src.format();
     std::printf("input %s\n", src.format().describe().c_str());
-    glass::Analyzer an(gc);
+    phone::Analyzer an(gc);
     for (;;) {
         const auto u = src.next();
         if (u.kind == source::Unit::Kind::End) break;
@@ -290,30 +290,30 @@ void valid_stays_valid(const std::string& profile_path) {
     live::Config lc;
     lc.format = src.format();
     lc.profile = profile::load(profile_path);
-    glass::Config gc;
+    phone::Config gc;
     gc.format = src.format();
-    auto g = std::make_unique<glass::Analyzer>(gc);
-    const glass::Analyzer* gl = g.get();
+    auto g = std::make_unique<phone::Analyzer>(gc);
+    const phone::Analyzer* gl = g.get();
     live::AutoReader an(std::make_unique<live::Analyzer>(lc), std::move(g));
-    bool ever_glass = false;
+    bool ever_phone = false;
     for (long long k = 0; k < 60 + 6 * 240;) {
         const auto u = src.next();
         if (u.kind == source::Unit::Kind::End) break;
         if (u.kind == source::Unit::Kind::Frame) { an.push_frame(u.frame, u.t_s); ++k; }
         else if (u.kind == source::Unit::Kind::Audio) an.push_audio(u.audio, u.channels, u.t_s);
         else if (u.kind == source::Unit::Kind::Discontinuity) an.discontinuity(u.text, u.t_s);
-        ever_glass = ever_glass || an.active() == "GLASS";
+        ever_phone = ever_phone || an.active() == "PHONE";
     }
     an.flush();
     int locked = 0;
     for (const auto& ch : an.snapshot().channels) locked += ch.status == analysis::Status::Locked;
-    int glass_meas = 0;
-    for (const auto& m : an.take_measurements()) glass_meas += std::string(m.mode) == "GLASS";
-    std::printf("     VALID loopback: shown %s, %d/16 locked, %zu Glass trains, %zu Glass fades\n", an.active().c_str(),
+    int phone_meas = 0;
+    for (const auto& m : an.take_measurements()) phone_meas += std::string(m.mode) == "PHONE";
+    std::printf("     VALID loopback: shown %s, %d/16 locked, %zu phone trains, %zu phone fades\n", an.active().c_str(),
                 locked, gl->trains().size(), gl->fades().size());
-    check(!ever_glass && an.active() == "VALID", "VALID loopback is shown as VALID throughout");
-    check(locked == 16, "VALID loopback: all 16 channels LOCKED alongside the Glass reader");
-    check(gl->trains().empty() && glass_meas == 0, "VALID loopback: no Glass click train, no Glass reading");
+    check(!ever_phone && an.active() == "VALID", "VALID loopback is shown as VALID throughout");
+    check(locked == 16, "VALID loopback: all 16 channels LOCKED alongside the phone reader");
+    check(gl->trains().empty() && phone_meas == 0, "VALID loopback: no phone click train, no phone reading");
 }
 
 int main(int argc, char** argv) {
@@ -330,7 +330,7 @@ int main(int argc, char** argv) {
         {30.0, 80.0, 0.5, 0.002, true, "30 fps (webcam), +80 ms"},
         {59.94, -120.0, 0.25, 0.002, false, "59.94 fps, -120 ms, dry"},
     };
-    const char* only = std::getenv("GLASS_CASE");  // run one case (debugging)
+    const char* only = std::getenv("PHONE_CASE");  // run one case (debugging)
     int idx = -1;
     for (const auto& c : cases) {
         if (++idx, only && std::atoi(only) != idx) continue;
@@ -384,15 +384,15 @@ int main(int argc, char** argv) {
         sc.phone_w = 320; sc.phone_h = 180;
         sc.valid_profile = profiles + "/valid8_720p5994.json";
         const auto o = run_scene(sc);
-        std::printf("     Glass at 720p59.94, 16 ch, VALID reader alongside: shown %s, headline %s\n", o.shown.c_str(),
+        std::printf("     phone scene at 720p59.94, 16 ch, VALID reader alongside: shown %s, headline %s\n", o.shown.c_str(),
                     o.headline ? std::to_string(*o.headline).c_str() : "none");
-        check(o.shown == "GLASS", "Glass scene is shown as Glass");
-        std::printf("     first train at %.2f s, Glass shown at %.2f s\n", o.first_train_at, o.glass_shown_at);
-        // A Glass session is ~3 cycles: the display must follow within one.
-        check(o.first_train_at >= 0 && o.glass_shown_at >= 0 && o.glass_shown_at - o.first_train_at <= 4.5,
-              "Glass shown within one cycle of the first click train");
+        check(o.shown == "PHONE", "phone scene is shown as PHONE");
+        std::printf("     first train at %.2f s, PHONE shown at %.2f s\n", o.first_train_at, o.phone_shown_at);
+        // A phone session is ~3 cycles: the display must follow within one.
+        check(o.first_train_at >= 0 && o.phone_shown_at >= 0 && o.phone_shown_at - o.first_train_at <= 4.5,
+              "PHONE shown within one cycle of the first click train");
         check(!o.clock_located, "no VALID clock accepted in a picture without one");
-        check(o.headline && std::abs(*o.headline - 23.0) <= 1.0, "Glass scene read within 1 ms with both readers");
+        check(o.headline && std::abs(*o.headline - 23.0) <= 1.0, "phone scene read within 1 ms with both readers");
         valid_stays_valid(profiles + "/valid8_720p5994.json");
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");

@@ -1,9 +1,9 @@
-// The generator's QR beacon: a MatchBox-style code (QR Notes.md part 7),
+// The generator's QR beacon: a code in the hardware generators' format (QR Notes.md part 7),
 // top left as on the first-party pattern (media/Valid with QR.png), so a
-// MatchBox Analyser or our own reader can take absolute latency from it.
+// commercial analyzer or our own reader can take absolute latency from it.
 //
 // Each cycle event (the epoch frame: flash and the L gap) has a time T, the
-// UTC of that frame. Measured on a real MatchBox generator (Valid with
+// UTC of that frame. Measured on a real commercial generator (Valid with
 // QR.mp4): the code announcing T (field 07) goes up about 0.5 s before the
 // event, the code carrying T (field 02) about 0.5 s after it, then two
 // device-information codes, a second each. So the codes change ~0.5 s off
@@ -13,14 +13,14 @@
 //   slot 1  [E + 0.5 s, E + 1.5 s)  05, 02 = T(E), 0b = cycle counter
 //   slot 2, 3                       03, 04, 09, 0a
 //
-// Identity: magic MB, model "MatchBox", and the per-model fields 04, 05
+// Identity: magic MB, the model text qr::kGeneratorModel, and the per-model fields 04, 05
 // and 09 copied from the real units (their meaning is unknown). The device
 // ID is a locally administered address derived from the host name, so it
 // stays the same across restarts of one machine and is no real address.
 // Field 08 (the unit's own network address) is left out, as generator 2
 // does. Clock status (qr_clock_status): 00 80 with no working clock, as
 // generator 2 sends; xx 03 on NTP and xx 01 on PTP, xx being the clock's
-// error estimate as log2 seconds (Glass sends e6 to f2 with 03, which fits
+// error estimate as log2 seconds (the phone app sends e6 to f2 with 03, which fits
 // this reading; generator 1 sends 00 01). The reader scores these into
 // the (n/5) clock quality (qrmon::source_quality).
 //

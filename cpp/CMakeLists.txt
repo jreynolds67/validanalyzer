@@ -72,13 +72,13 @@ add_library(valid_core
   src/raster_check.cpp
   src/repeat_repair.cpp
   src/blits.cpp
-  src/glass.cpp
+  src/phone.cpp
   src/auto_reader.cpp
   src/qrmon.cpp
   "${VALID_WEB_ASSETS}"
 )
 
-# QR codes (Glass and MatchBox, QR Notes.md): the payload format plus
+# QR codes (phone app and generator, QR Notes.md): the payload format plus
 # vendored quirc (finding and reading, ISC) and qrcodegen (drawing, MIT).
 # Used by the reader and the generator.
 enable_language(C)
@@ -252,24 +252,29 @@ add_executable(test_voice tests/test_voice.cpp)
 target_link_libraries(test_voice PRIVATE valid_gen)
 add_test(NAME voice COMMAND test_voice)
 
-# Glass mode: synthetic camera scenes read blind; and a real recording of
+# Phone mode: synthetic camera scenes read blind; and a real recording of
 # the app through a camera when media/ has it (skipped otherwise).
-add_executable(test_glass tests/test_glass.cpp)
-target_link_libraries(test_glass PRIVATE valid_core valid_gen)
-add_test(NAME glass COMMAND test_glass --profiles "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
-set(VALID_GLASS_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/../media/Glass through camera.mov")
-add_test(NAME glass_camera COMMAND sh -c
+add_executable(test_phone tests/test_phone.cpp)
+target_link_libraries(test_phone PRIVATE valid_core valid_gen)
+add_test(NAME phone COMMAND test_phone --profiles "${CMAKE_CURRENT_SOURCE_DIR}/../docs/profiles")
+# Any "... through camera.mov" serves, so a copy under an older name still runs.
+file(GLOB VALID_PHONE_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/../media/*through camera.mov")
+list(APPEND VALID_PHONE_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/../media/Phone through camera.mov")
+list(GET VALID_PHONE_MEDIA 0 VALID_PHONE_MEDIA)
+add_test(NAME phone_camera COMMAND sh -c
   "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 80 4"
-  $<TARGET_FILE:test_glass> "${VALID_GLASS_MEDIA}")
-set_tests_properties(glass_camera PROPERTIES SKIP_RETURN_CODE 77)
+  $<TARGET_FILE:test_phone> "${VALID_PHONE_MEDIA}")
+set_tests_properties(phone_camera PROPERTIES SKIP_RETURN_CODE 77)
 # The app's own screen recording: variable frame rate, read at its own
 # frame timestamps (every cycle within ~1 ms of truth +0.6 ms; it was read
 # as 120 fps CFR before, which scattered the cycles over 7 ms).
-set(VALID_GLASS_REF "${CMAKE_CURRENT_SOURCE_DIR}/../media/glass_ref.mov")
-add_test(NAME glass_ref COMMAND sh -c
+file(GLOB VALID_PHONE_REF "${CMAKE_CURRENT_SOURCE_DIR}/../media/*_ref.mov")
+list(APPEND VALID_PHONE_REF "${CMAKE_CURRENT_SOURCE_DIR}/../media/phone_ref.mov")
+list(GET VALID_PHONE_REF 0 VALID_PHONE_REF)
+add_test(NAME phone_ref COMMAND sh -c
   "[ -f \"$1\" ] && command -v ffmpeg >/dev/null || exit 77; exec \"$0\" \"$1\" 0.6 1"
-  $<TARGET_FILE:test_glass> "${VALID_GLASS_REF}")
-set_tests_properties(glass_ref PROPERTIES SKIP_RETURN_CODE 77)
+  $<TARGET_FILE:test_phone> "${VALID_PHONE_REF}")
+set_tests_properties(phone_ref PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_loopback tests/test_loopback.cpp)
 target_link_libraries(test_loopback PRIVATE valid_core valid_gen)
@@ -426,7 +431,7 @@ add_executable(test_idents tests/test_idents.cpp)
 target_link_libraries(test_idents PRIVATE valid_core)
 add_test(NAME idents COMMAND test_idents)
 
-# Glass / MatchBox QR: the notes' test vectors, build and parse, drawing
+# Phone app and generator QR: the notes' test vectors, build and parse, drawing
 # and finding codes in pictures; and, when the capture logs are next to the
 # repo (they hold real device IDs, so never in it), every logged code.
 add_executable(test_qr tests/test_qr.cpp)

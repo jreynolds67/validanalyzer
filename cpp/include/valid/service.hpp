@@ -21,8 +21,8 @@
 //     "output": { "type": "decklink", "device": "0", "preroll_frames": 60,
 //                 "send": "auto",   // or "scheduled" / "timed" (decklink/card.hpp SendMode)
 //                 "format": "1080p59.94", "level_dbfs": -20, "offset_ms": 0, ... },
-//     "mode": "AUTO",                                 // or "VALID" / "GLASS" (spec 4, 6.7-6.8)
-//     "glass": { "distance_m": 0, "shutter_fraction": 0.5,
+//     "mode": "AUTO",                                 // or "VALID" / "PHONE" (spec 4, 6.7-6.8)
+//     "phone": { "distance_m": 0, "shutter_fraction": 0.5,
 //                "roi": [x, y, w, h], "phone_model": "iPhone 15" },
 //     "profile": "profiles/valid8_1080p5994.json",   // or "profile_dir": "profiles"
 //     "allow_profile_mismatch": false,
@@ -42,15 +42,15 @@
 //                    "fonts_dir": "fonts" }
 //   }
 //
-// "mode" AUTO (default) runs the VALID reader and the MatchBox Glass reader
-// (glass.hpp: a phone held in front of a camera) on the same input and
-// shows whichever signal is present (auto_reader.hpp). VALID or GLASS pins
+// "mode" AUTO (default) runs the VALID reader and the phone app reader
+// (phone.hpp: a phone held in front of a camera) on the same input and
+// shows whichever signal is present (auto_reader.hpp). VALID or PHONE pins
 // one. The VALID reader needs a profile; in AUTO an input no profile covers
-// is read as Glass only, and "profile"/"profile_dir" may be omitted. "glass":
+// is read as phone only, and "profile"/"profile_dir" may be omitted. "phone":
 // distance_m removes the phone-to-mic acoustic delay (default 0: reported
 // in the offset); shutter_fraction is the camera shutter as a fraction of
 // the frame period; roi pins the phone region in source pixels (default:
-// found from the picture); phone_model keys K_cal ("GLASS:<model>"), since
+// found from the picture); phone_model keys K_cal ("PHONE:<model>"), since
 // each phone's screen and speaker latency differ (spec 8.3).
 //
 // "generator" adds the ident text editor to the web UI (spec 15.6; needs
@@ -133,7 +133,7 @@ struct InputConfig {
     std::string decklink_routes_file;
 };
 
-// Inputs analysed at once (MatchBox manual 8.3.8: Video Timing between
+// Inputs analysed at once (commercial generator's manual 8.3.8: Video Timing between
 // inputs). The DeckLink IP card has two capture channels.
 inline constexpr int kMaxInputs = 2;
 
@@ -164,10 +164,10 @@ struct Config {
     // forgets it when Windows restarts (docs/FINDINGS.md 6.23).
     double startup_boot_wait_s = 0, startup_reopen_s = 0;
 
-    std::string mode = "AUTO";  // "AUTO" | "VALID" | "GLASS"
-    double glass_distance_m = 0, glass_shutter_fraction = 0.5;
-    std::optional<std::array<int, 4>> glass_roi;
-    std::string glass_phone_model;
+    std::string mode = "AUTO";  // "AUTO" | "VALID" | "PHONE"
+    double phone_distance_m = 0, phone_shutter_fraction = 0.5;
+    std::optional<std::array<int, 4>> phone_roi;
+    std::string phone_model;
 
     // "clock": NTP for absolute latency (valid/utc.hpp): time.nist.gov, then
     // time.google.com, unless configured or saved from Settings.

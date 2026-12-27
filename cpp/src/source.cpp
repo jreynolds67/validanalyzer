@@ -143,7 +143,7 @@ FileSource::FileSource(FileOptions opt) : opt_(std::move(opt)) {
     // A variable-frame-rate file (a phone's screen or camera recording)
     // is read frame by frame at its own timestamps: ffmpeg's constant-rate
     // conversion would repeat and drop frames onto the r_frame_rate grid,
-    // moving each picture by up to a frame (glass_ref.mov: 735 frames read
+    // moving each picture by up to a frame (phone_ref.mov: 735 frames read
     // as 1900 at 120 fps, and a fade's shape fitted to repeated frames).
     {
         int an = 0, ad = 0;

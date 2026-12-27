@@ -1,4 +1,4 @@
-// Voice idents (MatchBox manual 7.2.2-7.2.4): spoken channel names played
+// Voice idents (commercial generator's manual 7.2.2-7.2.4): spoken channel names played
 // out between runs of line-up tone.
 //
 // The loop is the tone for `tone_units` BLITS lengths (three VALID cycles,
@@ -18,7 +18,7 @@
 // else spelled out letter by letter.
 //
 // The reader never sees any of this as data: it hears tone stop and
-// speech start, exactly as it would from a real MatchBox.
+// speech start, exactly as it would from a real commercial generator.
 //
 // An LFE channel (its ident says "L F E") also idents on a subwoofer: the
 // speech is mixed with a low tone (kVoiceSubHz) that follows the words'
@@ -48,10 +48,10 @@ struct VoiceConfig {
     bool stagger = true;       // a group's channels speak one after another
     bool lfe_sub = true;       // LFE idents also carry a low tone for the subwoofer
     int tone_units = 4;        // tone length in BLITS lengths (12 s): 4 = 48 s
-    // Intro text per group (MatchBox Intro #1-#4).
+    // Intro text per group (commercial generator's Intro #1-#4).
     std::array<std::string, kIntroGroups> intro{"stereo main", "stereo C F X", "5.1 main", "5.1 C F X"};
     // Group of each channel, 1-4, or 0 for none (no intro; staggered on
-    // its own). The default follows the MatchBox manual's figure 8.
+    // its own). The default follows the commercial generator's manual, figure 8.
     std::array<int, kVoiceChannels> group{1, 1, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4};
     std::array<std::string, kVoiceChannels> ident{
         "left", "right", "left", "right", "left", "right", "centre", "L F E",

@@ -1,14 +1,14 @@
-// QR sources in the picture: Glass phones and MatchBox generators
+// QR sources in the picture: phones and commercial generators
 // (QR Notes.md part 7, "Analyzer").
 //
 // Every few frames the picture is searched for codes; each one that
 // parses is filed under its device ID. A source carries what its codes
 // say: model, OS and software versions, network, clock status, and its
 // event times T (field 02, and 07 from generators), kept only once each
-// and only when they can be used: Glass `7f 80` times (the phone's own,
+// and only when they can be used: a phone's `7f 80` times (the phone's own,
 // unsynced clock) and zero times are left out.
 //
-// Glass's tilt warning (all-ff ID, only field 04) carries no identity; it
+// The phone app's tilt warning (all-ff ID, only field 04) carries no identity; it
 // is put on the source nearest where it appeared.
 #pragma once
 
@@ -34,20 +34,20 @@ struct Source {
     std::string magic;                    // "GL" or "MB"
     std::optional<qr::Device> device;     // field 03, once seen
     std::optional<std::uint8_t> network;  // field 0a
-    std::optional<std::uint32_t> field04; // Glass: the per-model number
+    std::optional<std::uint32_t> field04; // Phone app: the per-model number
     std::optional<qr::Time> last_time;    // the last field 02 seen
     std::deque<std::int64_t> events;      // usable T values, ns, newest last (last 8)
     double first_seen_s = 0, last_seen_s = 0, tilt_seen_s = -1e9;
     double cx = 0, cy = 0;                // where in the picture, px
     long long codes = 0;
 
-    bool is_glass() const { return magic == "GL"; }
-    // Glass: synced to a time server; generators: their time is taken as is.
+    bool is_phone() const { return magic == "GL"; }
+    // Phone app: synced to a time server; generators: their time is taken as is.
     bool time_usable() const;
 };
 
 // One cycle event as this input saw it, on UTC: the picture's (VALID
-// flash or hand epoch, Glass fade centre) and the sound's (VALID gap, Glass
+// flash or hand epoch, phone fade centre) and the sound's (VALID gap, phone
 // first click), one per channel that measured it.
 struct Epoch {
     std::int64_t video_ns = 0;
@@ -55,7 +55,7 @@ struct Epoch {
 };
 
 // A source's latency over its last few event times (QR Notes part 7,
-// "Absolute delay"; MatchBox manual 8.3.11: latency is video only):
+// "Absolute delay"; commercial generator's manual 8.3.11: latency is video only):
 // picture delay = event seen here minus T; the sound's delay likewise, for
 // information. Medians over the paired cycles.
 struct Timing {
@@ -72,11 +72,11 @@ inline constexpr double kReadS = 2.0;
 inline constexpr int kTimingCycles = 5;
 
 // The source's clock, from its codes' clock status bytes (QR Notes part 6):
-//   7f 80, or any xx 80     no working clock (Glass's own unsynced clock;
+//   7f 80, or any xx 80     no working clock (the phone app's own unsynced clock;
 //                           generator 2 sends 00 80)
-//   xx 03                   NTP (Glass: synced)
+//   xx 03                   NTP (the phone app: synced)
 //   xx 01                   PTP (generator 1; a guess)
-// with xx, when 80 to fe, the clock's error as log2 seconds (Glass's e6 to
+// with xx, when 80 to fe, the clock's error as log2 seconds (the phone app's e6 to
 // f2 are 15 ns to 61 us; a guess that fits how it settles after a start).
 // 00 means no estimate. Anything else is taken as NTP without an estimate.
 utc::Quality source_quality(const Source& s);
@@ -85,7 +85,7 @@ utc::Quality source_quality(const Source& s);
 // status byte can carry (a power of two).
 utc::Quality source_quality(const Source& s, const utc::Quality& ours);
 
-// The "(n/5)" beside a latency (MatchBox manual 6.2.1): the lower of the
+// The "(n/5)" beside a latency (commercial generator's manual 6.2.1): the lower of the
 // source's clock score and ours.
 int clock_score(const Source& s, const utc::Quality& ours);
 
@@ -112,7 +112,7 @@ public:
     // Those of them read within kReadS: after a switch, the new source and not
     // the one it replaced. All of them when none is (codes covered or blurred).
     std::vector<const Source*> current() const;
-    // Human-readable changes since the last call ("Glass iPhone17,1 ... in
+    // Human-readable changes since the last call ("iPhone17,1 ... in
     // picture", "... tilted", "... gone").
     std::vector<std::pair<double, std::string>> take_events();
     // A cycle event this input measured, on UTC (absent sound: picture only).
@@ -154,7 +154,7 @@ private:
     std::vector<std::pair<double, std::string>> events_;
 };
 
-// Content (MatchBox manual 8.3.8, 8.3.10): the picture timing of `input`
+// Content (commercial generator's manual 8.3.8, 8.3.10): the picture timing of `input`
 // against the reference input `ref`, ms, + = later than the reference.
 // Each of the input's last kTimingCycles picture events is paired with the
 // reference's nearest one within half a 4 s cycle (the manual's +-2 s
@@ -167,7 +167,7 @@ std::optional<double> content_ms(const Monitor& input, const Monitor& ref);
 std::optional<double> content_ms(const std::vector<std::int64_t>& input, const std::vector<std::int64_t>& ref);
 inline constexpr std::int64_t kContentRangeNs = 2'000'000'000;
 
-// "Glass iPhone17,1 (iOS 27.2.1, Glass 1.2.16)" / "MatchBox 1.13.2 #4123".
+// "iPhone17,1 (iOS 27.2.1, app 1.2.16)" / "<generator model> 1.13.2 #4123".
 std::string describe(const Source& s);
 
 }  // namespace valid::qrmon

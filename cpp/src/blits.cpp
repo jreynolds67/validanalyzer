@@ -13,7 +13,7 @@ namespace valid::blits {
 namespace {
 
 // Frequencies, indexed by Tone. Tech 3304: idents on the notes A and E.
-// 1.5 kHz ends a BLITS2 (MatchBox group 2) sequence in place of 2 kHz.
+// 1.5 kHz ends a BLITS2 (commercial generator's group 2) sequence in place of 2 kHz.
 constexpr double kHz[] = {82.5, 660.0, 880.0, 1000.0, 1320.0, 2000.0, 1500.0};
 constexpr int kTones = 7;
 
@@ -25,7 +25,7 @@ constexpr double kMinRun = 0.05;        // shorter runs are edge flicker
 constexpr double kBurstMin = 0.3, kBurstMax = 1.0;   // section-1 burst (600 ms nominal)
 constexpr double kLeadMin = 2.0, kLeadMax = 12.5;    // burst start -> 2 kHz start
 constexpr double kRefRunMin = 0.15;     // section-2 pieces are 300 ms
-constexpr double kAnchorMin = 1.2;      // 2 kHz must last this long (3 s Tech 3304, 1.7 s Hitomi)
+constexpr double kAnchorMin = 1.2;      // 2 kHz must last this long (3 s Tech 3304, 1.7 s ring)
 constexpr double kSameSetS = 0.15;      // section-3 starts this close = one BLITS set
 constexpr double kDefaultSlotS = 0.8;   // Tech 3304 burst spacing, used only as a last resort
 constexpr double kHistoryS = 30.0;
@@ -36,7 +36,7 @@ constexpr double kLevelTrimS = 0.1;     // burst level fit skips this much of ea
 constexpr double kEdgeSearchMs = 100.0; // edge search about the classifier's coarse end
 constexpr double kEdgeAgreeS = 0.06;
 constexpr double kEndWaitS = 0.08;      // audio needed after a section-3 end before it is timed    // fitted end must be this close to the coarse end
-// Section-3 starts (nominal): 10.1 s Hitomi 12 s, 10.2 s Tech 3304; a
+// Section-3 starts (nominal): 10.1 s in the 12 s ring variant, 10.2 s Tech 3304; a
 // downmix's slots are placed against them when spacing alone is ambiguous.
 constexpr double kSec3Nominal[] = {10.1 * 1.001, 10.1, 10.2};
 

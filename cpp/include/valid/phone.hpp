@@ -1,4 +1,4 @@
-// Glass mode (spec 4, 6.7, 6.8): lip-sync from a Hitomi MatchBox Glass
+// Phone mode (spec 4, 6.7, 6.8): timing from a lip-sync app on a
 // phone held in front of a camera.
 //
 // The app, once per ~4 s cycle (measured, never assumed):
@@ -21,7 +21,7 @@
 //     followed by the burst.
 //
 // The analyzer reads the same units as live::Analyzer and produces the
-// same display model, so the service, log and web UI need no Glass paths.
+// same display model, so the service, log and web UI need no phone paths.
 #pragma once
 
 #include "valid/live.hpp"
@@ -35,10 +35,10 @@
 #include <string>
 #include <vector>
 
-namespace valid::glass {
+namespace valid::phone {
 
 // Design constants of the app's signal, measured from recordings
-// (docs/FINDINGS.md, Glass). Timing is measured live; these only shape
+// (docs/FINDINGS.md 6.5). Timing is measured live; these only shape
 // templates and gates.
 inline constexpr double kFadeWidthS = 0.1341;     // Hann pulse, full width
 inline constexpr double kClickSpacingS = 0.025;   // click train spacing
@@ -161,4 +161,4 @@ private:
     long long discontinuities_ = 0;
 };
 
-}  // namespace valid::glass
+}  // namespace valid::phone

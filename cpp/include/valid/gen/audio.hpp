@@ -29,10 +29,10 @@ constexpr std::array<int, 8> kCyclesPerSeq5994 = {
 // line-up ident instead (L/R 880 Hz, C 1320, LFE 82.5, Ls/Rs 660; then a
 // 1 kHz stereo section and a 2 kHz phase check). BLITS is an experimental
 // option: it is line-up, not lip-sync, so our reader does not measure A/V
-// offset on those channels, and how a Hitomi analyser treats it is
+// offset on those channels, and how a commercial analyzer treats it is
 // untested.
 //
-// Downmixes, to test the reader's downmix lights (MatchBox lights every
+// Downmixes, to test the reader's downmix lights (a commercial analyzer lights every
 // stem heard on a downmixed channel):
 //   BlitsLo   -- L + 0.707 C + 0.707 Ls (ITU fold-down, no LFE)
 //   BlitsRo   -- R + 0.707 C + 0.707 Rs
@@ -40,9 +40,9 @@ constexpr std::array<int, 8> kCyclesPerSeq5994 = {
 //   ValidMono -- the channel's VALID group, left and right legs summed and
 //                halved: the gaps become -6 dB dips (spec 6.3 mono sum).
 //
-// BLITS2 (the Blits2* roles) is the MatchBox's second BLITS variant: the
+// BLITS2 (the Blits2* roles) is the commercial generator's second BLITS variant: the
 // same sequence with the last section at 1.5 kHz instead of 2 kHz, so two
-// 5.1 groups can be told apart (MatchBox manual 7.2.1).
+// 5.1 groups can be told apart (commercial generator's manual 7.2.1).
 enum class ToneRole {
     Valid, BlitsL, BlitsR, BlitsC, BlitsLFE, BlitsLs, BlitsRs, BlitsLo, BlitsRo, BlitsMono, ValidMono,
     Blits2L, Blits2R, Blits2C, Blits2LFE, Blits2Ls, Blits2Rs
@@ -59,17 +59,17 @@ int blits_slot_of(ToneRole r);
 inline constexpr double kBlits1EndHz = 2000.0, kBlits2EndHz = 1500.0;
 
 // Which BLITS timing the BLITS channels follow.
-//   Hitomi12 -- the 12 s sequence the MatchBox clock ring paints
+//   Ring12 -- the 12 s sequence the commercial generator's clock ring paints
 //               (valid/blits_ring.hpp): Tech 3304 with a 1.7 s 2 kHz
 //               section and 0.2 s silences. Its loop is exactly three
 //               VALID cycles (12.012 s at 59.94), so it stays locked to the
 //               ring. Default. Read from video only; unconfirmed in audio.
 //   Ebu13_4  -- EBU Tech 3304 as published: 13.40 s loop, 3 s of 2 kHz.
-enum class BlitsVariant { Hitomi12, Ebu13_4 };
+enum class BlitsVariant { Ring12, Ebu13_4 };
 
 constexpr double kBlitsPeriodS = 13.4;  // Tech 3304
 
-// "hitomi" or "ebu" (case-insensitive); throws std::invalid_argument.
+// "ring" or "ebu" (case-insensitive); throws std::invalid_argument.
 BlitsVariant parse_blits_variant(const std::string& s);
 
 // "valid", "L", "R", "C", "LFE", "Ls", "Rs" (BLITS1), "L2" .. "Rs2"
@@ -111,7 +111,7 @@ struct AudioConfig {
         return a;
     }();
     std::array<ToneRole, kChannels> tone{};  // default: all Valid
-    BlitsVariant blits = BlitsVariant::Hitomi12;
+    BlitsVariant blits = BlitsVariant::Ring12;
     bool dither = false;             // TPDF at the 24-bit LSB
     uint32_t dither_seed = 1;
     // Spoken idents between runs of tone (voice.hpp); off by default.
@@ -134,7 +134,7 @@ public:
     const AudioConfig& config() const { return cfg_; }
 
     // Loop length of one channel's buffer: samples_per_cycle() for VALID
-    // channels, three cycles (Hitomi12) or 13.40 s (Ebu13_4) for BLITS
+    // channels, three cycles (Ring12) or 13.40 s (Ebu13_4) for BLITS
     // channels. Every loop starts at the epoch.
     int64_t period(int channel) const { return period_[channel - 1]; }
 
