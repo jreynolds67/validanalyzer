@@ -1528,7 +1528,7 @@ Summary run(const Config& cfg, const std::vector<source::Source*>& srcs, const s
             .add("counter_ppm", c.counter_ppm, 2)
             .add("delay_ms", c.checked_ns ? std::optional<double>(c.delay_ms) : std::nullopt, 3)
             .add("stratum", c.stratum).add("input_on_utc", utc_of(l, 0).has_value());
-        k.add("applied_ns", static_cast<long long>(clock.offset_ns()));   // TEST ONLY: pc_ns to UTC
+        k.add("applied_ns", static_cast<long long>(std::llround(c.offset_ms * 1e6)));   // TEST ONLY: pc_ns to UTC
         if (c.error.empty()) k.add_null("error");
         else k.add("error", c.error);
         return k.str();
