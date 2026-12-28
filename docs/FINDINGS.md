@@ -1438,7 +1438,38 @@ ran slightly fast.
 The same logs' replies put through the new `Clock`: 0.03 ms or less off on
 average by run, 0.17 ms at worst, once the rate was known. In the simulation
 our own output then reads 0.00 and another source 40.00, at any rate from
--10.8 to 60 ppm. Not tried on the card yet.
+-10.8 to 60 ppm.
+
+Tried on the card on 2026-12-27, three starts of 15, 15 and 60 minutes: the
+rate was known after three to four minutes and stayed at -10.9 to -11.2 ppm.
+VALID's UTC then stood within 0.03 ms on average, 0.11 ms at worst, of the
+card's frame boundaries in PTP time. Where the card's own timing was right (see
+below), our own output read 0.01 ms, always between -0.02 and 0.02. Only our own
+output was tried, not another source.
+
+**Latency wrong by whole milliseconds after a start: the card.** In 11 of 30
+starts that evening our own output read 2 to 9 ms low, steadily until the next
+start, with lip sync right: 6 of 10 with this build, 2 of 10 with the steady
+counter alone and 3 of 10 with the build before it. The builds took turns. That
+is too few to compare the rates, but VALID's clock isn't involved. The card's
+own values show the fault: the input's frame boundary was off from the output's
+by the amount that Latency was off, to 0.1 ms, in every wrong start whose build
+logged them (8 of the 11).
+
+The whole milliseconds have a reason. The card's frame grid should run from the
+PTP epoch. That evening the output's grid began at a whole second of PTP time
+instead: in 20 of 20 starts, to 0.005 ms, by an independent PTP-locked
+analyzer. 60 pictures last 1001 ms, so a grid that begins N seconds later lies
+N ms earlier. At a wrong start the inputs' grid began 2 to 9 s after the
+output's. At a right one the card had put its output on the inputs' new grid as
+they came up.
+
+Before that day's faults of the card (its output's RTP timestamps jumped) the
+output was on the house grid, and starts read right. Since then it was not, a
+restart of Windows didn't cure it, and PTP read as locked throughout. Not known:
+what makes the card do it, and what puts it back. In that state another
+source's Latency should be wrong too, even when our own output reads 0 (not
+tried).
 
 ## 7. Not yet verified
 
