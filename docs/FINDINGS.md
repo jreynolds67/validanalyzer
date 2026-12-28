@@ -1440,14 +1440,14 @@ average by run, 0.17 ms at worst, once the rate was known. In the simulation
 our own output then reads 0.00 and another source 40.00, at any rate from
 -10.8 to 60 ppm.
 
-Tried on the card on 2026-12-27, three starts of 15, 15 and 60 minutes: the
+Tried on the card on 2026-12-27 (†), three starts of 15, 15 and 60 minutes: the
 rate was known after three to four minutes and stayed at -10.9 to -11.2 ppm.
 VALID's UTC then stood within 0.03 ms on average, 0.11 ms at worst, of the
 card's frame boundaries in PTP time. Where the card's own timing was right (see
 below), our own output read 0.01 ms, always between -0.02 and 0.02. Only our own
 output was tried, not another source.
 
-**Latency wrong by whole milliseconds after a start: the card.** In 11 of 30
+**Latency wrong by whole milliseconds after a start: the card.** (†) In 11 of 30
 starts that evening our own output read 2 to 9 ms low, steadily until the next
 start, with lip sync right: 6 of 10 with this build, 2 of 10 with the steady
 counter alone and 3 of 10 with the build before it. The builds took turns. That
@@ -1464,14 +1464,27 @@ N ms earlier. At a wrong start the inputs' grid began 2 to 9 s after the
 output's. At a right one the card had put its output on the inputs' new grid as
 they came up.
 
-Until that afternoon the output was on the house grid. It has been off since one
-start of VALID, a few minutes after the card's RTP timestamps had jumped, at
-which the card's output stopped for 85 s and its clock was stepped 10 times.
-After two earlier jumps that day the grid was right again at the next start.
-Neither losing and regaining PTP nor a restart of Windows cured it, and PTP
-read as locked. Not known: what makes the card do it, and what puts it back. In that state another
-source's Latency should be wrong too, even when our own output reads 0 (not
-tried).
+Until that afternoon the output was on the house grid. (\*) It has been off
+since one start of VALID, a few minutes after the card's RTP timestamps had
+jumped, at which the card's output stopped for 85 s and its clock was stepped
+10 times. After two earlier jumps that day the grid was right again at the next
+start. Neither losing and regaining PTP nor a restart of Windows cured it, and
+PTP read as locked. Not known: what makes the card do it, and what puts it back.
+In that state another source's Latency should be wrong too, even when our own
+output reads 0 (not tried).
+
+(\*) Found in tests in which two programs had the card open at the same time:
+VALID, and a separate test program that made the card lose PTP and find it
+again. DeckLink cards are not meant for that, so it may have caused what was
+seen. By its own log the test program had closed the card three and a half
+minutes before the start at which the grid went off, and VALID had run beside it
+until then. To be repeated with VALID alone.
+
+(†) By our test notes only VALID had the card open, but this was after the
+tests under (\*), without the power having been off since. The card's state may
+come from them. To be repeated after a power-off. The comparison of the builds
+and the clock's own error don't depend on it: all three builds ran on the card
+in the same state.
 
 ## 7. Not yet verified
 
