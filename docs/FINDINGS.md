@@ -1378,9 +1378,10 @@ picture and sound kept coming and all 16 channels stayed LOCKED.
 
 Our own output on the card should read about 0. Over two hours its Latency
 followed the rate at which Windows was correcting the PC's clock (from the
-time server's replies in VALID's log, readings over 5 cycles):
+time server's replies in VALID's log, readings over 5 cycles). The marks (\*)
+and (†) are explained at the end of this section:
 
-| PC clock runs | own output, on the card | simulated, own output (true 0) | simulated, another source (true 40) |
+| PC clock runs | own output, on the card (\*) | simulated, own output (true 0) | simulated, another source (true 40) |
 |---|---|---|---|
 | 10 ppm slow (not corrected) | -0.10 | -0.2 to -0.1 | 39.5 to 39.9 |
 | 30 ppm fast | -0.17 | -0.2 to 0.0 | 39.9 to 41.3 |
@@ -1399,7 +1400,7 @@ VALID now takes all these times from the PC's steady counter, which Windows
 does not correct (`utc::system_ns()`), and the time server puts it on UTC.
 Without a time server the system clock's time is used, as before.
 
-Tried on the card on 2026-12-27: the PC's clock was set 250 ms back once, and
+Tried on the card on 2026-12-27 (†): the PC's clock was set 250 ms back once, and
 the two builds took turns while Windows corrected it by about 4 ms a minute
 (65 to 71 ppm). Our own output on both inputs, 1080p59.94, the last 7 of each
 10 minutes, readings over 5 cycles, median (lowest to highest), still without
@@ -1420,12 +1421,12 @@ The steady counter alone was not enough. The appliance's runs 9 to 12 ppm slow
 (it differed by run and by day), so between the time server's replies, 64 s
 apart, VALID's UTC fell behind. Against the house's frame grid, in that build's
 log with the card's own frame boundaries: 0.27 to 0.42 ms low on average by
-run, 1.43 ms at worst. Our own output hides that, another source's Latency
+run, 1.43 ms at worst. (\*) Our own output hides that, another source's Latency
 would not. The -0.10 ms that remained on our own output had another cause: the
 QR's T followed VALID's clock only once it was 0.2 ms off, so it trailed by
 0.1 ms on average, behind a clock that runs slow. The build before the steady
 counter showed the same: -0.09 while the PC's clock ran slow, +0.02 while it
-ran slightly fast.
+ran slightly fast. (\*)
 
 - VALID learns the counter's rate from the time server's replies and takes it
   into account between them, and in the 10 s of arrivals. On the appliance's
@@ -1440,7 +1441,7 @@ average by run, 0.17 ms at worst, once the rate was known. In the simulation
 our own output then reads 0.00 and another source 40.00, at any rate from
 -10.8 to 60 ppm.
 
-Tried on the card on 2026-12-27 (†), three starts of 15, 15 and 60 minutes: the
+Tried on the card on 2026-12-27 (†), three starts of 15, 15 and 48 minutes: the
 rate was known after three to four minutes and stayed at -10.9 to -11.2 ppm.
 VALID's UTC then stood within 0.03 ms on average, 0.11 ms at worst, of the
 card's frame boundaries in PTP time. Where the card's own timing was right (see
@@ -1473,18 +1474,22 @@ PTP read as locked. Not known: what makes the card do it, and what puts it back.
 In that state another source's Latency should be wrong too, even when our own
 output reads 0 (not tried).
 
-(\*) Found in tests in which two programs had the card open at the same time:
-VALID, and a separate test program that made the card lose PTP and find it
-again. DeckLink cards are not meant for that, so it may have caused what was
-seen. By its own log the test program had closed the card three and a half
-minutes before the start at which the grid went off, and VALID had run beside it
-until then. To be repeated with VALID alone.
+(\*) Found while two programs had the card open, at least at times: VALID, and a
+test program that switched routes through the driver, about a second each time,
+or that made the card lose PTP and find it again. DeckLink cards are not meant
+for that, so it may have caused or changed what was seen. To be repeated with
+VALID alone. For the grid that went off: by its own log the PTP program had
+closed the card three and a half minutes before that start, and VALID had run
+beside it until then.
 
-(†) By our test notes only VALID had the card open, but this was after the
-tests under (\*), without the power having been off since. The card's state may
-come from them. To be repeated after a power-off. The comparison of the builds
-and the clock's own error don't depend on it: all three builds ran on the card
-in the same state.
+(†) VALID was the only one of our programs on the card, but this was after tests
+under (\*), without the power having been off since. The card's state may come
+from them. To be repeated after a power-off. The builds that took turns ran on
+the card in the same state.
+
+Not dependent on the card: the simulation, the rate of the PC's counter and the
+replay of the time server's replies. Not known: whether the card maker's own
+background programs hold the card open; they ran in every test.
 
 ## 7. Not yet verified
 
