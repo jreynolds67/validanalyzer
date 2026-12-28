@@ -1464,10 +1464,12 @@ N ms earlier. At a wrong start the inputs' grid began 2 to 9 s after the
 output's. At a right one the card had put its output on the inputs' new grid as
 they came up.
 
-Before that day's faults of the card (its output's RTP timestamps jumped) the
-output was on the house grid, and starts read right. Since then it was not, a
-restart of Windows didn't cure it, and PTP read as locked throughout. Not known:
-what makes the card do it, and what puts it back. In that state another
+Until that afternoon the output was on the house grid. It has been off since one
+start of VALID, a few minutes after the card's RTP timestamps had jumped, at
+which the card's output stopped for 85 s and its clock was stepped 10 times.
+After two earlier jumps that day the grid was right again at the next start.
+Neither losing and regaining PTP nor a restart of Windows cured it, and PTP
+read as locked. Not known: what makes the card do it, and what puts it back. In that state another
 source's Latency should be wrong too, even when our own output reads 0 (not
 tried).
 
