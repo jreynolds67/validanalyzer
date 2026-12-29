@@ -1418,7 +1418,7 @@ correcting and -0.43 from then on. Lip sync stayed at 0.75 to 0.79 in all four.
 Only our own output was tried, not another source.
 
 The steady counter alone was not enough. The appliance's runs 9 to 12 ppm slow
-(it differed by run and by day), so between the time server's replies, 64 s
+(it differs by start of Windows), so between the time server's replies, 64 s
 apart, VALID's UTC fell behind. Against the house's frame grid, in that build's
 log with the card's own frame boundaries: 0.27 to 0.42 ms low on average by
 run, 1.43 ms at worst. (\*) Our own output hides that, another source's Latency
@@ -1482,8 +1482,21 @@ boundaries were within 0.07 ms of the output's. Our own output read 0.00 to
 -0.01 ms (median per start; every reading over 5 cycles -0.02 to 0.02). In 5 of the starts it was on
 both inputs, in the other 5 input 2 had a plant sender without a QR time, so no
 Latency. All 32 channels locked in every start. Each start ran for two minutes,
-too short to learn the counter's rate: that part was only tried on the card
-under (†). It rests on the time server's replies, not on the card.
+too short to learn the counter's rate.
+
+A run of 20 minutes the next morning, also with VALID alone, did learn it, after
+2 min 47 s: -10.62 to -10.48 ppm. From then on our own output read -0.01 to
+0.02 ms on both inputs, and VALID's UTC was within 0.02 ms on average, 0.07 ms
+at worst, of the card's frame boundaries. No picture was dropped. Behind the
+booting screen input 2 read 0.05 to 0.06 ms for 8 s: in the first half minute
+the time server's replies come every few seconds, each moved VALID's UTC by up
+to 0.1 ms, and there were only the first few cycles to take the median of.
+
+The counter's rate is set when Windows starts. Against the card's pictures,
+which follow PTP and need no time server, it was -10.48 ppm in that run, as
+learned, and on 2026-12-26 and 27 it changed only over a restart of Windows:
+-9.3, -11.3 to -11.7, -9.5, -11.0, and -10.4 to -10.5 since the power-off. So it
+has to be learned anew at each start of VALID, as it is.
 
 (\*) Found while two programs had the card open, at least at times: VALID, and a
 test program that switched routes through the driver, about a second each time,
