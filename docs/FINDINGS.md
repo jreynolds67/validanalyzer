@@ -1478,7 +1478,7 @@ output reads 0 (not tried).
 only one of our programs on the card, so without a mark): 10 of 10 starts with
 this build were right. The output's first packet came 0.622 to 0.627 ms after
 the house's frame boundary, as on the house grid, and the inputs' frame
-boundaries were within 0.05 ms of the output's. Our own output read 0.00 to
+boundaries were within 0.07 ms of the output's. Our own output read 0.00 to
 -0.01 ms (median per start; every reading over 5 cycles -0.02 to 0.02). In 5 of the starts it was on
 both inputs, in the other 5 input 2 had a plant sender without a QR time, so no
 Latency. All 32 channels locked in every start. Each start ran for two minutes,
