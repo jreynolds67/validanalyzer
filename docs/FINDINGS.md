@@ -1470,9 +1470,20 @@ since one start of VALID, a few minutes after the card's RTP timestamps had
 jumped, at which the card's output stopped for 85 s and its clock was stepped
 10 times. After two earlier jumps that day the grid was right again at the next
 start. Neither losing and regaining PTP nor a restart of Windows cured it, and
-PTP read as locked. Not known: what makes the card do it, and what puts it back.
+PTP read as locked. Not known: what makes the card do it.
 In that state another source's Latency should be wrong too, even when our own
 output reads 0 (not tried).
+
+**After a power-off** (2026-12-28, the PC fully unplugged, VALID since then the
+only one of our programs on the card, so without a mark): 10 of 10 starts with
+this build were right. The output's first packet came 0.622 to 0.627 ms after
+the house's frame boundary, as on the house grid, and the inputs' frame
+boundaries were within 0.05 ms of the output's. Our own output read 0.00 to
+-0.01 ms (median per start; every reading over 5 cycles -0.02 to 0.02). In 5 of the starts it was on
+both inputs, in the other 5 input 2 had a plant sender without a QR time, so no
+Latency. All 32 channels locked in every start. Each start ran for two minutes,
+too short to learn the counter's rate: that part was only tried on the card
+under (†). It rests on the time server's replies, not on the card.
 
 (\*) Found while two programs had the card open, at least at times: VALID, and a
 test program that switched routes through the driver, about a second each time,
@@ -1484,7 +1495,7 @@ beside it until then.
 
 (†) VALID was the only one of our programs on the card, but this was after tests
 under (\*), without the power having been off since. The card's state may come
-from them. To be repeated after a power-off. The builds that took turns ran on
+from them. Repeated after a power-off so far: the starts, see above. The builds that took turns ran on
 the card in the same state.
 
 Not dependent on the card: the simulation, the rate of the PC's counter and the
